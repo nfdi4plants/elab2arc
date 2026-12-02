@@ -1683,11 +1683,14 @@ Return ONLY valid JSON, no additional text.`;
     if (m.includes('deepseek')) {
       return { temperature: 1.0, top_p: 0.95, repetition_penalty: 1.1 };
     }
-    if (m.includes('kimi') || m.includes('minimax') || m.includes('glm') || m.includes('gemma-4') || m.includes('gpt-oss')) {
+    if (m.includes('kimi')) {
       return { temperature: 1.0, top_p: 0.95 };
     }
-    if (m.includes('inkling') || m.includes('qwen3') || m.includes('qwen-3')) {
-      return { temperature: 0.7, top_p: 0.95 };
+    if (m.includes('minimax') || m.includes('glm')) {
+      return { temperature: 0.4, top_p: 0.95 };
+    }
+    if (m.includes('inkling') || m.includes('qwen3') || m.includes('qwen-3') || m.includes('gemma-4') || m.includes('gpt-oss')) {
+      return { temperature: 0.6, top_p: 0.95 };
     }
     return { temperature: 0.2 };
   }

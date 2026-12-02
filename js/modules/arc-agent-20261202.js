@@ -321,6 +321,8 @@
     }
     if (!Array.isArray(llmData.protocols)) {
       errors.push({ code: 'MISSING_PROTOCOLS', path: '$.protocols', message: 'protocols must be an array' });
+    } else if (llmData.protocols.length === 0) {
+      errors.push({ code: 'EMPTY_PROTOCOLS', path: '$.protocols', message: 'protocols must contain at least one extracted experimental protocol step (cannot submit empty [])' });
     }
     const protocols = Array.isArray(llmData.protocols) ? llmData.protocols : [];
     protocols.forEach((p, idx) => {

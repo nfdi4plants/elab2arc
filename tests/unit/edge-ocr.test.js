@@ -284,11 +284,16 @@ test('getAgenticSamplingParams selects model-card optimal temperature/top_p per 
   const fn = m => ({ ...w.Elab2ArcLLM.getAgenticSamplingParams(m) });
   assert.deepStrictEqual(fn('deepseek-ai/DeepSeek-V4.1-Flash'), { temperature: 1.0, top_p: 0.95, repetition_penalty: 1.1 });
   assert.deepStrictEqual(fn('kimi-k3.1-pro'), { temperature: 1.0, top_p: 0.95 });
-  assert.deepStrictEqual(fn('MiniMax-M3.1-Flash'), { temperature: 1.0, top_p: 0.95 });
-  assert.deepStrictEqual(fn('glm-5.3-flash'), { temperature: 1.0, top_p: 0.95 });
-  assert.deepStrictEqual(fn('thinkingmachines/inkling-2-mini'), { temperature: 0.7, top_p: 0.95 });
-  assert.deepStrictEqual(fn('Qwen/Qwen3-32B'), { temperature: 0.7, top_p: 0.95 });
+  assert.deepStrictEqual(fn('MiniMax-M3.1-Flash'), { temperature: 0.4, top_p: 0.95 });
+  assert.deepStrictEqual(fn('glm-5.3-flash'), { temperature: 0.4, top_p: 0.95 });
+  assert.deepStrictEqual(fn('thinkingmachines/inkling-2-mini'), { temperature: 0.6, top_p: 0.95 });
+  assert.deepStrictEqual(fn('Qwen/Qwen3-32B'), { temperature: 0.6, top_p: 0.95 });
   assert.deepStrictEqual(fn('gpt-4o'), { temperature: 0.2 });
+
+  // Empty protocols must be rejected by validateLlmDataDraft
+  const emptyCheck = ArcAgent.validateLlmDataDraft({ samples: [], protocols: [] });
+  assert.strictEqual(emptyCheck.ok, false);
+  assert.ok(emptyCheck.errors.some(e => e.code === 'EMPTY_PROTOCOLS'));
 });
 
 (async () => {
