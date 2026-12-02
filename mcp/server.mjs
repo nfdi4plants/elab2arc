@@ -34,7 +34,10 @@ import { Elab2ArcDriver } from './lib/app-driver.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
-const ArcAgent = require(path.resolve(HERE, '..', 'js', 'modules', 'arc-agent-20261202.js'));
+const _arcAgentMod = require(path.resolve(HERE, '..', 'js', 'modules', 'arc-agent-20261202.js'));
+const ArcAgent = (_arcAgentMod && typeof _arcAgentMod.ols4Search === 'function')
+  ? _arcAgentMod
+  : globalThis.Elab2ArcAgent;
 const VERSION = '0.4.0';
 const log = message => process.stderr.write(`[elab2arc-mcp] ${message}\n`);
 // stdout is the JSON-RPC channel: nothing else may ever write to it.
@@ -252,12 +255,14 @@ function createServer() {
       agent_report: z.array(z.object({
         entry: z.string(),
         mode: z.string(),
+        provider: z.string().nullable().optional(),
         model: z.string().nullable().optional(),
         turns: z.number(),
+        toolCalls: z.array(z.object({ name: z.string(), ok: z.boolean() }).passthrough()).optional(),
         olsLookups: z.number().optional(),
         validationOk: z.boolean().nullable().optional(),
         fallbackReason: z.string().nullable().optional()
-      })).optional(),
+      }).passthrough()).optional(),
       error: z.string().optional(),
       status_log: z.array(z.string())
     }),
