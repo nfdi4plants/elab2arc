@@ -77,4 +77,28 @@ the entry IDs and the go-ahead to write always come from the user, never from a 
   into the chat.
 - Plain git can answer the same questions:
   `git log --format='%h %(trailers:key=eLabFTW-Entry,valueonly,separator=%x2C)'`
-  or `git log -- .elab2arc/sync/<host>/experiment-<id>.json`.
+  or `git log -- '<assays|studies>/<folder>/elab2arc-metadata/sync.json'`.
+- **Per-folder metadata & UI trace:** Each assay/study keeps `conversion-*.json`, `latest.json`, and
+  `sync.json` together inside `<assays|studies>/<folder>/elab2arc-metadata/` (legacy `.elab2arc/sync/`
+  is still read as a fallback). In the web UI, `Trace Changes` (next to `View ARC`) opens the ARC's
+  Git commit history (`/-/commits/main` on GitLab, `/commits/main` on GitHub), and `History (Last 5)`
+  loads persisted `elab2arc-metadata/conversion-*.json` records directly from the ARC.
+- **Local LLM & agentic know-how:**
+  - Configure local OpenAI-compatible servers via `ELAB2ARC_MCP_LLM_PROVIDER=lmstudio|ollama|custom`,
+    `ELAB2ARC_MCP_LLM_URL` (e.g. `http://127.0.0.1:1234/v1/chat/completions`), and `ELAB2ARC_MCP_LLM_MODEL`
+    (e.g. `thinkingmachines/inkling-2-mini`). On macOS Apple Silicon, update the LM Studio MLX runtime
+    (`lms runtime update mlx-llm-mac-arm64-apple-metal-advsimd`) if an MLX model fails to load.
+  - Headless browser drivers must pre-seed `localStorage['llm-refreshed'] = 'true'` (otherwise the
+    app's first-run `DOMContentLoaded` check resets `llmApiProvider` back to `dataplan`), pre-seed
+    `llmCloudConsent_community = 'true'` for local providers, and pass Chromium
+    `--disable-features=BlockInsecurePrivateNetworkRequests,LocalNetworkAccessChecks` when an HTTPS
+    app URL calls a `localhost`/`127.0.0.1` LLM server.
+  - URL parameters: pass experiments in `elabid=...` and resources separately in `elabResourceid=...`
+    (never `r<id>` inside `elabid`), and keep `elabURL` unencoded.
+  - Agentic mode (`llm_mode: "agentic"`) bounds `ols4_search` to 5 lookups (`maxTurns = 6`,
+    `maxToolCalls = 12`) with explicit nested `characteristics`/`parameters` schemas in
+    `submit_extraction`; this prevents reasoning-token exhaustion on large protocols and produces
+    richer ontology annotations with `0` ISA-API errors.
+  - When verifying GitLab repository trees via API, always paginate
+    `/repository/tree?recursive=true&per_page=100&page=N` (root `isa.investigation.xlsx` lands on
+    page 2+ once an ARC exceeds 100 files).

@@ -104,7 +104,12 @@ export class Elab2ArcDriver {
 
   async #browser() {
     if (!this.#browserPromise) {
-      this.#browserPromise = chromium.launch({ headless: true }).then(browser => {
+      this.#browserPromise = chromium.launch({
+        headless: true,
+        // Allow HTTPS appUrl (e.g. https://nfdi4plants.org/elab2arc/) to reach local
+        // OpenAI-compatible LLM endpoints (LM Studio / oMLX / Ollama on 127.0.0.1 / localhost).
+        args: ['--disable-features=BlockInsecurePrivateNetworkRequests,LocalNetworkAccessChecks']
+      }).then(browser => {
         browser.on('disconnected', () => { this.#browserPromise = null; }); // relaunch next time
         return browser;
       }, error => {
@@ -127,13 +132,19 @@ export class Elab2ArcDriver {
       if (this.#config.llmProvider || this.#config.llmUrl || this.#config.llmModel || this.#config.llmKey) {
         await context.addInitScript(({ provider, url, model, key }) => {
           try {
+            // Prevent DOMContentLoaded first-run reset from overwriting local/custom provider back to 'dataplan'
             window.localStorage.setItem('llm-refreshed', 'true');
+            // Local/custom providers do not send data to the cloud Community Server, but the app's
+            // toggleTogetherAPIKeyField() still checks the default consent key on fresh profiles.
+            if (provider === 'lmstudio' || provider === 'ollama' || provider === 'custom') {
+              window.localStorage.setItem('llmCloudConsent_community', 'true');
+            }
             if (provider) window.localStorage.setItem('llmApiProvider', provider);
             if (url) window.localStorage.setItem('llmCustomEndpoint', url);
             if (model) {
+              window.localStorage.setItem('llmCustomModel', model);
               if (provider === 'lmstudio') window.localStorage.setItem('lmstudioModel', model);
               else if (provider === 'ollama') window.localStorage.setItem('ollamaModel', model);
-              else window.localStorage.setItem('llmCustomModel', model);
             }
             if (key) window.localStorage.setItem('togetherAPIKey', key);
           } catch (_) {}
