@@ -180,6 +180,12 @@
       return window.localStorage.getItem('ollamaModel') || 'llama3';
     }
 
+    // For Custom OpenAI-compatible API (oMLX, vLLM, local gateways, etc.)
+    if (provider === 'custom') {
+      const customModel = (window.localStorage.getItem('llmCustomModel') || '').trim();
+      return customModel || 'local-model';
+    }
+
     // For dataplan-gemma provider, hard-wire the Gemma model
     if (provider === 'dataplan-gemma') {
       return 'google/gemma-4-31B-it';
@@ -221,6 +227,9 @@
    */
   function getFallbackModels() {
     const provider = getSelectedProvider();
+    if (provider === 'lmstudio' || provider === 'ollama' || provider === 'custom') {
+      return [];
+    }
     if (provider === 'dataplan' || provider === 'dataplan-gemma') {
       // Verified reachable on h.dataplan.top independently of the primary model.
       return ['openai/gpt-oss-120b'];
@@ -247,6 +256,16 @@
       return 131072; // 131K tokens
     }
     return 131072; // Default fallback
+  }
+
+  /**
+   * Default max_tokens budget: half of the model's context window so large
+   * multi-run protocols and reasoning tokens are never cut off by an artificial cap.
+   * @param {string} model - Model identifier
+   * @returns {number} - Default max_tokens (floor(contextWindow / 2))
+   */
+  function getDefaultMaxTokens(model) {
+    return Math.floor(getModelContextWindow(model || '') / 2);
   }
 
   /**
@@ -598,6 +617,121 @@
   }
 
   /**
+   * Strip inline reasoning/thinking blocks emitted inside `content` by local models
+   * when the server does not separate them into `reasoning_content`
+   * (e.g., `<think>...</think>` or Inkling `<|content_thinking|>...<|end_message|>`).
+   * @param {string} raw
+   * @returns {string}
+   */
+  function stripThinkingBlocks(raw) {
+    let str = String(raw || '');
+    // Inkling-2 / Harmony-style thinking blocks
+    str = str.replace(/(?:<\|message_model\|>)?<\|content_thinking\|>[\s\S]*?<\|end_message\|>/gi, '');
+    const contentTextIdx = str.lastIndexOf('<|content_text|>');
+    if (contentTextIdx !== -1) {
+      str = str.slice(contentTextIdx + '<|content_text|>'.length);
+    }
+    str = str.replace(/<\|(?:message_model|end_message|content_model_end_sampling)\|>/gi, '');
+    // Standard <think>...</think> blocks
+    str = str.replace(/<think>[\s\S]*?<\/think>/gi, '');
+    return str.trim();
+  }
+
+  /**
+   * Extract the first brace-balanced JSON object substring while respecting JSON strings.
+   * Prevents trailing braces or concatenated second JSON objects from poisoning JSON.parse.
+   * @param {string} raw
+   * @returns {string|null}
+   */
+  function extractBalancedJsonObject(raw) {
+    const str = String(raw || '');
+    const start = str.indexOf('{');
+    if (start === -1) return null;
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let i = start; i < str.length; i++) {
+      const ch = str[i];
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch === '\\') {
+          escaped = true;
+        } else if (ch === '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+      } else if (ch === '{') {
+        depth++;
+      } else if (ch === '}') {
+        depth--;
+        if (depth === 0) {
+          return str.slice(start, i + 1);
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Drop unmatched closing brackets/braces outside JSON strings and stop when
+   * the root object closes (handles stray `]` before `}` and `}{` concatenation).
+   * @param {string} raw
+   * @returns {string}
+   */
+  function balanceJsonDelimiters(raw) {
+    const str = String(raw || '');
+    const start = str.indexOf('{');
+    if (start === -1) return '';
+    const out = [];
+    const stack = [];
+    let inString = false;
+    let escaped = false;
+    for (let i = start; i < str.length; i++) {
+      const ch = str[i];
+      if (inString) {
+        out.push(ch);
+        if (escaped) {
+          escaped = false;
+        } else if (ch === '\\') {
+          escaped = true;
+        } else if (ch === '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+        out.push(ch);
+      } else if (ch === '{' || ch === '[') {
+        stack.push(ch);
+        out.push(ch);
+      } else if (ch === ']') {
+        if (stack[stack.length - 1] === '[') {
+          stack.pop();
+          out.push(ch);
+        }
+      } else if (ch === '}') {
+        while (stack.length > 0 && stack[stack.length - 1] === '[' && stack.includes('{')) {
+          stack.pop();
+          out.push(']');
+        }
+        if (stack[stack.length - 1] === '{') {
+          stack.pop();
+          out.push('}');
+          if (stack.length === 0) break;
+        }
+      } else {
+        out.push(ch);
+      }
+    }
+    return out.join('');
+  }
+
+  /**
    * Attempt to repair malformed JSON strings
    * Handles common issues like missing commas, trailing commas, unescaped quotes
    * @param {string} jsonString - Potentially malformed JSON string
@@ -605,7 +739,19 @@
    */
   function repairJSON(jsonString) {
     try {
-      let repaired = jsonString;
+      let repaired = stripThinkingBlocks(jsonString);
+
+      // Strip leading/trailing markdown code fences if present
+      repaired = repaired.replace(/^```(?:json)?\s*\n?/i, '').replace(/\n?```\s*$/i, '').trim();
+
+      // Strip comment-only lines (e.g., // ...)
+      repaired = repaired.replace(/^\s*\/\/.*$/gm, '');
+
+      // Balance delimiters and stop after the first root object before comma fixes
+      const balanced = balanceJsonDelimiters(repaired);
+      if (balanced) {
+        repaired = balanced;
+      }
 
       // Fix 1: Remove trailing commas before closing brackets/braces
       repaired = repaired.replace(/,(\s*[}\]])/g, '$1');
@@ -615,25 +761,20 @@
       repaired = repaired.replace(/\}(\s*)\{/g, '},$1{');
       repaired = repaired.replace(/\](\s*)\[/g, '],$1[');
 
-      // Fix 3: Add missing commas between object properties
-      // Look for patterns like "value"\n"value" without comma
+      // Fix 3: Add missing commas between object properties (strings, arrays, scalars)
       repaired = repaired.replace(/"(\s*)\n(\s*)"/g, '",$1\n$2"');
+      repaired = repaired.replace(/\](\s*\n\s*)"/g, '],$1"');
+      repaired = repaired.replace(/(true|false|null|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(\s*\n\s*)"/g, '$1,$2"');
 
-      // Fix 4: Fix unescaped quotes inside strings (basic attempt)
-      // This is tricky and may not work in all cases
-
-      // Fix 5: Remove any trailing text after final closing brace
-      const lastBrace = repaired.lastIndexOf('}');
-      if (lastBrace !== -1) {
-        repaired = repaired.substring(0, lastBrace + 1);
-      }
-
-      // Fix 6: Ensure proper structure for common patterns
+      // Fix 5: Ensure proper structure for common patterns
       // Fix missing commas after closing braces in arrays
       repaired = repaired.replace(/\}(\s+)\]/g, '}\n]'); // Clean up spacing
       repaired = repaired.replace(/\}(\s+)(?=")/g, '},\n'); // Add comma before next property
 
-      console.log(`[JSON Repair] Applied ${6} repair patterns`);
+      // Final trailing-comma sweep after delimiter balancing and comma insertions
+      repaired = repaired.replace(/,(\s*[}\]])/g, '$1');
+
+      console.log(`[JSON Repair] Applied repair patterns`);
 
       // Try to parse the repaired JSON
       JSON.parse(repaired);
@@ -641,6 +782,41 @@
     } catch (error) {
       console.error(`[JSON Repair] Repair attempt failed:`, error.message);
       return null;
+    }
+  }
+
+  function tryParseJsonResponse(rawContent, chunkLabel) {
+    const cleaned = stripThinkingBlocks(rawContent)
+      .replace(/^```(?:json)?\s*\n?/i, '')
+      .replace(/\n?```\s*$/i, '')
+      .trim();
+    const jsonString = extractBalancedJsonObject(cleaned) || (cleaned.match(/\{[\s\S]*\}/) || [])[0];
+    if (!jsonString) {
+      return { parsed: null, errorMessage: 'No JSON object found in response' };
+    }
+    console.log(`[Datamap LLM] Extracted JSON string (length: ${jsonString.length}):`, jsonString);
+    try {
+      const parsed = JSON.parse(jsonString);
+      console.log(`[Datamap LLM] Extracted data${chunkLabel}:`, parsed);
+      return { parsed, errorMessage: null };
+    } catch (parseError) {
+      console.error(`[Datamap LLM] JSON parse error${chunkLabel}:`, parseError);
+      console.error(`[Datamap LLM] Error position: ${parseError.message}`);
+      console.log(`[Datamap LLM] Attempting to repair JSON...`);
+      const repairedJSON = repairJSON(jsonString) || (cleaned !== jsonString ? repairJSON(cleaned) : null);
+      if (repairedJSON) {
+        try {
+          const parsed = JSON.parse(repairedJSON);
+          console.log(`[Datamap LLM] ✓ Successfully repaired and parsed JSON`);
+          console.log(`[Datamap LLM] Extracted data${chunkLabel}:`, parsed);
+          return { parsed, errorMessage: null };
+        } catch (repairError) {
+          console.error(`[Datamap LLM] ✗ Failed to parse repaired JSON:`, repairError);
+          return { parsed: null, errorMessage: repairError.message || parseError.message };
+        }
+      }
+      console.error(`[Datamap LLM] ✗ Could not repair JSON`);
+      return { parsed: null, errorMessage: parseError.message };
     }
   }
 
@@ -665,6 +841,15 @@
       console.log(`[Datamap LLM] Provider: ${provider}`);
       console.log(`[Datamap LLM] Endpoint: ${endpoint}`);
 
+      // Fail closed: nothing leaves the browser for a cloud provider without the user's
+      // recorded privacy consent, whichever code path called this (preview, conversion,
+      // README generation, alt-input). providerConsentGiven() lives in the core script.
+      if (typeof window.providerConsentGiven === 'function' && !window.providerConsentGiven(provider)) {
+        console.warn(`[Datamap LLM] No privacy consent for provider ${provider} - not sending protocol text`);
+        lastLLMError = 'No privacy consent for the selected cloud LLM provider';
+        return null;
+      }
+
       if (!protocolText || !protocolText.trim()) {
         console.warn('[Datamap LLM] Protocol text is empty - skipping LLM extraction');
         lastLLMError = 'Protocol content is empty';
@@ -688,10 +873,11 @@
       console.log(`[Datamap LLM] Using model: ${selectedModel}`);
       console.log(`[Datamap LLM] Context window: ${contextWindow} tokens`);
 
-      // Reserve tokens for prompt template and response
-      const promptOverhead = 1000; // Tokens for instructions
-      const responseBuffer = 2000; // Tokens for response
-      const maxInputTokens = contextWindow - promptOverhead - responseBuffer;
+      // Reserve tokens for prompt template and half of context window for output
+      const defaultMaxTokens = getDefaultMaxTokens(selectedModel);
+      const promptOverhead = 4500; // Tokens for instructions and schema
+      const responseBuffer = defaultMaxTokens; // Reserve half of context window for response
+      const maxInputTokens = Math.max(4096, contextWindow - promptOverhead - responseBuffer);
 
       // Check if chunking is needed
       const estimatedTokens = estimateTokens(protocolText);
@@ -1011,250 +1197,248 @@ Return ONLY valid JSON, no additional text.`;
         // so retry once before giving up rather than just raising max_tokens
         // further, which would only delay the same loop at higher cost.
         const MAX_DEGENERATE_ATTEMPTS = 2;
+        const isLocalOrCustom = provider === 'lmstudio' || provider === 'ollama' || provider === 'custom';
+        // LM Studio rejects response_format.type === 'json_object' (accepts only 'json_schema' or 'text')
+        let useJsonResponseFormat = isLocalOrCustom && provider !== 'lmstudio' && !options.rawPrompt;
+        let parseRetryHint = '';
         let content = '';
         let reasoningChars = 0;
         let lastFinishReason = null;
 
-        for (let degenerateAttempt = 1; degenerateAttempt <= MAX_DEGENERATE_ATTEMPTS; degenerateAttempt++) {
+        for (let attempt = 1; attempt <= MAX_DEGENERATE_ATTEMPTS; attempt++) {
           content = '';
           reasoningChars = 0;
           let sawReasoningHeader = false;
           let sawContentHeader = false;
           lastFinishReason = null;
 
-        // Use retry with exponential backoff and model fallback for resilience
-        const { response, model: usedModel } = await retryWithBackoff(async (model) => {
-          // Build request body with provider-specific parameters
-          const requestBody = {
-            model: model,
-            // Reasoning models (DeepSeek, gpt-oss) spend a variable, sometimes large,
-            // share of max_tokens on hidden reasoning before any real content -
-            // eased from 16000 to give headroom on larger/multi-protocol chunks
-            // (a real extraction observed ~6-8K reasoning+content tokens; this
-            // leaves comfortable margin before hitting finish_reason: "length"
-            // with zero usable content).
-            max_tokens: (provider === 'dataplan' || provider === 'dataplan-gemma')
-              ? Math.max(options.maxTokens || 8192, 28000)
-              : (options.maxTokens || 8192),
-            // Verified against the deepseek-ai/DeepSeek-V4-Flash-0731 model
-            // card (huggingface.co/deepseek-ai/DeepSeek-V4-Flash-0731,
-            // cross-checked against together.ai's model page) and carried over
-            // to DeepSeek-V4.1-Flash: "For local deployment, we recommend
-            // setting the sampling parameters to
-            // temperature = 1.0, with top_p = 0.95 for agentic scenarios and
-            // top_p = 1.0 otherwise." This structured-extraction task is
-            // closer to their own "agentic/tool-use" evaluation setup than
-            // free-form chat, so top_p 0.95 applies. (An earlier version of
-            // this comment cited temperature 0.6 - that's DeepSeek-R1's
-            // guidance, a different model, mistakenly applied here.) Scoped
-            // to DeepSeek specifically since this is model-family-specific,
-            // not a general LLM default.
-            temperature: options.temperature !== undefined ? options.temperature
-              : (model.toLowerCase().includes('deepseek') ? 1.0 : 0.1),
-            stream: true, // Enable streaming mode
-            messages: [{
-              role: 'user',
-              content: promptTemplate
-            }]
-          };
+          // Use retry with exponential backoff and model fallback for resilience
+          const { response, model: usedModel } = await retryWithBackoff(async (model) => {
+            // Build request body with provider-specific parameters
+            const userPrompt = parseRetryHint ? `${promptTemplate}\n\n${parseRetryHint}` : promptTemplate;
+            const requestBody = {
+              model: model,
+              // Allocate half of the model's context window to output tokens by default
+              // so large multi-run protocols and reasoning preambles are never truncated.
+              max_tokens: options.maxTokens || getDefaultMaxTokens(model),
+              // Verified against the deepseek-ai/DeepSeek-V4-Flash-0731 model
+              // card (huggingface.co/deepseek-ai/DeepSeek-V4-Flash-0731,
+              // cross-checked against together.ai's model page) and carried over
+              // to DeepSeek-V4.1-Flash: "For local deployment, we recommend
+              // setting the sampling parameters to
+              // temperature = 1.0, with top_p = 0.95 for agentic scenarios and
+              // top_p = 1.0 otherwise." This structured-extraction task is
+              // closer to their own "agentic/tool-use" evaluation setup than
+              // free-form chat, so top_p 0.95 applies. (An earlier version of
+              // this comment cited temperature 0.6 - that's DeepSeek-R1's
+              // guidance, a different model, mistakenly applied here.) Scoped
+              // to DeepSeek specifically since this is model-family-specific,
+              // not a general LLM default.
+              temperature: options.temperature !== undefined ? options.temperature
+                : ((model.toLowerCase().includes('deepseek') || model.toLowerCase().includes('kimi')) ? 1.0 : 0.1),
+              stream: true, // Enable streaming mode
+              messages: [{
+                role: 'user',
+                content: userPrompt
+              }]
+            };
 
-          if (options.temperature === undefined && model.toLowerCase().includes('deepseek')) {
-            requestBody.top_p = 0.95;
-            // Empirically confirmed the repetition-degeneracy loop is
-            // stochastic, not deterministic per-prompt - the exact same
-            // ambiguous prompt (dataFiles count matching row count, but one
-            // file clearly shared and two not attributable to any sample)
-            // looped in one real run and completed cleanly in 5/6 raw API
-            // trials with no penalty at all. repetition_penalty directly
-            // targets this failure mode (penalizes recently-generated tokens
-            // from reappearing, which is exactly what a repeated-paragraph
-            // loop does) rather than relying only on temperature/top_p or
-            // catching it after the fact via retry. 1.1 is a conservative
-            // value - confirmed via live testing not to break normal
-            // extraction (valid JSON, sensible content, no missing fields).
-            requestBody.repetition_penalty = 1.1;
-          }
-
-          // Disable thinking/reasoning mode for providers that support it
-          // This prevents the model from generating analysis text before the JSON response
-          if (provider === 'lmstudio' || provider === 'ollama' || provider === 'dataplan' || provider === 'dataplan-gemma') {
-            if (model.includes('gpt-oss')) {
-              // gpt-oss models use reasoning_effort (harmony format) rather than enable_thinking
-              requestBody.reasoning_effort = 'low';
-              console.log('[Datamap LLM] Set low reasoning effort for gpt-oss model:', model);
-            } else {
-              requestBody.enable_thinking = false;
-              console.log('[Datamap LLM] Disabled thinking mode for provider:', provider);
+            if (options.temperature === undefined && model.toLowerCase().includes('deepseek')) {
+              requestBody.top_p = 0.95;
+              // Empirically confirmed the repetition-degeneracy loop is
+              // stochastic, not deterministic per-prompt - the exact same
+              // ambiguous prompt (dataFiles count matching row count, but one
+              // file clearly shared and two not attributable to any sample)
+              // looped in one real run and completed cleanly in 5/6 raw API
+              // trials with no penalty at all. repetition_penalty directly
+              // targets this failure mode (penalizes recently-generated tokens
+              // from reappearing, which is exactly what a repeated-paragraph
+              // loop does) rather than relying only on temperature/top_p or
+              // catching it after the fact via retry. 1.1 is a conservative
+              // value - confirmed via live testing not to break normal
+              // extraction (valid JSON, sensible content, no missing fields).
+              requestBody.repetition_penalty = 1.1;
             }
-          }
 
-          console.log('[Datamap LLM] Request body keys:', Object.keys(requestBody).join(', '));
-
-          // Guard against a hung/unreachable server - fetch() has no built-in
-          // timeout, so without this an unreachable host (e.g. h.dataplan.top
-          // down) would hang the conversion indefinitely instead of failing
-          // fast into the existing retry/fallback logic below.
-          const REQUEST_TIMEOUT_MS = 90000;
-          const abortController = new AbortController();
-          const timeoutId = setTimeout(() => abortController.abort(), REQUEST_TIMEOUT_MS);
-          try {
-            return await fetch(endpoint, {
-              method: 'POST',
-              headers: headers,
-              body: JSON.stringify(requestBody),
-              signal: abortController.signal
-            });
-          } catch (fetchError) {
-            if (fetchError.name === 'AbortError') {
-              throw new Error(`Request to ${new URL(endpoint).host} timed out after ${REQUEST_TIMEOUT_MS / 1000}s - the server may be unreachable`);
-            }
-            throw fetchError;
-          } finally {
-            clearTimeout(timeoutId);
-          }
-        }, selectedModel, 3, 2000); // Start with selected model, 3 retries, 2s delay
-
-        if (!response.ok) {
-          const errorText = await response.text();
-          console.error(`[Datamap LLM] API error ${response.status}:`, errorText);
-          throw new Error(`Together.AI API error: ${response.status} - ${errorText}`);
-        }
-
-        console.log(`[Datamap LLM] Successfully used model: ${usedModel} (streaming mode)`);
-
-        // Display stream header
-        appendToLLMStream(`\n${'='.repeat(80)}\n[Chunk ${i + 1}/${chunks.length}] Model: ${usedModel} (Streaming)\n${'='.repeat(80)}\n`);
-
-        // Read streaming response
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder('utf-8');
-        let buffer = '';
-
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split('\n');
-          buffer = lines.pop() || ''; // Keep incomplete line
-
-          for (const line of lines) {
-            if (!line.trim() || !line.startsWith('data: ')) continue;
-
-            // Check for stream end marker
-            if (line.includes('[DONE]')) continue;
-
-            try {
-              // Remove 'data: ' prefix and parse
-              const data = JSON.parse(line.slice(6));
-              const choice = data.choices?.[0];
-              const delta = choice?.delta || {};
-              if (choice?.finish_reason) {
-                lastFinishReason = choice.finish_reason;
-              }
-
-              // Reasoning models (DeepSeek, gpt-oss) stream a separate
-              // reasoning_content field BEFORE any real content - often the
-              // large majority of the response (observed ~90% of chunks on a
-              // real extraction). Without showing it, the debug panel looks
-              // completely empty/stuck for the whole reasoning phase, which
-              // reads as "no output" even though the model is working
-              // normally. Never mixed into `content` (used for JSON parsing).
-              if (delta.reasoning_content) {
-                if (!sawReasoningHeader) {
-                  appendToLLMStream('[thinking...]\n');
-                  sawReasoningHeader = true;
+            // Disable thinking/reasoning mode for providers that support it
+            // This prevents the model from generating analysis text before the JSON response
+            if (isLocalOrCustom || provider === 'dataplan' || provider === 'dataplan-gemma') {
+              if (model.includes('gpt-oss')) {
+                // gpt-oss models use reasoning_effort (harmony format) rather than enable_thinking
+                requestBody.reasoning_effort = 'low';
+                console.log('[Datamap LLM] Set low reasoning effort for gpt-oss model:', model);
+              } else if (model.toLowerCase().includes('inkling')) {
+                requestBody.reasoning_effort = 'low';
+                console.log('[Datamap LLM] Set reasoning_effort=low for Inkling model:', model);
+              } else {
+                requestBody.enable_thinking = false;
+                // Jinja templates such as LFM3/oMLX read enable_thinking inside chat_template_kwargs
+                if (isLocalOrCustom) {
+                  requestBody.chat_template_kwargs = { enable_thinking: false };
                 }
-                reasoningChars += delta.reasoning_content.length;
-                appendToLLMStream(delta.reasoning_content);
+                console.log('[Datamap LLM] Disabled thinking mode for provider:', provider);
               }
+            }
 
-              if (delta.content) {
-                if (sawReasoningHeader && !sawContentHeader) {
-                  appendToLLMStream('\n\n[response]\n');
+            if (useJsonResponseFormat) {
+              requestBody.response_format = { type: 'json_object' };
+            }
+
+            console.log('[Datamap LLM] Request body keys:', Object.keys(requestBody).join(', '));
+
+            // Guard against a hung/unreachable server - fetch() has no built-in
+            // timeout, so without this an unreachable host (e.g. h.dataplan.top
+            // down) would hang the conversion indefinitely instead of failing
+            // fast into the existing retry/fallback logic below.
+            // Local/custom MLX/GGUF servers may need longer prefill/generation time on large protocols.
+            const REQUEST_TIMEOUT_MS = isLocalOrCustom ? 900000 : 180000;
+            const sendRequest = async (bodyObj) => {
+              const abortController = new AbortController();
+              const timeoutId = setTimeout(() => abortController.abort(), REQUEST_TIMEOUT_MS);
+              try {
+                return await fetch(endpoint, {
+                  method: 'POST',
+                  headers: headers,
+                  body: JSON.stringify(bodyObj),
+                  signal: abortController.signal
+                });
+              } catch (fetchError) {
+                if (fetchError.name === 'AbortError') {
+                  throw new Error(`Request to ${new URL(endpoint).host} timed out after ${REQUEST_TIMEOUT_MS / 1000}s - the server may be unreachable`);
                 }
-                sawContentHeader = true;
-                content += delta.content;
-                appendToLLMStream(delta.content); // Real-time display in UI
+                throw fetchError;
+              } finally {
+                clearTimeout(timeoutId);
               }
-            } catch (err) {
-              console.error('[Datamap LLM] Streaming parse error:', err, 'Line:', line);
+            };
+
+            let fetchResponse = await sendRequest(requestBody);
+            if (useJsonResponseFormat && (fetchResponse.status === 400 || fetchResponse.status === 422)) {
+              console.warn(`[Datamap LLM] Provider rejected response_format (HTTP ${fetchResponse.status}), retrying without response_format`);
+              useJsonResponseFormat = false;
+              delete requestBody.response_format;
+              fetchResponse = await sendRequest(requestBody);
+            }
+            return fetchResponse;
+          }, selectedModel, 3, 2000); // Start with selected model, 3 retries, 2s delay
+
+          if (!response.ok) {
+            const errorText = await response.text();
+            console.error(`[Datamap LLM] API error ${response.status}:`, errorText);
+            throw new Error(`${provider} API error: ${response.status} - ${errorText}`);
+          }
+
+          console.log(`[Datamap LLM] Successfully used model: ${usedModel} (streaming mode)`);
+
+          // Display stream header
+          appendToLLMStream(`\n${'='.repeat(80)}\n[Chunk ${i + 1}/${chunks.length}] Model: ${usedModel} (Streaming)\n${'='.repeat(80)}\n`);
+
+          // Read streaming response
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder('utf-8');
+          let buffer = '';
+
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split('\n');
+            buffer = lines.pop() || ''; // Keep incomplete line
+
+            for (const line of lines) {
+              if (!line.trim() || !line.startsWith('data: ')) continue;
+
+              // Check for stream end marker
+              if (line.includes('[DONE]')) continue;
+
+              try {
+                // Remove 'data: ' prefix and parse
+                const data = JSON.parse(line.slice(6));
+                const choice = data.choices?.[0];
+                const delta = choice?.delta || {};
+                if (choice?.finish_reason) {
+                  lastFinishReason = choice.finish_reason;
+                }
+
+                // Reasoning models (DeepSeek, gpt-oss) stream a separate
+                // reasoning_content field BEFORE any real content - often the
+                // large majority of the response (observed ~90% of chunks on a
+                // real extraction). Without showing it, the debug panel looks
+                // completely empty/stuck for the whole reasoning phase, which
+                // reads as "no output" even though the model is working
+                // normally. Never mixed into `content` (used for JSON parsing).
+                if (delta.reasoning_content) {
+                  if (!sawReasoningHeader) {
+                    appendToLLMStream('[thinking...]\n');
+                    sawReasoningHeader = true;
+                  }
+                  reasoningChars += delta.reasoning_content.length;
+                  appendToLLMStream(delta.reasoning_content);
+                }
+
+                if (delta.content) {
+                  if (sawReasoningHeader && !sawContentHeader) {
+                    appendToLLMStream('\n\n[response]\n');
+                  }
+                  sawContentHeader = true;
+                  content += delta.content;
+                  appendToLLMStream(delta.content); // Real-time display in UI
+                }
+              } catch (err) {
+                console.error('[Datamap LLM] Streaming parse error:', err, 'Line:', line);
+              }
             }
           }
-        }
 
-        console.log(`[Datamap LLM] Raw response${chunkInfo} (full):`, content);
-        console.log(`[Datamap LLM] Reasoning chars: ${reasoningChars}, finish_reason: ${lastFinishReason}`);
+          console.log(`[Datamap LLM] Raw response${chunkInfo} (full):`, content);
+          console.log(`[Datamap LLM] Reasoning chars: ${reasoningChars}, finish_reason: ${lastFinishReason}`);
 
-        // Empty content + finish_reason "length" is the degenerate-repetition
-        // signature (see MAX_DEGENERATE_ATTEMPTS above) - retry the whole
-        // request rather than accepting failure immediately.
-        const isDegenerateFailure = !content.trim() && lastFinishReason === 'length';
-        if (isDegenerateFailure && degenerateAttempt < MAX_DEGENERATE_ATTEMPTS) {
-          const retryMsg = `Model produced no content after ~${reasoningChars} reasoning chars (likely a repetition loop) - retrying (attempt ${degenerateAttempt + 1}/${MAX_DEGENERATE_ATTEMPTS})...`;
-          console.warn(`[Datamap LLM] ${retryMsg}`);
-          appendToLLMStream(`\n\n[retry] ${retryMsg}\n`);
-          continue; // Next degenerateAttempt iteration
-        }
-
-        // The model can spend the entire max_tokens budget on reasoning and
-        // hit the length limit before emitting any real content - this is a
-        // token-budget problem, not a parse bug, so surface it as one instead
-        // of falling through to the generic "no parseable data" message.
-        if (isDegenerateFailure) {
-          const budgetError = `Model exhausted its token budget on reasoning without producing output after ${MAX_DEGENERATE_ATTEMPTS} attempts (chunk ${i + 1}/${chunks.length}, ~${reasoningChars} reasoning chars on last attempt). Try a shorter protocol or increase max_tokens.`;
-          console.warn(`[Datamap LLM] ${budgetError}`);
-          appendToLLMStream(`\n\n[warning] ${budgetError}\n`);
-          lastLLMError = budgetError;
-        }
-
-        break; // Exit degenerateAttempt loop - either success or exhausted retries
-        } // end for (degenerateAttempt...)
-
-        // If raw prompt mode, return the full content without JSON extraction
-        if (options.rawPrompt) {
-          chunkResults.push(content);
-          continue;
-        }
-
-        // Parse JSON from response
-        const jsonMatch = content.match(/\{[\s\S]*\}/);
-        if (!jsonMatch) {
-          console.warn(`[Datamap LLM] Could not extract JSON from chunk ${i + 1}, skipping`);
-          continue;
-        }
-
-        const jsonString = jsonMatch[0];
-        console.log(`[Datamap LLM] Extracted JSON string (length: ${jsonString.length}):`, jsonString);
-
-        try {
-          const extractedData = JSON.parse(jsonString);
-          console.log(`[Datamap LLM] Extracted data${chunkInfo}:`, extractedData);
-          chunkResults.push(extractedData);
-        } catch (parseError) {
-          console.error(`[Datamap LLM] JSON parse error for chunk ${i + 1}:`, parseError);
-          console.error(`[Datamap LLM] Error position: ${parseError.message}`);
-
-          // Try to repair the JSON
-          console.log(`[Datamap LLM] Attempting to repair JSON...`);
-          const repairedJSON = repairJSON(jsonString);
-
-          if (repairedJSON) {
-            try {
-              const extractedData = JSON.parse(repairedJSON);
-              console.log(`[Datamap LLM] ✓ Successfully repaired and parsed JSON`);
-              console.log(`[Datamap LLM] Extracted data${chunkInfo}:`, extractedData);
-              chunkResults.push(extractedData);
-            } catch (repairError) {
-              console.error(`[Datamap LLM] ✗ Failed to parse repaired JSON:`, repairError);
-              console.error(`[Datamap LLM] Repaired JSON:`, repairedJSON);
-              continue;
-            }
-          } else {
-            console.error(`[Datamap LLM] ✗ Could not repair JSON`);
+          // Empty content + finish_reason "length" is the degenerate-repetition
+          // signature (see MAX_DEGENERATE_ATTEMPTS above) - retry the whole
+          // request rather than accepting failure immediately.
+          const isDegenerateFailure = !content.trim() && lastFinishReason === 'length';
+          if (isDegenerateFailure && attempt < MAX_DEGENERATE_ATTEMPTS) {
+            const retryMsg = `Model produced no content after ~${reasoningChars} reasoning chars (likely a repetition loop) - retrying (attempt ${attempt + 1}/${MAX_DEGENERATE_ATTEMPTS})...`;
+            console.warn(`[Datamap LLM] ${retryMsg}`);
+            appendToLLMStream(`\n\n[retry] ${retryMsg}\n`);
             continue;
           }
-        }
+
+          // The model can spend the entire max_tokens budget on reasoning and
+          // hit the length limit before emitting any real content - this is a
+          // token-budget problem, not a parse bug, so surface it as one instead
+          // of falling through to the generic "no parseable data" message.
+          if (isDegenerateFailure) {
+            const budgetError = `Model exhausted its token budget on reasoning without producing output after ${MAX_DEGENERATE_ATTEMPTS} attempts (chunk ${i + 1}/${chunks.length}, ~${reasoningChars} reasoning chars on last attempt). Try a shorter protocol or increase max_tokens.`;
+            console.warn(`[Datamap LLM] ${budgetError}`);
+            appendToLLMStream(`\n\n[warning] ${budgetError}\n`);
+            lastLLMError = budgetError;
+            break;
+          }
+
+          // If raw prompt mode, return the full content without JSON extraction
+          if (options.rawPrompt) {
+            chunkResults.push(content);
+            break;
+          }
+
+          const { parsed, errorMessage } = tryParseJsonResponse(content, chunkInfo);
+          if (parsed) {
+            parseRetryHint = '';
+            chunkResults.push(parsed);
+            break;
+          }
+
+          if (attempt < MAX_DEGENERATE_ATTEMPTS) {
+            const errSummary = String(errorMessage || 'invalid JSON').slice(0, 160);
+            parseRetryHint = `IMPORTANT: Your previous response could not be parsed as valid JSON (${errSummary}). Return ONLY one complete, strictly valid RFC 8259 JSON object. NEVER use ellipsis (...) to abbreviate arrays/objects, comments, or markdown code fences.`;
+            const retryMsg = `Response was not valid JSON (${errSummary}) - retrying with strict JSON reminder (attempt ${attempt + 1}/${MAX_DEGENERATE_ATTEMPTS})...`;
+            console.warn(`[Datamap LLM] ${retryMsg}`);
+            appendToLLMStream(`\n\n[retry] ${retryMsg}\n`);
+            continue;
+          }
+        } // end for (attempt...)
       }
 
       // Merge results if multiple chunks
@@ -1489,16 +1673,282 @@ Return ONLY valid JSON, no additional text.`;
     }
   }
 
+  /**
+   * Low-level OpenAI-compatible chat completion with optional `tools` / `tool_calls`.
+   * Supports both SSE streaming (assembling fragmented delta.tool_calls by index)
+   * and non-streaming JSON responses. Never sends `response_format` when `tools`
+   * is provided, and returns `{ toolsUnsupported: true }` on HTTP 400/422 tool errors
+   * so callers can fall back cleanly to one-shot `callTogetherAI()`.
+   * @param {Object} params
+   * @returns {Promise<Object>}
+   */
+  async function chatCompletion(params = {}) {
+    const {
+      messages = [],
+      tools = null,
+      toolChoice = 'auto',
+      maxTokens,
+      temperature,
+      signal,
+      streamContainerId
+    } = params;
+    currentStreamContainerId = streamContainerId || 'llmStreamContent';
+    lastLLMError = null;
+
+    const provider = getSelectedProvider();
+    const endpoint = getApiEndpoint();
+    const apiKey = window.localStorage.getItem('togetherAPIKey');
+
+    if (typeof window.providerConsentGiven === 'function' && !window.providerConsentGiven(provider)) {
+      lastLLMError = 'No privacy consent for the selected cloud LLM provider';
+      return { content: '', toolCalls: [], finishReason: null, model: null, toolsUnsupported: false, error: lastLLMError };
+    }
+    if (provider === 'together' && !apiKey) {
+      lastLLMError = 'Missing Together.AI API key';
+      return { content: '', toolCalls: [], finishReason: null, model: null, toolsUnsupported: false, error: lastLLMError };
+    }
+
+    const selectedModel = getSelectedModel();
+    const headers = getApiHeaders(apiKey);
+    const isLocalOrCustom = provider === 'lmstudio' || provider === 'ollama' || provider === 'custom';
+    const REQUEST_TIMEOUT_MS = isLocalOrCustom ? 900000 : 180000;
+
+    const { response, model: usedModel } = await retryWithBackoff(async (model) => {
+      const requestBody = {
+        model: model,
+        max_tokens: maxTokens || getDefaultMaxTokens(model),
+        temperature: temperature !== undefined ? temperature
+          : ((model.toLowerCase().includes('deepseek') || model.toLowerCase().includes('kimi')) ? 1.0 : 0.1),
+        stream: true,
+        messages: messages
+      };
+      if (temperature === undefined && model.toLowerCase().includes('deepseek')) {
+        requestBody.top_p = 0.95;
+        requestBody.repetition_penalty = 1.1;
+      }
+      if (isLocalOrCustom || provider === 'dataplan' || provider === 'dataplan-gemma') {
+        if (model.includes('gpt-oss') || model.toLowerCase().includes('inkling')) {
+          requestBody.reasoning_effort = 'low';
+        } else {
+          requestBody.enable_thinking = false;
+          if (isLocalOrCustom) {
+            requestBody.chat_template_kwargs = { enable_thinking: false };
+          }
+        }
+      }
+      if (Array.isArray(tools) && tools.length > 0) {
+        requestBody.tools = tools;
+        requestBody.tool_choice = toolChoice || 'auto';
+      }
+
+      const abortController = new AbortController();
+      const timeoutId = setTimeout(() => abortController.abort(), REQUEST_TIMEOUT_MS);
+      const onExternalAbort = () => abortController.abort();
+      if (signal) {
+        if (signal.aborted) abortController.abort();
+        else signal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+      try {
+        return await fetch(endpoint, {
+          method: 'POST',
+          headers: headers,
+          body: JSON.stringify(requestBody),
+          signal: abortController.signal
+        });
+      } catch (fetchError) {
+        if (fetchError.name === 'AbortError') {
+          throw new Error(signal?.aborted
+            ? 'Agent request cancelled by user'
+            : `Request to ${new URL(endpoint).host} timed out after ${REQUEST_TIMEOUT_MS / 1000}s`);
+        }
+        throw fetchError;
+      } finally {
+        clearTimeout(timeoutId);
+        if (signal) signal.removeEventListener('abort', onExternalAbort);
+      }
+    }, selectedModel, 2, 2000);
+
+    if (!response.ok) {
+      const errorText = await response.text().catch(() => '');
+      const toolsUnsupported = Boolean(
+        Array.isArray(tools) && tools.length > 0 &&
+        (response.status === 400 || response.status === 422) &&
+        /tool|function|choice|unsupported|not supported/i.test(errorText)
+      );
+      lastLLMError = `${provider} API error: ${response.status} - ${errorText}`;
+      return {
+        content: '',
+        reasoningChars: 0,
+        toolCalls: [],
+        finishReason: null,
+        model: usedModel,
+        toolsUnsupported,
+        error: lastLLMError
+      };
+    }
+
+    const contentType = (response.headers && typeof response.headers.get === 'function')
+      ? String(response.headers.get('content-type') || '').toLowerCase()
+      : '';
+
+    let content = '';
+    let reasoningChars = 0;
+    let finishReason = null;
+    const toolCallMap = new Map();
+
+    const finalizeToolCalls = (rawList) => {
+      return rawList.map((tc, idx) => {
+        const argsText = typeof tc.argumentsText === 'string' ? tc.argumentsText : '';
+        let parsedArgs = null;
+        let parseError = null;
+        if (argsText.trim()) {
+          try {
+            parsedArgs = JSON.parse(argsText);
+          } catch (e) {
+            const repaired = repairJSON(argsText);
+            if (repaired) {
+              try {
+                parsedArgs = JSON.parse(repaired);
+              } catch (e2) {
+                parseError = e2.message || e.message;
+              }
+            } else {
+              parseError = e.message;
+            }
+          }
+        } else {
+          parsedArgs = {};
+        }
+        return {
+          id: tc.id || `call_${idx + 1}`,
+          name: tc.name || '',
+          argumentsText: argsText,
+          arguments: parsedArgs,
+          parseError
+        };
+      });
+    };
+
+    // Handle servers that reply with a single non-streaming JSON body for tool calls
+    if (contentType.includes('application/json') || !response.body || typeof response.body.getReader !== 'function') {
+      const data = typeof response.json === 'function' ? await response.json() : JSON.parse(await response.text());
+      const choice = data?.choices?.[0];
+      const msg = choice?.message || {};
+      content = typeof msg.content === 'string' ? msg.content : '';
+      reasoningChars = typeof msg.reasoning_content === 'string' ? msg.reasoning_content.length : 0;
+      finishReason = choice?.finish_reason || null;
+      const rawCalls = Array.isArray(msg.tool_calls) ? msg.tool_calls.map((tc, idx) => ({
+        id: tc.id || `call_${idx + 1}`,
+        name: tc.function?.name || tc.name || '',
+        argumentsText: typeof tc.function?.arguments === 'string'
+          ? tc.function.arguments
+          : JSON.stringify(tc.function?.arguments || {})
+      })) : [];
+      if (content) appendToLLMStream(content);
+      return {
+        content,
+        reasoningChars,
+        toolCalls: finalizeToolCalls(rawCalls),
+        finishReason,
+        model: usedModel,
+        toolsUnsupported: false
+      };
+    }
+
+    // Standard SSE stream
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed || !trimmed.startsWith('data: ')) continue;
+        if (trimmed.includes('[DONE]')) continue;
+        try {
+          const data = JSON.parse(trimmed.slice(6));
+          const choice = data.choices?.[0];
+          const delta = choice?.delta || choice?.message || {};
+          if (choice?.finish_reason) finishReason = choice.finish_reason;
+          if (delta.reasoning_content) {
+            reasoningChars += delta.reasoning_content.length;
+            appendToLLMStream(delta.reasoning_content);
+          }
+          if (delta.content) {
+            content += delta.content;
+            appendToLLMStream(delta.content);
+          }
+          if (Array.isArray(delta.tool_calls)) {
+            for (const tc of delta.tool_calls) {
+              const key = tc.index !== undefined ? tc.index : toolCallMap.size;
+              if (!toolCallMap.has(key)) {
+                toolCallMap.set(key, { id: '', name: '', argumentsText: '' });
+              }
+              const acc = toolCallMap.get(key);
+              if (tc.id && !acc.id) acc.id = tc.id;
+              if (tc.function?.name) acc.name += tc.function.name;
+              if (typeof tc.function?.arguments === 'string') acc.argumentsText += tc.function.arguments;
+            }
+          }
+        } catch (err) {
+          console.error('[Datamap LLM] Agent stream parse error:', err);
+        }
+      }
+    }
+
+    const orderedCalls = Array.from(toolCallMap.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([, v]) => v);
+
+    // Fallback for local runtimes (e.g. LM Studio MLX with Inkling-2) that emit inline
+    // `<|content_invoke_tool_json|>{"name":"...","args":{...}}<|end_message|>` in `content`
+    // instead of structured `delta.tool_calls`.
+    if (orderedCalls.length === 0 && content.includes('<|content_invoke_tool_json|>')) {
+      const inlineRegex = /<\|content_invoke_tool_json\|>([\s\S]*?)(?:<\|end_message\|>|$)/gi;
+      let m;
+      while ((m = inlineRegex.exec(content)) !== null) {
+        const rawJson = extractBalancedJsonObject(m[1]) || m[1].trim();
+        try {
+          const obj = JSON.parse(rawJson);
+          if (obj && typeof obj.name === 'string') {
+            orderedCalls.push({
+              id: `inline_call_${orderedCalls.length + 1}`,
+              name: obj.name,
+              argumentsText: JSON.stringify(obj.args || obj.arguments || {})
+            });
+          }
+        } catch (_) {}
+      }
+    }
+
+    return {
+      content,
+      reasoningChars,
+      toolCalls: finalizeToolCalls(orderedCalls),
+      finishReason,
+      model: usedModel,
+      toolsUnsupported: false
+    };
+  }
+
   // Export public API
   window.Elab2ArcLLM = {
     getSelectedModel: getSelectedModel,
     getModelContextWindow: getModelContextWindow,
+    getDefaultMaxTokens: getDefaultMaxTokens,
     estimateTokens: estimateTokens,
     chunkProtocolText: chunkProtocolText,
     splitByParagraphs: splitByParagraphs,
     splitBySentences: splitBySentences,
     mergeChunkResults: mergeChunkResults,
     callTogetherAI: callTogetherAI,
+    chatCompletion: chatCompletion,
+    tryParseJsonResponse: tryParseJsonResponse,
+    repairJSON: repairJSON,
     getLastLLMError: () => lastLLMError,
     generateDatamapFromLLM: generateDatamapFromLLM,
     parseProtocolToDatamap: parseProtocolToDatamap,
@@ -1506,6 +1956,7 @@ Return ONLY valid JSON, no additional text.`;
     clearLLMStream: clearLLMStream,
     // API Provider functions
     getSelectedProvider: getSelectedProvider,
+    getFallbackModels: getFallbackModels,
     getApiEndpoint: getApiEndpoint,
     getApiHeaders: getApiHeaders,
     requiresApiKey: requiresApiKey,

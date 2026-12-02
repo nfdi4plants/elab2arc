@@ -1220,11 +1220,15 @@ function showFilePreview(filePath) {
     // Update title
     document.getElementById('preview-title').textContent = `Preview: ${fileName}`;
 
-    // Clear navigation for non-Excel files
+    // Clear navigation and stale Excel state when switching to a non-Excel file
     const navigation = document.getElementById('preview-navigation');
     if (!isExcelFile(extension)) {
         if (navigation) navigation.innerHTML = '';
-        currentWorkbook = null; // Clear workbook reference
+        currentWorkbook = null;
+        currentExcelFilePath = null;
+        currentIsaType = null;
+        currentArcObject = null;
+        cellChanges = {};
     }
 
     // Load content based on file type
@@ -1304,10 +1308,11 @@ function previewTextFile(filePath, container) {
             </div>
         `;
     } else {
-        // Regular text file - show editor only
-        container.innerHTML = `
-            <textarea class="text-preview-editor" id="text-editor">${content}</textarea>
-        `;
+        // Regular text file - show editor (and HEAD diff button for JSON files)
+        const jsonToolbar = extension === 'json'
+            ? `<div class="mb-2"><button class="btn btn-outline-secondary btn-sm" onclick="showFileDiffVsHead()">🔍 Diff vs. HEAD</button></div><div id="head-diff-panel" class="mb-3" style="display:none;"></div>`
+            : '';
+        container.innerHTML = `${jsonToolbar}<textarea class="text-preview-editor" id="text-editor">${content}</textarea>`;
     }
 
     // Show save button for text files
@@ -1511,6 +1516,9 @@ async function previewExcelFile(filePath, container) {
         const isaType = detectIsaFileType(filePath);
         currentIsaType = isaType;
         currentExcelFilePath = filePath;
+        currentArcObject = null;
+        currentActiveSheet = 0;
+        cellChanges = {};
 
         console.log(`[Excel Preview] Loading ${isaType ? 'ISA-' + isaType : 'Excel'} file: ${filePath}`);
 
@@ -1642,8 +1650,8 @@ function renderIsaPreview(container, fsWorkbook, arcObject, isaType) {
         </div>
     `;
 
-    // Add Save Excel button
-    html += '<div class="mb-3"><button class="btn btn-primary btn-sm" onclick="saveExcelFile()">💾 Save ISA File</button></div>';
+    // Add Save + Diff vs. HEAD buttons
+    html += '<div class="mb-3"><button class="btn btn-primary btn-sm" onclick="saveExcelFile()">💾 Save ISA File</button><button class="btn btn-outline-secondary btn-sm ms-2" onclick="showFileDiffVsHead()">🔍 Diff vs. HEAD</button></div><div id="head-diff-panel" class="mb-3" style="display:none;"></div>';
 
     // Add sheet tabs if multiple sheets
     if (worksheets.length > 1) {
@@ -1798,8 +1806,8 @@ function renderExcelPreview(container, workbook) {
 
     let html = '<div class="excel-preview">';
 
-    // Add Save Excel button
-    html += '<div class="mb-3"><button class="btn btn-primary btn-sm" onclick="saveExcelFile()">💾 Save Excel File</button></div>';
+    // Add Save + Diff vs. HEAD buttons
+    html += '<div class="mb-3"><button class="btn btn-primary btn-sm" onclick="saveExcelFile()">💾 Save Excel File</button><button class="btn btn-outline-secondary btn-sm ms-2" onclick="showFileDiffVsHead()">🔍 Diff vs. HEAD</button></div><div id="head-diff-panel" class="mb-3" style="display:none;"></div>';
 
     // Add sheet tabs if multiple sheets
     if (worksheets.length > 1) {
@@ -2006,32 +2014,32 @@ async function saveExcelFile() {
 }
 
 /**
+ * Apply pending cell edits onto an ARCtrl FsWorkbook using its indexed SetValueAt API.
+ */
+function applyArctrlCellChanges(wb, changesBySheet) {
+    const worksheets = Array.from((wb && wb.GetWorksheets && wb.GetWorksheets()) || []);
+    for (const [sheetIndex, changes] of Object.entries(changesBySheet || {})) {
+        const ws = worksheets[parseInt(sheetIndex, 10)];
+        if (!ws) continue;
+        const rows = Array.from(ws.Rows || []);
+        for (const ch of Object.values(changes || {})) {
+            const rowObj = rows[ch.row - 1];
+            const rowNum = (rowObj && rowObj.Index) ? rowObj.Index : ch.row;
+            ws.SetValueAt(ch.value, rowNum, ch.col);
+        }
+        if (typeof ws.RescanRows === 'function') {
+            ws.RescanRows();
+        }
+    }
+}
+
+/**
  * Save ISA file using ARCtrl - applies cell changes and preserves ISA structure
  */
 async function saveIsaFileWithArctrl() {
     console.log('[ARCtrl] Saving ISA file with ARCtrl');
 
-    // Apply all cell changes to the FsWorkbook
-    for (const [sheetIndex, changes] of Object.entries(cellChanges)) {
-        const worksheets = currentWorkbook.GetWorksheets();
-        const worksheet = worksheets[parseInt(sheetIndex)];
-        if (!worksheet) continue;
-
-        for (const [cellKey, change] of Object.entries(changes)) {
-            try {
-                const row = worksheet.Rows[change.row - 1];
-                if (row && row.Cells) {
-                    const cell = row.Cells[change.col - 1];
-                    if (cell) {
-                        cell.Value = change.value;
-                        console.log(`[ARCtrl] Updated cell ${cellKey} to: ${change.value}`);
-                    }
-                }
-            } catch (error) {
-                console.error(`[ARCtrl] Error updating cell ${cellKey}:`, error);
-            }
-        }
-    }
+    applyArctrlCellChanges(currentWorkbook, cellChanges);
 
     // Write FsWorkbook back to memfs using Xlsx.toFile
     await window.Xlsx.toFile(currentExcelFilePath, currentWorkbook);
@@ -2063,6 +2071,108 @@ async function saveExcelFileWithExcelJS() {
     fs.writeFileSync(currentExcelFilePath, uint8Array);
     console.log(`[ExcelJS] Successfully saved Excel file to: ${currentExcelFilePath}`);
 }
+
+function findArcRepoRoot(filePath) {
+    const clean = String(filePath || '').replace(/\/+$/, '');
+    const parts = clean.split('/').filter(Boolean);
+    for (let i = parts.length - 1; i >= 1; i--) {
+        const candidate = (clean.startsWith('/') ? '/' : '') + parts.slice(0, i).join('/');
+        try {
+            if (fs.existsSync(`${candidate}/.git`)) {
+                return {
+                    gitRoot: candidate.replace(/^\.\//, ''),
+                    relPath: parts.slice(i).join('/')
+                };
+            }
+        } catch (_) {}
+    }
+    return null;
+}
+
+async function buildCurrentExcelSnapshot() {
+    if (!window.Elab2ArcSync) return null;
+    if (currentIsaType && currentWorkbook && window.Xlsx) {
+        const bytes = await window.Xlsx.toXlsxBytes(currentWorkbook);
+        const cloneWb = await window.Xlsx.fromXlsxBytes(bytes);
+        applyArctrlCellChanges(cloneWb, cellChanges);
+        let arcObj = currentArcObject;
+        if (window.arctrl?.XlsxController) {
+            if (currentIsaType === 'assay') arcObj = window.arctrl.XlsxController.Assay.fromFsWorkbook(cloneWb);
+            else if (currentIsaType === 'study') arcObj = window.arctrl.XlsxController.Study.fromFsWorkbook(cloneWb)[0];
+            else if (currentIsaType === 'investigation') arcObj = window.arctrl.XlsxController.Investigation.fromFsWorkbook(cloneWb);
+        }
+        return Elab2ArcSync.extractIsaSnapshot(cloneWb, arcObj, currentIsaType);
+    }
+    if (currentWorkbook && currentWorkbook.worksheets) {
+        const buf = await currentWorkbook.xlsx.writeBuffer();
+        const cloneWb = new ExcelJS.Workbook();
+        await cloneWb.xlsx.load(buf);
+        for (const [sheetIndex, changes] of Object.entries(cellChanges)) {
+            const ws = cloneWb.worksheets[parseInt(sheetIndex, 10)];
+            if (!ws) continue;
+            for (const ch of Object.values(changes)) {
+                ws.getRow(ch.row).getCell(ch.col).value = ch.value;
+            }
+        }
+        return Elab2ArcSync.extractExcelJsSnapshot(cloneWb);
+    }
+    return null;
+}
+
+window.showFileDiffVsHead = async function () {
+    const panel = document.getElementById('head-diff-panel');
+    if (!panel || !window.Elab2ArcSync || !window.git) return;
+    if (panel.style.display === 'block') {
+        panel.style.display = 'none';
+        return;
+    }
+    panel.style.display = 'block';
+    panel.innerHTML = '<div class="text-muted small">Comparing with last committed version (HEAD)...</div>';
+    try {
+        const targetPath = currentPreviewFile || currentExcelFilePath;
+        const loc = findArcRepoRoot(targetPath);
+        if (!loc || !loc.relPath) {
+            panel.innerHTML = '<div class="alert alert-info py-2 small mb-0">File is outside a cloned ARC Git repository.</div>';
+            return;
+        }
+        let headBlob;
+        try {
+            const oid = await window.git.resolveRef({ fs, dir: loc.gitRoot, ref: 'HEAD' });
+            headBlob = (await window.git.readBlob({ fs, dir: loc.gitRoot, oid, filepath: loc.relPath })).blob;
+        } catch (_) {
+            panel.innerHTML = '<div class="alert alert-info py-2 small mb-0">New file — not present in HEAD yet.</div>';
+            return;
+        }
+
+        if (isExcelFile((targetPath.split('.').pop() || '').toLowerCase())) {
+            let prevSnap = null;
+            if (currentIsaType && window.Xlsx) {
+                const headWb = await window.Xlsx.fromXlsxBytes(headBlob);
+                let headObj = null;
+                if (window.arctrl?.XlsxController) {
+                    if (currentIsaType === 'assay') headObj = window.arctrl.XlsxController.Assay.fromFsWorkbook(headWb);
+                    else if (currentIsaType === 'study') headObj = window.arctrl.XlsxController.Study.fromFsWorkbook(headWb)[0];
+                    else if (currentIsaType === 'investigation') headObj = window.arctrl.XlsxController.Investigation.fromFsWorkbook(headWb);
+                }
+                prevSnap = Elab2ArcSync.extractIsaSnapshot(headWb, headObj, currentIsaType);
+            } else {
+                const headWb = new ExcelJS.Workbook();
+                await headWb.xlsx.load(headBlob.buffer.slice(headBlob.byteOffset, headBlob.byteOffset + headBlob.byteLength));
+                prevSnap = Elab2ArcSync.extractExcelJsSnapshot(headWb);
+            }
+            const currSnap = await buildCurrentExcelSnapshot();
+            panel.innerHTML = Elab2ArcSync.renderIsaDiffHtml(Elab2ArcSync.diffIsa(prevSnap, currSnap));
+        } else if (targetPath.toLowerCase().endsWith('.json')) {
+            const headObj = JSON.parse(new TextDecoder('utf-8').decode(headBlob));
+            const editor = document.getElementById('text-editor');
+            const currObj = JSON.parse(editor ? editor.value : fs.readFileSync(targetPath, 'utf8'));
+            panel.innerHTML = Elab2ArcSync.renderJsonDiffHtml(Elab2ArcSync.diffJson(headObj, currObj));
+        }
+    } catch (err) {
+        console.error('[Diff vs HEAD] Failed:', err);
+        panel.innerHTML = `<div class="alert alert-danger py-2 small mb-0">Diff failed: ${String(err.message || err).replace(/[<>&]/g, '')}</div>`;
+    }
+};
 
 // Offcanvas Functions
 function showOffcanvasPreview() {

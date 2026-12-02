@@ -49,6 +49,63 @@ var conversionStartTime = null; // Track when conversion starts
     const PROGRESS_THROTTLE_MS = 1000; // Update at most once per second
 
     // =============================================================================
+    // TOKEN STORE
+    // The eLabFTW and DataHUB tokens used to be kept in cookies. The browser sends
+    // a cookie to the app's own web host with every request, so the tokens left
+    // the page on every page load; localStorage is never sent anywhere. The
+    // "remember me" behaviour is unchanged: the tokens are still there on the next
+    // visit, just not in a cookie.
+    // =============================================================================
+    const TOKEN_STORE_KEYS = {
+      elabtoken: 'elab2arc_elabtoken',
+      datahubtoken: 'elab2arc_datahubtoken'
+    };
+
+    const TokenStore = {
+      /**
+       * @param {string} name - 'elabtoken' or 'datahubtoken'
+       * @returns {string} the stored token, or '' when there is none
+       */
+      get(name) {
+        const key = TOKEN_STORE_KEYS[name];
+        if (!key) return '';
+        try {
+          return window.localStorage.getItem(key) || '';
+        } catch (error) {
+          // No storage at all (private mode): the token is asked for again.
+          console.warn('[TokenStore] The token cannot be read:', error);
+          return '';
+        }
+      },
+
+      /**
+       * @param {string} name - 'elabtoken' or 'datahubtoken'
+       * @param {string} value - the token; an empty value removes it
+       */
+      set(name, value) {
+        const key = TOKEN_STORE_KEYS[name];
+        if (!key) return;
+        try {
+          if (value) {
+            window.localStorage.setItem(key, String(value));
+          } else {
+            window.localStorage.removeItem(key);
+          }
+        } catch (error) {
+          console.warn('[TokenStore] The token cannot be stored:', error);
+        }
+      },
+
+      /**
+       * @param {string} name - 'elabtoken' or 'datahubtoken'
+       */
+      clear(name) {
+        TokenStore.set(name, '');
+      }
+    };
+    window.TokenStore = TokenStore;
+
+    // =============================================================================
     // HELPER FUNCTIONS
     // =============================================================================
 
@@ -283,11 +340,25 @@ CC BY 4.0
 
     /**
      * Show a Bootstrap toast notification
-     * @param {string} message - The message to display
+     * The message is rendered as HTML, so it is escaped first: only the few
+     * formatting tags the app uses itself (br, b, strong, em, code, i) survive.
+     * @param {string} message - The message to display (raw text, not HTML)
      * @param {string} type - Type: 'success', 'danger', 'warning', 'info', 'primary'
      * @param {number} duration - Auto-hide delay in milliseconds (default: 5000, use 0 for no auto-hide)
      */
     function showToast(message, type = 'info', duration = 5000) {
+      showToastHtml(formatMessageHtml(message), type, duration);
+    }
+
+    /**
+     * Show a Bootstrap toast notification whose body is trusted markup.
+     * Only for HTML that is written in this file (a literal or a constant of this
+     * file); never for data that comes from eLabFTW, a git host or a link.
+     * @param {string} trustedHtml - The HTML body of the toast
+     * @param {string} type - Type: 'success', 'danger', 'warning', 'info', 'primary'
+     * @param {number} duration - Auto-hide delay in milliseconds (default: 5000, use 0 for no auto-hide)
+     */
+    function showToastHtml(trustedHtml, type = 'info', duration = 5000) {
       const toastContainer = document.getElementById('toastContainer');
       if (!toastContainer) {
         console.error('Toast container not found');
@@ -313,7 +384,7 @@ CC BY 4.0
         <div id="${toastId}" class="toast align-items-center text-bg-${type} border-0" role="alert" aria-live="assertive" aria-atomic="true">
           <div class="d-flex">
             <div class="toast-body">
-              <strong>${icon}</strong> ${message}
+              <strong>${icon}</strong> ${trustedHtml}
             </div>
             <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast" aria-label="Close"></button>
           </div>
@@ -372,7 +443,7 @@ CC BY 4.0
 
     /**
      * Attempts to retry an eLabFTW request with the fallback test API key.
-     * Updates the input field and cookies if fallback is used.
+     * Updates the input field and the token store if fallback is used.
      * @param {string} currentToken - The token that just failed
      * @param {string} targetUrl - URL to fetch
      * @param {object} options - fetch options
@@ -382,7 +453,7 @@ CC BY 4.0
       if (currentToken === ELABFTW_FALLBACK_API_KEY) return null;
       console.warn('[eLabFTW] Auth failed, trying fallback test token...');
       document.getElementById('elabToken').value = ELABFTW_FALLBACK_API_KEY;
-      if (typeof initCookies === 'function') initCookies();
+      if (typeof saveTokenSettings === 'function') saveTokenSettings();
       const fallbackOptions = {
         ...options,
         headers: { ...options.headers, 'Authorization': ELABFTW_FALLBACK_API_KEY }
@@ -401,14 +472,33 @@ CC BY 4.0
     }
 
     /**
+     * The "your token expired" message links to the documentation, so it needs
+     * markup. The link target is a constant of this file and the wording is a
+     * literal, so this markup is trusted; a custom message from a caller is not
+     * and therefore goes through the escaping toast.
+     */
+    const TOKEN_DOCS_URL = 'https://nfdi4plants.github.io/nfdi4plants.knowledgebase/resources/elab2arc/#create-an-personal-access-token-in-datahub';
+    const TOKEN_DOCS_LINK_HTML = `<a href="${TOKEN_DOCS_URL}" target="_blank" rel="noopener noreferrer" class="text-dark fw-bold text-decoration-underline">How to create a personal access token</a>`;
+    const EXPIRED_TOKEN_MESSAGES = {
+      datahub: 'Your DataHUB token is expired or invalid. Please get a new token: ' + TOKEN_DOCS_LINK_HTML,
+      elabftw: 'Your eLabFTW token is expired or invalid. Please get a new token: ' + TOKEN_DOCS_LINK_HTML,
+    };
+
+    function showExpiredTokenToast(context, customMessage) {
+      if (customMessage) {
+        showToast(customMessage, 'warning', 15000);
+        return;
+      }
+      showToastHtml(EXPIRED_TOKEN_MESSAGES[context] || EXPIRED_TOKEN_MESSAGES.datahub, 'warning', 15000);
+    }
+
+    /**
      * Show a friendly unauthorized (401) notification with countdown and auto-retry.
      * Auto-jump is limited to maxRetries attempts to prevent infinite loops.
      * @param {string} context - 'datahub' or 'elabftw' - determines retry behavior
      * @param {string} [customMessage] - Optional override for the final warning message
      */
     function handleUnauthorized401(context, customMessage) {
-      const TOKEN_DOCS_URL = 'https://nfdi4plants.github.io/nfdi4plants.knowledgebase/resources/elab2arc/#create-an-personal-access-token-in-datahub';
-
       const state = _401RetryState[context] || _401RetryState.datahub;
       state.count++;
 
@@ -433,17 +523,15 @@ CC BY 4.0
       // If max retries exceeded, or there's nowhere useful to auto-redirect to, skip
       // countdown — just show the warning directly
       if (!canAutoRetry || skipAutoRedirect) {
-        const finalMessage = customMessage ||
-          `Your ${label} is expired or invalid. Please get a new token: <a href="${TOKEN_DOCS_URL}" target="_blank" class="text-dark fw-bold text-decoration-underline">How to create a personal access token</a>`;
-        showToast(finalMessage, 'warning', 15000);
+        showExpiredTokenToast(context, customMessage);
         return;
       }
 
       // For eLabFTW, immediately switch to fallback test key without countdown
       if (context === 'elabftw') {
         document.getElementById('elabToken').value = ELABFTW_FALLBACK_API_KEY;
-        if (typeof initCookies === 'function') {
-          initCookies();
+        if (typeof saveTokenSettings === 'function') {
+          saveTokenSettings();
         }
         showToast(`Your ${label} is expired or invalid. Automatically switched to the test API key.`, 'warning', 15000);
         return;
@@ -492,10 +580,7 @@ CC BY 4.0
           }
 
           // Show final warning toast with guidance
-          const finalMessage = customMessage ||
-            `Your ${label} is expired or invalid. Please get a new token: <a href="${TOKEN_DOCS_URL}" target="_blank" class="text-dark fw-bold text-decoration-underline">How to create a personal access token</a>`;
-
-          showToast(finalMessage, 'warning', 15000);
+          showExpiredTokenToast(context, customMessage);
         }
       }, 1000);
     }
@@ -631,6 +716,110 @@ CC BY 4.0
     }
 
     /**
+     * Normalize a DataHub base URL (a GitLab/GitHub host): no trailing slash and no
+     * API suffix, so that the same host written in different ways compares equal.
+     * @param {string} url
+     * @returns {string}
+     */
+    function normalizeDatahubBaseURL(url) {
+      return String(url || '').trim().replace(/\/$/, '').replace(/\/api\/v?\d*$/, '');
+    }
+
+    /**
+     * Whether a URL that comes from a one-click link may be used as a DataHub host.
+     *
+     * A link-supplied host is written to localStorage and is used for every later
+     * request, so it must not be able to point the DataHUB token at an arbitrary
+     * host. Only https: is accepted; http: is accepted on the loopback addresses
+     * only, for the local test servers. A URL with credentials is never accepted:
+     * they would be stored and sent along with every request.
+     * @param {string} value - the raw URL from the link
+     * @returns {boolean}
+     */
+    function isSafeDatahubLinkUrl(value) {
+      if (!value || typeof value !== 'string') return false;
+      let parsed;
+      try {
+        parsed = new URL(value.trim());
+      } catch (e) {
+        return false;
+      }
+      if (parsed.username || parsed.password) return false;
+      if (parsed.protocol === 'https:') return true;
+      if (parsed.protocol === 'http:') {
+        const host = parsed.hostname.toLowerCase();
+        return host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
+      }
+      return false;
+    }
+
+    /**
+     * Decide which Git host a one-click link may install.
+     *
+     * The default host and the host the user has already saved are trusted and are
+     * taken over silently, as before. A link that wants any other host has to be
+     * confirmed by the user, because the DataHUB token would be sent there from now
+     * on. An unsafe URL is never taken, not even after a confirmation.
+     * @param {Object} hosts
+     * @param {string} hosts.linkHost - datahubURL from the link (may be empty)
+     * @param {string} hosts.linkSso - datahubSSOURL from the link (may be empty)
+     * @param {string} hosts.savedHost - the DataHub host saved in localStorage
+     * @param {string} hosts.savedSso - the SSO URL saved in localStorage
+     * @returns {{needsConfirmation: boolean, gitHost: string, ssoHost: string}}
+     */
+    function evaluateLinkDatahubHosts({ linkHost, linkSso, savedHost, savedSso }) {
+      const gitHost = isSafeDatahubLinkUrl(linkHost) ? normalizeDatahubBaseURL(linkHost) : '';
+      const ssoHost = isSafeDatahubLinkUrl(linkSso) ? String(linkSso).trim() : '';
+      const currentHost = normalizeDatahubBaseURL(savedHost || DEFAULT_DATAHUB_URL);
+      const currentSso = savedSso || DEFAULT_DATAHUB_SSO_URL;
+      const hostChanges = !!gitHost && gitHost !== currentHost && gitHost !== DEFAULT_DATAHUB_URL;
+      const ssoChanges = !!ssoHost && ssoHost !== currentSso && ssoHost !== DEFAULT_DATAHUB_SSO_URL;
+      return { needsConfirmation: hostChanges || ssoChanges, gitHost, ssoHost };
+    }
+
+    /**
+     * The host of an http(s) URL, lower-cased and with its port.
+     * @param {string} url
+     * @returns {string} the host, or '' when the value is not a usable http(s) URL
+     */
+    function getHttpUrlHost(url) {
+      let parsed;
+      try {
+        parsed = new URL(String(url || '').trim());
+      } catch (e) {
+        return '';
+      }
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+      return parsed.host.toLowerCase();
+    }
+
+    /**
+     * The host the repositories of a DataHub instance are cloned from.
+     * GitHub's API base is https://api.github.com, but its repositories live on
+     * https://github.com/<owner>/<repo>.git, so the clone host is github.com.
+     * @param {string} datahubUrl - the DataHub base URL
+     * @returns {string} the host, or '' when the base URL is not a usable http(s) URL
+     */
+    function getDatahubCloneHost(datahubUrl) {
+      const host = getHttpUrlHost(datahubUrl);
+      return host === 'api.github.com' ? 'github.com' : host;
+    }
+
+    /**
+     * Whether a repository URL points at the Git host the app is talking to.
+     * The DataHUB token is sent to the host of the repository when it is cloned
+     * and pushed, so a repository on another host is not the host of this app.
+     * @param {string} repoUrl - the repository URL
+     * @param {string} datahubUrl - the active DataHub base URL
+     * @returns {boolean}
+     */
+    function isSameDatahubHost(repoUrl, datahubUrl) {
+      const repoHost = getHttpUrlHost(repoUrl);
+      if (!repoHost) return false;
+      return repoHost === getDatahubCloneHost(datahubUrl);
+    }
+
+    /**
      * Get the appropriate git proxy setting for isomorphic-git.
      * - Default DataHub: always use proxy (no direct attempt)
      * - Custom DataHub: check localStorage cache, try direct if not cached as 'proxy'
@@ -713,13 +902,8 @@ CC BY 4.0
         return;
       }
 
-      let normalized = url.trim();
-
-      // Remove trailing slash
-      normalized = normalized.replace(/\/$/, '');
-
-      // Strip common API suffixes if accidentally included
-      normalized = normalized.replace(/\/api\/v?\d*$/, '');
+      // Normalize the URL (no trailing slash, no API suffix)
+      const normalized = normalizeDatahubBaseURL(url);
 
       localStorage.setItem('datahubURL', normalized);
       console.log('[DataHub] Base URL set to:', normalized);
@@ -778,6 +962,51 @@ CC BY 4.0
     }
 
     /**
+     * Ask the user whether a one-click link may point the app at another Git host.
+     *
+     * The hosts are shown as text (never as markup) and the dialog can only be
+     * answered with its two buttons: closing it any other way counts as a decline.
+     * @param {string} gitHost - the Git host the link wants to use
+     * @param {string} ssoHost - the SSO host the link wants to use
+     * @param {string} [message] - the question to ask; the default names the Git host
+     * @returns {Promise<boolean>} true when the user accepted the link's host
+     */
+    function confirmDatahubHostUsage(gitHost, ssoHost, message) {
+      const modalEl = document.getElementById('datahubHostConfirmModal');
+      const bodyEl = document.getElementById('datahubHostConfirmBody');
+      const acceptBtn = document.getElementById('datahubHostAcceptBtn');
+      const declineBtn = document.getElementById('datahubHostDeclineBtn');
+      if (!modalEl || !bodyEl || !acceptBtn || !declineBtn || !window.bootstrap) {
+        // Without a way to ask, the safe answer is "no": the saved host stays.
+        console.warn('[DataHub] No confirmation dialog available, keeping the saved host');
+        return Promise.resolve(false);
+      }
+
+      bodyEl.textContent = message || (`This link wants to use the Git host ${gitHost} (SSO: ${ssoHost}). ` +
+        'Your DataHUB token will be sent there. Use it?');
+
+      const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+      return new Promise(resolve => {
+        let answered = false;
+        const answer = (accepted) => {
+          if (answered) return;
+          answered = true;
+          acceptBtn.removeEventListener('click', onAccept);
+          declineBtn.removeEventListener('click', onDecline);
+          modalEl.removeEventListener('hidden.bs.modal', onHidden);
+          resolve(accepted);
+        };
+        const onAccept = () => { answer(true); modal.hide(); };
+        const onDecline = () => { answer(false); modal.hide(); };
+        const onHidden = () => answer(false); // closed by Escape or the backdrop
+        acceptBtn.addEventListener('click', onAccept);
+        declineBtn.addEventListener('click', onDecline);
+        modalEl.addEventListener('hidden.bs.modal', onHidden);
+        modal.show();
+      });
+    }
+
+    /**
      * Set and store custom Git CORS proxy URL
      * @param {string} url - CORS proxy URL (e.g., http://localhost:8443)
      */
@@ -818,6 +1047,15 @@ CC BY 4.0
      */
     function handleGetTokenClick() {
       const ssoUrl = getDatahubSSOURL();
+
+      // The SSO URL ends up in the address bar of the browser and receives the
+      // DataHUB token: only a real https address (or a local test server) may be
+      // opened, never a javascript: or data: URL.
+      if (!isSafeDatahubLinkUrl(ssoUrl)) {
+        showErrorToast('The token URL of this Git host is not a valid https address and was not opened.');
+        console.warn('[DataHub] Refused to open an unsafe SSO URL:', ssoUrl);
+        return;
+      }
 
       if (isManualTokenPage()) {
         // Open in new tab for manual token creation
@@ -1067,8 +1305,8 @@ CC BY 4.0
         localStorage.setItem('elabid', JSON.stringify(elablist));
       }
 
-      expInfo.innerHTML = "Experiment IDs: " + expInput.value;
-      resInfo.innerHTML = "Resource IDs: " + resInput.value;
+      expInfo.textContent = "Experiment IDs: " + expInput.value;
+      resInfo.textContent = "Resource IDs: " + resInput.value;
 
       return elablist;
     }
@@ -1159,8 +1397,8 @@ CC BY 4.0
       // Extract ID from dataset
       const elabid = element.dataset.id;
 
-      // Set cookies with current values
-      setCookies(elabtoken, datahubtoken, instance);
+      // Save the current values
+      saveTokens(elabtoken, datahubtoken, instance);
 
       // Load experiment/resource preview
       await window.loadExperiment(instance, elabid, elabtoken, element.dataset.type);
@@ -1504,7 +1742,12 @@ CC BY 4.0
         const datamapSwitch = document.getElementById('enableDatamapSwitch');
         if (datamapSwitch) {
           datamapSwitch.checked = true;
-          toggleTogetherAPIKeyField();
+          // Awaited: protocol text may only be sent once the privacy consent is decided.
+          await toggleTogetherAPIKeyField();
+          if (!datamapSwitch.checked) {
+            showInfoToast('LLM preview cancelled: no consent for the selected cloud LLM provider.');
+            return;
+          }
         }
 
         // 2. Convert HTML body to markdown
@@ -1835,7 +2078,7 @@ CC BY 4.0
     //   const instance = window.localStorage.getItem('instance');
     //   const elablist = elabListSync();
     //   const elabid = elablist.elabExperimentid;
-    //   setCookies( elabToken, datahubToken, instance);
+    //   saveTokens( elabToken, datahubToken, instance);
     //   const id = await fetchUser(datahubToken);
     //   if (id){
     //   //document.getElementById("usernameInput").value = id.username;
@@ -2117,8 +2360,8 @@ CC BY 4.0
           1,
           null
         );
-        //document.getElementById('gitlabInfo').innerHTML= `${url}`;
-        //document.getElementById('arcInfo').innerHTML= `${projectName}`;
+        //document.getElementById('gitlabInfo').textContent= `${url}`;
+        //document.getElementById('arcInfo').textContent= `${projectName}`;
         checkGitLabConnection()
         showToast("ARC created successfully!", "success", 5000);
       } catch (error) {
@@ -2241,6 +2484,82 @@ CC BY 4.0
       return typeof username === 'string' && /^(project|group)_\d+_bot_/.test(username);
     }
 
+    // One row of the ARC list. Every value comes from the git host's API and is
+    // therefore untrusted: the project name and the repository URL are escaped,
+    // and the buttons carry their data in data-* attributes instead of an inline
+    // onclick handler, so a quote in a project name cannot break out of a
+    // JavaScript string literal (nor out of an HTML attribute).
+    function projectListRowHtml(project, index) {
+      const name = escapeSyncHtml(project.name);
+      const repoUrl = escapeSyncHtml(project.http_url_to_repo);
+      // Only http(s) links are rendered: a javascript: URL would run in the app's
+      // own origin, where the eLabFTW and DataHUB tokens live.
+      const webUrl = safeHttpUrl(project.web_url);
+      const nameCell = webUrl
+        ? `<a href="${escapeSyncHtml(webUrl)}" target="_blank" rel="noopener noreferrer">${name}</a>`
+        : name;
+      const viewCell = webUrl
+        ? `<a href="${escapeSyncHtml(webUrl)}" target="_blank" rel="noopener noreferrer">View</a>`
+        : 'View';
+      return `
+              <tr>
+                <th scope="row">${index}</th>
+                <td>${nameCell}</td>
+                <td>${viewCell}</td>
+                <td>
+                  <div class="" role="group" aria-label="Basic example">
+                    <button type="button" data-action="select-assay" data-name="${name}" data-url="${repoUrl}" class="btn btn-success btn-sm">
+                     Select assay
+                    </button>
+                    <button type="button" data-action="select-study" data-name="${name}" data-url="${repoUrl}" class="btn btn-success btn-sm">
+                     Select study
+                    </button>
+                    <button type="button" data-action="clone-arc" data-name="${name}" data-url="${repoUrl}"
+                            class="btn btn-success btn-sm clone-arc-btn btn-loading-state"
+                            id="clone-arc-btn-${escapeSyncHtml(project.id)}"
+                            title="Clone ARC and select target folder for conversion">
+                      <span class="btn-content">📂 Select a specific ARC folder</span>
+                      <span class="btn-loading d-none btn-loading-content">
+                        <div class="btn-spinner"></div>
+                        Cloning ARC...
+                      </span>
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            `;
+    }
+
+    // One delegated listener for the whole ARC list: the buttons carry their
+    // action in data-action, the ARC name in data-name and the repository URL in
+    // data-url, so nothing the git host sends is ever parsed as code.
+    function onProjectListClick(event) {
+      const target = event.target;
+      if (!target || typeof target.closest !== 'function') return;
+      const button = target.closest('[data-action]');
+      if (!button) return;
+      const action = button.dataset.action;
+      const name = button.dataset.name != null ? button.dataset.name : '';
+      const url = button.dataset.url != null ? button.dataset.url : '';
+      if (action === 'select-assay' || action === 'select-study') {
+        const folder = action === 'select-assay' ? 'assays' : 'studies';
+        setTargetPath(`${name}/${folder}`);
+        document.getElementById('gitlabInfo').textContent = url;
+        document.getElementById('arcInfo').textContent = action === 'select-assay' ? name : `${name}/studies`;
+      } else if (action === 'clone-arc') {
+        cloneARCWithLoading(url, name);
+      }
+    }
+
+    // The table body is re-rendered on every list refresh, so the listener is
+    // bound once to the (persistent) container and not to the rows.
+    function initProjectListButtons() {
+      const table = document.getElementById('userProjectsTable');
+      if (!table || table.dataset.projectListBound === 'true') return;
+      table.dataset.projectListBound = 'true';
+      table.addEventListener('click', onProjectListClick);
+    }
+
     const fetchUserProjects = async (userId, accessToken, apiParameter = "?per_page=100&order_by=id&sort=desc&membership=true") => {
       try {
         const isGitHub = isGitHubHost();
@@ -2355,36 +2674,7 @@ CC BY 4.0
           if (project.name && project.name.includes("deletion_scheduled")) return;
           if (project.name) { // Ensure the project has a valid name
             newIndex += 1;
-
-            tableHTML += `
-              <tr>
-                <th scope="row">${newIndex}</th>
-                <td><a href="${project.web_url}" target="_blank">${project.name}</a></td>
-                <td><a href="${project.web_url}" target="_blank">View</a></td>
-                <td>
-                  <div class="" role="group" aria-label="Basic example">
-                    <button type="button" onclick="setTargetPath('${project.name}/assays'); document.getElementById('gitlabInfo').innerHTML= '${project.http_url_to_repo}';
-        document.getElementById('arcInfo').innerHTML= '${project.name}';" class="btn btn-success btn-sm">
-                     Select assay
-                    </button>
-                    <button type="button" onclick="setTargetPath('${project.name}/studies'); document.getElementById('gitlabInfo').innerHTML= '${project.http_url_to_repo}';
-        document.getElementById('arcInfo').innerHTML= '${project.name}/studies';" class="btn btn-success btn-sm">
-                     Select study
-                    </button>
-                    <button type="button" onclick="cloneARCWithLoading('${project.http_url_to_repo}', '${project.name}')"
-                            class="btn btn-success btn-sm clone-arc-btn btn-loading-state"
-                            id="clone-arc-btn-${project.id}"
-                            title="Clone ARC and select target folder for conversion">
-                      <span class="btn-content">📂 Select a specific ARC folder</span>
-                      <span class="btn-loading d-none btn-loading-content">
-                        <div class="btn-spinner"></div>
-                        Cloning ARC...
-                      </span>
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            `;
+            tableHTML += projectListRowHtml(project, newIndex);
           }
         });
 
@@ -2392,6 +2682,9 @@ CC BY 4.0
 
         // Insert the generated table HTML into the DOM
         document.getElementById("userProjectsTable").innerHTML = tableHTML;
+        // The rows carry their data in data-* attributes, so the table needs one
+        // delegated listener (bound once, on the container).
+        initProjectListButtons();
       } catch (error) {
         // Handle any errors that occur during the fetch or processing
         showErrorToast(error.message || error);
@@ -2511,11 +2804,11 @@ CC BY 4.0
               tableHTML += `
                   <tr>
                     <th scope="row">${config.displayName}</th>
-                    <td>${entry.id}</td>
-                    <td><a href="javascript:void(0)" onclick="elabPreview(this)" data-id="${entry.id}" data-type="${typeKey}">${entry.title}</a></td>
+                    <td>${escapeSyncHtml(entry.id)}</td>
+                    <td><a href="javascript:void(0)" onclick="elabPreview(this)" data-id="${escapeSyncHtml(entry.id)}" data-type="${typeKey}">${escapeSyncHtml(entry.title)}</a></td>
 
-                    <td>${entry.date}</td>
-                    <td>${entry.fullname}</td>
+                    <td>${escapeSyncHtml(entry.date)}</td>
+                    <td>${escapeSyncHtml(entry.fullname)}</td>
                     <td>
                       <div class="form-check form-check-inline">
                         <input class="form-check-input" type="checkbox"
@@ -2579,7 +2872,7 @@ CC BY 4.0
       }
       window.localStorage.setItem('instance', elabURL1);
 
-      document.getElementById('elabURLInput1').innerHTML = 'instance: ' + elabURL1;
+      document.getElementById('elabURLInput1').textContent = 'instance: ' + elabURL1;
       document.getElementById('elabURLInput1').value = elabURL1;
 
     }
@@ -2738,7 +3031,6 @@ CC BY 4.0
           singleBranch: true,
           depth: 1,                    // Shallow clone - only latest commit
           noCheckout: false,           // Always checkout files to ensure proper git status
-          force: true,
           onAuth: () => ({ username: 'oauth2', password: datahubtoken }),
           onProgress: (event) => {
             // event.phase: current phase (e.g., "fetching", "checkout")
@@ -2847,13 +3139,19 @@ CC BY 4.0
         if (window.GitLFSService) {
           await GitLFSService.initLFS(fs, dir);
           await git.add({ fs, dir, filepath: '.gitattributes' });
-          await git.commit({
-            fs,
-            dir,
-            message: 'chore: initialize Git LFS\n\nCo-Authored-By: elab2arc',
-            author: { name: 'elab2arc', email: 'elab@dataplan.top' }
-          });
-          console.log('[LFS] LFS initialized in repository');
+          // Commit only when .gitattributes really changed: previously every clone (i.e. every
+          // conversion run) pushed an empty "initialize Git LFS" commit.
+          if (await git.status({ fs, dir, filepath: '.gitattributes' }) !== 'unmodified') {
+            await git.commit({
+              fs,
+              dir,
+              message: 'chore: initialize Git LFS\n\nCo-Authored-By: elab2arc',
+              author: { name: 'elab2arc', email: 'elab@dataplan.top' }
+            });
+            console.log('[LFS] LFS initialized in repository');
+          } else {
+            console.log('[LFS] .gitattributes already up to date - no commit needed');
+          }
         } else {
           console.warn('[LFS] GitLFSService not available - LFS support disabled');
         }
@@ -2886,6 +3184,8 @@ CC BY 4.0
 
         const stagedFiles = [];
         const deletedFiles = [];
+        // Files whose LFS upload failed and that were committed as plain blobs.
+        const lfsFallbackFiles = [];
 
         // Process each file based on its status
         // Status format: [filepath, HEAD, WORKDIR, STAGE]
@@ -2906,8 +3206,9 @@ CC BY 4.0
           }
           // File added or modified
           else if (WORKDIR === 2 || (HEAD === 0 && WORKDIR === 1)) {
+            const viaLFS = !!(lfsCtx && window.GitLFSService && GitLFSService.isInDatasetDirectory(filepath));
             try {
-              if (lfsCtx && window.GitLFSService && GitLFSService.isInDatasetDirectory(filepath)) {
+              if (viaLFS) {
                 await GitLFSService.addFileWithLFS(fs, git, gitRoot, filepath, lfsCtx.url, lfsCtx.auth, lfsCtx.corsProxy);
               } else {
                 await git.add({ fs, dir: gitRoot, filepath });
@@ -2916,8 +3217,31 @@ CC BY 4.0
               console.log(`[Git Add All] Added: ${filepath}`);
             } catch (err) {
               console.warn(`[Git Add All] Could not add ${filepath}:`, err.message);
+              // A failed LFS upload must not silently drop the file from the commit:
+              // .gitattributes promises LFS for dataset/, but a missing file is worse
+              // than a plain blob. Fall back to a plain git.add and tell the user.
+              if (viaLFS) {
+                try {
+                  await git.add({ fs, dir: gitRoot, filepath });
+                  stagedFiles.push(filepath);
+                  lfsFallbackFiles.push({ filepath, error: err.message || String(err) });
+                  console.log(`[Git Add All] Added ${filepath} without LFS (fallback after LFS failure)`);
+                } catch (fallbackError) {
+                  console.warn(`[Git Add All] Could not add ${filepath} without LFS either:`, fallbackError.message);
+                }
+              }
             }
           }
+        }
+
+        if (lfsFallbackFiles.length > 0) {
+          // The toast escapes its message, so the path and the error text are
+          // passed as raw text.
+          const names = lfsFallbackFiles.map(f => `"${f.filepath}"`).join(', ');
+          const reasons = [...new Set(lfsFallbackFiles.map(f => f.error).filter(Boolean))]
+            .join('; ');
+          const one = lfsFallbackFiles.length === 1;
+          showWarningToast(`${names} ${one ? 'was' : 'were'} committed without Git LFS (LFS upload failed${reasons ? ': ' + reasons : ''}). ${one ? "It's a regular file in the repo, not an LFS pointer." : "They're regular files in the repo, not LFS pointers."}`);
         }
 
         console.log(`[Git Add All] Staged ${stagedFiles.length} file(s), removed ${deletedFiles.length} file(s)`);
@@ -2952,7 +3276,23 @@ CC BY 4.0
       return count;
     }
 
-    async function commitPush(datahubtoken, datahubURL, fullname, email, dir, gitRoot, elabid, experimentTitle, assayId, isStudy, fileCount, targetPath, protocolFilename, teamName, sourceInstance, completedEntries, totalEntries, entryType, specificFileUrl = null) {
+    // Every push to the DataHUB goes through the safe-push module: a plain
+    // fast-forward push, or - when the server moved on - a merge of the changes the
+    // server has followed by another push. Never a force push: that would drop the
+    // commits other people made to the ARC while this conversion was running.
+    async function safePushToRemote({ dir, ref, corsProxy, datahubtoken, author }) {
+      const onAuth = () => ({ username: 'oauth2', password: datahubtoken });
+      const safePush = window.Elab2ArcGitPush;
+      if (!safePush || !ref) {
+        // Without the module (or without a branch to push) the best that is left is a
+        // plain push - still without force.
+        console.warn('[PUSH] Safe push not available, pushing without force');
+        return git.push({ fs, http, dir, remote: 'origin', ref, corsProxy, onAuth });
+      }
+      return safePush.pushWithoutForce({ git, fs, http, dir, ref, corsProxy, onAuth, author });
+    }
+
+    async function commitPush(datahubtoken, datahubURL, fullname, email, dir, gitRoot, elabid, experimentTitle, assayId, isStudy, fileCount, targetPath, protocolFilename, teamName, sourceInstance, completedEntries, totalEntries, entryType, specificFileUrl = null, syncRecord = null) {
       // Create structured commit message following Git best practices
       const timestamp = new Date().toISOString();
       let commitMessage;
@@ -2994,6 +3334,11 @@ eLabFTW Author: ${fullname}${teamName ? ' (' + teamName + ')' : ''}
 Converted by: ${window.userId?.name || window.userId?.username || 'unknown'}
 Conversion tool: elab2ARC v${version}
 Date: ${timestamp}`;
+        // Machine-readable sync facts as git trailers (eLabFTW-Entry, eLabFTW-Instance, ...):
+        // `git log --format='%(trailers)'` shows which source state each commit converted.
+        if (syncRecord && window.Elab2ArcSync) {
+          commitMessage = Elab2ArcSync.appendTrailers(commitMessage, syncRecord);
+        }
       }
 
       // Stage all changes including deletions before committing.
@@ -3073,15 +3418,12 @@ Date: ${timestamp}`;
         pushProxy = pushProxyStrategy.useProxy ? getGitProxy() : undefined;
         updateInfo(`Pushing to ${getShortHostLabel(datahubURL)} (main branch)...`, pushProgressStart);
         console.log('[PUSH] Starting push to main branch...');
-        let pushResult = await git.push({
-          fs,
-          http,
+        let pushResult = await safePushToRemote({
           dir: gitRoot,
-          remote: 'origin',
-          force: true,
           ref: 'main',
           corsProxy: pushProxy,
-          onAuth: () => ({ username: 'oauth2', password: datahubtoken }),
+          datahubtoken,
+          author: { name: 'elab2arc', email: 'elab@dataplan.top' },
         });
         console.log('[PUSH] Push completed successfully!');
         cacheGitProxyResult(pushProxyStrategy.cacheKey, pushProxy ? 'proxy' : 'direct');
@@ -3113,15 +3455,25 @@ Date: ${timestamp}`;
         }
         console.error('[PUSH DIAGNOSTIC] =====================================');
 
+        // The changes on the server overlap with this conversion: nothing was pushed
+        // and nothing was overwritten. Tell the user what to do about it.
+        if (error.code === 'Elab2ArcPushConflict') {
+          console.warn('[DataHub Push] The changes on the server overlap with this conversion:', error);
+          showErrorToast(error.message);
+          throw error;
+        }
+
         // If custom DataHub and direct attempt failed, fall back to proxy
         if (!pushProxy && error.message && (error.message.includes('fetch') || error.message.includes('network') || error.message.includes('CORS'))) {
           console.log('[DataHub Push] Direct access failed for custom DataHub, falling back to proxy');
           cacheGitProxyResult(pushProxyStrategy.cacheKey, 'proxy');
           try {
-            let pushResult = await git.push({
-              fs, http, dir: gitRoot, remote: 'origin', force: true, ref: 'main',
+            let pushResult = await safePushToRemote({
+              dir: gitRoot,
+              ref: 'main',
               corsProxy: getGitProxy(),
-              onAuth: () => ({ username: 'oauth2', password: datahubtoken }),
+              datahubtoken,
+              author: { name: 'elab2arc', email: 'elab@dataplan.top' },
             });
             const arcWebUrl = datahubURL.replace(/\.git$/, '');
             const proxyLinkUrl = specificFileUrl || arcWebUrl;
@@ -3167,15 +3519,12 @@ Date: ${timestamp}`;
         updateInfo(`Pushing to ${getShortHostLabel(datahubURL)} (master branch)...`, pushProgressStart);
         console.log('[PUSH] Retrying with master branch...');
         try {
-          let pushResult = await git.push({
-            fs,
-            http,
+          let pushResult = await safePushToRemote({
             dir: dir,
-            force: true,
-            remote: 'origin',
             ref: 'master',
             corsProxy: pushProxyStrategy.useProxy ? getGitProxy() : undefined,
-            onAuth: () => ({ username: 'oauth2', password: datahubtoken }),
+            datahubtoken,
+            author: { name: 'elab2arc', email: 'elab@dataplan.top' },
           });
           console.log(pushResult);
           const arcWebUrl = datahubURL.replace(/\.git$/, '');
@@ -3196,9 +3545,7 @@ Date: ${timestamp}`;
 
 
 
-    function initCookies() {
-      const maxAge = 60 * 60 * 24 * 31;
-
+    function saveTokenSettings() {
       elabtoken = document.getElementById("elabToken").value;
       datahubtoken = document.getElementById("datahubToken").value;
 
@@ -3227,9 +3574,11 @@ Date: ${timestamp}`;
         }
       }
 
-      // Save to cookies (even if validation warnings exist, user might have special format)
-      document.cookie = `elabtoken=${encodeURIComponent(elabtoken)}; SameSite=lax; max-age=${maxAge}; Secure`;
-      document.cookie = `datahubtoken=${encodeURIComponent(datahubtoken)}; SameSite=lax; max-age=${maxAge}; Secure`;
+      // Save the tokens (even if validation warnings exist, user might have special format).
+      // They go into the token store, not into a cookie: the browser would send a
+      // cookie to the app's own web host with every request.
+      TokenStore.set('elabtoken', elabtoken);
+      TokenStore.set('datahubtoken', datahubtoken);
 
       // Save Together.AI API key to localStorage if provided
       const togetherAPIKeyInput = document.getElementById("togetherAPIKey");
@@ -3630,6 +3979,7 @@ Date: ${timestamp}`;
           'lmstudioModel',
           'ollamaModel',
           'llmCustomEndpoint',
+          'llmCustomModel',
           'customLLMPrompt'
         ];
         llmKeys.forEach(key => window.localStorage.removeItem(key));
@@ -3796,12 +4146,19 @@ Date: ${timestamp}`;
       window.updateProviderVisibility(provider);
     };
 
+    function setSingleSelectOption(selectEl, text) {
+      const opt = document.createElement('option');
+      opt.value = '';
+      opt.textContent = text;
+      selectEl.replaceChildren(opt);
+    }
+
     // Fetch available models from LM Studio
     window.fetchLMStudioModels = async function() {
       const modelSelect = document.getElementById('lmstudioModel');
       if (!modelSelect) return;
 
-      modelSelect.innerHTML = '<option value="">Loading...</option>';
+      setSingleSelectOption(modelSelect, 'Loading...');
 
       try {
         const response = await fetch('http://localhost:1234/v1/models', {
@@ -3817,14 +4174,17 @@ Date: ${timestamp}`;
         const models = data.data || [];
 
         if (models.length === 0) {
-          modelSelect.innerHTML = '<option value="">No models found. Load a model in LM Studio first.</option>';
+          setSingleSelectOption(modelSelect, 'No models found. Load a model in LM Studio first.');
           return;
         }
 
-        // Populate dropdown
-        modelSelect.innerHTML = models.map(m =>
-          `<option value="${m.id}">${m.id}</option>`
-        ).join('');
+        // Populate dropdown via DOM nodes so untrusted model IDs never enter HTML
+        modelSelect.replaceChildren(...models.map(m => {
+          const opt = document.createElement('option');
+          opt.value = m.id;
+          opt.textContent = m.id;
+          return opt;
+        }));
 
         // Restore saved selection if exists
         const savedModel = window.localStorage.getItem('lmstudioModel');
@@ -3841,7 +4201,7 @@ Date: ${timestamp}`;
 
         console.log(`[LM Studio] Found ${models.length} model(s):`, models.map(m => m.id).join(', '));
       } catch (error) {
-        modelSelect.innerHTML = '<option value="">Could not connect to LM Studio. Is it running?</option>';
+        setSingleSelectOption(modelSelect, 'Could not connect to LM Studio. Is it running?');
         console.error('[LM Studio] Error fetching models:', error);
       }
     };
@@ -3861,6 +4221,97 @@ Date: ${timestamp}`;
       if (endpointInput) {
         window.localStorage.setItem('llmCustomEndpoint', endpointInput.value);
         console.log(`[Config] Saved custom endpoint: ${endpointInput.value}`);
+      }
+    };
+
+    // Save custom model ID to localStorage
+    window.saveCustomModel = function() {
+      const modelInput = document.getElementById('llmCustomModel');
+      if (modelInput) {
+        const value = modelInput.value.trim();
+        window.localStorage.setItem('llmCustomModel', value);
+        console.log(`[Config] Saved custom model: ${value}`);
+      }
+    };
+
+    function resolveCustomModelsUrl(endpoint) {
+      const raw = String(endpoint || '').trim();
+      if (!raw) return '';
+      if (/\/chat\/completions\/?$/.test(raw)) {
+        return raw.replace(/\/chat\/completions\/?$/, '/models');
+      }
+      if (/\/v1\/?$/.test(raw)) {
+        return raw.replace(/\/?$/, '/models');
+      }
+      return `${new URL(raw).origin}/v1/models`;
+    }
+
+    // Discover available models from an OpenAI-compatible custom endpoint (e.g., oMLX, vLLM, Ollama)
+    window.fetchCustomModels = async function() {
+      const endpointInput = document.getElementById('llmCustomEndpoint');
+      const modelInput = document.getElementById('llmCustomModel');
+      const listEl = document.getElementById('llmCustomModelList');
+      const statusEl = document.getElementById('customModelStatus');
+      const rawEndpoint = (endpointInput?.value || window.localStorage.getItem('llmCustomEndpoint') || '').trim();
+
+      let modelsUrl = '';
+      try {
+        modelsUrl = resolveCustomModelsUrl(rawEndpoint);
+      } catch (err) {
+        if (statusEl) statusEl.textContent = `Invalid custom endpoint URL: ${err.message}`;
+        return;
+      }
+      if (!modelsUrl) {
+        if (statusEl) statusEl.textContent = 'Enter a Custom API Endpoint URL first.';
+        return;
+      }
+
+      if (statusEl) statusEl.textContent = `Fetching models from ${modelsUrl}...`;
+      try {
+        const response = await fetch(modelsUrl, {
+          method: 'GET',
+          headers: { 'Content-Type': 'application/json' }
+        });
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+        const data = await response.json();
+        const allModels = Array.isArray(data?.data) ? data.data : [];
+        const chatModels = allModels.filter(m => m && m.id && m.model_type !== 'embedding');
+        const models = chatModels.length > 0 ? chatModels : allModels.filter(m => m && m.id);
+
+        if (listEl) {
+          listEl.replaceChildren(...models.map(m => {
+            const opt = document.createElement('option');
+            opt.value = m.id;
+            opt.textContent = m.id;
+            return opt;
+          }));
+        }
+
+        if (models.length === 0) {
+          if (statusEl) statusEl.textContent = `No models returned by ${modelsUrl}.`;
+          return;
+        }
+
+        const current = (modelInput?.value || window.localStorage.getItem('llmCustomModel') || '').trim();
+        if (!current || !models.some(m => m.id === current)) {
+          const firstId = models[0].id;
+          if (modelInput) modelInput.value = firstId;
+          window.localStorage.setItem('llmCustomModel', firstId);
+        } else if (modelInput && !modelInput.value.trim()) {
+          modelInput.value = current;
+        }
+
+        if (statusEl) {
+          statusEl.textContent = `Found ${models.length} model(s): ${models.map(m => m.id).join(', ')}`;
+        }
+        console.log(`[Custom LLM] Found ${models.length} model(s):`, models.map(m => m.id).join(', '));
+      } catch (error) {
+        if (statusEl) {
+          statusEl.textContent = `Could not fetch models from ${modelsUrl}: ${error.message || error}`;
+        }
+        console.error('[Custom LLM] Error fetching models:', error);
       }
     };
 
@@ -3891,21 +4342,32 @@ Date: ${timestamp}`;
       if (endpointInput && savedEndpoint) {
         endpointInput.value = savedEndpoint;
       }
+
+      const savedCustomModel = window.localStorage.getItem('llmCustomModel');
+      const customModelInput = document.getElementById('llmCustomModel');
+      if (customModelInput && savedCustomModel) {
+        customModelInput.value = savedCustomModel;
+      }
     };
 
-    function setCookies(elabtoken, datahubtoken, instance = "https://elab.dataplan.top/api/v2/") {
-      const maxAge = 60 * 60 * 24 * 31;
-
-      document.cookie = `elabtoken=${encodeURIComponent(elabtoken)}; SameSite=lax; max-age=${maxAge}; Secure`;
-      document.cookie = `datahubtoken=${encodeURIComponent(datahubtoken)}; SameSite=lax; max-age=${maxAge}; Secure`;
+    /**
+     * Saves the two tokens and the eLabFTW instance.
+     * The tokens go into the token store (localStorage) and never into a cookie:
+     * the browser sends a cookie to the app's own web host with every request.
+     */
+    function saveTokens(elabtoken, datahubtoken, instance = "https://elab.dataplan.top/api/v2/") {
+      TokenStore.set('elabtoken', elabtoken);
+      TokenStore.set('datahubtoken', datahubtoken);
       window.localStorage.setItem("instance", instance);
-
     }
 
     function updateInfo(text, percent, links) {
+      // The status text is rendered as HTML (label, detailed status, history), so
+      // it is escaped here; callers pass raw text.
+      const safeText = formatMessageHtml(text);
       // Update label with percentage
       const percentRounded = Math.round(percent);
-      updateLabel(`${text} (${percentRounded}%)`);
+      updateLabel(`${safeText} (${percentRounded}%)`);
       updateProgressBar(percent);
 
       // Add timestamp and formatted status to detailed info
@@ -3939,7 +4401,7 @@ Date: ${timestamp}`;
       }
 
       // Build optional link badges
-      const linksHtml = (links || []).map(l => `<a href="${l.url}" target="_blank" class="badge bg-light text-dark border ms-1" style="text-decoration:none;font-size:0.75em;">${l.label}</a>`).join('');
+      const linksHtml = formatStatusLinks(links);
 
       statusInfo += `<div style="margin-bottom: 8px; padding: 6px; border-left: 3px solid ${color}; background-color: rgba(0,0,0,0.02);">
         <table style="width: 100%; table-layout: fixed; border-collapse: collapse;">
@@ -3951,7 +4413,7 @@ Date: ${timestamp}`;
               <span style="color: #6c757d; font-size: 0.85em;">[${timestamp}]</span>
             </td>
             <td style="padding: 0 8px; vertical-align: top; word-wrap: break-word;">
-              ${text}${linksHtml}
+              ${safeText}${linksHtml}
             </td>
             <td style="width: 50px; padding: 0; text-align: right; vertical-align: top; white-space: nowrap;">
               <span style="color: ${color}; font-weight: bold;">${percentRounded}%</span>
@@ -3990,7 +4452,85 @@ Date: ${timestamp}`;
      * @param {string} gitlabURL - Optional GitLab URL override
      * @param {string} arcName - Not used in this snippet but kept for compatibility
      */
+    // Incremental sync ("Only convert new or changed entries" switch): compares one fetched
+    // eLabFTW entry against its canonical JSON record in the cloned ARC (sync-state module).
+    // Returns null when the switch is off, otherwise Elab2ArcSync.checkEntry()'s result,
+    // whose needsConversion is false only for an entry that is unchanged in eLabFTW AND
+    // would be written to the same ARC folder as last time. Fails open: on any error the
+    // result asks for conversion, so a broken record never silently drops an entry.
+    // The entry as the sync record sees it: plus the owner's e-mail, resolved from the
+    // eLabFTW user list exactly like processExperiment does for the assay performer.
+    function withOwnerEmail(res, users) {
+      const owner = Array.isArray(users) ? users.find(e => e.fullname === res.fullname) : null;
+      return { ...res, owner_email: owner?.email || '' };
+    }
+
+    async function readHeadFileBytes(gitRoot, relativePath) {
+      try {
+        const cleanRel = String(relativePath || '').replace(/^\/+/, '');
+        if (!cleanRel) return null;
+        const oid = await git.resolveRef({ fs, dir: gitRoot, ref: 'HEAD' });
+        const { blob } = await git.readBlob({ fs, dir: gitRoot, oid, filepath: cleanRel });
+        return blob;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    async function extractIsaSnapshotSafe(filePath, bytes, isaType) {
+      if (!window.Elab2ArcSync || !window.Xlsx) return null;
+      try {
+        const wb = bytes ? await window.Xlsx.fromXlsxBytes(bytes) : await window.Xlsx.fromXlsxFile(filePath);
+        let arcObj = null;
+        if (window.arctrl && window.arctrl.XlsxController) {
+          if (isaType === 'assay') arcObj = window.arctrl.XlsxController.Assay.fromFsWorkbook(wb);
+          else if (isaType === 'study') arcObj = window.arctrl.XlsxController.Study.fromFsWorkbook(wb)[0];
+          else if (isaType === 'investigation') arcObj = window.arctrl.XlsxController.Investigation.fromFsWorkbook(wb);
+        }
+        return Elab2ArcSync.extractIsaSnapshot(wb, arcObj, isaType);
+      } catch (err) {
+        console.warn(`[Sync] Could not snapshot ${isaType} xlsx:`, err.message || err);
+        return null;
+      }
+    }
+
+    // Rules on top of the content comparison that both the conversion's skip decision and the
+    // "Check for changes" view apply, so the view predicts exactly what a conversion will do:
+    //  - a body edited in this browser's preview is converted instead of the eLabFTW body, so
+    //    the stored ELN record cannot vouch for it;
+    //  - an entry last converted without asking for LLM annotation is converted again while the
+    //    LLM switch is on (keyed on "requested", so a failing LLM cannot loop).
+    function applyConversionPolicy(result, entryId) {
+      if (window.elabEditedBodies && window.elabEditedBodies[entryId]) {
+        return { ...result, status: 'edited', needsConversion: true };
+      }
+      const llmSwitch = document.getElementById('enableDatamapSwitch');
+      if (!result.needsConversion && llmSwitch && llmSwitch.checked && result.record && !result.record.llmRequested) {
+        return { ...result, status: 'llm-requested', needsConversion: true };
+      }
+      return result;
+    }
+
+    async function checkIncrementalSync(gitRoot, arcName, instance, entryType, res, users) {
+      const toggle = document.getElementById('incrementalSyncSwitch');
+      if (!toggle || !toggle.checked || !window.Elab2ArcSync) return null;
+      try {
+        const targetPathInput = document.getElementById("targetPath");
+        const targetPath = targetPathInput ? targetPathInput.value.trim() : "";
+        const expectedTarget = entryTargetInArc(targetPath, arcName, res.title);
+        const result = await Elab2ArcSync.checkEntry(fs, gitRoot, instance, entryType, withOwnerEmail(res, users), expectedTarget);
+        return applyConversionPolicy(result, res.id);
+      } catch (error) {
+        console.warn('[Sync] Change check failed, converting the entry anyway:', error);
+        return { status: 'error', needsConversion: true, error };
+      }
+    }
+
     async function processElabEntries(params, users, gitlabURL, arcName) {
+      const skippedUnchanged = [];
+      const convertedEntries = [];
+      window._lastConversionResult = null; // set again when this run finishes
+      window._lastAgentReports = [];
       try {
         // Calculate total number of entries to process
         const totalExperiments = (params.elabidList.elabExperimentid || []).filter(id => id).length;
@@ -4097,9 +4637,17 @@ Date: ${timestamp}`;
               orcid: res.orcid || '', affiliation: res.team_name || ''
             });
           }
+          const syncCheck = await checkIncrementalSync(gitRoot, arcName, params.instance, 'experiment', res, users);
+          if (syncCheck && !syncCheck.needsConversion) {
+            skippedUnchanged.push(`experiment ${expId}`);
+            updateInfo(`⏭️ Skipped experiment <b>${expId}</b> (${res.title}): unchanged in eLabFTW since its last conversion into this ARC`, (completedEntries / totalEntries) * 90);
+            completedEntries++;
+            continue;
+          }
           // Process the experiment with progress tracking - pass investigation object
           try {
             await processExperiment(completedEntries, totalEntries, expId, params, res, users, datahubURL, dir, params.instance, 'experiment', investigation);
+            convertedEntries.push(`experiment ${expId}`);
           } catch (entryError) {
             console.error(`Failed to process experiment ${expId}:`, entryError);
             showErrorToast(`Skipped eLabFTW experiment ${expId}: ${entryError.message || entryError}`);
@@ -4151,9 +4699,17 @@ Date: ${timestamp}`;
               orcid: res.orcid || '', affiliation: res.team_name || ''
             });
           }
+          const syncCheck = await checkIncrementalSync(gitRoot, arcName, params.instance, 'resource', res, users);
+          if (syncCheck && !syncCheck.needsConversion) {
+            skippedUnchanged.push(`resource ${expId}`);
+            updateInfo(`⏭️ Skipped resource <b>${expId}</b> (${res.title}): unchanged in eLabFTW since its last conversion into this ARC`, (completedEntries / totalEntries) * 90);
+            completedEntries++;
+            continue;
+          }
           // Process the resource with progress tracking - pass investigation object
           try {
             await processExperiment(completedEntries, totalEntries, expId, params, res, users, datahubURL, dir, params.instance, 'resource', investigation);
+            convertedEntries.push(`resource ${expId}`);
           } catch (entryError) {
             console.error(`Failed to process resource ${expId}:`, entryError);
             showErrorToast(`Skipped eLabFTW resource ${expId}: ${entryError.message || entryError}`);
@@ -4162,53 +4718,77 @@ Date: ${timestamp}`;
         }
 
         // ========== 3. SAVE AND COMMIT INVESTIGATION ==========
-        // The investigation object was created at the start and has all studies/assays registered
-        if (investigation) {
+        // The investigation object was created at the start and has all studies/assays registered.
+        // Not rewritten when no entry was converted (e.g. all skipped as unchanged): the workbook is
+        // re-zipped on every save, so it would never compare as unmodified and every no-op run
+        // would push a content-free investigation commit.
+        if (investigation && convertedEntries.length === 0) {
+          console.log('[ISA Gen] No entry converted in this run - investigation left as is');
+        } else if (investigation) {
           try {
             console.log('[ISA Gen] Saving investigation with registered studies/assays...');
 
-            // Save investigation to file
+            // Save investigation to file, but restore HEAD bytes when zero semantic
+            // metadata/cell changes occurred (avoids committing re-zipped .xlsx noise).
+            const prevInvBytes = await readHeadFileBytes(gitRoot, 'isa.investigation.xlsx');
             const invIsaPath = await Elab2ArcISA.saveInvestigation(gitRoot, investigation);
 
             if (invIsaPath) {
-              // Add to git
               const relativeInvPath = invIsaPath.replace(gitRoot, '');
+              if (prevInvBytes && window.Elab2ArcSync) {
+                const prevInvSnap = await extractIsaSnapshotSafe(null, prevInvBytes, 'investigation');
+                const currInvSnap = await extractIsaSnapshotSafe(invIsaPath, null, 'investigation');
+                if (prevInvSnap && currInvSnap && !Elab2ArcSync.diffIsa(prevInvSnap, currInvSnap).changed) {
+                  fs.writeFileSync(invIsaPath, prevInvBytes);
+                  console.log('[ISA Gen] isa.investigation.xlsx semantically unchanged vs. HEAD — skipped binary rewrite');
+                }
+              }
               await git.add({ fs, dir: gitRoot, filepath: relativeInvPath });
               console.log(`[ISA Gen] Added investigation ISA to git: ${relativeInvPath}`);
 
-              // Commit the investigation
-              const invCommitSha = await git.commit({
-                fs,
-                dir: gitRoot,
-                author: {
-                  name: window.userId?.name || 'elab2arc',
-                  email: window.userId?.commit_email || 'elab@dataplan.top',
-                },
-                message: `chore: Update isa.investigation.xlsx with study/assay linkages
+              // Nothing to record (e.g. every entry was skipped as unchanged): no empty commit.
+              const invStatus = await git.status({ fs, dir: gitRoot, filepath: relativeInvPath });
+              if (invStatus === 'unmodified') {
+                console.log('[ISA Gen] Investigation unchanged - no investigation commit needed');
+              } else {
+                // Commit the investigation
+                const invCommitSha = await git.commit({
+                  fs,
+                  dir: gitRoot,
+                  author: {
+                    name: window.userId?.name || 'elab2arc',
+                    email: window.userId?.commit_email || 'elab@dataplan.top',
+                  },
+                  message: `chore: Update isa.investigation.xlsx with study/assay linkages
 
 Investigation updated with proper ARCtrl linkages to studies and assays
 Generated by elab2ARC`
-              });
-              console.log(`[ISA Gen] Committed investigation: ${invCommitSha}`);
+                });
+                console.log(`[ISA Gen] Committed investigation: ${invCommitSha}`);
 
-              // Push the investigation commit to remote
-              if (params.datahubtoken) {
-                try {
-                  const isaPushStrategy = getGitProxyStrategy();
-                  await git.push({
-                    fs,
-                    http,
-                    dir: gitRoot,
-                    remote: 'origin',
-                    corsProxy: isaPushStrategy.useProxy ? getGitProxy() : undefined,
-                    onAuth: () => ({ username: 'oauth2', password: params.datahubtoken }),
-                  });
-                  console.log(`[ISA Gen] Pushed investigation to remote`);
-                } catch (pushError) {
-                  console.warn('[ISA Gen] Could not push investigation:', pushError);
+                // Push the investigation commit to remote
+                if (params.datahubtoken) {
+                  try {
+                    const isaPushStrategy = getGitProxyStrategy();
+                    // The investigation commit is on the branch that is checked out.
+                    const isaBranch = await git.currentBranch({ fs, dir: gitRoot });
+                    await safePushToRemote({
+                      dir: gitRoot,
+                      ref: isaBranch,
+                      corsProxy: isaPushStrategy.useProxy ? getGitProxy() : undefined,
+                      datahubtoken: params.datahubtoken,
+                      author: {
+                        name: window.userId?.name || 'elab2arc',
+                        email: window.userId?.commit_email || 'elab@dataplan.top',
+                      },
+                    });
+                    console.log(`[ISA Gen] Pushed investigation to remote`);
+                  } catch (pushError) {
+                    console.warn('[ISA Gen] Could not push investigation:', pushError);
+                  }
+                } else {
+                  console.warn('[ISA Gen] No datahub token - investigation committed but not pushed');
                 }
-              } else {
-                console.warn('[ISA Gen] No datahub token - investigation committed but not pushed');
               }
             }
           } catch (invError) {
@@ -4221,7 +4801,25 @@ Generated by elab2ARC`
         const arcWebUrl = (gitlabURL || '').replace(/\.git$/, '');
         const finalFileUrl = window._lastConversionFileUrl || arcWebUrl;
         const successLinks = finalFileUrl ? [{ label: '🔗 View ARC', url: finalFileUrl }] : [];
-        updateInfo(`✓ All ${totalEntries} entries converted successfully!`, 100, successLinks);
+        // Machine-readable outcome (for scripted/agent use, e.g. the MCP server in mcp/):
+        // every requested entry is in exactly one of converted / skipped / failed.
+        const requestedEntries = [
+          ...(params.elabidList.elabExperimentid || []).filter(Boolean).map(id => `experiment ${id}`),
+          ...(params.elabidList.elabResourceid || []).filter(Boolean).map(id => `resource ${id}`)
+        ];
+        window._lastConversionResult = {
+          finishedAt: new Date().toISOString(),
+          arcName,
+          converted: convertedEntries,
+          skippedUnchanged: [...skippedUnchanged],
+          failed: requestedEntries.filter(e => !convertedEntries.includes(e) && !skippedUnchanged.includes(e)),
+          ...(Array.isArray(window._lastAgentReports) && window._lastAgentReports.length ? { agentReports: [...window._lastAgentReports] } : {})
+        };
+
+        const skippedNote = skippedUnchanged.length
+          ? ` (${skippedUnchanged.length} unchanged ${skippedUnchanged.length === 1 ? 'entry' : 'entries'} skipped: ${skippedUnchanged.join(', ')})`
+          : '';
+        updateInfo(`✓ All ${totalEntries} entries processed successfully!${skippedNote}`, 100, successLinks);
         const pbarLabel = document.getElementById("pbarLabel");
         pbarLabel.innerHTML = '<strong style="color: #28a745; font-size: 1.1em;">✓ All conversions complete! You can close this window.</strong>';
 
@@ -4253,19 +4851,25 @@ Generated by elab2ARC`
 
         // Show success notification after a brief delay to ensure modal is visible
         setTimeout(() => {
-          showSuccessToast(`Success! All ${totalEntries} eLabFTW entries have been converted to ARC format and pushed to ${getShortHostLabel()}.`, 10000);
+          showSuccessToast(skippedUnchanged.length
+            ? `Success! ${totalEntries - skippedUnchanged.length} of ${totalEntries} eLabFTW entries converted and pushed to ${getShortHostLabel()}; ${skippedUnchanged.length} unchanged ${skippedUnchanged.length === 1 ? 'entry was' : 'entries were'} skipped.`
+            : `Success! All ${totalEntries} eLabFTW entries have been converted to ARC format and pushed to ${getShortHostLabel()}.`, 10000);
         }, 500);
 
         console.log(users);
       } catch (error) {
         console.error("Error processing eLab entries:", error);
+        window._lastConversionResult = {
+          finishedAt: new Date().toISOString(), arcName, error: error.message || String(error),
+          converted: [...convertedEntries], skippedUnchanged: [...skippedUnchanged], failed: []
+        };
 
         // Save failed conversion to history
         const conversionEndTime = Date.now();
         const duration = conversionEndTime - conversionStartTime;
         const historyEntry = {
           timestamp: conversionEndTime,
-          statusHTML: statusInfo + `<div style="margin-bottom: 8px; padding: 6px; border-left: 3px solid #dc3545; background-color: rgba(220,53,69,0.1);"><span style="color: #dc3545; font-weight: bold;">✗ Error:</span> ${error.message || 'An unexpected error occurred'}</div>`,
+          statusHTML: statusInfo + `<div style="margin-bottom: 8px; padding: 6px; border-left: 3px solid #dc3545; background-color: rgba(220,53,69,0.1);"><span style="color: #dc3545; font-weight: bold;">✗ Error:</span> ${escapeSyncHtml(error.message || 'An unexpected error occurred')}</div>`,
           entryCount: 0,
           duration: duration,
           success: false,
@@ -4289,7 +4893,7 @@ Generated by elab2ARC`
     
 
 
-    multiConvert = async () => {
+    const multiConvertUnlocked = async () => {
       // ============================================================================
       // VALIDATION CHECKS
       // ============================================================================
@@ -4302,7 +4906,7 @@ Generated by elab2ARC`
       }
 
       // 2. Check GitLab URL validity
-      const gitlabURL = document.getElementById("gitlabInfo").innerHTML;
+      const gitlabURL = document.getElementById("gitlabInfo").textContent;
       if (!gitlabURL || gitlabURL.includes("Please select") || gitlabURL.trim() === '') {
         showWarningToast("No ARC selected!<br><br>Please select your ARC from the ARC tab.");
         return;
@@ -4411,7 +5015,7 @@ Generated by elab2ARC`
       setViewArcBtnState(false, gitlabURL.replace(/\.git$/, ''));
 
       // Get ARC information from arcInfo element (which may contain the full path)
-      const arcInfo = document.getElementById("arcInfo").innerHTML;
+      const arcInfo = document.getElementById("arcInfo").textContent;
       let gitRoot, arcName;
 
       if (arcInfo && !arcInfo.includes("Please select")) {
@@ -4461,6 +5065,275 @@ Generated by elab2ARC`
       window.arcClonedViaFolderSelector = false;
     }
 
+    // A conversion and a "Check for changes" both replace the in-memory ARC, so only one of
+    // them may run at a time.
+    multiConvert = async () => {
+      if (window._conversionRunning || syncCheckRunning) {
+        showWarningToast('Please wait until the running conversion or check has finished.');
+        return;
+      }
+      window._conversionRunning = true;
+      window._conversionAttempts = (window._conversionAttempts || 0) + 1; // lets scripts see a run that ended early
+      try {
+        return await multiConvertUnlocked();
+      } finally {
+        window._conversionRunning = false;
+      }
+    };
+
+    // =============================================================================
+    // INCREMENTAL SYNC: "Check for changes"
+    // =============================================================================
+    // Clones the selected ARC, reads its sync records (.elab2arc/sync/...) and compares
+    // every recorded entry, plus the currently selected entry IDs, with the live eLabFTW
+    // instance. Read-only: nothing is written to the ARC or to eLabFTW.
+
+    const SYNC_STATUS_STYLE = {
+      'new': ['bg-primary', 'New: never converted into this ARC'],
+      'changed': ['bg-warning text-dark', 'Changed in eLabFTW since the last conversion'],
+      'missing': ['bg-warning text-dark', 'Unchanged, but its ARC folder is gone'],
+      'retargeted': ['bg-warning text-dark', 'Unchanged, but recorded under a different ARC folder'],
+      'invalid-record': ['bg-warning text-dark', 'Its sync record in the ARC is unreadable; it will be converted again'],
+      'edited': ['bg-warning text-dark', 'Edited in this browser\'s preview; it will be converted'],
+      'llm-requested': ['bg-warning text-dark', 'Converted earlier without LLM annotation; the LLM switch is on'],
+      'unchanged': ['bg-success', 'Unchanged since the last conversion'],
+      'deleted': ['bg-secondary', 'No longer found in eLabFTW (ARC copy kept)'],
+      'not-found': ['bg-secondary', 'Not found in eLabFTW'],
+      'other-instance': ['bg-light text-dark', 'Converted from another eLabFTW instance (not checked)'],
+      'error': ['bg-danger', 'Could not be checked']
+    };
+
+    function escapeSyncHtml(text) {
+      return String(text ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    // The protocol body of an eLabFTW entry is HTML written by a user in the notebook.
+    // It is rendered in the status table and in the preview, both in this app's origin,
+    // where the eLabFTW and DataHUB tokens live: a script, an event handler or a
+    // javascript: link in a body would run here. DOMPurify removes them; images and
+    // tables (USE_PROFILES.html) are kept, because a protocol uses them.
+    // This is DOMPurify's own URI check plus 'blob:', which the attachment previews
+    // need (their object URLs).
+    const PROTOCOL_ALLOWED_URI_REGEXP = /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix|blob):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i;
+
+    // 'target' is not in DOMPurify's default allow-list, but the app itself writes
+    // target="_blank" into the protocol links of an eLabFTW body (see
+    // processExperiment), and a protocol that links to the notebook should keep
+    // opening in a new tab. Such a link gets rel="noopener noreferrer", so the
+    // opened page cannot reach back into this window.
+    function protocolSanitizerHook(node) {
+      if (node.tagName === 'A' && node.getAttribute('target') === '_blank') {
+        node.setAttribute('rel', 'noopener noreferrer');
+      }
+    }
+
+    // Fails closed: without DOMPurify the body is shown as text, never as markup.
+    function sanitizeProtocolHtml(html) {
+      const raw = String(html ?? '');
+      const purifier = window.DOMPurify;
+      if (!purifier || typeof purifier.sanitize !== 'function') {
+        console.warn('DOMPurify is not available: the protocol body is shown as plain text.');
+        return escapeSyncHtml(raw);
+      }
+      try {
+        purifier.addHook('afterSanitizeAttributes', protocolSanitizerHook);
+        try {
+          return purifier.sanitize(raw, {
+            USE_PROFILES: { html: true },
+            ALLOWED_URI_REGEXP: PROTOCOL_ALLOWED_URI_REGEXP,
+            ADD_ATTR: ['target']
+          });
+        } finally {
+          purifier.removeHook('afterSanitizeAttributes', protocolSanitizerHook);
+        }
+      } catch (error) {
+        console.error('DOMPurify could not sanitise the protocol body:', error);
+        return escapeSyncHtml(raw);
+      }
+    }
+
+    // Text for HTML contexts: everything escaped, then only attribute-less
+    // formatting tags restored. A tag with attributes stays escaped, so callers
+    // cannot smuggle event handlers or styles into a toast or a status message.
+    function formatMessageHtml(text) {
+      return escapeSyncHtml(text).replace(/&lt;\/?(?:br|b|strong|em|code|i)&gt;/gi, match => {
+        const tag = match.replace(/&lt;|&gt;/g, '').toLowerCase();
+        return tag.startsWith('/') ? `</${tag.slice(1)}>` : `<${tag}>`;
+      });
+    }
+
+    // Only http(s) links may be rendered: a javascript: or data: URL would run
+    // in the app's own origin, where the tokens live.
+    function safeHttpUrl(url) {
+      try {
+        const parsed = new URL(String(url ?? '').trim());
+        return (parsed.protocol === 'http:' || parsed.protocol === 'https:') ? parsed.href : null;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    // Link badges of the status log. URL and label come from a git host, so both
+    // are escaped, and a target that is not http(s) is dropped.
+    function formatStatusLinks(links) {
+      return (links || []).map(link => {
+        const url = safeHttpUrl(link && link.url);
+        if (!url) return '';
+        const label = escapeSyncHtml(link.label != null ? link.label : url);
+        return `<a href="${escapeSyncHtml(url)}" target="_blank" rel="noopener noreferrer" class="badge bg-light text-dark border ms-1" style="text-decoration:none;font-size:0.75em;">${label}</a>`;
+      }).join('');
+    }
+
+    // Live-entry fetcher for Elab2ArcSync.collectStatuses(): null for "not found",
+    // throws for anything else so an auth or network failure is never reported as "deleted".
+    function makeSyncEntryFetcher(elabtoken, instance) {
+      let users = null;
+      return async (type, id) => {
+        if (users === null) {
+          const list = await fetchElabJSON(elabtoken, 'users', instance);
+          users = Array.isArray(list) ? list : [];
+        }
+        const endpoint = type === 'resource' ? 'items' : 'experiments';
+        const res = await fetchElabJSON(elabtoken, `${endpoint}/${id}`, instance);
+        const status = res?.statuscode ?? res?.code;
+        if (status === 404) return null;
+        if (res instanceof Error) throw res;
+        if (!res || (status && status >= 400) || res.id === undefined) {
+          throw new Error(`eLabFTW returned ${status || 'no data'} for ${type} ${id}`);
+        }
+        return withOwnerEmail(res, users);
+      };
+    }
+
+    let syncCheckRunning = false;
+
+    window.checkArcForChanges = async function () {
+      // One operation at a time: the check replaces the in-memory ARC a conversion works on.
+      if (syncCheckRunning || window._conversionRunning) {
+        showWarningToast('Please wait until the running conversion or check has finished.');
+        return null;
+      }
+      const gitlabURL = document.getElementById("gitlabInfo").textContent;
+      if (!gitlabURL || gitlabURL.includes("Please select") || gitlabURL.trim() === '') {
+        showWarningToast("No ARC selected!<br><br>Please select your ARC from the ARC tab.");
+        return null;
+      }
+      if (!window.Elab2ArcSync) {
+        showErrorToast("Change detection module is not loaded.");
+        return null;
+      }
+      const arcInfo = document.getElementById("arcInfo").textContent;
+      const arcName = (arcInfo && !arcInfo.includes("Please select"))
+        ? arcInfo.split('/').filter(p => p)[0]
+        : gitlabURL.split("/").slice(-1)[0].replace(".git", "");
+      const gitRoot = arcName + '/';
+
+      const body = document.getElementById('syncCheckBody');
+      const modalEl = document.getElementById('syncCheckModal');
+      const checkBtn = document.getElementById('syncCheckBtn');
+      body.innerHTML = '<p class="text-muted">Cloning the ARC and comparing it with eLabFTW…</p>';
+      document.getElementById('syncCheckSelectBtn').disabled = true;
+      bootstrap.Modal.getOrCreateInstance(modalEl).show();
+      syncCheckRunning = true;
+      if (checkBtn) checkBtn.disabled = true;
+
+      try {
+        // Clone without cloneARC()'s global loading modal: Bootstrap cannot stack two modals.
+        deleteAll();
+        await datahubClone(gitlabURL, arcName, document.getElementById("datahubToken").value);
+        refreshTree("./" + arcName);
+        const params = await getParameters();
+        const targetPathInput = document.getElementById("targetPath");
+        const targetPath = targetPathInput ? targetPathInput.value.trim() : "";
+        const extraEntries = [
+          ...(params.elabidList.elabExperimentid || []).filter(Boolean).map(id => ({ type: 'experiment', id })),
+          ...(params.elabidList.elabResourceid || []).filter(Boolean).map(id => ({ type: 'resource', id }))
+        ];
+        const result = await Elab2ArcSync.collectStatuses({
+          fs, gitRoot, instance: params.instance,
+          fetchEntry: makeSyncEntryFetcher(params.elabtoken, params.instance),
+          extraEntries,
+          expectedTargetFor: (type, entry) => entryTargetInArc(targetPath, arcName, entry.title)
+        });
+        result.rows = result.rows.map(row => (row.status === 'other-instance' || row.status === 'error' ||
+          row.status === 'deleted' || row.status === 'not-found') ? row : applyConversionPolicy(row, row.id));
+        window._lastSyncCheck = { arcName, instance: params.instance, ...result };
+        renderSyncCheck(result);
+        return result;
+      } catch (error) {
+        console.error('[Sync] Check for changes failed:', error);
+        body.innerHTML = `<div class="alert alert-danger">Check failed: ${escapeSyncHtml(error.message || error)}</div>`;
+        return null;
+      } finally {
+        syncCheckRunning = false;
+        if (checkBtn) checkBtn.disabled = false;
+      }
+    };
+
+    function formatSyncEntryChanges(changes) {
+      if (!Array.isArray(changes) || changes.length === 0) return '';
+      const trunc = v => {
+        const s = v === undefined ? '' : (typeof v === 'string' ? v : JSON.stringify(v));
+        return s.length > 48 ? s.slice(0, 45) + '...' : s;
+      };
+      const shown = changes.slice(0, 4).map(c => {
+        const detail = c.type === 'CREATE' ? `+ ${trunc(c.newValue)}`
+          : c.type === 'REMOVE' ? `- ${trunc(c.oldValue)}`
+          : `${trunc(c.oldValue)} → ${trunc(c.newValue)}`;
+        return `<div><code>${escapeSyncHtml(c.path)}</code>: ${escapeSyncHtml(detail)}</div>`;
+      });
+      if (changes.length > 4) shown.push(`<div class="text-muted">… and ${changes.length - 4} more field(s)</div>`);
+      return `<div class="small mt-1">${shown.join('')}</div>`;
+    }
+
+    function renderSyncCheck({ rows, invalid }) {
+      const body = document.getElementById('syncCheckBody');
+      const counts = {};
+      rows.forEach(r => { counts[r.status] = (counts[r.status] || 0) + 1; });
+      const toConvert = rows.filter(r => r.needsConversion);
+      const summary = Object.entries(counts)
+        .map(([status, n]) => `<span class="badge ${SYNC_STATUS_STYLE[status]?.[0] || 'bg-dark'} me-1">${n} ${escapeSyncHtml(status)}</span>`)
+        .join('') || '<span class="text-muted">No sync records in this ARC yet and no entries selected.</span>';
+      const tableRows = rows.map(r => {
+        const [badge, help] = SYNC_STATUS_STYLE[r.status] || ['bg-dark', r.status];
+        const record = r.record;
+        return `<tr data-sync-status="${escapeSyncHtml(r.status)}">
+          <td>${escapeSyncHtml(r.type)} ${escapeSyncHtml(r.id)}</td>
+          <td>${escapeSyncHtml(r.title || '')}</td>
+          <td><span class="badge ${badge}" title="${escapeSyncHtml(help)}">${escapeSyncHtml(r.status)}</span>${r.error ? `<div class="small text-danger">${escapeSyncHtml(r.error)}</div>` : ''}${formatSyncEntryChanges(r.changes)}</td>
+          <td><code>${escapeSyncHtml(record?.target || '')}</code></td>
+          <td class="small">${escapeSyncHtml(record?.convertedAt || '')}</td>
+          <td class="small">${escapeSyncHtml(r.sourceModifiedAt || '')}</td>
+        </tr>`;
+      }).join('');
+      const invalidNote = invalid.length
+        ? `<div class="alert alert-warning small">Unreadable sync records ignored: ${invalid.map(i => escapeSyncHtml(i.path)).join(', ')}</div>`
+        : '';
+      body.innerHTML = `
+        <p>${summary}</p>
+        ${invalidNote}
+        <div class="table-responsive"><table class="table table-sm table-hover align-middle" id="syncCheckTable">
+          <thead><tr><th>Entry</th><th>Title</th><th>Status</th><th>ARC folder</th><th>Last converted</th><th>eLabFTW modified</th></tr></thead>
+          <tbody>${tableRows}</tbody>
+        </table></div>
+        <p class="small text-muted mb-0">Comparison uses a canonical JSON snapshot stored in the ARC under <code>.elab2arc/sync/</code> against Git <code>HEAD</code>; each conversion commit also carries <code>eLabFTW-*</code> git trailers.</p>`;
+      const selectBtn = document.getElementById('syncCheckSelectBtn');
+      selectBtn.disabled = toConvert.length === 0;
+      selectBtn.textContent = toConvert.length
+        ? `Select ${toConvert.length} new/changed ${toConvert.length === 1 ? 'entry' : 'entries'} for conversion`
+        : 'Nothing to convert';
+    }
+
+    // Puts exactly the entries that need conversion into the selection fields.
+    window.selectEntriesNeedingSync = function () {
+      const check = window._lastSyncCheck;
+      if (!check) return;
+      const pick = type => check.rows.filter(r => r.needsConversion && r.type === type).map(r => Number(r.id));
+      elabListSync({ elabExperimentid: pick('experiment'), elabResourceid: pick('resource') });
+      showInfoToast(`Selected ${pick('experiment').length} experiment(s) and ${pick('resource').length} resource(s). Start the conversion to sync them.`);
+      bootstrap.Modal.getOrCreateInstance(document.getElementById('syncCheckModal')).hide();
+    };
+
     // =============================================================================
     // README GENERATOR UI
     // =============================================================================
@@ -4468,7 +5341,7 @@ Generated by elab2ARC`
     window.generateARCReadmesUI = async function() {
       try {
         // Determine gitRoot from arcInfo
-        const arcInfo = document.getElementById("arcInfo").innerHTML;
+        const arcInfo = document.getElementById("arcInfo").textContent;
         let gitRoot;
         if (arcInfo && !arcInfo.includes("Please select")) {
           const pathParts = arcInfo.split('/').filter(p => p);
@@ -4511,7 +5384,7 @@ Generated by elab2ARC`
         // Auto-commit and push generated README files
         if (summary.writtenPaths.length > 0) {
           updateInfo('⬆️ Committing and pushing README files...', 95);
-          const gitlabURL = document.getElementById('gitlabInfo').innerHTML;
+          const gitlabURL = document.getElementById('gitlabInfo').textContent;
           const datahubtoken = document.getElementById('datahubToken').value;
           if (gitlabURL && datahubtoken && gitlabURL !== 'GitLab URL') {
             await commitPush(
@@ -4560,7 +5433,7 @@ Generated by elab2ARC`
 
     // Helper to resolve gitRoot from arcInfo
     function resolveGitRootFromArcInfo() {
-      const arcInfo = document.getElementById("arcInfo").innerHTML;
+      const arcInfo = document.getElementById("arcInfo").textContent;
       let gitRoot;
       if (arcInfo && !arcInfo.includes("Please select")) {
         const pathParts = arcInfo.split('/').filter(p => p);
@@ -4611,7 +5484,7 @@ Generated by elab2ARC`
         // Auto-commit and push generated README files
         if (summary.writtenPaths.length > 0) {
           updateInfo('⬆️ Committing and pushing README files...', 95);
-          const gitlabURL = document.getElementById('gitlabInfo').innerHTML;
+          const gitlabURL = document.getElementById('gitlabInfo').textContent;
           const datahubtoken = document.getElementById('datahubToken').value;
           if (gitlabURL && datahubtoken && gitlabURL !== 'GitLab URL') {
             await commitPush(
@@ -4670,7 +5543,7 @@ Generated by elab2ARC`
           return;
         }
 
-        const gitlabURL = document.getElementById('gitlabInfo').innerHTML;
+        const gitlabURL = document.getElementById('gitlabInfo').textContent;
         const datahubtoken = document.getElementById('datahubToken').value;
         if (!gitlabURL || !datahubtoken || gitlabURL === 'GitLab URL') {
           showWarningToast('Please ensure ARC URL and token are set before pushing.');
@@ -4767,12 +5640,12 @@ Generated by elab2ARC`
 
         // Process each experiment ID
         //const gitlabusername = document.getElementById("usernameInput").value;
-        const gitlabURL = document.getElementById("gitlabInfo").innerHTML;
+        const gitlabURL = document.getElementById("gitlabInfo").textContent;
         // if (gitlabURL.includes("Please select your")){
         //   alert("No eLabFTW is selected, please go to eLabFTW tab to select.");
         //   return;
         // };
-        const arcName = document.getElementById("arcInfo").innerHTML;
+        const arcName = document.getElementById("arcInfo").textContent;
         if (arcName.includes("Please select your ARC")) {
           showWarningToast("Please select your ARC.");
           return;
@@ -4857,7 +5730,7 @@ Generated by elab2ARC`
                   <span class="badge" style="background-color: ${statusColor};">${statusText}</span>
                 </div>
               </div>
-              ${entry.arcName ? `<div class="small text-muted mt-1">ARC: ${entry.arcName}</div>` : ''}
+              ${entry.arcName ? `<div class="small text-muted mt-1">ARC: ${escapeSyncHtml(entry.arcName)}</div>` : ''}
             </div>
             <div id="historyCollapse${i}" class="collapse" aria-labelledby="historyHeading${i}" data-bs-parent="#historyAccordion">
               <div class="card-body">
@@ -4892,7 +5765,7 @@ Generated by elab2ARC`
       if (elabtoken) {
         document.getElementById("elabToken").value = elabtoken;
       } else {
-        elabtoken = extractCookie("elabtoken");
+        elabtoken = TokenStore.get('elabtoken');
         document.getElementById("elabToken").value = elabtoken;
       }
 
@@ -4900,7 +5773,7 @@ Generated by elab2ARC`
       if (datahubtoken) {
         document.getElementById("datahubToken").value = datahubtoken;
       } else {
-        datahubtoken = extractCookie("datahubtoken");
+        datahubtoken = TokenStore.get('datahubtoken');
         document.getElementById("datahubToken").value = datahubtoken;
       }
 
@@ -4915,8 +5788,8 @@ Generated by elab2ARC`
         document.getElementById("elabURLInput1").value = instance;
       }
 
-      // Persist values in cookies
-      setCookies(elabtoken, datahubtoken, instance);
+      // Persist the values in the token store
+      saveTokens(elabtoken, datahubtoken, instance);
 
       // Set or get experiment ID
       if (elabidText) {
@@ -5354,6 +6227,41 @@ Generated by elab2ARC`
       return html.replace(/app\/download\.php[^"'\s>]*?[?&]f=/g, "");
     }
 
+    // Folder an entry is written to, from the Target Path field (`targetPath`, may be ''),
+    // the selected ARC (`arcDir`) and the entry's folder name (`assayId`):
+    //   "<arc>/assays" or "<arc>/studies" (container) -> new folder <container>/<assayId>
+    //   "<arc>/assays/X" (specific folder)             -> X itself (existing structure)
+    //   "<arc>" (root only)                            -> <arc>/assays/<assayId>
+    //   ''                                             -> <arcDir>/assays/<assayId>
+    function resolveEntryBasePath(targetPath, arcDir, assayId) {
+      if (!targetPath) {
+        return { baseAssayPath: memfsPathJoin(arcDir, "assays", assayId), useExistingStructure: false };
+      }
+      const pathParts = targetPath.split("/").filter(p => p);
+      if (pathParts.length < 2) {
+        return { baseAssayPath: memfsPathJoin(targetPath, "assays", assayId), useExistingStructure: false };
+      }
+      const lastPart = pathParts[pathParts.length - 1].toLowerCase();
+      if (lastPart === "assays" || lastPart === "studies") {
+        return { baseAssayPath: memfsPathJoin(targetPath, assayId), useExistingStructure: false };
+      }
+      return { baseAssayPath: targetPath, useExistingStructure: true };
+    }
+
+    // Repository root ("<arc>/") the entry is written into: first segment of the Target Path,
+    // else of the selected ARC directory.
+    function gitRootForTarget(targetPath, arcDir) {
+      const targetPathParts = (targetPath || "").split("/").filter(p => p);
+      return (targetPathParts.length > 0 ? targetPathParts[0] : arcDir.split("/")[0]) + "/";
+    }
+
+    // The ARC-relative folder processExperiment will write an entry to; this is exactly the
+    // `target` it stores in the entry's sync record.
+    function entryTargetInArc(targetPath, arcDir, title) {
+      const { baseAssayPath } = resolveEntryBasePath(targetPath, arcDir, formatAssayId(title));
+      return baseAssayPath.replace(gitRootForTarget(targetPath, arcDir), "");
+    }
+
     async function processExperiment(completedEntries, totalEntries, elabid, params, res, users, datahubURL, arcDir, instance, entryType, investigation = null) {
       // Calculate base progress for this experiment (0-90%, leaving 90-100% for final git push)
       const baseProgress = (completedEntries / totalEntries) * 90;
@@ -5412,46 +6320,13 @@ Generated by elab2ARC`
       const gitShortName = gitName.split("/").slice(-1)[0];
 
       // Derive gitRoot from target path if available, otherwise from arcDir
-      let gitRoot;
-      if (targetPath) {
-        const targetPathParts = targetPath.split("/").filter(p => p);
-        gitRoot = targetPathParts.length > 0 ? targetPathParts[0] + "/" : arcDir.split("/")[0] + "/";
-      } else {
-        gitRoot = arcDir.split("/")[0] + "/";
-      }
+      const gitRoot = gitRootForTarget(targetPath, arcDir);
 
       console.log("Calculated gitRoot:", gitRoot, "from targetPath:", targetPath, "or arcDir:", arcDir);
 
       // Determine final paths based on target path
-      let baseAssayPath, protocolPath, datasetPath, useExistingStructure, isStudy;
-
-      if (targetPath) {
-        const pathParts = targetPath.split("/").filter(p => p);
-
-        if (pathParts.length >= 2) {
-          const containerType = pathParts[1].toLowerCase(); // assays or studies
-          const lastPart = pathParts[pathParts.length - 1].toLowerCase();
-
-          // Check if target path ends with container names (indicating user wants to create inside)
-          if ((lastPart === "assays" || lastPart === "studies") && pathParts.length >= 2) {
-            // Target ends with container folder - create new assay/study within it
-            baseAssayPath = memfsPathJoin(targetPath, assayId);
-            useExistingStructure = false;
-          } else {
-            // Target is a specific folder - use it directly
-            baseAssayPath = targetPath;
-            useExistingStructure = true;
-          }
-        } else {
-          // Root level - create new assay structure
-          baseAssayPath = memfsPathJoin(targetPath, "assays", assayId);
-          useExistingStructure = false;
-        }
-      } else {
-        // No target path - use default structure
-        baseAssayPath = memfsPathJoin(arcDir, "assays", assayId);
-        useExistingStructure = false;
-      }
+      let protocolPath, datasetPath, isStudy;
+      const { baseAssayPath, useExistingStructure } = resolveEntryBasePath(targetPath, arcDir, assayId);
 
       // Determine if this is a study or assay based on the path
       isStudy = baseAssayPath.toLowerCase().includes('/studies/');
@@ -5503,23 +6378,24 @@ Generated by elab2ARC`
 
       // Generate protocol filename
       const protocolFilename = generateProtocolFilename(elabid, res.title);
+      let currIsaSnapshot = null;
 
       // Status HTML
       let statusHTML = `
           <table class="table table-striped table-hover">
             <thead>
               <tr>
-                <th>eLabFTW Experiment ${elabid}</th>
+                <th>eLabFTW Experiment ${escapeSyncHtml(elabid)}</th>
                 <th>ARC files updated</th>
               </tr>
             </thead>
             <tbody>
               <tr>
-                <td id="protocolHTML">${protocolHTML}</td>
+                <td id="protocolHTML">${sanitizeProtocolHtml(protocolHTML)}</td>
                 <td>
-                  ARC file path is ${protocolPath}/${protocolFilename}
+                  ARC file path is ${escapeSyncHtml(protocolPath)}/${escapeSyncHtml(protocolFilename)}
                   <br>
-                  <a href="${buildRepoFileUrl(gitName, mainOrMaster, baseAssayPath.replace(gitRoot, "") + '/protocols/' + protocolFilename)}" target="_blank">Click to check the file</a>
+                  <a href="${escapeSyncHtml(buildRepoFileUrl(gitName, mainOrMaster, baseAssayPath.replace(gitRoot, "") + '/protocols/' + protocolFilename))}" target="_blank">Click to check the file</a>
                 </td>
               </tr>
         `;
@@ -5538,7 +6414,8 @@ Generated by elab2ARC`
         markdown,
         protocolHTML,
         elabid,
-        res
+        res,
+        entryType
       );
 
       // Finalize HTML and write files
@@ -5618,6 +6495,7 @@ ${res.uploads && res.uploads.length > 0 ?
       let conversionMetadata = null;
       let llmData = null;
       const datamapSwitch = document.getElementById('enableDatamapSwitch');
+      const hasProtocolText = Boolean(markdown && markdown.trim());
 
       // ========== EXPERIMENTAL: Generate ISA files with Multi-Protocol Support ==========
       try {
@@ -5638,6 +6516,9 @@ ${res.uploads && res.uploads.length > 0 ?
             console.log('[ISA Gen] Using cached pre-conversion LLM data for experiment', cacheKey);
             llmData = JSON.parse(JSON.stringify(cached.llmData));
             updateInfo(`♻️ Reusing cached LLM analysis for: <b>${assayId}</b>`, baseProgress + 0.3);
+          } else if (!hasProtocolText) {
+            console.log('[ISA Gen] Skipping LLM extraction for empty protocol body:', assayId);
+            updateInfo(`ℹ️ Skipped AI extraction (empty protocol body) for: <b>${assayId}</b>`, baseProgress + 0.5);
           } else {
             updateInfo(`🤖 Analyzing protocol with AI for: <b>${assayId}</b>`, baseProgress + 0.3);
 
@@ -5666,7 +6547,28 @@ ${res.uploads && res.uploads.length > 0 ?
               assayId: assayId
             };
 
-            llmData = await window.Elab2ArcLLM.callTogetherAI(markdown, false, protocolMetadata);  // Now returns multi-protocol structure
+            const agentSwitch = document.getElementById('enableAgenticModeSwitch');
+            const useAgenticMode = Boolean(agentSwitch && agentSwitch.checked && window.Elab2ArcAgent && typeof window.Elab2ArcAgent.runExtractionAgent === 'function');
+            if (useAgenticMode) {
+              updateInfo(`🧠 Running agentic tool_use extraction (OLS4 + ISA check) for: <b>${assayId}</b>`, baseProgress + 0.35);
+              const agentRes = await window.Elab2ArcAgent.runExtractionAgent({
+                protocolText: markdown,
+                metadata: protocolMetadata,
+                context: {
+                  fetchLinkedEntry: async (linkedId, linkedType) => {
+                    const kindPath = linkedType === 'resource' ? 'items' : 'experiments';
+                    const raw = await fetchElabJSON(params.elabtoken, `${kindPath}/${linkedId}`, params.instance);
+                    return { title: raw?.title || '', body: raw?.body || '' };
+                  }
+                },
+                extraSecrets: [params.elabtoken, params.datahubtoken]
+              });
+              llmData = agentRes.llmData;
+              if (!Array.isArray(window._lastAgentReports)) window._lastAgentReports = [];
+              window._lastAgentReports.push({ entry: `${entryType} ${elabid}`, ...agentRes.report });
+            } else {
+              llmData = await window.Elab2ArcLLM.callTogetherAI(markdown, false, protocolMetadata);  // Now returns multi-protocol structure
+            }
 
             // After LLM finishes, collapse stream and re-expand status
             if (llmStreamEl) {
@@ -5770,6 +6672,8 @@ ${res.uploads && res.uploads.length > 0 ?
             } catch (jsonError) {
               console.error(`[ISA Gen] Error saving ${jsonFilename}:`, jsonError);
             }
+          } else if (!hasProtocolText) {
+            console.log('[ISA Gen] Empty protocol body - skipping datamap generation:', assayId);
           } else {
             const llmFailReason = window.Elab2ArcLLM?.getLastLLMError?.() || 'unknown reason';
             console.warn('[ISA Gen] LLM extraction returned no data:', llmFailReason);
@@ -5801,6 +6705,9 @@ ${res.uploads && res.uploads.length > 0 ?
 
         updateInfo(`📝 Generating ISA ${isaType} file for: <b>${assayIdentifier}</b>`, baseProgress + 0.6);
 
+        const targetIsaRelPath = `${baseAssayPath.replace(gitRoot, '').replace(/^\//, '')}/${isStudy ? 'isa.study.xlsx' : 'isa.assay.xlsx'}`;
+        const prevIsaHeadBytes = await readHeadFileBytes(gitRoot, targetIsaRelPath);
+
         let isaFilePath;
         if (isStudy) {
           // Generate isa.study.xlsx for studies
@@ -5826,6 +6733,19 @@ ${res.uploads && res.uploads.length > 0 ?
         }
 
         if (isaFilePath) {
+          currIsaSnapshot = await extractIsaSnapshotSafe(isaFilePath, null, isaType);
+          if (prevIsaHeadBytes && currIsaSnapshot && window.Elab2ArcSync) {
+            const prevIsaSnap = await extractIsaSnapshotSafe(null, prevIsaHeadBytes, isaType);
+            if (prevIsaSnap) {
+              const isaDiff = Elab2ArcSync.diffIsa(prevIsaSnap, currIsaSnapshot);
+              if (!isaDiff.changed) {
+                fs.writeFileSync(isaFilePath, prevIsaHeadBytes);
+                console.log(`[ISA Diff] ${targetIsaRelPath} unchanged vs. HEAD — skipped binary rewrite`);
+              } else {
+                console.log(`[ISA Diff] ${targetIsaRelPath}: ${isaDiff.summary}`);
+              }
+            }
+          }
           // Add ISA file to git
           const relativeIsaPath = isaFilePath.replace(gitRoot, '');
           try {
@@ -5912,7 +6832,9 @@ ${res.uploads && res.uploads.length > 0 ?
             fullPrompt: fullPrompt,
             apiParams: {
               temperature: 0.1,
-              max_tokens: 8192,
+              max_tokens: (window.Elab2ArcLLM && typeof window.Elab2ArcLLM.getDefaultMaxTokens === 'function')
+                ? window.Elab2ArcLLM.getDefaultMaxTokens(llmModelUsed)
+                : 65536,
               stream: true
             },
             chunkInfo: {
@@ -5925,7 +6847,11 @@ ${res.uploads && res.uploads.length > 0 ?
               actual: 0
             },
             results: {
-              status: llmData ? 'success' : (datamapSwitch && datamapSwitch.checked ? 'failed' : 'llm_disabled'),
+              status: llmData
+                ? 'success'
+                : (datamapSwitch && datamapSwitch.checked
+                    ? (hasProtocolText ? 'failed' : 'skipped_empty')
+                    : 'llm_disabled'),
               samplesExtracted: llmData?.samples?.length || 0,
               protocolsExtracted: llmData?.protocols?.length || 0,
               errors: [],
@@ -6020,6 +6946,31 @@ ${res.uploads && res.uploads.length > 0 ?
       // Store for top-right View ARC button
       window._lastConversionFileUrl = specificFileUrl;
 
+      // Sync record: canonical JSON of this ELN entry (+ ISA table snapshot) kept in
+      // the ARC (.elab2arc/sync/...) so later runs detect changes and show field/cell diffs.
+      // Never blocks the conversion: on any failure the commit simply has no record.
+      let syncRecord = null;
+      if (window.Elab2ArcSync) {
+        try {
+          syncRecord = Elab2ArcSync.buildRecord({
+            instance: params.instance,
+            entryType,
+            entry: withOwnerEmail(res, users),
+            targetPath: baseAssayPath.replace(gitRoot, ""),
+            isa: currIsaSnapshot,
+            tool: `elab2ARC v${version}`,
+            llm: Boolean(datamapSwitch && datamapSwitch.checked && llmData),
+            llmRequested: Boolean(datamapSwitch && datamapSwitch.checked)
+          });
+          const syncRecordPath = await Elab2ArcSync.writeRecord(fs, gitRoot, syncRecord);
+          await git.add({ fs, dir: gitRoot, filepath: syncRecordPath });
+          console.log(`[Sync] Recorded ${syncRecordPath} (${syncRecord.schema})`);
+        } catch (syncError) {
+          console.warn('[Sync] Could not write sync record, continuing without it:', syncError);
+          syncRecord = null;
+        }
+      }
+
       finalizeExperimentDisplay(baseProgress, totalEntries, specificFileUrl);
       await commitPush(
         params.datahubtoken,
@@ -6040,7 +6991,8 @@ ${res.uploads && res.uploads.length > 0 ?
         completedEntries,
         totalEntries,
         entryType,
-        specificFileUrl
+        specificFileUrl,
+        syncRecord
       );
     }
 
@@ -6057,7 +7009,8 @@ ${res.uploads && res.uploads.length > 0 ?
       markdown,
       protocolHTML,
       elabid,
-      res
+      res,
+      entryType = 'experiment'
     ) {
       const gitName = datahubURL.slice(0, -4);
       const gitShortName = gitName.split("/").slice(-1)[0];
@@ -6086,10 +7039,11 @@ ${res.uploads && res.uploads.length > 0 ?
         migrateOldFilenames(experimentPath, uploads);
       }
 
+      const uploadScope = entryType === 'resource' ? 'items' : 'experiments';
       for (const [index, upload] of Object.entries(uploads)) {
         const blob = await fetchElabFiles(
           params.elabtoken,
-          `experiments/${res.id}/uploads/${upload.id}?format=binary`,
+          `${uploadScope}/${res.id}/uploads/${upload.id}?format=binary`,
           params.instance
         );
 
@@ -6301,13 +7255,13 @@ ${res.uploads && res.uploads.length > 0 ?
             const headLine = document.getElementById("elabHeadLine");
             if (headLine) {
                 headLine.innerHTML= `
-            <li><strong>ElabFTW URL:</strong> ${data.sharelink}
-                    <a href="${data.sharelink}" target="_blank">
+            <li><strong>ElabFTW URL:</strong> ${escapeSyncHtml(data.sharelink)}
+                    <a href="${escapeSyncHtml(data.sharelink)}" target="_blank" rel="noopener noreferrer">
                         View in ElabFTW
                     </a>
                 </li>
                 <div class="form-check-inline">
-                        <input class="form-check-input" type="checkbox" value="" name="multiElabCheckbox" id="multiCheck${data.id}" data-id="${data.id}" data-type1="${type}" data-elabtitle="${data.title}" onclick="linkCheck(this)">
+                        <input class="form-check-input" type="checkbox" value="" name="multiElabCheckbox" id="multiCheck${data.id}" data-id="${data.id}" data-type1="${type}" data-elabtitle="${escapeSyncHtml(data.title)}" onclick="linkCheck(this)">
                         <label class="form-check-label" for="multiCheck${data.id}">
 
                         </label>
@@ -6318,10 +7272,10 @@ ${res.uploads && res.uploads.length > 0 ?
             const metadataList = document.getElementById('metadataList');
             if (metadataList) {
                 metadataList.innerHTML = `
-                <li><strong>ID:</strong> ${data.elabid}</li>
-                <li><strong>Created:</strong> ${data.created_at}</li>
-                <li><strong>Modified:</strong> ${data.modified_at}</li>
-                <li><strong>Author:</strong> ${data.fullname}</li>
+                <li><strong>ID:</strong> ${escapeSyncHtml(data.elabid)}</li>
+                <li><strong>Created:</strong> ${escapeSyncHtml(data.created_at)}</li>
+                <li><strong>Modified:</strong> ${escapeSyncHtml(data.modified_at)}</li>
+                <li><strong>Author:</strong> ${escapeSyncHtml(data.fullname)}</li>
 
             `;
             }
@@ -6407,7 +7361,7 @@ ${res.uploads && res.uploads.length > 0 ?
                     // Update the experiment content with new image URLs
                     const expContentEl = document.getElementById('expContent');
                     if (expContentEl) {
-                        expContentEl.innerHTML = protocol;
+                        expContentEl.innerHTML = sanitizeProtocolHtml(protocol);
                     }
 
                     // Update placeholder with actual content
@@ -6468,13 +7422,13 @@ ${res.uploads && res.uploads.length > 0 ?
                 relatedItems.innerHTML += `
                     <li>
                     <div class="form-check-inline">
-                        <input class="form-check-input" type="checkbox" value="" name="multiElabCheckbox" id="multiCheck${item.entityid}" data-id="${item.entityid}" data-type1="Resource" onclick="linkCheck(this)" data-elabtitle="${item.title}">
+                        <input class="form-check-input" type="checkbox" value="" name="multiElabCheckbox" id="multiCheck${item.entityid}" data-id="${item.entityid}" data-type1="Resource" onclick="linkCheck(this)" data-elabtitle="${escapeSyncHtml(item.title)}">
                         <label class="form-check-label" for="multiCheck${item.entityid}">
 
                         </label>
                         </div>
-                    <span class="badge bg-info ">Resources</span><span class="badge bg-secondary ">${item.category_title}</span> <a href="${instance.replace("api/v2/", "")}/${item.page}?mode=view&id=${item.entityid}" target="_blank">
-                            ${item.title}
+                    <span class="badge bg-info ">Resources</span><span class="badge bg-secondary ">${escapeSyncHtml(item.category_title)}</span> <a href="${escapeSyncHtml(instance.replace("api/v2/", ""))}/${escapeSyncHtml(item.page)}?mode=view&id=${escapeSyncHtml(item.entityid)}" target="_blank" rel="noopener noreferrer">
+                            ${escapeSyncHtml(item.title)}
                         </a> &nbsp;&nbsp;
 
 
@@ -6490,13 +7444,13 @@ ${res.uploads && res.uploads.length > 0 ?
                 relatedExps.innerHTML += `
                     <li>
                         <div class="form-check-inline">
-                        <input class="form-check-input" type="checkbox" value="" name="multiElabCheckbox" id="multiCheck${item.entityid}" data-id="${item.entityid}" data-type1="Experiment" onclick="linkCheck(this)"  data-elabtitle="${item.title}">
+                        <input class="form-check-input" type="checkbox" value="" name="multiElabCheckbox" id="multiCheck${item.entityid}" data-id="${item.entityid}" data-type1="Experiment" onclick="linkCheck(this)"  data-elabtitle="${escapeSyncHtml(item.title)}">
                         <label class="form-check-label" for="multiCheck${item.entityid}">
 
                         </label>
                         </div>
-                        <span class="badge bg-info ">Experiment</span> <a href="${instance.replace("api/v2/", "")}/${item.page}?mode=view&id=${item.entityid}" target="_blank">
-                            ${item.title}
+                        <span class="badge bg-info ">Experiment</span> <a href="${escapeSyncHtml(instance.replace("api/v2/", ""))}/${escapeSyncHtml(item.page)}?mode=view&id=${escapeSyncHtml(item.entityid)}" target="_blank" rel="noopener noreferrer">
+                            ${escapeSyncHtml(item.title)}
                         </a>  &nbsp;&nbsp;
 
 
@@ -6507,7 +7461,7 @@ ${res.uploads && res.uploads.length > 0 ?
 
             const expContentEl = document.getElementById('expContent');
             if (expContentEl) {
-                expContentEl.innerHTML = protocol;
+                expContentEl.innerHTML = sanitizeProtocolHtml(protocol);
             }
 
         } catch (error) {
@@ -6533,6 +7487,9 @@ ${res.uploads && res.uploads.length > 0 ?
       //showError("sorry there is currently a connection problem between this tool and DataHUB, please try again later.")
       const tooltipTriggerList = document.querySelectorAll('[data-bs-toggle="tooltip"]');
       const tooltipList = [...tooltipTriggerList].map(tooltipTriggerEl => new bootstrap.Tooltip(tooltipTriggerEl));
+      // A token of an older version is still in a cookie: move it into the token
+      // store and delete the cookie before softRoute() reads the tokens.
+      migrateTokensFromCookies();
       await softRoute();
 
       // Sync button text with the instance value set by softRoute (from URL param or localStorage fallback)
@@ -6543,7 +7500,7 @@ ${res.uploads && res.uploads.length > 0 ?
           // Default to DataPLANT if nothing is stored
           setelabURL('https://elab.dataplan.top/api/v2/');
         } else {
-          instanceBtn.innerHTML = 'instance: ' + instance;
+          instanceBtn.textContent = 'instance: ' + instance;
         }
       }
 
@@ -6984,7 +7941,7 @@ ${res.uploads && res.uploads.length > 0 ?
       }
 
       // Get ARC information from arcInfo element
-      const arcInfo = document.getElementById("arcInfo").innerHTML;
+      const arcInfo = document.getElementById("arcInfo").textContent;
       let gitRoot;
 
       if (arcInfo && !arcInfo.includes("Please select")) {
@@ -6998,7 +7955,7 @@ ${res.uploads && res.uploads.length > 0 ?
       }
 
       // Get GitLab URL for cloning if needed
-      const gitlabURL = document.getElementById("gitlabInfo").innerHTML;
+      const gitlabURL = document.getElementById("gitlabInfo").textContent;
 
       try {
         // Check if ARC exists locally, if not clone it first
@@ -7146,32 +8103,73 @@ ${res.uploads && res.uploads.length > 0 ?
     }
 
     function extractCookie(name) {
-      const cookie = document.cookie;
+      const cookie = document.cookie || '';
       const values = cookie.split("; ");
       let value = "";
-      values.forEach(e => { if (e.split("=")[0] === name) { value = e.split("=")[1] } });
+      values.forEach(e => {
+        const separator = e.indexOf("=");
+        if (separator > 0 && e.slice(0, separator) === name) { value = e.slice(separator + 1); }
+      });
       return value;
     }
 
     /**
-     * Standardized token getter functions
-     * Centralizes token retrieval from cookies (the app's standard storage method)
+     * Deletes a cookie, whatever path and flags it was set with.
+     * The token cookies of the older versions had no path attribute (the default
+     * path of the page) and were marked Secure: both variants have to be deleted.
+     * @param {string} name - the name of the cookie
      */
-
-    /**
-     * Get eLabFTW API token from cookies
-     * @returns {string} eLabFTW token
-     */
-    function getElabToken() {
-      return extractCookie('elabtoken');
+    function deleteCookie(name) {
+      const paths = ['', '/'];
+      for (const path of paths) {
+        for (const secure of ['', ' Secure']) {
+          const pathAttribute = path ? `; path=${path}` : '';
+          document.cookie = `${name}=; max-age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=lax${secure}${pathAttribute}`;
+        }
+      }
     }
 
     /**
-     * Get DataHub (GitLab) token from cookies
+     * Moves the tokens of the older versions out of the cookies and into the token
+     * store, and deletes the cookies: a cookie is sent to the app's own web host
+     * with every request, a localStorage entry is not.
+     * A token that is already in the store wins: it is the one the user saved last.
+     */
+    function migrateTokensFromCookies() {
+      for (const name of ['elabtoken', 'datahubtoken']) {
+        const cookieValue = extractCookie(name);
+        if (cookieValue && !TokenStore.get(name)) {
+          let value = cookieValue;
+          try {
+            value = decodeURIComponent(cookieValue);
+          } catch (error) {
+            console.warn('[TokenStore] The token of the cookie is not encoded, using it as it is.');
+          }
+          TokenStore.set(name, value);
+        }
+        deleteCookie(name);
+      }
+    }
+
+    /**
+     * Standardized token getter functions
+     * Centralizes token retrieval from the token store (the app's storage method)
+     */
+
+    /**
+     * Get eLabFTW API token from the token store
+     * @returns {string} eLabFTW token
+     */
+    function getElabToken() {
+      return TokenStore.get('elabtoken');
+    }
+
+    /**
+     * Get DataHub (GitLab) token from the token store
      * @returns {string} DataHub token
      */
     function getDatahubToken() {
-      return extractCookie('datahubtoken');
+      return TokenStore.get('datahubtoken');
     }
 
     async function softRoute() {
@@ -7192,11 +8190,54 @@ ${res.uploads && res.uploads.length > 0 ?
           // "custom instance" panel calls, so the values persist to localStorage exactly like
           // hand-entering them would. Runs before the "Load saved DataHub settings" UI-sync
           // block further down, so the Token tab visibly reflects a link-supplied host too.
-          if (submitJSON.datahubURL) setDatahubBaseURL(decodeURIComponent(submitJSON.datahubURL));
-          if (submitJSON.datahubAPISuffix) setDatahubAPISuffix(decodeURIComponent(submitJSON.datahubAPISuffix));
-          if (submitJSON.datahubSSOURL) setDatahubSSOURL(decodeURIComponent(submitJSON.datahubSSOURL));
+          //
+          // A link-supplied host is persisted and used for every later request, so the
+          // DataHUB token would be sent there from now on: it is only taken when it is a
+          // safe URL and the user confirms it in a dialog. The prepared conversion waits
+          // for that decision (softRoute is async and awaited before the conversion).
+          const linkDatahubURL = submitJSON.datahubURL ? decodeURIComponent(submitJSON.datahubURL) : '';
+          const linkDatahubAPISuffix = submitJSON.datahubAPISuffix ? decodeURIComponent(submitJSON.datahubAPISuffix) : '';
+          const linkDatahubSSOURL = submitJSON.datahubSSOURL ? decodeURIComponent(submitJSON.datahubSSOURL) : '';
+
+          const linkHosts = evaluateLinkDatahubHosts({
+            linkHost: linkDatahubURL,
+            linkSso: linkDatahubSSOURL,
+            savedHost: localStorage.getItem('datahubURL'),
+            savedSso: localStorage.getItem('datahubSSOURL')
+          });
+          if (linkDatahubURL && !linkHosts.gitHost) {
+            console.warn('[DataHub] Ignoring the unsafe Git host of the link:', linkDatahubURL);
+          }
+          if (linkDatahubSSOURL && !linkHosts.ssoHost) {
+            console.warn('[DataHub] Ignoring the unsafe SSO URL of the link:', linkDatahubSSOURL);
+          }
+
+          let useLinkHosts = true;
+          if (linkHosts.needsConfirmation) {
+            const currentHost = normalizeDatahubBaseURL(localStorage.getItem('datahubURL') || DEFAULT_DATAHUB_URL);
+            const currentSso = localStorage.getItem('datahubSSOURL') || DEFAULT_DATAHUB_SSO_URL;
+            useLinkHosts = await confirmDatahubHostUsage(
+              getShortHostLabel(linkHosts.gitHost || currentHost),
+              getShortHostLabel(linkHosts.ssoHost || currentSso)
+            );
+            if (!useLinkHosts) {
+              showWarningToast('The Git host of this link was not used; your saved host is unchanged.');
+            }
+          }
+          if (useLinkHosts) {
+            if (linkHosts.gitHost) setDatahubBaseURL(linkHosts.gitHost);
+            if (linkDatahubAPISuffix) setDatahubAPISuffix(linkDatahubAPISuffix);
+            if (linkHosts.ssoHost) setDatahubSSOURL(linkHosts.ssoHost);
+          }
 
           await getParameters(submitJSON.elabid, submitJSON.elabResourceid, submitJSON.elabtoken, submitJSON.datahubtoken, submitJSON.elabURL);
+
+          // The tokens are in the token store now: take them out of the address bar, so they
+          // do not stay in the browser history or travel on in later requests or links.
+          if (submitJSON.elabtoken || submitJSON.datahubtoken) {
+            const remaining = url1.split("&").filter(p => !/^(elabtoken|datahubtoken)=/.test(p)).join("&");
+            history.replaceState(history.state, '', window.location.pathname + (remaining ? `?${remaining}` : '') + window.location.hash);
+          }
           //updateAll(submitJSON.elabid, submitJSON.elabtoken, submitJSON.datahubtoken, submitJSON.elabURL )
 
           // Store prepared conversion config if requested
@@ -7207,6 +8248,8 @@ ${res.uploads && res.uploads.length > 0 ?
               targetPath: submitJSON.targetPath ? decodeURIComponent(submitJSON.targetPath) : undefined,
               arcURL: submitJSON.arcURL ? decodeURIComponent(submitJSON.arcURL) : undefined,
               llmDatamap: submitJSON.llmDatamap,
+              llmMode: submitJSON.llmMode,
+              incrementalSync: submitJSON.incrementalSync,
               autoConvert: !!submitJSON.autoConvert
             };
             console.log('[AutoConvert] Prepared conversion config stored:', {
@@ -7265,6 +8308,39 @@ ${res.uploads && res.uploads.length > 0 ?
     }
 
     /**
+     * Decide whether the ARC URL of a one-click link may be used.
+     *
+     * The repository is cloned and pushed with the DataHUB token, so its host
+     * decides where that token goes: only an https (or local test) URL is
+     * considered at all, and a host other than the one the app is talking to
+     * has to be confirmed by the user first. Nothing is stored: the repository
+     * URL is a one-off, not a setting.
+     * @param {string} arcURL - the arcURL of the link
+     * @returns {Promise<string>} the URL to use, or '' when it may not be used
+     */
+    async function resolveLinkArcURL(arcURL) {
+      if (!isSafeDatahubLinkUrl(arcURL)) {
+        console.warn('[AutoConvert] Ignoring the unsafe ARC URL of the link:', arcURL);
+        showWarningToast('The ARC URL of this link is not a valid https address and was not used.');
+        return '';
+      }
+
+      const activeHost = getDatahubCloneHost(getDatahubURL());
+      if (isSameDatahubHost(arcURL, getDatahubURL())) return arcURL;
+
+      const repoHost = getHttpUrlHost(arcURL);
+      const accepted = await confirmDatahubHostUsage(repoHost, activeHost,
+        `This link wants to use the ARC on the Git host ${repoHost}. ` +
+        'Your DataHUB token will be sent there. Use it?');
+      if (!accepted) {
+        console.warn('[AutoConvert] The ARC URL of the link was not confirmed:', arcURL);
+        showWarningToast('The ARC URL of this link was not used; your saved host is unchanged.');
+        return '';
+      }
+      return arcURL;
+    }
+
+    /**
      * Execute a prepared conversion from URL parameters.
      * Called after eLabFTW and DataHub content has loaded.
      * @param {Object} config - Configuration from window._pendingAutoConvert
@@ -7290,45 +8366,70 @@ ${res.uploads && res.uploads.length > 0 ?
       }
 
       // 3. Set ARC info
+      // The ARC URL of a link is untrusted: the repository is cloned and pushed
+      // with the DataHUB token, so it must not be able to send that token to
+      // another host. A safe URL on the host the app is talking to is used as
+      // before; anything else is refused, or asked for first.
       if (config.arcURL) {
-        document.getElementById("gitlabInfo").innerHTML = config.arcURL;
+        const arcURL = await resolveLinkArcURL(config.arcURL);
+        if (!arcURL) {
+          // The ARC of the link was refused or not confirmed: no conversion starts.
+          return;
+        }
+        // URL parameters are untrusted: text, never markup (a crafted link must not inject HTML)
+        document.getElementById("gitlabInfo").textContent = arcURL;
       }
       if (config.targetPath) {
         const pathParts = config.targetPath.split('/').filter(p => p);
         if (pathParts.length > 0) {
-          document.getElementById("arcInfo").innerHTML = pathParts[0];
+          document.getElementById("arcInfo").textContent = pathParts[0];
         }
       }
       // Fallback: try to discover arcURL from loaded project list
       if (!config.arcURL && config.targetPath) {
         const pathParts = config.targetPath.split('/').filter(p => p);
         const projectName = pathParts[0];
-        const projectLinks = document.querySelectorAll('#userProjectsTable button[onclick*="setTargetPath"]');
-        for (const btn of projectLinks) {
-          const onclick = btn.getAttribute('onclick');
-          if (onclick && onclick.includes(`'${projectName}/`)) {
-            const urlMatch = onclick.match(/gitlabInfo\).innerHTML=\s*'([^']+)'/);
-            if (urlMatch) {
-              document.getElementById("gitlabInfo").innerHTML = urlMatch[1];
-              break;
-            }
+        // The ARC list carries its data in data-* attributes (the rows have no
+        // inline handlers any more), so the URL is read from the DOM instead of
+        // being scraped out of a JavaScript string.
+        const projectEntries = document.querySelectorAll('#userProjectsTable [data-name]');
+        for (const entry of projectEntries) {
+          if (entry.dataset.name !== projectName) continue;
+          const url = entry.dataset.url;
+          if (url) {
+            document.getElementById("gitlabInfo").textContent = url;
+            break;
           }
         }
       }
 
-      // 4. Set LLM datamap switch
+      // 4. Set LLM datamap switch & optional agentic mode
       if (config.llmDatamap !== undefined) {
         const switchEl = document.getElementById('enableDatamapSwitch');
         if (switchEl) {
           switchEl.checked = config.llmDatamap === 'true' || config.llmDatamap === true;
-          toggleTogetherAPIKeyField();
+          // Awaited: the cloud-LLM privacy consent must be decided before an auto-conversion
+          // starts (declining switches the LLM step off), or protocol text could be sent first.
+          await toggleTogetherAPIKeyField();
         }
+      }
+      if (config.llmMode !== undefined) {
+        const agentSwitch = document.getElementById('enableAgenticModeSwitch');
+        if (agentSwitch) {
+          agentSwitch.checked = config.llmMode === 'agentic' || config.llmMode === 'auto';
+        }
+      }
+
+      // 4b. "Only convert new or changed entries" switch (incremental sync)
+      if (config.incrementalSync !== undefined) {
+        const syncSwitch = document.getElementById('incrementalSyncSwitch');
+        if (syncSwitch) syncSwitch.checked = config.incrementalSync === 'true' || config.incrementalSync === true;
       }
 
       // 5. Trigger conversion
       if (config.autoConvert) {
         console.log('[AutoConvert] Starting conversion immediately...');
-        multiConvert();
+        await multiConvert();
       } else {
         console.log('[AutoConvert] Showing confirmation modal...');
         showConfirmConvertModal(config);
@@ -7344,18 +8445,19 @@ ${res.uploads && res.uploads.length > 0 ?
       const elabid = config.elabid || "(none)";
       const elabResourceid = config.elabResourceid || "(none)";
       const targetPath = config.targetPath || "(none)";
-      const arcURL = document.getElementById("gitlabInfo")?.innerHTML || config.arcURL || "(none)";
-      const llmStatus = (config.llmDatamap === 'true' || config.llmDatamap === true) ? "Enabled" : "Disabled";
+      const arcURL = document.getElementById("gitlabInfo")?.textContent || config.arcURL || "(none)";
+      // From the switch, not the link: declining the privacy consent turns the LLM step off.
+      const llmStatus = document.getElementById('enableDatamapSwitch')?.checked ? "Enabled" : "Disabled";
 
       const body = document.getElementById('confirmConvertBody');
       if (body) {
         body.innerHTML = `
           <table class="table table-borderless">
-            <tr><td><strong>eLabFTW Instance:</strong></td><td>${instance}</td></tr>
-            <tr><td><strong>Experiment ID(s):</strong></td><td>${elabid}</td></tr>
-            <tr><td><strong>Resource ID(s):</strong></td><td>${elabResourceid}</td></tr>
-            <tr><td><strong>Target Path:</strong></td><td>${targetPath}</td></tr>
-            <tr><td><strong>ARC URL:</strong></td><td>${arcURL}</td></tr>
+            <tr><td><strong>eLabFTW Instance:</strong></td><td>${escapeSyncHtml(instance)}</td></tr>
+            <tr><td><strong>Experiment ID(s):</strong></td><td>${escapeSyncHtml(elabid)}</td></tr>
+            <tr><td><strong>Resource ID(s):</strong></td><td>${escapeSyncHtml(elabResourceid)}</td></tr>
+            <tr><td><strong>Target Path:</strong></td><td>${escapeSyncHtml(targetPath)}</td></tr>
+            <tr><td><strong>ARC URL:</strong></td><td>${escapeSyncHtml(arcURL)}</td></tr>
             <tr><td><strong>LLM Annotation Table:</strong></td><td>${llmStatus}</td></tr>
           </table>
         `;
@@ -7470,8 +8572,8 @@ ${res.uploads && res.uploads.length > 0 ?
         }
 
         // Update UI info (gitlabInfo, arcInfo, targetPath)
-        document.getElementById('gitlabInfo').innerHTML = http_url_to_repo;
-        document.getElementById('arcInfo').innerHTML = name + '/';
+        document.getElementById('gitlabInfo').textContent = http_url_to_repo;
+        document.getElementById('arcInfo').textContent = name + '/';
         setTargetPath(name + '/');
 
         // Open file explorer after successful clone/reuse
@@ -7503,8 +8605,8 @@ ${res.uploads && res.uploads.length > 0 ?
      * Reads gitlabInfo + arcInfo from the DOM, calls cloneARC(), updates all UI fields.
      */
     async function recloneCurrentARC() {
-      const url  = document.getElementById('gitlabInfo').innerHTML;
-      const name = (document.getElementById('arcInfo').innerHTML || '').replace(/\/$/, '').trim();
+      const url  = document.getElementById('gitlabInfo').textContent;
+      const name = (document.getElementById('arcInfo').textContent || '').replace(/\/$/, '').trim();
 
       if (!url || url.includes('Please select') || !name) {
         showWarningToast('No ARC selected. Please select an ARC from the list first.');
@@ -7517,8 +8619,8 @@ ${res.uploads && res.uploads.length > 0 ?
 
       try {
         await cloneARC(url, name);
-        document.getElementById('gitlabInfo').innerHTML = url;
-        document.getElementById('arcInfo').innerHTML    = name + '/';
+        document.getElementById('gitlabInfo').textContent = url;
+        document.getElementById('arcInfo').textContent    = name + '/';
         setTargetPath(name + '/');
         fileExplorer.show();
         showSuccessToast('ARC re-cloned successfully!');
@@ -7799,10 +8901,10 @@ ${res.uploads && res.uploads.length > 0 ?
 
         console.log(`[Manual Git] Commit created: ${sha}`);
 
-        // Get datahub token from localStorage or prompt
-        let datahubtoken = window.localStorage.getItem('datahubtoken');
+        // Get the datahub token from the token store (or from the legacy localStorage key)
+        let datahubtoken = getDatahubToken() || window.localStorage.getItem('datahubtoken');
         if (!datahubtoken) {
-          console.warn('[Manual Git] No datahub token found. Skipping push. Set window.localStorage.setItem("datahubtoken", "YOUR_TOKEN") to enable push.');
+          console.warn('[Manual Git] No datahub token found. Skipping push. Enter the DataHUB token in the Token tab to enable push.');
           return {
             success: true,
             committed: true,
@@ -9689,42 +10791,42 @@ ${version.sections.examples}
       const html = `
         <div class="card">
           <div class="card-header bg-primary text-white">
-            <strong>Conversion ID:</strong> ${metadata.conversionId}
+            <strong>Conversion ID:</strong> ${escapeSyncHtml(metadata.conversionId)}
           </div>
           <div class="card-body">
             <h6 class="card-title">Source Information</h6>
             <ul class="list-unstyled">
-              <li><strong>Experiment ID:</strong> ${metadata.source?.elabftw?.experimentId || 'N/A'}</li>
-              <li><strong>Title:</strong> ${metadata.source?.elabftw?.title || 'N/A'}</li>
-              <li><strong>Author:</strong> ${metadata.source?.elabftw?.author || 'N/A'}</li>
-              <li><strong>Instance:</strong> ${metadata.source?.elabftw?.instance || 'N/A'}</li>
+              <li><strong>Experiment ID:</strong> ${escapeSyncHtml(metadata.source?.elabftw?.experimentId || 'N/A')}</li>
+              <li><strong>Title:</strong> ${escapeSyncHtml(metadata.source?.elabftw?.title || 'N/A')}</li>
+              <li><strong>Author:</strong> ${escapeSyncHtml(metadata.source?.elabftw?.author || 'N/A')}</li>
+              <li><strong>Instance:</strong> ${escapeSyncHtml(metadata.source?.elabftw?.instance || 'N/A')}</li>
             </ul>
 
             <h6 class="card-title mt-3">Timing</h6>
             <ul class="list-unstyled">
-              <li><strong>Start:</strong> ${new Date(metadata.timestamp?.start).toLocaleString()}</li>
-              <li><strong>Duration:</strong> ${(metadata.timestamp?.duration / 1000).toFixed(2)}s</li>
+              <li><strong>Start:</strong> ${escapeSyncHtml(new Date(metadata.timestamp?.start).toLocaleString())}</li>
+              <li><strong>Duration:</strong> ${escapeSyncHtml((metadata.timestamp?.duration / 1000).toFixed(2) + 's')}</li>
             </ul>
 
             ${metadata.llm?.enabled ? `
             <h6 class="card-title mt-3">LLM Configuration</h6>
             <ul class="list-unstyled">
-              <li><strong>Model:</strong> ${metadata.llm.model}</li>
-              <li><strong>Model Used:</strong> ${metadata.llm.modelUsed}</li>
-              <li><strong>Temperature:</strong> ${metadata.llm.apiParams?.temperature}</li>
-              <li><strong>Max Tokens:</strong> ${metadata.llm.apiParams?.max_tokens}</li>
+              <li><strong>Model:</strong> ${escapeSyncHtml(metadata.llm.model)}</li>
+              <li><strong>Model Used:</strong> ${escapeSyncHtml(metadata.llm.modelUsed)}</li>
+              <li><strong>Temperature:</strong> ${escapeSyncHtml(metadata.llm.apiParams?.temperature)}</li>
+              <li><strong>Max Tokens:</strong> ${escapeSyncHtml(metadata.llm.apiParams?.max_tokens)}</li>
             </ul>
 
             <h6 class="card-title mt-3">Results</h6>
             <ul class="list-unstyled">
-              <li><strong>Status:</strong> <span class="badge ${metadata.results?.status === 'success' ? 'bg-success' : 'bg-warning'}">${metadata.results?.status}</span></li>
-              <li><strong>Samples Extracted:</strong> ${metadata.results?.samplesExtracted || 0}</li>
-              <li><strong>Protocols Extracted:</strong> ${metadata.results?.protocolsExtracted || 0}</li>
+              <li><strong>Status:</strong> <span class="badge ${metadata.results?.status === 'success' ? 'bg-success' : 'bg-warning'}">${escapeSyncHtml(metadata.results?.status)}</span></li>
+              <li><strong>Samples Extracted:</strong> ${escapeSyncHtml(metadata.results?.samplesExtracted || 0)}</li>
+              <li><strong>Protocols Extracted:</strong> ${escapeSyncHtml(metadata.results?.protocolsExtracted || 0)}</li>
             </ul>
 
             <details class="mt-3">
               <summary style="cursor: pointer;"><strong>Prompt Used (Click to Expand)</strong></summary>
-              <pre style="max-height: 300px; overflow-y: auto; background: #f8f9fa; padding: 10px; border-radius: 4px; font-size: 11px;">${metadata.llm.prompt?.full || 'No prompt available'}</pre>
+              <pre style="max-height: 300px; overflow-y: auto; background: #f8f9fa; padding: 10px; border-radius: 4px; font-size: 11px;">${escapeSyncHtml(metadata.llm.prompt?.full || 'No prompt available')}</pre>
             </details>
             ` : `
             <p class="text-muted mt-3">LLM was not enabled for this conversion.</p>

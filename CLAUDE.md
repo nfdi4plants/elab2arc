@@ -11,12 +11,13 @@
 ## Key Architecture Points
 
 ### Client-Side Only
-- No backend server required
-- All processing happens in the browser
+- No backend server required: all processing happens in the browser
 - Data never leaves the user's session except for:
   - API calls to eLabFTW (via CORS proxy)
   - Git operations to DataHUB (via CORS proxy)
-  - LLM API calls to Together.AI (optional)
+  - LLM API calls to the selected cloud LLM provider (optional, only with the user's consent)
+- The MCP server in `mcp/` is optional and separate from the app: it drives this app from
+  outside in a headless browser and holds the credentials on the operator's machine
 
 ### Core Technologies
 - **Frontend:** Vanilla JavaScript, HTML5, CSS3, Bootstrap 5
@@ -51,14 +52,29 @@ elab2arc/
 │   ├── exceljs.min.js           # Excel file handling
 │   ├── bootstrap.bundle.min.js  # Bootstrap components
 │   └── bs5-intro-tour.js        # User tour functionality
+├── js/vendor/
+│   ├── daff.min.js              # Table cell/row/col diff library (v1.4.2 core, IIFE)
+│   └── microdiff.js             # Lightweight JSON field diff library (v1.6.0 UMD)
 ├── js/modules/
 │   ├── conversion-metadata.js   # Conversion tracking/metadata
 │   ├── isa-generation-20260422-1145.js  # ISA-Tab generation logic
 │   ├── llm-service20260504.js           # LLM/AI integration (multi-provider)
 │   ├── extra-fields-handler.js  # Custom field processing
-│   ├── git-lfs-service.js       # Git LFS for large files (>10MB)
+│   ├── git-lfs-service.js       # Git LFS (every file under dataset/)
 │   ├── readme-generator20260504.js      # ARC README generation via LLM
-│   └── llm-consent-store.js     # Zustand store: cloud-LLM consent state
+│   ├── llm-consent-store.js     # Zustand store: cloud-LLM consent state
+│   ├── sync-state-20261130.js   # Canonical JSON sync, microdiff/daff HEAD diffs, 4 git trailers
+│   ├── git-safe-push-20261130.js  # Push without force (merge the remote on a rejection)
+│   ├── eln-adapter-20261201.js  # Pluggable ELN source adapter registry + Kadi4Mat REST API v1
+│   ├── arc-agent-20261202.js    # In-browser agentic tool_use loop (OLS4, linked entry, ISA validate)
+│   ├── alt-input-parsers-20260730.js # .eln RO-Crate dialects, standalone .md/.html, ZIP/vaults
+│   └── alt-input-convert-20260730.js # Multi-ELN conversion, ARC skeleton, LFS/safe push, sync
+├── mcp/                   # MCP server v0.4.0 + agent skill (Node; drives the real app with Playwright)
+│   ├── server.mjs         # Five tools (list, check, convert, ols4_search_term, validate_arc_isa) + MCP Skills
+│   ├── lib/app-driver.mjs # Headless-Chromium driver for the real app
+│   └── skills/elab2arc-sync/SKILL.md  # The agent skill
+├── fair_evaluation/       # Multi-layer FAIR evaluation pipeline (ISA-API, ARC/Invenio, 15 RDA indicators)
+├── tests/                 # unit (node), e2e (Playwright) and MCP test suites
 ├── templates/              # Excel templates for ISA metadata
 ├── images/               # Static assets (logo, help images)
 └── LICENSE               # GPL v3.0
@@ -276,6 +292,56 @@ Previously, assays only stored metadata in Comment fields, leaving Title and Des
 
 **Console prefix:** `[ReadmeGen]`
 
+### Incremental Sync & `HEAD` Diffing (no duplicate SHA-256)
+`js/modules/sync-state-20261130.js` (`window.Elab2ArcSync`) stores canonical JSON snapshots in `HEAD`
+and computes field-level (`microdiff`) and Excel/ISA cell/row/column-level (`daff`) diffs against
+Git `HEAD`. It is pure functions plus an injected `fs` (`memfs` in browser, `node:fs` in Node).
+
+**Record path:** `.elab2arc/sync/<instanceKey>/<experiment|resource>-<id>.json` inside the ARC
+(`recordRelativePath()`). `<instanceKey>` is the ELN host with every character outside
+`[A-Za-z0-9.-]` encoded as `_xx` (`instanceKey()`), so two instances can never share a folder.
+A `elab2arc-sync/2` record holds `source` (instance, type, id, URL), `entry` (canonical JSON of
+the normalized ELN entry), optional `isa` (`metadata` + 2D table `sheets` extracted from the
+generated ARC workbook), `sourceModifiedAt`, `target`, `convertedAt`, `tool`, `llm`, and `llmRequested`.
+Legacy `elab2arc-sync/1` (SHA-256) records still parse safely and classify as `'changed'` so they
+upgrade cleanly on re-conversion.
+
+**Normalized Entry Scope & Field Diffing** (`normalizeEntry()`, `diffEntry()`, `diffJson()`):
+title, body, extra fields (`metadata` / `metadata_decoded`), owner (name, ORCID, team, and resolved
+email), and uploads (id, names, hash, algorithm, size). Object keys and upload arrays are sorted
+canonical-JSON style (with `Object.create(null)` so `__proto__` keys stay safe); views, tags,
+comments, and `modified_at` are excluded. `microdiff` reports exact `{ type, path, oldValue, newValue }`
+changes between stored and live entries, and diffs `.json` files in File Explorer against `HEAD`.
+
+**ISA / Excel Workbook Cell Diffing** (`extractIsaSnapshot()`, `extractExcelJsSnapshot()`, `diffIsa()`, `diffSheets()`):
+projects ARCtrl `ArcAssay`/`ArcStudy`/`ArcInvestigation` or `ExcelJS` workbooks into `{ metadata, sheets }`
+and uses `daff`'s `compareTables().align()` + `TableDiff` (`Alignment.toOrder()` row/col pairing)
+to report added/removed sheets, rows, columns, and exact cell edits (`oldValue → newValue`).
+During re-conversion in `js/elab2arc-core20260504.js`, if `diffIsa` finds zero metadata or cell
+changes vs. `HEAD`, `HEAD`'s `.xlsx` bytes are restored so Git commits no binary re-zip noise.
+`MEMfsGUI1006.js` also exposes a **🔍 Diff vs. HEAD** button on `.xlsx` and `.json` previews using
+HTML-escaped renderers (`renderIsaDiffHtml`, `renderJsonDiffHtml`, `renderSheetDiffHtml`).
+
+**Statuses** (`classify()`, `collectStatuses()`): `new`, `changed`, `unchanged`, `missing`,
+`retargeted`, `invalid-record`, `deleted`, `not-found`, `other-instance`, and `error`, plus UI
+policy statuses `edited` and `llm-requested`. Check fails open on broken/missing records.
+
+**Git trailers** (`buildTrailers()`, `appendTrailers()`): four trailers on each conversion commit —
+`eLabFTW-Entry`, `eLabFTW-Instance`, plus `eLabFTW-Modified-At` and `eLabFTW-Target` when known
+(no redundant `eLabFTW-Fingerprint` trailer).
+
+**UI (core, `js/elab2arc-core20260504.js`):**
+- "🔍 Check for changes" (`#syncCheckBtn` → `window.checkArcForChanges()`) clones the ARC and
+  renders statuses plus inline field-level changes in `#syncCheckModal` (read-only).
+- "Only convert new or changed entries" (`#incrementalSyncSwitch`, `?incrementalSync=true`) skips
+  unchanged entries via `checkIncrementalSync()`.
+- `window._lastConversionResult` reports `{ finishedAt, arcName, converted[], skippedUnchanged[], failed[], agentReports[] }`.
+
+### Agentic Extraction & Local LLM Providers (Added December 2026)
+- **Local / Custom LLM providers (`js/modules/llm-service20260504.js`):** Supports `lmstudio`, `ollama`, and `custom` OpenAI-compatible endpoints (e.g. oMLX) with model discovery (`#llmCustomModel`), 900s local request timeout (`180s` cloud), dynamic `getDefaultMaxTokens(model) = Math.floor(contextWindow / 2)`, thinking-block stripping (`<think>`, `<|content_thinking|>`), and `Elab2ArcLLM.chatCompletion()` for multi-turn `tools`/`tool_calls` (SSE + non-streaming + inline Inkling tool-call fallback).
+- **In-browser agentic loop (`js/modules/arc-agent-20261202.js`, `window.Elab2ArcAgent`):** Enabled via `#enableAgenticModeSwitch` or `?llmMode=agentic|auto`. Runs a bounded `tool_use` loop (`maxTurns = 6`, `maxToolCalls = 12`, `maxOlsLookups = 5`) with 4 tools: `ols4_search` (host-pinned `https://www.ebi.ac.uk/ols4/api/search`, LRU 100 cache), `eln_get_linked_entry` (scoped to IDs referenced in the current protocol, 4 KB cap, secret scrubbing), `isa_validate_draft` (pre-commit structural/unit/IO check), and terminal `submit_extraction` (with explicit nested `characteristics` and `parameters` schemas). Automatically falls back to one-shot extraction if the model rejects `tools` or exhausts turns without submitting.
+- **MCP server v0.4.0 (`mcp/server.mjs`):** Adds `llm_mode` (`oneshot|agentic|auto`) + `agent_report` to `convert_entries`, read-only `ols4_search_term` and `validate_arc_isa` tools, and local/custom LLM env vars (`ELAB2ARC_MCP_LLM_PROVIDER`, `_URL`, `_MODEL`, `_KEY`, all redacted by `driver.redact()`).
+
 ### CORS Proxy System
 Due to browser security restrictions, the app uses proxy fallback (`proxyConfig` in
 `js/elab2arc-core20260504.js`), deliberately spanning **two different physical hosts** so the
@@ -285,11 +351,13 @@ not a general-purpose CORS-bypass service - do not point local dev/testing traff
 your own local proxy instead, see below).
 - CORS proxy (eLabFTW/GitLab/GitHub API calls): primary `proxy.wb-e.com`, backup `proxy2.wb-e.com`
 - Git proxy (isomorphic-git clone/push): primary `gitproxy.wb-e.com`, backup `gitproxy2.wb-e.com`
-- **LFS proxy**: `https://proxy.wb-e.com` — used by three call sites (`LFS_UPLOAD_PROXY` in
-  `js/modules/git-lfs-service.js`, and two `const lfsProxy = ...` in
-  `js/elab2arc-core20260504.js` — one in `commitPush()`'s `gitAddAll` staging sweep, one in
-  `processUploadsAndReplaceUrls()`). No fallback wired up for this one yet (single constant per
-  call site, not a primary/backup pair like the other two).
+- **LFS proxy**: the general CORS proxy (`getCorsProxy()` → `proxyConfig.corsProxy.current`,
+  primary `proxy.wb-e.com`), used for the LFS batch API and for the PUT uploads. It is read at
+  three call sites: `getLfsProxy()` in `js/modules/git-lfs-service.js` (which reads
+  `window.getCorsProxy()` lazily at call time), and two
+  `const lfsProxy = getCorsProxyNoTrailingSlash()` in `js/elab2arc-core20260504.js` — one in
+  `commitPush()`'s `gitAddAll` staging sweep, one in `processUploadsAndReplaceUrls()`. It
+  therefore follows the CORS proxy's primary/backup switch like every other CORS call.
 
 Both origin hosts are fronted by Cloudflare with an Origin CA certificate, trusted **only** by
 Cloudflare's edge, not by real browsers - Cloudflare proxying ("orange cloud") must stay enabled
@@ -352,7 +420,7 @@ All files in any `dataset/` directory are tracked by LFS, regardless of extensio
 - LFS Batch API: `/info/lfs/objects/batch` (GitLab endpoint)
 
 **Testing LFS:**
-A test page is available at `test-lfs-upload.html` to verify LFS upload functionality.
+LFS upload behavior and the per-file plain-blob fallback are covered in the unit test suite (`tests/unit/`).
 
 **LFS upload failure fallback (added August 2026):** if a single attachment's LFS upload
 throws (`processUploadsAndReplaceUrls` → `GitLFSService.addFileWithLFS`, e.g. GitHub rejecting
@@ -366,6 +434,34 @@ hit the same fallback and toast rather than aborting the experiment. `gitAddAll`
 `dataset/` staging sweep (used by every `commitPush`) already had an equivalent try/catch before
 this fix; this brings the per-attachment upload path in `processUploadsAndReplaceUrls` in line
 with it.
+
+**Where LFS is applied:**
+- `gitAddAll(gitRoot, lfsCtx)` (core) is the blanket staging sweep every `commitPush()` uses:
+  any changed file under a `dataset/` directory is routed through
+  `GitLFSService.addFileWithLFS()` instead of a plain `git.add`.
+- **LFS-failure fallback in `gitAddAll()`:** if the LFS upload of one file fails, that file is
+  staged with a plain `git.add` and a warning toast names it (a missing file would be worse
+  than a plain blob - `.gitattributes` promises LFS for `dataset/`). The same fallback exists
+  in the per-attachment path `processUploadsAndReplaceUrls()` → `addFileWithLFS`.
+
+### Git Push (never force)
+`js/modules/git-safe-push-20261130.js` (`window.Elab2ArcGitPush`) pushes to the DataHUB.
+`pushWithoutForce()` only ever does a normal (fast-forward) push: **there is no force-push
+anywhere in this app.** When the remote moved on, the push is rejected, the remote changes are
+fetched and merged into the local branch, and the push is repeated (up to 3 attempts). A
+conversion touches only its own entry folder and its sync record, so that merge normally has
+no conflict; if it has one, nothing is pushed and the user is asked to convert again
+(`CONFLICT_CODE` = `Elab2ArcPushConflict`) - never a force push as a way out. The merge moves
+HEAD, so the worktree and the index are brought back in sync with it afterwards (a local
+`git.checkout` with `force: true`, which is not a push).
+
+**Commits are only made when something changed:**
+- LFS init: `.gitattributes` is staged after the clone, but the "chore: initialize Git LFS"
+  commit is only made when the file really changed - otherwise every run pushed an empty one.
+- Investigation: `isa.investigation.xlsx` is only committed when it is not `unmodified`, and a
+  run in which no entry was converted leaves the investigation alone (the workbook is re-zipped
+  on every save, so it would never compare as unmodified and every no-op run would push a
+  content-free investigation commit).
 
 ### Error Handling & Robustness Fixes (August 2026)
 
@@ -449,6 +545,88 @@ API (`POST /projects/:id/repository/commits/:sha/revert`) instead, newest commit
 verify via tree/blob hash equality against the pre-test commit that the working state is back to
 byte-identical.
 
+## Multi-ELN & Alternative Input (`#extensionTab`)
+
+- `js/modules/eln-adapter-20261201.js` (`window.Elab2ArcElnAdapter`, CommonJS export for Node tests): defines a pluggable source-adapter registry (`elabftw`, `kadi4mat`) and direct **Kadi4Mat REST API v1** integration (`normalizeBaseUrl`, `authHeaders`, `checkConnection`, `listRecords`, `fetchRecord`, `convertKadiExtrasToMarkdown`, `normalizeKadiRecordToExperiment`, `kadiRecordToSyncEntry`). Credentials for Kadi4Mat live only in `localStorage` (`elab2arc_kadi_url`, `elab2arc_kaditoken`), never in cookies or URLs.
+- `js/modules/alt-input-parsers-20260730.js` (`window.AltInputParsers`, CommonJS export with injectable `opts.JSZip`): parses **ELN Consortium `.eln` (RO-Crate)** archives across ELN dialects (eLabFTW, RSpace, Kadi4Mat, SampleDB, Labfolder, openBIS) — supporting array `@type` values, root `about` + `hasPart` `Dataset` discovery with single-root fallback, external HTML/Markdown note resolution without duplicating the note in `dataset/`, array `author`/`creator` with ORCID/email/affiliation, keywords, license, and `sourceEln`. Also provides `parseSingleFile()` for standalone `.md`/`.markdown`/`.html`/`.htm` files alongside ZIP archives and Obsidian vaults.
+- `js/modules/alt-input-convert-20260730.js`: converts selected parsed entries or live Kadi4Mat records into ARC studies/assays using self-contained `escapeHtml()`, `window.TokenStore`, `Uint8Array` attachment writes (no Node `Buffer`), `Elab2ArcSkeleton.ensureArcSkeleton()`, investigation contact/license updates committed and pushed alongside assays, `.elab2arc/sync/` records for Kadi4Mat API entries, and `window.safePushToRemote` (never `force: true`).
+
+## MCP Server and Agent Skill (`mcp/`)
+
+`mcp/` is a Node MCP server (`server.mjs`, package `@modelcontextprotocol/server` v2.4.0) that
+lets an AI agent keep an ARC in sync with eLabFTW. It does not re-implement the conversion: it
+drives the **real app** in headless Chromium (Playwright, `lib/app-driver.mjs`), so an agent
+gets exactly the conversion a user gets. See `mcp/README.md` for the client setup.
+
+**Protocol:** Model Context Protocol revision **2026-07-28**. A 2025-era client is still served
+(the test connects one and gets `2025-11-25`).
+
+**Tools** (three):
+
+| Tool | Writes | What it does |
+|------|--------|--------------|
+| `list_elabftw_entries` | no | Lists eLabFTW experiments/resources (id, title, last change, owner) |
+| `check_arc_changes` | no | Clones the ARC and reports the status of every recorded entry plus the given IDs |
+| `convert_entries` | yes: commit + push of `main` | Converts entries; `only_changed` (default `true`) skips unchanged ones |
+
+Annotations: `list_elabftw_entries` and `check_arc_changes` carry `readOnlyHint: true`,
+`convert_entries` carries `readOnlyHint: false` and `destructiveHint: true`. `llm: true` is
+refused unless the server operator consented to the cloud LLM.
+
+**Skill:** `mcp/skills/elab2arc-sync/SKILL.md`, published to clients through the MCP Skills
+extension (`io.modelcontextprotocol/skills`); the test verifies its digest. It can also be
+copied into a client's skills folder.
+
+**Environment variables** (credentials are never tool arguments, so they never pass through the
+model): `ELABFTW_URL`, `ELABFTW_TOKEN`, `DATAHUB_TOKEN` (all required); `ELAB2ARC_APP_URL`
+(default `https://nfdi4plants.org/elab2arc/`), `DATAHUB_URL`, `DATAHUB_API_SUFFIX` (custom Git
+host), `ELAB2ARC_ARC_HOSTS` (the hosts the DataHUB token may be sent to), `ELAB2ARC_MCP_LLM_CONSENT`
+(`community`), `ELAB2ARC_MCP_OFFLINE=1` (block every non-local request except static CDN GETs).
+
+**How the driver passes parameters and tokens:** the browser opens the clean app URL and an
+init script (running before the app's own scripts) writes the non-secret parameters into the
+address with `history.replaceState`, where `softRoute()` reads them. The same script saves the
+configured Git host in `localStorage` (so the app does not ask the user to confirm the host of
+the link) and puts the two tokens into the app's token store (`elab2arc_elabtoken`,
+`elab2arc_datahubtoken`); the app reads its tokens from there when the link has none. The
+tokens are therefore never in a URL, never in a `Referer` and never in a `Cookie` header. Every
+result, error and progress message is redacted (`driver.redact()`) before it leaves the server.
+
+Run it: `cd mcp && npm install && npx playwright install chromium && npm test`.
+
+## Security Model and Safe Rendering
+
+Rules for new code. All helpers live in `js/elab2arc-core20260504.js` unless stated otherwise.
+
+- **Never put eLabFTW or link data into `innerHTML` unescaped.** The eLabFTW protocol body is
+  user-written HTML rendered in this app's origin, where the tokens live. Use `escapeSyncHtml()`
+  for plain text, `formatMessageHtml()` for text with the app's own formatting tags (`br`, `b`,
+  `strong`, `em`, `code`, `i`) and `sanitizeProtocolHtml()` for a protocol body.
+- `showToast(message)` escapes its message (through `formatMessageHtml()`); `showToastHtml(html)`
+  takes **trusted** markup only - a literal of the core file, never data from eLabFTW, a git
+  host or a link. The same split applies to any other `innerHTML` write.
+- `sanitizeProtocolHtml()` runs a protocol body through DOMPurify (`USE_PROFILES: { html: true }`,
+  `target` allowed, `rel="noopener noreferrer"` added to `target="_blank"` links, only
+  http(s)/mailto/... URIs kept). DOMPurify is loaded from jsdelivr with an SRI hash
+  (`index.html`); without it the body is shown as plain text, never as markup - it fails closed.
+- **Tokens live in the token store, not in cookies.** `TokenStore` (`window.TokenStore`) reads
+  and writes the localStorage keys `elab2arc_elabtoken` and `elab2arc_datahubtoken`. A cookie is
+  sent to the app's web host with every request, a localStorage entry is not.
+  `migrateTokensFromCookies()` moves a token of an older version out of its cookie into the
+  store and deletes the cookie. Never write a token into a cookie or a URL.
+- **A link may not point the DataHUB token at another host.** `evaluateLinkDatahubHosts()`
+  compares the Git host and the SSO URL of a link with the saved ones and asks the user to
+  confirm a different one; `resolveLinkArcURL()` does the same for the ARC URL of a one-click
+  link and refuses an unsafe URL outright. An unsafe URL is never taken, not even after a
+  confirmation.
+- The **`no-referrer` meta tag** (`index.html`) keeps the tokens out of `Referer` headers.
+- **Tokens are stripped from the address bar:** after a one-click link has been read,
+  `softRoute()` removes `elabtoken` and `datahubtoken` from the URL with `history.replaceState`,
+  so they do not stay in the browser history.
+- **The LLM consent gate fails closed:** `callTogetherAI()` (`js/modules/llm-service20260504.js`)
+  checks `providerConsentGiven(provider)` before it sends anything; without the recorded
+  consent nothing leaves the browser and the LLM step is skipped.
+
 ## Development Guidelines
 
 ### Running Locally
@@ -485,7 +663,10 @@ npm run build
 **Note:** memfs 3.6.0 is used (not 4.x) because v4 uses `node:` imports that webpack doesn't support.
 
 ### File Versioning
-Files use cache-busting query parameters: `?v=YYYYMMDDHHMMSS` (e.g., `20260210120101`)
+Files use cache-busting query parameters: `?v=<version stamp>`. The stamp is a date
+(`YYYYMMDD`, e.g. `20261130` for `js/modules/sync-state-20261130.js`) or a full timestamp
+(`YYYYMMDDHHMMSS`, e.g. `20260304120101` for `js/bootstrap.bundle.min.js`). Bump the stamp of
+a file when its content changes, otherwise the browser keeps the old copy.
 
 ### Code Style
 - Functional JavaScript patterns
@@ -610,8 +791,10 @@ The `params` object is returned by `getParameters()` and contains all authentica
 
 **Token Retrieval:**
 - Use `params.datahubtoken` within conversion functions
-- Use `getDatahubToken()` or `extractCookie('datahubtoken')` in other contexts
-- Avoid direct `window.localStorage.getItem('datahubtoken')` calls
+- Use `getDatahubToken()` / `getElabToken()` (both read the token store) in other contexts
+- Avoid direct `window.localStorage.getItem('datahubtoken')` calls - the token store key is
+  `elab2arc_datahubtoken`, and `extractCookie()` is only used to migrate a token of an older
+  version out of its cookie and into the store
 
 ## Key Files for Modification
 
@@ -624,18 +807,22 @@ The `params` object is returned by `getParameters()` and contains all authentica
 | README generation | `js/modules/readme-generator20260504.js` |
 | Cloud LLM consent state | `js/modules/llm-consent-store.js` |
 | Git operations | `js/git.js` |
-| Git LFS (large files) | `js/modules/git-lfs-service.js` |
+| Git LFS | `js/modules/git-lfs-service.js` |
+| Git push without force | `js/modules/git-safe-push-20261130.js` |
+| Change detection / sync records | `js/modules/sync-state-20261130.js` |
+| MCP server and agent skill | `mcp/server.mjs`, `mcp/lib/app-driver.mjs`, `mcp/skills/elab2arc-sync/SKILL.md` |
+| Browser E2E and MCP test harnesses | `tests/e2e/sync/`, `mcp/test/mcp-e2e.test.mjs` |
 | ARCtrl bundle | `js/arctrl.bundle.js` |
 | UI styling | `css/custom0929.css`, `css/elabGUI1305.css` |
 
 ## Configuration
 
 ### API Endpoints
-- eLabFTW instances configured in `index.html` (lines 212-227)
+- eLabFTW instances configured in `index.html` (the instance dropdown, ~lines 272-283)
 - CORS proxies defined in JavaScript files
 
 ### LLM Providers
-Configured in Token tab (index.html ~line 345). Multi-provider support:
+Configured in Token tab (index.html, ~line 411). Multi-provider support:
 
 | Provider ID | Name | Requires Key | Endpoint |
 |-------------|------|-------------|---------|
@@ -647,7 +834,7 @@ Configured in Token tab (index.html ~line 345). Multi-provider support:
 | `custom` | Custom API | No | User-configured |
 
 Default provider: `dataplan`. The `dataplan` and `dataplan-gemma` providers hard-wire their model in `getSelectedModel()` (`js/modules/llm-service20260504.js`) regardless of `togetherAIModel`:
-- `dataplan` → `deepseek-ai/DeepSeek-V4-Flash-0731` (switched from `openai/gpt-oss-20b` in September 2026 after gpt-oss-20b was scheduled for removal from the DataPLANT Community Server; `openai/gpt-oss-20b` itself replaced `Qwen/Qwen3-235B-A22B-Instruct-2507-tput` in July 2026, matching the same change in `dmp-eva`). DeepSeek-V4-Flash is a reasoning model that streams `reasoning_content` separately from `content` in each SSE delta — the streaming parser in `callTogetherAI()` only reads `delta.content`, so reasoning text never leaks into the extracted JSON. Verified live against `h.dataplan.top` with a realistic multi-protocol extraction prompt: reasoning + completion together used ~8.6K of the 16K token budget with `finish_reason: "stop"` (not truncated), producing valid, well-linked JSON across 10 chained protocol steps.
+- `dataplan` → `deepseek-ai/DeepSeek-V4.1-Flash` (October 2026, with the prompt v6 deployment; before that `deepseek-ai/DeepSeek-V4-Flash-0731`, which in September 2026 replaced `openai/gpt-oss-20b` after gpt-oss-20b was scheduled for removal from the DataPLANT Community Server; `openai/gpt-oss-20b` itself replaced `Qwen/Qwen3-235B-A22B-Instruct-2507-tput` in July 2026, matching the same change in `dmp-eva`). DeepSeek-V4-Flash is a reasoning model that streams `reasoning_content` separately from `content` in each SSE delta — the streaming parser in `callTogetherAI()` only reads `delta.content`, so reasoning text never leaks into the extracted JSON. Verified live against `h.dataplan.top` with a realistic multi-protocol extraction prompt: reasoning + completion together used ~8.6K of the 16K token budget with `finish_reason: "stop"` (not truncated), producing valid, well-linked JSON across 10 chained protocol steps.
 - `dataplan-gemma` → `google/gemma-4-31B-it`
 
 Valid Together.AI models (from `VALID_MODELS`, used only for the `together` provider's model dropdown):
@@ -726,21 +913,25 @@ silently wins over a plain `element.style.top` — the offset code removes that 
 setting the inline style (and restores it on dismiss).
 
 ### localStorage Keys
-- Selected eLabFTW URL
-- API tokens (eLabFTW, DataHUB, Together.AI)
+- Selected eLabFTW instance (`instance`)
+- API tokens, via the token store: `elab2arc_elabtoken`, `elab2arc_datahubtoken`
+- Together.AI API key (`togetherAPIKey`) and the selected LLM provider (`llmApiProvider`)
 - LLM model preferences
 - User prompts
+- Cloud-LLM consent per provider group (`llmCloudConsent_together`, `llmCloudConsent_community`)
+- The Git host the app talks to (`datahubURL`, `datahubAPISuffix`, `datahubSSOURL`)
 
 ## Common Tasks
 
 ### Adding a New eLabFTW Instance
-Edit `index.html` ~line 216, add new dropdown item:
+Edit `index.html` (~line 273, the instance dropdown), add new dropdown item:
 ```html
 <li><button class="dropdown-item" onclick="setelabURL('YOUR_URL/api/v2/')"
     type="button">eLabFTW Instance: NAME</button></li>
 ```
 
-Current instances: DataPLANT (`elab.dataplan.top`), HHU (`elabftw.hhu.de`), Custom input field.
+Current instances: DataPLANT (`elab.dataplan.top`), HHU (`elabftw.hhu.de`), a hidden Demo entry
+(`demo.elabftw.net`), and a custom input field.
 
 ### Custom DataHub/GitLab Instance
 Users can configure a custom DataHub/GitLab instance via the Token tab UI (checkbox "Use custom DataHub/GitLab instance"):
@@ -949,6 +1140,26 @@ Browser DevTools → Network tab shows proxied Git requests to `gitproxy.wb-e.co
 
 **Detailed testing guide:** See `TESTING.md` for comprehensive test cases, known issues, and debugging tips.
 
+### The test and evaluation suites
+Run them one at a time.
+
+| Suite | Command | What it covers |
+|-------|---------|-----------------|
+| Unit | `cd tests/unit && npm test` | Pure functions, no browser and no network (**20/20** suites): change detection (`sync-state.test.js`), git round-trip (`sync-git-roundtrip.test.js`), `.eln`/`.md`/`.html` parsers (`alt-input-eln.test.js`), Kadi4Mat API adapter (`eln-adapter-kadi4mat.test.js`), local LLM provider (`llm-local-provider.test.js`), agentic tool loop & ISA validation (`arc-agent.test.js`), LFS fallback, token store, link-host confirmation, HTML escaping/sanitising, safe push, ISA generation |
+| Browser E2E (sync) | `cd tests/e2e && npx playwright test sync/incremental-sync.spec.mjs --reporter=line` | The real app (`index.html`) in Chromium: incremental conversion, "Check for changes", one-click links, the token migration |
+| Browser E2E (multi-ELN) | `cd tests/e2e && npx playwright test sync/multi-eln.spec.mjs --reporter=line` | The real app (`index.html`) in Chromium: RSpace `.eln` RO-Crate import, direct Kadi4Mat REST API conversion via local mock server, and standalone `.md`/`.html` import into real Git ARCs |
+| Browser E2E (agentic) | `cd tests/e2e && npx playwright test sync/agentic-local-llm.spec.mjs --reporter=line` | In-browser `tool_use` loop with live EBI OLS4 lookup, linked-entry fetch, ISA validation, and optional live local LLM run |
+| Browser E2E (local LLM) | `cd tests/e2e && npx playwright test sync/omlx-local-llm.spec.mjs --reporter=line` | End-to-end conversion against local OpenAI-compatible servers (LM Studio / oMLX) with incremental skip and change tracing |
+| MCP | `cd mcp && node test/mcp-e2e.test.mjs` | The MCP server v0.4.0 end to end (**16/16**): protocol negotiation, all five tools (`list_elabftw_entries`, `check_arc_changes`, `convert_entries`, `ols4_search_term`, `validate_arc_isa`) and annotations, the `elab2arc-sync` skill, list → check → convert → edit → check → incremental convert → check, and credential redaction |
+| FAIR Evaluation | `cd fair_evaluation && node build_and_evaluate.js && /Users/xr/git/elab2arc/isa-api/.venv/bin/python3 evaluate_fair.py` | Builds deterministic + LLM-assisted + multi-ELN ARCs across 20 distinct ARCs (115 assays / 33 packages) and validates with `isatools.isajson.validate`, ARC 2.0 / `invenio@3.2.0` checks, and 15 RDA FAIR maturity indicators |
+
+**Harness files** (`tests/e2e/sync/`, shared by the E2E and MCP suites): `elabftw_mock_server.py` (mock eLabFTW API), `kadi4mat_mock_server.py` (mock Kadi4Mat REST API v1), `git_http_server.py` (local bare git repo served over smart HTTP), and `static_server.py` (serves the app and logs path, `Referer`, and `Cookie` of every request). The browser E2E starts the git and static servers (and `kadi4mat_mock_server.py` for multi-ELN tests) and mocks eLabFTW inside the browser with Playwright routes; the MCP test starts `elabftw_mock_server.py`, `git_http_server.py`, and `static_server.py`.
+
+**Hermetic:** both the browser E2E and the MCP test talk to nothing but local servers and a
+mocked notebook. The only requests that leave the machine are static library GETs from public
+CDNs (`cdn.jsdelivr.net`, `unpkg.com`, `nfdi4plants.github.io`); every other non-local request
+is aborted (`ELAB2ARC_MCP_OFFLINE=1` in the MCP driver). Neither suite writes to a real ARC.
+
 ### Quick Test Workflow
 
 1. **Start local server:** `python -m http.server 8000`
@@ -989,7 +1200,10 @@ mcp__chrome-devtools__list_console_messages({ types: ["log", "warn"] })
 ## Important Notes
 
 ### Security
-- All tokens stored in localStorage (client-side only)
+- The eLabFTW and DataHUB tokens are stored in `localStorage` by the token store
+  (`elab2arc_elabtoken`, `elab2arc_datahubtoken`), never in a cookie - a cookie is sent to the
+  app's web host with every request, a localStorage entry is not
+- The rules for rendering eLabFTW and link data safely are in "Security Model and Safe Rendering"
 - CORS proxies required for cross-origin requests
 - Never commit tokens to repository
 
@@ -1000,7 +1214,8 @@ Modern browsers with ES6+ support required
 - Safari: Full support
 
 ### Limitations
-- Files >10MB use Git LFS (requires LFS-enabled GitLab repository)
+- Every file under a `dataset/` directory is stored in Git LFS (requires an LFS-enabled Git
+  host); when an LFS upload fails, the file is committed as a plain file and a toast says so
 - CORS proxy dependencies for cross-origin requests
 - No offline mode (requires API access)
 - Browser memory constraints for very large conversions
@@ -1013,14 +1228,7 @@ Modern browsers with ES6+ support required
 
 ## Git Workflow
 
-Recent commits focus on:
-- CORS proxy improvements
-- Git LFS support for large files (>10MB)
-- LFS CORS proxy deployment (lfsproxy.cplantbox.com)
-- UI/UX enhancements
-- ISA-Tab generation fixes
-- Token authentication flow
-- Investigation update with ARCtrl linkages (AddStudy, RegisterStudy, AddAssay, RegisterAssay)
-- Investigation commit/push after conversion
+Main branch: `main`. A push to `main` of this repository is a production deploy (see
+"Deployment").
 
-Main branch: `main`
+The app never force-pushes an ARC: see "Git Push (never force)".

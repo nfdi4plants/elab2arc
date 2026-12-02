@@ -443,7 +443,6 @@ Return ONLY a valid JSON object (no markdown code fences, no explanation):
     const options = {
       streamContainerId: 'llmStreamContent',
       rawPrompt: true,
-      maxTokens: 2048,
       temperature: 0.5
     };
 
@@ -582,7 +581,6 @@ Return ONLY a valid JSON object (no markdown code fences, no explanation):
     const options = {
       streamContainerId: 'llmStreamContent',
       rawPrompt: true,
-      maxTokens: 8192,
       temperature: 0.7
     };
 

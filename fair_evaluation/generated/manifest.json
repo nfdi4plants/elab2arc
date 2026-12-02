@@ -1,0 +1,1475 @@
+{
+  "generatedAt": "2026-12-01T15:08:44.168Z",
+  "arcs": [
+    {
+      "buildId": "domain_Bacterial_Cultivation_det",
+      "group": "domain_protocols",
+      "mode": "deterministic",
+      "arcIdentifier": "Domain_Bacterial_Cultivation",
+      "sourceSystem": "eLabFTW / protocols.io corpus",
+      "entryCount": 10,
+      "isaJsonPath": "fair_evaluation/generated/domain_Bacterial_Cultivation_det_isa.json",
+      "rawBaseline": {
+        "hasStructuredIds": false,
+        "hasStructuredMetadataFile": false,
+        "hasMachineReadableLinks": false,
+        "hasStandardVocabularies": false,
+        "hasProvenanceRecord": false,
+        "hasLicense": false
+      },
+      "artifacts": {
+        "skeletonPresent": true,
+        "hasValidationPkg": true,
+        "hasArcSummary": true,
+        "hasInvestigation": true,
+        "hasLicenseFile": false,
+        "metadataLicense": "",
+        "investigationTitle": "Bacterial Cultivation Protocol Benchmark ARC",
+        "investigationDescription": "Ten microbiology protocols in category Bacterial Cultivation converted by elab2ARC.",
+        "contacts": [
+          {
+            "firstName": "DataPLANT",
+            "lastName": "Curator",
+            "email": "curator@nfdi4plants.test",
+            "orcid": "0000-0002-1825-0097",
+            "affiliation": "CEPLAS / DataPLANT"
+          }
+        ],
+        "assayCount": 10,
+        "protocolFileCount": 10,
+        "datasetFileCount": 0,
+        "metadataRecordCount": 10,
+        "syncRecordCount": 10,
+        "trailerSampleCount": 3,
+        "processCount": 0,
+        "protocolCount": 0,
+        "sampleCount": 0,
+        "parameterValCount": 0,
+        "unitRefCount": 0,
+        "termAnnotationCount": 0,
+        "ontologyRefCount": 2
+      }
+    },
+    {
+      "buildId": "domain_Bacterial_Cultivation_llm",
+      "group": "domain_protocols",
+      "mode": "llm",
+      "arcIdentifier": "Domain_Bacterial_Cultivation",
+      "sourceSystem": "eLabFTW / protocols.io corpus",
+      "entryCount": 10,
+      "isaJsonPath": "fair_evaluation/generated/domain_Bacterial_Cultivation_llm_isa.json",
+      "rawBaseline": {
+        "hasStructuredIds": false,
+        "hasStructuredMetadataFile": false,
+        "hasMachineReadableLinks": false,
+        "hasStandardVocabularies": false,
+        "hasProvenanceRecord": false,
+        "hasLicense": false
+      },
+      "artifacts": {
+        "skeletonPresent": true,
+        "hasValidationPkg": true,
+        "hasArcSummary": true,
+        "hasInvestigation": true,
+        "hasLicenseFile": false,
+        "metadataLicense": "",
+        "investigationTitle": "Bacterial Cultivation Protocol Benchmark ARC",
+        "investigationDescription": "Ten microbiology protocols in category Bacterial Cultivation converted by elab2ARC.",
+        "contacts": [
+          {
+            "firstName": "DataPLANT",
+            "lastName": "Curator",
+            "email": "curator@nfdi4plants.test",
+            "orcid": "0000-0002-1825-0097",
+            "affiliation": "CEPLAS / DataPLANT"
+          }
+        ],
+        "assayCount": 10,
+        "protocolFileCount": 10,
+        "datasetFileCount": 0,
+        "metadataRecordCount": 10,
+        "syncRecordCount": 10,
+        "trailerSampleCount": 3,
+        "processCount": 93,
+        "protocolCount": 10,
+        "sampleCount": 258,
+        "parameterValCount": 235,
+        "unitRefCount": 0,
+        "termAnnotationCount": 0,
+        "ontologyRefCount": 2
+      }
+    },
+    {
+      "buildId": "domain_Bioinformatics_det",
+      "group": "domain_protocols",
+      "mode": "deterministic",
+      "arcIdentifier": "Domain_Bioinformatics",
+      "sourceSystem": "eLabFTW / protocols.io corpus",
+      "entryCount": 10,
+      "isaJsonPath": "fair_evaluation/generated/domain_Bioinformatics_det_isa.json",
+      "rawBaseline": {
+        "hasStructuredIds": false,
+        "hasStructuredMetadataFile": false,
+        "hasMachineReadableLinks": false,
+        "hasStandardVocabularies": false,
+        "hasProvenanceRecord": false,
+        "hasLicense": false
+      },
+      "artifacts": {
+        "skeletonPresent": true,
+        "hasValidationPkg": true,
+        "hasArcSummary": true,
+        "hasInvestigation": true,
+        "hasLicenseFile": false,
+        "metadataLicense": "",
+        "investigationTitle": "Bioinformatics Protocol Benchmark ARC",
+        "investigationDescription": "Ten microbiology protocols in category Bioinformatics converted by elab2ARC.",
+        "contacts": [
+          {
+            "firstName": "DataPLANT",
+            "lastName": "Curator",
+            "email": "curator@nfdi4plants.test",
+            "orcid": "0000-0002-1825-0097",
+            "affiliation": "CEPLAS / DataPLANT"
+          }
+        ],
+        "assayCount": 10,
+        "protocolFileCount": 10,
+        "datasetFileCount": 0,
+        "metadataRecordCount": 10,
+        "syncRecordCount": 10,
+        "trailerSampleCount": 3,
+        "processCount": 0,
+        "protocolCount": 0,
+        "sampleCount": 0,
+        "parameterValCount": 0,
+        "unitRefCount": 0,
+        "termAnnotationCount": 0,
+        "ontologyRefCount": 2
+      }
+    },
+    {
+      "buildId": "domain_Bioinformatics_llm",
+      "group": "domain_protocols",
+      "mode": "llm",
+      "arcIdentifier": "Domain_Bioinformatics",
+      "sourceSystem": "eLabFTW / protocols.io corpus",
+      "entryCount": 10,
+      "isaJsonPath": "fair_evaluation/generated/domain_Bioinformatics_llm_isa.json",
+      "rawBaseline": {
+        "hasStructuredIds": false,
+        "hasStructuredMetadataFile": false,
+        "hasMachineReadableLinks": false,
+        "hasStandardVocabularies": false,
+        "hasProvenanceRecord": false,
+        "hasLicense": false
+      },
+      "artifacts": {
+        "skeletonPresent": true,
+        "hasValidationPkg": true,
+        "hasArcSummary": true,
+        "hasInvestigation": true,
+        "hasLicenseFile": false,
+        "metadataLicense": "",
+        "investigationTitle": "Bioinformatics Protocol Benchmark ARC",
+        "investigationDescription": "Ten microbiology protocols in category Bioinformatics converted by elab2ARC.",
+        "contacts": [
+          {
+            "firstName": "DataPLANT",
+            "lastName": "Curator",
+            "email": "curator@nfdi4plants.test",
+            "orcid": "0000-0002-1825-0097",
+            "affiliation": "CEPLAS / DataPLANT"
+          }
+        ],
+        "assayCount": 10,
+        "protocolFileCount": 10,
+        "datasetFileCount": 0,
+        "metadataRecordCount": 10,
+        "syncRecordCount": 10,
+        "trailerSampleCount": 3,
+        "processCount": 77,
+        "protocolCount": 10,
+        "sampleCount": 275,
+        "parameterValCount": 252,
+        "unitRefCount": 0,
+        "termAnnotationCount": 0,
+        "ontologyRefCount": 2
+      }
+    },
+    {
+      "buildId": "domain_DNA_Extraction_det",
+      "group": "domain_protocols",
+      "mode": "deterministic",
+      "arcIdentifier": "Domain_DNA_Extraction",
+      "sourceSystem": "eLabFTW / protocols.io corpus",
+      "entryCount": 10,
+      "isaJsonPath": "fair_evaluation/generated/domain_DNA_Extraction_det_isa.json",
+      "rawBaseline": {
+        "hasStructuredIds": false,
+        "hasStructuredMetadataFile": false,
+        "hasMachineReadableLinks": false,
+        "hasStandardVocabularies": false,
+        "hasProvenanceRecord": false,
+        "hasLicense": false
+      },
+      "artifacts": {
+        "skeletonPresent": true,
+        "hasValidationPkg": true,
+        "hasArcSummary": true,
+        "hasInvestigation": true,
+        "hasLicenseFile": false,
+        "metadataLicense": "",
+        "investigationTitle": "DNA Extraction Protocol Benchmark ARC",
+        "investigationDescription": "Ten microbiology protocols in category DNA Extraction converted by elab2ARC.",
+        "contacts": [
+          {
+            "firstName": "DataPLANT",
+            "lastName": "Curator",
+            "email": "curator@nfdi4plants.test",
+            "orcid": "0000-0002-1825-0097",
+            "affiliation": "CEPLAS / DataPLANT"
+          }
+        ],
+        "assayCount": 10,
+        "protocolFileCount": 10,
+        "datasetFileCount": 0,
+        "metadataRecordCount": 10,
+        "syncRecordCount": 10,
+        "trailerSampleCount": 3,
+        "processCount": 0,
+        "protocolCount": 0,
+        "sampleCount": 0,
+        "parameterValCount": 0,
+        "unitRefCount": 0,
+        "termAnnotationCount": 0,
+        "ontologyRefCount": 2
+      }
+    },
+    {
+      "buildId": "domain_DNA_Extraction_llm",
+      "group": "domain_protocols",
+      "mode": "llm",
+      "arcIdentifier": "Domain_DNA_Extraction",
+      "sourceSystem": "eLabFTW / protocols.io corpus",
+      "entryCount": 10,
+      "isaJsonPath": "fair_evaluation/generated/domain_DNA_Extraction_llm_isa.json",
+      "rawBaseline": {
+        "hasStructuredIds": false,
+        "hasStructuredMetadataFile": false,
+        "hasMachineReadableLinks": false,
+        "hasStandardVocabularies": false,
+        "hasProvenanceRecord": false,
+        "hasLicense": false
+      },
+      "artifacts": {
+        "skeletonPresent": true,
+        "hasValidationPkg": true,
+        "hasArcSummary": true,
+        "hasInvestigation": true,
+        "hasLicenseFile": false,
+        "metadataLicense": "",
+        "investigationTitle": "DNA Extraction Protocol Benchmark ARC",
+        "investigationDescription": "Ten microbiology protocols in category DNA Extraction converted by elab2ARC.",
+        "contacts": [
+          {
+            "firstName": "DataPLANT",
+            "lastName": "Curator",
+            "email": "curator@nfdi4plants.test",
+            "orcid": "0000-0002-1825-0097",
+            "affiliation": "CEPLAS / DataPLANT"
+          }
+        ],
+        "assayCount": 10,
+        "protocolFileCount": 10,
+        "datasetFileCount": 0,
+        "metadataRecordCount": 10,
+        "syncRecordCount": 10,
+        "trailerSampleCount": 3,
+        "processCount": 105,
+        "protocolCount": 10,
+        "sampleCount": 203,
+        "parameterValCount": 213,
+        "unitRefCount": 0,
+        "termAnnotationCount": 0,
+        "ontologyRefCount": 2
+      }
+    },
+    {
+      "buildId": "domain_PCR_det",
+      "group": "domain_protocols",
+      "mode": "deterministic",
+      "arcIdentifier": "Domain_PCR",
+      "sourceSystem": "eLabFTW / protocols.io corpus",
+      "entryCount": 10,
+      "isaJsonPath": "fair_evaluation/generated/domain_PCR_det_isa.json",
+      "rawBaseline": {
+        "hasStructuredIds": false,
+        "hasStructuredMetadataFile": false,
+        "hasMachineReadableLinks": false,
+        "hasStandardVocabularies": false,
+        "hasProvenanceRecord": false,
+        "hasLicense": false
+      },
+      "artifacts": {
+        "skeletonPresent": true,
+        "hasValidationPkg": true,
+        "hasArcSummary": true,
+        "hasInvestigation": true,
+        "hasLicenseFile": false,
+        "metadataLicense": "",
+        "investigationTitle": "PCR Protocol Benchmark ARC",
+        "investigationDescription": "Ten microbiology protocols in category PCR converted by elab2ARC.",
+        "contacts": [
+          {
+            "firstName": "DataPLANT",
+            "lastName": "Curator",
+            "email": "curator@nfdi4plants.test",
+            "orcid": "0000-0002-1825-0097",
+            "affiliation": "CEPLAS / DataPLANT"
+          }
+        ],
+        "assayCount": 10,
+        "protocolFileCount": 10,
+        "datasetFileCount": 0,
+        "metadataRecordCount": 10,
+        "syncRecordCount": 10,
+        "trailerSampleCount": 3,
+        "processCount": 0,
+        "protocolCount": 0,
+        "sampleCount": 0,
+        "parameterValCount": 0,
+        "unitRefCount": 0,
+        "termAnnotationCount": 0,
+        "ontologyRefCount": 2
+      }
+    },
+    {
+      "buildId": "domain_PCR_llm",
+      "group": "domain_protocols",
+      "mode": "llm",
+      "arcIdentifier": "Domain_PCR",
+      "sourceSystem": "eLabFTW / protocols.io corpus",
+      "entryCount": 10,
+      "isaJsonPath": "fair_evaluation/generated/domain_PCR_llm_isa.json",
+      "rawBaseline": {
+        "hasStructuredIds": false,
+        "hasStructuredMetadataFile": false,
+        "hasMachineReadableLinks": false,
+        "hasStandardVocabularies": false,
+        "hasProvenanceRecord": false,
+        "hasLicense": false
+      },
+      "artifacts": {
+        "skeletonPresent": true,
+        "hasValidationPkg": true,
+        "hasArcSummary": true,
+        "hasInvestigation": true,
+        "hasLicenseFile": false,
+        "metadataLicense": "",
+        "investigationTitle": "PCR Protocol Benchmark ARC",
+        "investigationDescription": "Ten microbiology protocols in category PCR converted by elab2ARC.",
+        "contacts": [
+          {
+            "firstName": "DataPLANT",
+            "lastName": "Curator",
+            "email": "curator@nfdi4plants.test",
+            "orcid": "0000-0002-1825-0097",
+            "affiliation": "CEPLAS / DataPLANT"
+          }
+        ],
+        "assayCount": 10,
+        "protocolFileCount": 10,
+        "datasetFileCount": 0,
+        "metadataRecordCount": 10,
+        "syncRecordCount": 10,
+        "trailerSampleCount": 3,
+        "processCount": 74,
+        "protocolCount": 10,
+        "sampleCount": 372,
+        "parameterValCount": 276,
+        "unitRefCount": 0,
+        "termAnnotationCount": 0,
+        "ontologyRefCount": 2
+      }
+    },
+    {
+      "buildId": "domain_RNA_Extraction_det",
+      "group": "domain_protocols",
+      "mode": "deterministic",
+      "arcIdentifier": "Domain_RNA_Extraction",
+      "sourceSystem": "eLabFTW / protocols.io corpus",
+      "entryCount": 10,
+      "isaJsonPath": "fair_evaluation/generated/domain_RNA_Extraction_det_isa.json",
+      "rawBaseline": {
+        "hasStructuredIds": false,
+        "hasStructuredMetadataFile": false,
+        "hasMachineReadableLinks": false,
+        "hasStandardVocabularies": false,
+        "hasProvenanceRecord": false,
+        "hasLicense": false
+      },
+      "artifacts": {
+        "skeletonPresent": true,
+        "hasValidationPkg": true,
+        "hasArcSummary": true,
+        "hasInvestigation": true,
+        "hasLicenseFile": false,
+        "metadataLicense": "",
+        "investigationTitle": "RNA Extraction Protocol Benchmark ARC",
+        "investigationDescription": "Ten microbiology protocols in category RNA Extraction converted by elab2ARC.",
+        "contacts": [
+          {
+            "firstName": "DataPLANT",
+            "lastName": "Curator",
+            "email": "curator@nfdi4plants.test",
+            "orcid": "0000-0002-1825-0097",
+            "affiliation": "CEPLAS / DataPLANT"
+          }
+        ],
+        "assayCount": 10,
+        "protocolFileCount": 10,
+        "datasetFileCount": 0,
+        "metadataRecordCount": 10,
+        "syncRecordCount": 10,
+        "trailerSampleCount": 3,
+        "processCount": 0,
+        "protocolCount": 0,
+        "sampleCount": 0,
+        "parameterValCount": 0,
+        "unitRefCount": 0,
+        "termAnnotationCount": 0,
+        "ontologyRefCount": 2
+      }
+    },
+    {
+      "buildId": "domain_RNA_Extraction_llm",
+      "group": "domain_protocols",
+      "mode": "llm",
+      "arcIdentifier": "Domain_RNA_Extraction",
+      "sourceSystem": "eLabFTW / protocols.io corpus",
+      "entryCount": 10,
+      "isaJsonPath": "fair_evaluation/generated/domain_RNA_Extraction_llm_isa.json",
+      "rawBaseline": {
+        "hasStructuredIds": false,
+        "hasStructuredMetadataFile": false,
+        "hasMachineReadableLinks": false,
+        "hasStandardVocabularies": false,
+        "hasProvenanceRecord": false,
+        "hasLicense": false
+      },
+      "artifacts": {
+        "skeletonPresent": true,
+        "hasValidationPkg": true,
+        "hasArcSummary": true,
+        "hasInvestigation": true,
+        "hasLicenseFile": false,
+        "metadataLicense": "",
+        "investigationTitle": "RNA Extraction Protocol Benchmark ARC",
+        "investigationDescription": "Ten microbiology protocols in category RNA Extraction converted by elab2ARC.",
+        "contacts": [
+          {
+            "firstName": "DataPLANT",
+            "lastName": "Curator",
+            "email": "curator@nfdi4plants.test",
+            "orcid": "0000-0002-1825-0097",
+            "affiliation": "CEPLAS / DataPLANT"
+          }
+        ],
+        "assayCount": 10,
+        "protocolFileCount": 10,
+        "datasetFileCount": 0,
+        "metadataRecordCount": 10,
+        "syncRecordCount": 10,
+        "trailerSampleCount": 3,
+        "processCount": 97,
+        "protocolCount": 10,
+        "sampleCount": 724,
+        "parameterValCount": 234,
+        "unitRefCount": 0,
+        "termAnnotationCount": 0,
+        "ontologyRefCount": 2
+      }
+    },
+    {
+      "buildId": "domain_Sequencing_det",
+      "group": "domain_protocols",
+      "mode": "deterministic",
+      "arcIdentifier": "Domain_Sequencing",
+      "sourceSystem": "eLabFTW / protocols.io corpus",
+      "entryCount": 10,
+      "isaJsonPath": "fair_evaluation/generated/domain_Sequencing_det_isa.json",
+      "rawBaseline": {
+        "hasStructuredIds": false,
+        "hasStructuredMetadataFile": false,
+        "hasMachineReadableLinks": false,
+        "hasStandardVocabularies": false,
+        "hasProvenanceRecord": false,
+        "hasLicense": false
+      },
+      "artifacts": {
+        "skeletonPresent": true,
+        "hasValidationPkg": true,
+        "hasArcSummary": true,
+        "hasInvestigation": true,
+        "hasLicenseFile": false,
+        "metadataLicense": "",
+        "investigationTitle": "Sequencing Protocol Benchmark ARC",
+        "investigationDescription": "Ten microbiology protocols in category Sequencing converted by elab2ARC.",
+        "contacts": [
+          {
+            "firstName": "DataPLANT",
+            "lastName": "Curator",
+            "email": "curator@nfdi4plants.test",
+            "orcid": "0000-0002-1825-0097",
+            "affiliation": "CEPLAS / DataPLANT"
+          }
+        ],
+        "assayCount": 10,
+        "protocolFileCount": 10,
+        "datasetFileCount": 0,
+        "metadataRecordCount": 10,
+        "syncRecordCount": 10,
+        "trailerSampleCount": 3,
+        "processCount": 0,
+        "protocolCount": 0,
+        "sampleCount": 0,
+        "parameterValCount": 0,
+        "unitRefCount": 0,
+        "termAnnotationCount": 0,
+        "ontologyRefCount": 2
+      }
+    },
+    {
+      "buildId": "domain_Sequencing_llm",
+      "group": "domain_protocols",
+      "mode": "llm",
+      "arcIdentifier": "Domain_Sequencing",
+      "sourceSystem": "eLabFTW / protocols.io corpus",
+      "entryCount": 10,
+      "isaJsonPath": "fair_evaluation/generated/domain_Sequencing_llm_isa.json",
+      "rawBaseline": {
+        "hasStructuredIds": false,
+        "hasStructuredMetadataFile": false,
+        "hasMachineReadableLinks": false,
+        "hasStandardVocabularies": false,
+        "hasProvenanceRecord": false,
+        "hasLicense": false
+      },
+      "artifacts": {
+        "skeletonPresent": true,
+        "hasValidationPkg": true,
+        "hasArcSummary": true,
+        "hasInvestigation": true,
+        "hasLicenseFile": false,
+        "metadataLicense": "",
+        "investigationTitle": "Sequencing Protocol Benchmark ARC",
+        "investigationDescription": "Ten microbiology protocols in category Sequencing converted by elab2ARC.",
+        "contacts": [
+          {
+            "firstName": "DataPLANT",
+            "lastName": "Curator",
+            "email": "curator@nfdi4plants.test",
+            "orcid": "0000-0002-1825-0097",
+            "affiliation": "CEPLAS / DataPLANT"
+          }
+        ],
+        "assayCount": 10,
+        "protocolFileCount": 10,
+        "datasetFileCount": 0,
+        "metadataRecordCount": 10,
+        "syncRecordCount": 10,
+        "trailerSampleCount": 3,
+        "processCount": 92,
+        "protocolCount": 10,
+        "sampleCount": 308,
+        "parameterValCount": 288,
+        "unitRefCount": 0,
+        "termAnnotationCount": 0,
+        "ontologyRefCount": 2
+      }
+    },
+    {
+      "buildId": "domain_Transformation_det",
+      "group": "domain_protocols",
+      "mode": "deterministic",
+      "arcIdentifier": "Domain_Transformation",
+      "sourceSystem": "eLabFTW / protocols.io corpus",
+      "entryCount": 10,
+      "isaJsonPath": "fair_evaluation/generated/domain_Transformation_det_isa.json",
+      "rawBaseline": {
+        "hasStructuredIds": false,
+        "hasStructuredMetadataFile": false,
+        "hasMachineReadableLinks": false,
+        "hasStandardVocabularies": false,
+        "hasProvenanceRecord": false,
+        "hasLicense": false
+      },
+      "artifacts": {
+        "skeletonPresent": true,
+        "hasValidationPkg": true,
+        "hasArcSummary": true,
+        "hasInvestigation": true,
+        "hasLicenseFile": false,
+        "metadataLicense": "",
+        "investigationTitle": "Transformation Protocol Benchmark ARC",
+        "investigationDescription": "Ten microbiology protocols in category Transformation converted by elab2ARC.",
+        "contacts": [
+          {
+            "firstName": "DataPLANT",
+            "lastName": "Curator",
+            "email": "curator@nfdi4plants.test",
+            "orcid": "0000-0002-1825-0097",
+            "affiliation": "CEPLAS / DataPLANT"
+          }
+        ],
+        "assayCount": 10,
+        "protocolFileCount": 10,
+        "datasetFileCount": 0,
+        "metadataRecordCount": 10,
+        "syncRecordCount": 10,
+        "trailerSampleCount": 3,
+        "processCount": 0,
+        "protocolCount": 0,
+        "sampleCount": 0,
+        "parameterValCount": 0,
+        "unitRefCount": 0,
+        "termAnnotationCount": 0,
+        "ontologyRefCount": 2
+      }
+    },
+    {
+      "buildId": "domain_Transformation_llm",
+      "group": "domain_protocols",
+      "mode": "llm",
+      "arcIdentifier": "Domain_Transformation",
+      "sourceSystem": "eLabFTW / protocols.io corpus",
+      "entryCount": 10,
+      "isaJsonPath": "fair_evaluation/generated/domain_Transformation_llm_isa.json",
+      "rawBaseline": {
+        "hasStructuredIds": false,
+        "hasStructuredMetadataFile": false,
+        "hasMachineReadableLinks": false,
+        "hasStandardVocabularies": false,
+        "hasProvenanceRecord": false,
+        "hasLicense": false
+      },
+      "artifacts": {
+        "skeletonPresent": true,
+        "hasValidationPkg": true,
+        "hasArcSummary": true,
+        "hasInvestigation": true,
+        "hasLicenseFile": false,
+        "metadataLicense": "",
+        "investigationTitle": "Transformation Protocol Benchmark ARC",
+        "investigationDescription": "Ten microbiology protocols in category Transformation converted by elab2ARC.",
+        "contacts": [
+          {
+            "firstName": "DataPLANT",
+            "lastName": "Curator",
+            "email": "curator@nfdi4plants.test",
+            "orcid": "0000-0002-1825-0097",
+            "affiliation": "CEPLAS / DataPLANT"
+          }
+        ],
+        "assayCount": 10,
+        "protocolFileCount": 10,
+        "datasetFileCount": 0,
+        "metadataRecordCount": 10,
+        "syncRecordCount": 10,
+        "trailerSampleCount": 3,
+        "processCount": 82,
+        "protocolCount": 10,
+        "sampleCount": 163,
+        "parameterValCount": 277,
+        "unitRefCount": 0,
+        "termAnnotationCount": 0,
+        "ontologyRefCount": 2
+      }
+    },
+    {
+      "buildId": "curated_phage_det",
+      "group": "curated_elabftw",
+      "mode": "deterministic",
+      "arcIdentifier": "Curated_phage",
+      "sourceSystem": "eLabFTW (curated benchmark)",
+      "entryCount": 1,
+      "isaJsonPath": "fair_evaluation/generated/curated_phage_det_isa.json",
+      "rawBaseline": {
+        "hasStructuredIds": true,
+        "hasStructuredMetadataFile": false,
+        "hasMachineReadableLinks": false,
+        "hasStandardVocabularies": false,
+        "hasProvenanceRecord": false,
+        "hasLicense": false
+      },
+      "artifacts": {
+        "skeletonPresent": true,
+        "hasValidationPkg": true,
+        "hasArcSummary": true,
+        "hasInvestigation": true,
+        "hasLicenseFile": false,
+        "metadataLicense": "",
+        "investigationTitle": "Curated eLabFTW ARC: EXP001_BAS33 Bacteriophage Sequencing",
+        "investigationDescription": "Single-entry eLabFTW ARC for EXP001_BAS33 Bacteriophage Sequencing (S11/S13 benchmark entry).",
+        "contacts": [
+          {
+            "firstName": "Vivien",
+            "lastName": "Joisten-Rosenthal",
+            "email": "vivien@hhu.test",
+            "orcid": "0000-0002-1825-0097",
+            "affiliation": "Biological Data Science"
+          }
+        ],
+        "assayCount": 1,
+        "protocolFileCount": 1,
+        "datasetFileCount": 0,
+        "metadataRecordCount": 1,
+        "syncRecordCount": 1,
+        "trailerSampleCount": 3,
+        "processCount": 0,
+        "protocolCount": 0,
+        "sampleCount": 0,
+        "parameterValCount": 0,
+        "unitRefCount": 0,
+        "termAnnotationCount": 0,
+        "ontologyRefCount": 2
+      }
+    },
+    {
+      "buildId": "curated_phage_llm",
+      "group": "curated_elabftw",
+      "mode": "llm",
+      "arcIdentifier": "Curated_phage",
+      "sourceSystem": "eLabFTW (curated benchmark)",
+      "entryCount": 1,
+      "isaJsonPath": "fair_evaluation/generated/curated_phage_llm_isa.json",
+      "rawBaseline": {
+        "hasStructuredIds": true,
+        "hasStructuredMetadataFile": false,
+        "hasMachineReadableLinks": false,
+        "hasStandardVocabularies": false,
+        "hasProvenanceRecord": false,
+        "hasLicense": false
+      },
+      "artifacts": {
+        "skeletonPresent": true,
+        "hasValidationPkg": true,
+        "hasArcSummary": true,
+        "hasInvestigation": true,
+        "hasLicenseFile": false,
+        "metadataLicense": "",
+        "investigationTitle": "Curated eLabFTW ARC: EXP001_BAS33 Bacteriophage Sequencing",
+        "investigationDescription": "Single-entry eLabFTW ARC for EXP001_BAS33 Bacteriophage Sequencing (S11/S13 benchmark entry).",
+        "contacts": [
+          {
+            "firstName": "Vivien",
+            "lastName": "Joisten-Rosenthal",
+            "email": "vivien@hhu.test",
+            "orcid": "0000-0002-1825-0097",
+            "affiliation": "Biological Data Science"
+          }
+        ],
+        "assayCount": 1,
+        "protocolFileCount": 1,
+        "datasetFileCount": 0,
+        "metadataRecordCount": 1,
+        "syncRecordCount": 1,
+        "trailerSampleCount": 3,
+        "processCount": 44,
+        "protocolCount": 1,
+        "sampleCount": 82,
+        "parameterValCount": 148,
+        "unitRefCount": 0,
+        "termAnnotationCount": 0,
+        "ontologyRefCount": 2
+      }
+    },
+    {
+      "buildId": "curated_sdy1_det",
+      "group": "curated_elabftw",
+      "mode": "deterministic",
+      "arcIdentifier": "Curated_sdy1",
+      "sourceSystem": "eLabFTW (curated benchmark)",
+      "entryCount": 1,
+      "isaJsonPath": "fair_evaluation/generated/curated_sdy1_det_isa.json",
+      "rawBaseline": {
+        "hasStructuredIds": true,
+        "hasStructuredMetadataFile": false,
+        "hasMachineReadableLinks": false,
+        "hasStandardVocabularies": false,
+        "hasProvenanceRecord": false,
+        "hasLicense": false
+      },
+      "artifacts": {
+        "skeletonPresent": true,
+        "hasValidationPkg": true,
+        "hasArcSummary": true,
+        "hasInvestigation": true,
+        "hasLicenseFile": false,
+        "metadataLicense": "",
+        "investigationTitle": "Curated eLabFTW ARC: SDY1 Phenotyping SSD1",
+        "investigationDescription": "Single-entry eLabFTW ARC for SDY1 Phenotyping SSD1 (S11/S13 benchmark entry).",
+        "contacts": [
+          {
+            "firstName": "Jane",
+            "lastName": "Researcher",
+            "email": "jane@ceplas.test",
+            "orcid": "0000-0002-1825-0097",
+            "affiliation": "CEPLAS"
+          }
+        ],
+        "assayCount": 1,
+        "protocolFileCount": 1,
+        "datasetFileCount": 0,
+        "metadataRecordCount": 1,
+        "syncRecordCount": 1,
+        "trailerSampleCount": 3,
+        "processCount": 0,
+        "protocolCount": 0,
+        "sampleCount": 0,
+        "parameterValCount": 0,
+        "unitRefCount": 0,
+        "termAnnotationCount": 0,
+        "ontologyRefCount": 2
+      }
+    },
+    {
+      "buildId": "curated_sdy1_llm",
+      "group": "curated_elabftw",
+      "mode": "llm",
+      "arcIdentifier": "Curated_sdy1",
+      "sourceSystem": "eLabFTW (curated benchmark)",
+      "entryCount": 1,
+      "isaJsonPath": "fair_evaluation/generated/curated_sdy1_llm_isa.json",
+      "rawBaseline": {
+        "hasStructuredIds": true,
+        "hasStructuredMetadataFile": false,
+        "hasMachineReadableLinks": false,
+        "hasStandardVocabularies": false,
+        "hasProvenanceRecord": false,
+        "hasLicense": false
+      },
+      "artifacts": {
+        "skeletonPresent": true,
+        "hasValidationPkg": true,
+        "hasArcSummary": true,
+        "hasInvestigation": true,
+        "hasLicenseFile": false,
+        "metadataLicense": "",
+        "investigationTitle": "Curated eLabFTW ARC: SDY1 Phenotyping SSD1",
+        "investigationDescription": "Single-entry eLabFTW ARC for SDY1 Phenotyping SSD1 (S11/S13 benchmark entry).",
+        "contacts": [
+          {
+            "firstName": "Jane",
+            "lastName": "Researcher",
+            "email": "jane@ceplas.test",
+            "orcid": "0000-0002-1825-0097",
+            "affiliation": "CEPLAS"
+          }
+        ],
+        "assayCount": 1,
+        "protocolFileCount": 1,
+        "datasetFileCount": 0,
+        "metadataRecordCount": 1,
+        "syncRecordCount": 1,
+        "trailerSampleCount": 3,
+        "processCount": 10,
+        "protocolCount": 1,
+        "sampleCount": 120,
+        "parameterValCount": 47,
+        "unitRefCount": 0,
+        "termAnnotationCount": 0,
+        "ontologyRefCount": 2
+      }
+    },
+    {
+      "buildId": "curated_ux511_det",
+      "group": "curated_elabftw",
+      "mode": "deterministic",
+      "arcIdentifier": "Curated_ux511",
+      "sourceSystem": "eLabFTW (curated benchmark)",
+      "entryCount": 1,
+      "isaJsonPath": "fair_evaluation/generated/curated_ux511_det_isa.json",
+      "rawBaseline": {
+        "hasStructuredIds": true,
+        "hasStructuredMetadataFile": false,
+        "hasMachineReadableLinks": false,
+        "hasStandardVocabularies": false,
+        "hasProvenanceRecord": false,
+        "hasLicense": false
+      },
+      "artifacts": {
+        "skeletonPresent": true,
+        "hasValidationPkg": true,
+        "hasArcSummary": true,
+        "hasInvestigation": true,
+        "hasLicenseFile": false,
+        "metadataLicense": "",
+        "investigationTitle": "Curated eLabFTW ARC: Generation of UX511-523",
+        "investigationDescription": "Single-entry eLabFTW ARC for Generation of UX511-523 (S11/S13 benchmark entry).",
+        "contacts": [
+          {
+            "firstName": "Alex",
+            "lastName": "Strain",
+            "email": "alex@ceplas.test",
+            "orcid": "0000-0002-1825-0097",
+            "affiliation": "CEPLAS"
+          }
+        ],
+        "assayCount": 1,
+        "protocolFileCount": 1,
+        "datasetFileCount": 0,
+        "metadataRecordCount": 1,
+        "syncRecordCount": 1,
+        "trailerSampleCount": 3,
+        "processCount": 0,
+        "protocolCount": 0,
+        "sampleCount": 0,
+        "parameterValCount": 0,
+        "unitRefCount": 0,
+        "termAnnotationCount": 0,
+        "ontologyRefCount": 2
+      }
+    },
+    {
+      "buildId": "curated_ux511_llm",
+      "group": "curated_elabftw",
+      "mode": "llm",
+      "arcIdentifier": "Curated_ux511",
+      "sourceSystem": "eLabFTW (curated benchmark)",
+      "entryCount": 1,
+      "isaJsonPath": "fair_evaluation/generated/curated_ux511_llm_isa.json",
+      "rawBaseline": {
+        "hasStructuredIds": true,
+        "hasStructuredMetadataFile": false,
+        "hasMachineReadableLinks": false,
+        "hasStandardVocabularies": false,
+        "hasProvenanceRecord": false,
+        "hasLicense": false
+      },
+      "artifacts": {
+        "skeletonPresent": true,
+        "hasValidationPkg": true,
+        "hasArcSummary": true,
+        "hasInvestigation": true,
+        "hasLicenseFile": false,
+        "metadataLicense": "",
+        "investigationTitle": "Curated eLabFTW ARC: Generation of UX511-523",
+        "investigationDescription": "Single-entry eLabFTW ARC for Generation of UX511-523 (S11/S13 benchmark entry).",
+        "contacts": [
+          {
+            "firstName": "Alex",
+            "lastName": "Strain",
+            "email": "alex@ceplas.test",
+            "orcid": "0000-0002-1825-0097",
+            "affiliation": "CEPLAS"
+          }
+        ],
+        "assayCount": 1,
+        "protocolFileCount": 1,
+        "datasetFileCount": 0,
+        "metadataRecordCount": 1,
+        "syncRecordCount": 1,
+        "trailerSampleCount": 3,
+        "processCount": 14,
+        "protocolCount": 1,
+        "sampleCount": 196,
+        "parameterValCount": 38,
+        "unitRefCount": 0,
+        "termAnnotationCount": 0,
+        "ontologyRefCount": 3
+      }
+    },
+    {
+      "buildId": "curated_biolector034_det",
+      "group": "curated_elabftw",
+      "mode": "deterministic",
+      "arcIdentifier": "Curated_biolector034",
+      "sourceSystem": "eLabFTW (curated benchmark)",
+      "entryCount": 1,
+      "isaJsonPath": "fair_evaluation/generated/curated_biolector034_det_isa.json",
+      "rawBaseline": {
+        "hasStructuredIds": true,
+        "hasStructuredMetadataFile": false,
+        "hasMachineReadableLinks": false,
+        "hasStandardVocabularies": false,
+        "hasProvenanceRecord": false,
+        "hasLicense": false
+      },
+      "artifacts": {
+        "skeletonPresent": true,
+        "hasValidationPkg": true,
+        "hasArcSummary": true,
+        "hasInvestigation": true,
+        "hasLicenseFile": false,
+        "metadataLicense": "",
+        "investigationTitle": "Curated eLabFTW ARC: Pima1 Malt Glc BioLector-034",
+        "investigationDescription": "Single-entry eLabFTW ARC for Pima1 Malt Glc BioLector-034 (S11/S13 benchmark entry).",
+        "contacts": [
+          {
+            "firstName": "Sam",
+            "lastName": "Ferment",
+            "email": "sam@fzj.test",
+            "orcid": "0000-0002-1825-0097",
+            "affiliation": "IBG-4"
+          }
+        ],
+        "assayCount": 1,
+        "protocolFileCount": 1,
+        "datasetFileCount": 0,
+        "metadataRecordCount": 1,
+        "syncRecordCount": 1,
+        "trailerSampleCount": 3,
+        "processCount": 0,
+        "protocolCount": 0,
+        "sampleCount": 0,
+        "parameterValCount": 0,
+        "unitRefCount": 0,
+        "termAnnotationCount": 0,
+        "ontologyRefCount": 2
+      }
+    },
+    {
+      "buildId": "curated_biolector034_llm",
+      "group": "curated_elabftw",
+      "mode": "llm",
+      "arcIdentifier": "Curated_biolector034",
+      "sourceSystem": "eLabFTW (curated benchmark)",
+      "entryCount": 1,
+      "isaJsonPath": "fair_evaluation/generated/curated_biolector034_llm_isa.json",
+      "rawBaseline": {
+        "hasStructuredIds": true,
+        "hasStructuredMetadataFile": false,
+        "hasMachineReadableLinks": false,
+        "hasStandardVocabularies": false,
+        "hasProvenanceRecord": false,
+        "hasLicense": false
+      },
+      "artifacts": {
+        "skeletonPresent": true,
+        "hasValidationPkg": true,
+        "hasArcSummary": true,
+        "hasInvestigation": true,
+        "hasLicenseFile": false,
+        "metadataLicense": "",
+        "investigationTitle": "Curated eLabFTW ARC: Pima1 Malt Glc BioLector-034",
+        "investigationDescription": "Single-entry eLabFTW ARC for Pima1 Malt Glc BioLector-034 (S11/S13 benchmark entry).",
+        "contacts": [
+          {
+            "firstName": "Sam",
+            "lastName": "Ferment",
+            "email": "sam@fzj.test",
+            "orcid": "0000-0002-1825-0097",
+            "affiliation": "IBG-4"
+          }
+        ],
+        "assayCount": 1,
+        "protocolFileCount": 1,
+        "datasetFileCount": 0,
+        "metadataRecordCount": 1,
+        "syncRecordCount": 1,
+        "trailerSampleCount": 3,
+        "processCount": 49,
+        "protocolCount": 1,
+        "sampleCount": 362,
+        "parameterValCount": 278,
+        "unitRefCount": 0,
+        "termAnnotationCount": 0,
+        "ontologyRefCount": 2
+      }
+    },
+    {
+      "buildId": "curated_pux782_det",
+      "group": "curated_elabftw",
+      "mode": "deterministic",
+      "arcIdentifier": "Curated_pux782",
+      "sourceSystem": "eLabFTW (curated benchmark)",
+      "entryCount": 1,
+      "isaJsonPath": "fair_evaluation/generated/curated_pux782_det_isa.json",
+      "rawBaseline": {
+        "hasStructuredIds": true,
+        "hasStructuredMetadataFile": false,
+        "hasMachineReadableLinks": false,
+        "hasStandardVocabularies": false,
+        "hasProvenanceRecord": false,
+        "hasLicense": false
+      },
+      "artifacts": {
+        "skeletonPresent": true,
+        "hasValidationPkg": true,
+        "hasArcSummary": true,
+        "hasInvestigation": true,
+        "hasLicenseFile": false,
+        "metadataLicense": "",
+        "investigationTitle": "Curated eLabFTW ARC: Generation of pUX782-787",
+        "investigationDescription": "Single-entry eLabFTW ARC for Generation of pUX782-787 (S11/S13 benchmark entry).",
+        "contacts": [
+          {
+            "firstName": "Pat",
+            "lastName": "Plasmid",
+            "email": "pat@ceplas.test",
+            "orcid": "0000-0002-1825-0097",
+            "affiliation": "CEPLAS"
+          }
+        ],
+        "assayCount": 1,
+        "protocolFileCount": 1,
+        "datasetFileCount": 0,
+        "metadataRecordCount": 1,
+        "syncRecordCount": 1,
+        "trailerSampleCount": 3,
+        "processCount": 0,
+        "protocolCount": 0,
+        "sampleCount": 0,
+        "parameterValCount": 0,
+        "unitRefCount": 0,
+        "termAnnotationCount": 0,
+        "ontologyRefCount": 2
+      }
+    },
+    {
+      "buildId": "curated_pux782_llm",
+      "group": "curated_elabftw",
+      "mode": "llm",
+      "arcIdentifier": "Curated_pux782",
+      "sourceSystem": "eLabFTW (curated benchmark)",
+      "entryCount": 1,
+      "isaJsonPath": "fair_evaluation/generated/curated_pux782_llm_isa.json",
+      "rawBaseline": {
+        "hasStructuredIds": true,
+        "hasStructuredMetadataFile": false,
+        "hasMachineReadableLinks": false,
+        "hasStandardVocabularies": false,
+        "hasProvenanceRecord": false,
+        "hasLicense": false
+      },
+      "artifacts": {
+        "skeletonPresent": true,
+        "hasValidationPkg": true,
+        "hasArcSummary": true,
+        "hasInvestigation": true,
+        "hasLicenseFile": false,
+        "metadataLicense": "",
+        "investigationTitle": "Curated eLabFTW ARC: Generation of pUX782-787",
+        "investigationDescription": "Single-entry eLabFTW ARC for Generation of pUX782-787 (S11/S13 benchmark entry).",
+        "contacts": [
+          {
+            "firstName": "Pat",
+            "lastName": "Plasmid",
+            "email": "pat@ceplas.test",
+            "orcid": "0000-0002-1825-0097",
+            "affiliation": "CEPLAS"
+          }
+        ],
+        "assayCount": 1,
+        "protocolFileCount": 1,
+        "datasetFileCount": 0,
+        "metadataRecordCount": 1,
+        "syncRecordCount": 1,
+        "trailerSampleCount": 3,
+        "processCount": 22,
+        "protocolCount": 1,
+        "sampleCount": 94,
+        "parameterValCount": 147,
+        "unitRefCount": 0,
+        "termAnnotationCount": 0,
+        "ontologyRefCount": 2
+      }
+    },
+    {
+      "buildId": "curated_glucose_det",
+      "group": "curated_elabftw",
+      "mode": "deterministic",
+      "arcIdentifier": "Curated_glucose_cccp",
+      "sourceSystem": "eLabFTW (golden standard)",
+      "entryCount": 1,
+      "isaJsonPath": "fair_evaluation/generated/curated_glucose_det_isa.json",
+      "rawBaseline": {
+        "hasStructuredIds": true,
+        "hasStructuredMetadataFile": false,
+        "hasMachineReadableLinks": false,
+        "hasStandardVocabularies": false,
+        "hasProvenanceRecord": false,
+        "hasLicense": false
+      },
+      "artifacts": {
+        "skeletonPresent": true,
+        "hasValidationPkg": true,
+        "hasArcSummary": true,
+        "hasInvestigation": true,
+        "hasLicenseFile": false,
+        "metadataLicense": "",
+        "investigationTitle": "Curated eLabFTW ARC: Glucose and CCCP Treatment",
+        "investigationDescription": "27-page E. coli Glucose and CCCP multi-run treatment workflow converted into ISA-Tab ARC.",
+        "contacts": [
+          {
+            "firstName": "Jacqueline",
+            "lastName": "Eßer",
+            "email": "jacqueline@ceplas.test",
+            "orcid": "0000-0002-1825-0097",
+            "affiliation": "CEPLAS"
+          }
+        ],
+        "assayCount": 1,
+        "protocolFileCount": 1,
+        "datasetFileCount": 0,
+        "metadataRecordCount": 1,
+        "syncRecordCount": 1,
+        "trailerSampleCount": 3,
+        "processCount": 0,
+        "protocolCount": 0,
+        "sampleCount": 0,
+        "parameterValCount": 0,
+        "unitRefCount": 0,
+        "termAnnotationCount": 0,
+        "ontologyRefCount": 2
+      }
+    },
+    {
+      "buildId": "curated_glucose_llm",
+      "group": "curated_elabftw",
+      "mode": "llm",
+      "arcIdentifier": "Curated_glucose_cccp",
+      "sourceSystem": "eLabFTW (golden standard)",
+      "entryCount": 1,
+      "isaJsonPath": "fair_evaluation/generated/curated_glucose_llm_isa.json",
+      "rawBaseline": {
+        "hasStructuredIds": true,
+        "hasStructuredMetadataFile": false,
+        "hasMachineReadableLinks": false,
+        "hasStandardVocabularies": false,
+        "hasProvenanceRecord": false,
+        "hasLicense": false
+      },
+      "artifacts": {
+        "skeletonPresent": true,
+        "hasValidationPkg": true,
+        "hasArcSummary": true,
+        "hasInvestigation": true,
+        "hasLicenseFile": false,
+        "metadataLicense": "",
+        "investigationTitle": "Curated eLabFTW ARC: Glucose and CCCP Treatment",
+        "investigationDescription": "27-page E. coli Glucose and CCCP multi-run treatment workflow converted into ISA-Tab ARC.",
+        "contacts": [
+          {
+            "firstName": "Jacqueline",
+            "lastName": "Eßer",
+            "email": "jacqueline@ceplas.test",
+            "orcid": "0000-0002-1825-0097",
+            "affiliation": "CEPLAS"
+          }
+        ],
+        "assayCount": 1,
+        "protocolFileCount": 1,
+        "datasetFileCount": 0,
+        "metadataRecordCount": 1,
+        "syncRecordCount": 1,
+        "trailerSampleCount": 3,
+        "processCount": 174,
+        "protocolCount": 1,
+        "sampleCount": 688,
+        "parameterValCount": 1956,
+        "unitRefCount": 0,
+        "termAnnotationCount": 0,
+        "ontologyRefCount": 5
+      }
+    },
+    {
+      "buildId": "multieln_elabftw_eln",
+      "group": "multi_eln",
+      "mode": "deterministic",
+      "arcIdentifier": "MultiELN_eLabFTW_RO_Crate",
+      "sourceSystem": "eLabFTW (.eln RO-Crate)",
+      "entryCount": 2,
+      "isaJsonPath": "fair_evaluation/generated/multieln_elabftw_eln_isa.json",
+      "rawBaseline": {
+        "hasStructuredIds": true,
+        "hasStructuredMetadataFile": true,
+        "hasMachineReadableLinks": true,
+        "hasStandardVocabularies": false,
+        "hasProvenanceRecord": false,
+        "hasLicense": false
+      },
+      "artifacts": {
+        "skeletonPresent": true,
+        "hasValidationPkg": true,
+        "hasArcSummary": true,
+        "hasInvestigation": true,
+        "hasLicenseFile": false,
+        "metadataLicense": "",
+        "investigationTitle": "eLabFTW .eln RO-Crate ARC",
+        "investigationDescription": "ARC converted from an eLabFTW RO-Crate (.eln) archive via Elab2ArcAltInputParser.",
+        "contacts": [
+          {
+            "firstName": "elab",
+            "lastName": "elab",
+            "email": "elab@dataplan.top",
+            "orcid": "",
+            "affiliation": "eLabFTW"
+          }
+        ],
+        "assayCount": 2,
+        "protocolFileCount": 2,
+        "datasetFileCount": 1,
+        "metadataRecordCount": 2,
+        "syncRecordCount": 0,
+        "trailerSampleCount": 0,
+        "processCount": 0,
+        "protocolCount": 0,
+        "sampleCount": 0,
+        "parameterValCount": 0,
+        "unitRefCount": 0,
+        "termAnnotationCount": 0,
+        "ontologyRefCount": 2
+      }
+    },
+    {
+      "buildId": "multieln_rspace_eln",
+      "group": "multi_eln",
+      "mode": "deterministic",
+      "arcIdentifier": "MultiELN_RSpace_RO_Crate",
+      "sourceSystem": "RSpace (.eln RO-Crate)",
+      "entryCount": 2,
+      "isaJsonPath": "fair_evaluation/generated/multieln_rspace_eln_isa.json",
+      "rawBaseline": {
+        "hasStructuredIds": true,
+        "hasStructuredMetadataFile": true,
+        "hasMachineReadableLinks": true,
+        "hasStandardVocabularies": false,
+        "hasProvenanceRecord": false,
+        "hasLicense": false
+      },
+      "artifacts": {
+        "skeletonPresent": true,
+        "hasValidationPkg": true,
+        "hasArcSummary": true,
+        "hasInvestigation": true,
+        "hasLicenseFile": false,
+        "metadataLicense": "",
+        "investigationTitle": "RSpace .eln RO-Crate ARC",
+        "investigationDescription": "ARC converted from an RSpace-dialect ELN Consortium .eln archive.",
+        "contacts": [
+          {
+            "firstName": "Elena",
+            "lastName": "Vance",
+            "email": "elena@ceplas.test",
+            "orcid": "0000-0002-1825-0097",
+            "affiliation": "CEPLAS Lab"
+          }
+        ],
+        "assayCount": 2,
+        "protocolFileCount": 2,
+        "datasetFileCount": 2,
+        "metadataRecordCount": 2,
+        "syncRecordCount": 0,
+        "trailerSampleCount": 0,
+        "processCount": 0,
+        "protocolCount": 0,
+        "sampleCount": 0,
+        "parameterValCount": 0,
+        "unitRefCount": 0,
+        "termAnnotationCount": 0,
+        "ontologyRefCount": 2
+      }
+    },
+    {
+      "buildId": "multieln_kadi4mat_api",
+      "group": "multi_eln",
+      "mode": "deterministic",
+      "arcIdentifier": "MultiELN_Kadi4Mat_API",
+      "sourceSystem": "Kadi4Mat (REST API v1)",
+      "entryCount": 3,
+      "isaJsonPath": "fair_evaluation/generated/multieln_kadi4mat_api_isa.json",
+      "rawBaseline": {
+        "hasStructuredIds": true,
+        "hasStructuredMetadataFile": true,
+        "hasMachineReadableLinks": true,
+        "hasStandardVocabularies": false,
+        "hasProvenanceRecord": false,
+        "hasLicense": true
+      },
+      "artifacts": {
+        "skeletonPresent": true,
+        "hasValidationPkg": true,
+        "hasArcSummary": true,
+        "hasInvestigation": true,
+        "hasLicenseFile": false,
+        "metadataLicense": "CC-BY-4.0",
+        "investigationTitle": "Kadi4Mat REST API ARC",
+        "investigationDescription": "ARC built from three Kadi4Mat records fetched via Elab2ArcElnAdapter.",
+        "contacts": [
+          {
+            "firstName": "Karl",
+            "lastName": "Research",
+            "email": "karl@kit.test",
+            "orcid": "0000-0002-1825-0097",
+            "affiliation": "KIT"
+          }
+        ],
+        "assayCount": 3,
+        "protocolFileCount": 3,
+        "datasetFileCount": 3,
+        "metadataRecordCount": 3,
+        "syncRecordCount": 3,
+        "trailerSampleCount": 4,
+        "processCount": 0,
+        "protocolCount": 0,
+        "sampleCount": 0,
+        "parameterValCount": 0,
+        "unitRefCount": 0,
+        "termAnnotationCount": 0,
+        "ontologyRefCount": 2
+      }
+    },
+    {
+      "buildId": "multieln_markdown_vault",
+      "group": "multi_eln",
+      "mode": "deterministic",
+      "arcIdentifier": "MultiELN_Markdown_Vault",
+      "sourceSystem": "Markdown/HTML Note Vault",
+      "entryCount": 3,
+      "isaJsonPath": "fair_evaluation/generated/multieln_markdown_vault_isa.json",
+      "rawBaseline": {
+        "hasStructuredIds": false,
+        "hasStructuredMetadataFile": false,
+        "hasMachineReadableLinks": false,
+        "hasStandardVocabularies": false,
+        "hasProvenanceRecord": false,
+        "hasLicense": false
+      },
+      "artifacts": {
+        "skeletonPresent": true,
+        "hasValidationPkg": true,
+        "hasArcSummary": true,
+        "hasInvestigation": true,
+        "hasLicenseFile": false,
+        "metadataLicense": "",
+        "investigationTitle": "Generic Markdown/HTML Vault ARC",
+        "investigationDescription": "ARC built from a three-note Markdown/HTML experimental vault.",
+        "contacts": [
+          {
+            "firstName": "Vault",
+            "lastName": "Author",
+            "email": "vault@example.test",
+            "orcid": "",
+            "affiliation": ""
+          }
+        ],
+        "assayCount": 3,
+        "protocolFileCount": 3,
+        "datasetFileCount": 1,
+        "metadataRecordCount": 3,
+        "syncRecordCount": 0,
+        "trailerSampleCount": 0,
+        "processCount": 0,
+        "protocolCount": 0,
+        "sampleCount": 0,
+        "parameterValCount": 0,
+        "unitRefCount": 0,
+        "termAnnotationCount": 0,
+        "ontologyRefCount": 2
+      }
+    }
+  ]
+}

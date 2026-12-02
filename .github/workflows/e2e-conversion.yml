@@ -1,0 +1,167 @@
+name: E2E Conversion Smoke Test
+
+# Real end-to-end test: elab2arc has a fully URL-driven entry point
+# (softRoute()/executePreparedConversion() in elab2arc-core20260504.js) that
+# needs no UI clicks at all - one URL with elabid/tokens/targetPath/arcURL/
+# autoConvert query params, built in conversion.spec.js, converts one fixed
+# eLabFTW demo experiment (elab.dataplan.top id 40) straight into the
+# disposable elab/elab2arc_test ARC on the live production app at
+# https://nfdi4plants.org/elab2arc/. A Python step then validates the result
+# both structurally (files actually present in the new commit, via the
+# GitLab API) and semantically (isatools' isajson.validate() against the
+# ISA-JSON the app exports in the same run). Every run pushes a real commit -
+# see the `cleanup` job.
+#
+# Required repo secrets (Settings -> Secrets and variables -> Actions):
+#   ELABFTW_TOKEN            - eLabFTW API token for elab.dataplan.top
+#   E2E_DATAHUB_TOKEN        - GitLab token scoped to elab/elab2arc_test only
+#   E2E_DATAHUB_PROJECT_ID   - numeric GitLab project id for elab/elab2arc_test
+#
+# LLM-enabled conversion is only exercised automatically when this push
+# touched the LLM service files (see detect-llm-changes below); force it
+# manually with the force_llm workflow_dispatch input otherwise.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      elabftw_id:
+        description: "eLabFTW experiment ID to convert (elab.dataplan.top)"
+        default: "40"
+      force_llm:
+        description: "Force an LLM-enabled conversion regardless of changed files"
+        type: boolean
+        default: false
+      cleanup:
+        description: "Revert the smoke-test commit from elab2arc_test afterwards"
+        type: boolean
+        default: true
+
+concurrency:
+  group: e2e-conversion-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  detect-llm-changes:
+    runs-on: ubuntu-latest
+    outputs:
+      llm_changed: ${{ steps.diff.outputs.llm_changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: diff
+        run: |
+          BASE="${{ github.event.before }}"
+          if [ -z "$BASE" ] || ! git cat-file -e "$BASE" 2>/dev/null; then
+            BASE="HEAD~1"
+          fi
+          CHANGED=$(git diff --name-only "$BASE" "${{ github.sha }}" -- \
+            js/modules/llm-service20260504.js \
+            js/modules/llm-consent-store.js || true)
+          if [ -n "$CHANGED" ]; then
+            echo "Changed LLM files:"
+            echo "$CHANGED"
+            echo "llm_changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "llm_changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  e2e-smoke:
+    needs: detect-llm-changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      LLM_MODE: ${{ github.event.inputs.force_llm == 'true' || needs.detect-llm-changes.outputs.llm_changed == 'true' }}
+      ELABFTW_ID: ${{ github.event.inputs.elabftw_id || '40' }}
+      ELABFTW_TOKEN: ${{ secrets.ELABFTW_TOKEN }}
+      E2E_DATAHUB_TOKEN: ${{ secrets.E2E_DATAHUB_TOKEN }}
+      E2E_DATAHUB_PROJECT_ID: ${{ secrets.E2E_DATAHUB_PROJECT_ID }}
+      TARGET_PATH: elab2arc_test/assays
+      ARC_URL: https://git.nfdi4plants.org/elab/elab2arc_test.git
+    outputs:
+      new_commit_sha: ${{ steps.sha.outputs.new_commit_sha }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install test dependencies
+        working-directory: tests/e2e
+        run: npm ci
+
+      - name: Install Playwright browser
+        working-directory: tests/e2e
+        run: npx playwright install --with-deps chromium
+
+      - name: Run conversion smoke test
+        working-directory: tests/e2e
+        run: npx playwright test conversion.spec.js
+
+      - name: Expose new commit SHA
+        id: sha
+        if: always()
+        working-directory: tests/e2e
+        run: |
+          if [ -f new-commit.sha ]; then
+            echo "new_commit_sha=$(cat new-commit.sha)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-python@v5
+        if: steps.sha.outputs.new_commit_sha != ''
+        with:
+          python-version: '3.12'
+
+      - name: Install isatools
+        if: steps.sha.outputs.new_commit_sha != ''
+        run: pip install isatools
+
+      - name: Validate pushed ISA files
+        if: steps.sha.outputs.new_commit_sha != ''
+        working-directory: tests/e2e
+        env:
+          NEW_COMMIT_SHA: ${{ steps.sha.outputs.new_commit_sha }}
+        run: python3 validate_conversion.py
+
+      - name: Upload Playwright report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: tests/e2e/playwright-report
+          retention-days: 7
+
+      - name: Upload Playwright traces
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-traces
+          path: tests/e2e/test-results
+          retention-days: 7
+
+      - name: Upload exported ISA-JSON
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: exported-isa-json
+          path: tests/e2e/output
+          retention-days: 7
+
+  cleanup:
+    needs: e2e-smoke
+    if: always() && github.event.inputs.cleanup != 'false' && needs.e2e-smoke.outputs.new_commit_sha != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Revert smoke-test commit on elab2arc_test
+        env:
+          TOKEN: ${{ secrets.E2E_DATAHUB_TOKEN }}
+          PROJECT_ID: ${{ secrets.E2E_DATAHUB_PROJECT_ID }}
+          SHA: ${{ needs.e2e-smoke.outputs.new_commit_sha }}
+        run: |
+          curl -fsS --request POST \
+            --header "PRIVATE-TOKEN: $TOKEN" \
+            "https://git.nfdi4plants.org/api/v4/projects/$PROJECT_ID/repository/commits/$SHA/revert" \
+            --data "branch=main"

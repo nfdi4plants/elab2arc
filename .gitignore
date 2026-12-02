@@ -1,6 +1,5 @@
 js/node_modules/*
 docs/
-CLAUDE.md
 **/.DS_Store
 TESTING.md
 
@@ -28,3 +27,8 @@ tests/e2e/playwright-report/
 tests/e2e/test-results/
 tests/e2e/new-commit.sha
 tests/e2e/output/
+
+# Python bytecode caches (e.g. from local E2E mock servers)
+**/__pycache__/
+*.pyc
+

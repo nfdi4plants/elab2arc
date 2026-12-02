@@ -30,7 +30,10 @@ Modern microbiological and life sciences research generates vast amounts of both
 - 🔐 **DataHUB Token Login**: Users can now log in via the NFDI4Plants DataHUB and get an access token directly within the app.
 - 🤖 **LLM-Assisted Metadata Enrichment**: Optional AI-powered extraction of structured protocol metadata (samples, parameters, inputs/outputs) from free-text experiment descriptions.
 - 📝 **Automated README Generation**: Generates README.md files for ARCs using LLM summarization.
-- 📦 **Git LFS Support**: Automatically handles files larger than 10MB via Git Large File Storage.
+- 📦 **Git LFS Support**: Automatically tracks all files under `dataset/` directories via Git Large File Storage.
+- 🔄 **Incremental Sync**: Detects which eLabFTW entries are new, changed or unchanged since their last conversion into an ARC, and converts only those; the sync state lives in the ARC itself and in git commit trailers.
+- 🔌 **Multi-ELN & Alternative Input Support**: Direct REST API connectors for **eLabFTW** and **Kadi4Mat**, full ELN Consortium `.eln` (RO-Crate) archive import across ELN dialects, and standalone Markdown/HTML/ZIP/Obsidian vault import.
+- 🧠 **Agent Integration (MCP)**: An MCP server (protocol 2026-07-28) and agent skill let AI agents check and sync ARCs through the real app (see [`mcp/`](mcp/README.md)).
 
 ---
 
@@ -82,6 +85,31 @@ elab2arc can automatically generate `README.md` files for your ARC using an LLM.
 
 **Usage:** Click the **"📝 Generate READMEs"** button in the ARC tab after conversion. The generated files are staged in git alongside the ISA metadata and can be pushed with the rest of the ARC.
 
+### Incremental Sync & `HEAD` Cell/Field Diff (convert only what changed)
+
+Every conversion records a compact canonical JSON snapshot of what each converted entry (and its generated ARC workbook) looked like inside the ARC itself:
+
+- a small JSON record per entry in `.elab2arc/sync/<host>/<experiment|resource>-<id>.json` holding canonicalized ELN input fields (title, body, extra fields, owner, attachment hashes/sizes), an `isa` snapshot (`metadata` + 2D table `sheets`), target folder, and conversion time;
+- four standard git trailers on the conversion commit (`eLabFTW-Entry`, `eLabFTW-Instance`, `eLabFTW-Modified-At`, `eLabFTW-Target`), so plain git can query source provenance (`git log --format='%h %(trailers:key=eLabFTW-Entry,valueonly)'`) and native `git diff` directly shows exact field/cell edits;
+- field-level JSON diffing (`microdiff`) and table cell/row/column diffing (`daff`) against Git `HEAD`: skipping spurious binary `.xlsx` rewrites when zero cells or metadata changed, showing modified ELN fields directly in **🔍 Check for changes**, and offering **🔍 Diff vs. HEAD** in the File Explorer preview for `.xlsx` and `.json` files.
+
+Because the state lives in the ARC, it travels with every clone and is shared by all collaborators. Shallow clones (`depth: 1`) work directly against `HEAD`.
+
+**Usage (ARC tab):**
+
+1. **🔍 Check for changes** clones the selected ARC and lists every recorded entry, plus your current selection, as *new*, *changed* (showing the exact modified fields), *unchanged*, *missing* (ARC folder deleted) or *deleted* (gone from eLabFTW). It is read-only. One click selects the entries that need conversion.
+2. **Only convert new or changed entries**: with this switch on, a conversion skips entries that are unchanged since their last conversion into the same ARC folder. Entries edited in the preview, or converted earlier without LLM annotation while the LLM switch is now on, are always converted.
+
+For links and scripts, the switch can also be set with the URL parameter `incrementalSync=true`.
+
+### Multi-ELN & Alternative Input
+
+Beyond eLabFTW, elab2ARC supports heterogeneous ELN ecosystems through the **Other ELNs & Files** tab (`#extensionTab`):
+
+- **Direct Kadi4Mat REST API v1 connector**: Connect to a Kadi4Mat instance via instance URL and Personal Access Token (stored in browser `localStorage`), browse records, automatically serialize typed `extras` metadata sheets into Markdown sections, download file attachments, preserve `CC-*` / SPDX license metadata, and track sync state under `.elab2arc/sync/`.
+- **ELN Consortium `.eln` (RO-Crate) import**: Parses `ro-crate-metadata.json` across ELN dialects (eLabFTW, RSpace, Kadi4Mat, SampleDB, Labfolder, openBIS), resolving external HTML/Markdown notes as protocol bodies without duplicating them as binary attachments, and extracting authors (with ORCID/affiliation), keywords, and license metadata into `isa.investigation.xlsx`.
+- **Standalone files & vaults**: Import standalone Markdown (`.md`/`.markdown`) or HTML (`.html`/`.htm`) protocol files as well as plain ZIP archives and Obsidian vaults containing nested notes and images.
+
 ---
 
 ## 🏗️ Architecture & Ecosystem
@@ -112,7 +140,7 @@ elab2arc is part of the [NFDI4Plants](https://nfdi4plants.org/) / [DataPLANT](ht
 ```mermaid
 flowchart LR
     subgraph Sources["🔬 Data Sources"]
-        ELN["eLabFTW<br/>(Electronic Lab Notebook)"]
+        ELN["eLabFTW / Kadi4Mat / .eln<br/>(ELNs & RO-Crate)"]
     end
 
     subgraph elab2arc["🔄 elab2arc (This Repository)"]
@@ -121,7 +149,7 @@ flowchart LR
         ISA["ISA-Tab Generation<br/>(ARCtrl + ExcelJS)"]
         GIT["Client-Side Git<br/>(isomorphic-git + memfs)"]
         LLM["LLM Enrichment<br/>(Optional AI metadata)"]
-        LFS["Git LFS Handler<br/>(>10MB files)"]
+        LFS["Git LFS Handler<br/>(dataset/ files)"]
     end
 
     subgraph Infrastructure["☁️ DataPLANT Infrastructure"]
@@ -232,14 +260,23 @@ elab2arc/
 │   ├── git.js                    # Git operations wrapper
 │   ├── http.js                   # HTTP utilities
 │   ├── src/                      # ARCtrl bundle source
+│   ├── vendor/                   # Offline-safe diff libs (daff.min.js, microdiff.js)
 │   └── modules/
-│       ├── isa-generation-*.js   # ISA-Tab/ISA-JSON generation
-│       ├── isa-enrichment-*.js   # ISA-JSON post-processing fixes
-│       ├── llm-service*.js       # LLM provider integration
-│       ├── readme-generator*.js  # ARC README.md generation
-│       ├── git-lfs-service.js    # Large file upload handling
-│       ├── conversion-metadata.js# Conversion tracking
-│       └── extra-fields-handler.js# Custom field processing
+│       ├── eln-adapter-20261201.js     # Pluggable ELN adapter + Kadi4Mat REST API v1
+│       ├── alt-input-parsers-20260730.js # .eln RO-Crate, Markdown, HTML, ZIP parsers
+│       ├── alt-input-convert-20260730.js # Multi-ELN conversion & Git/LFS push
+│       ├── sync-state-20261130.js      # Canonical JSON sync, microdiff/daff HEAD diff, trailers
+│       ├── git-safe-push-20261130.js   # Safe merge-on-reject git push
+│       ├── isa-generation-*.js         # ISA-Tab/ISA-JSON generation
+│       ├── isa-enrichment-*.js         # ISA-JSON post-processing fixes
+│       ├── llm-service*.js             # LLM provider integration
+│       ├── readme-generator*.js        # ARC README.md generation
+│       ├── git-lfs-service.js          # Large file upload handling
+│       ├── conversion-metadata.js      # Conversion tracking
+│       └── extra-fields-handler.js     # Custom field processing
+├── mcp/                          # MCP server (rev 2026-07-28) & elab2arc-sync skill
+├── fair_evaluation/              # Multi-layer FAIR evaluation suite (20 ARCs / 115 assays)
+├── tests/                        # Unit, browser E2E, and MCP integration test suites
 ├── templates/                    # ISA Excel templates
 ├── docs/                         # Deployment & architecture docs
 └── TESTING.md                    # Detailed testing guide
@@ -340,9 +377,10 @@ For questions, bug reports, or feature requests, please [open an issue](https://
 
 ## 🚀 Future Improvements
 
-- Integration with other ELNs and RDM tools
+- Direct REST API connectors for additional ELN systems beyond eLabFTW and Kadi4Mat (via the pluggable ELN adapter interface)
+- Scheduled (unattended) sync, e.g. via the MCP server or a CI job
 - Enhanced LLM-assisted metadata structuring (multi-provider support already implemented)
-- Support for RO-Crate and .ELN import/export formats
+- Bidirectional `.eln` / RO-Crate export alongside existing `.eln` import
 - Enhanced user authentication and error handling
 
 ---

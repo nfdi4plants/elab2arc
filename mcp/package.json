@@ -1,0 +1,26 @@
+{
+  "name": "elab2arc-mcp",
+  "version": "0.3.0",
+  "private": true,
+  "description": "MCP server (protocol 2026-07-28) + agent skill: keep an ARC in sync with eLabFTW through the real elab2ARC app, driven by Playwright",
+  "license": "GPL-3.0",
+  "type": "module",
+  "bin": {
+    "elab2arc-mcp": "./server.mjs"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node test/mcp-e2e.test.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.4.0",
+    "playwright": "1.65.1",
+    "zod": "^4.2.0"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.4.0"
+  }
+}
