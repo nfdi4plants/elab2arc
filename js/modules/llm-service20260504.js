@@ -1674,6 +1674,25 @@ Return ONLY valid JSON, no additional text.`;
   }
 
   /**
+   * Model-card optimal sampling defaults for agentic/tool-calling mode.
+   * Modern reasoning & tool-calling families degrade (repetition loops / dropped
+   * tool calls / HTTP 400 on kimi-k3) at greedy temperature=0.1.
+   */
+  function getAgenticSamplingParams(model) {
+    const m = String(model || '').toLowerCase();
+    if (m.includes('deepseek')) {
+      return { temperature: 1.0, top_p: 0.95, repetition_penalty: 1.1 };
+    }
+    if (m.includes('kimi') || m.includes('minimax') || m.includes('glm') || m.includes('gemma-4') || m.includes('gpt-oss')) {
+      return { temperature: 1.0, top_p: 0.95 };
+    }
+    if (m.includes('inkling') || m.includes('qwen3') || m.includes('qwen-3')) {
+      return { temperature: 0.7, top_p: 0.95 };
+    }
+    return { temperature: 0.2 };
+  }
+
+  /**
    * Low-level OpenAI-compatible chat completion with optional `tools` / `tool_calls`.
    * Supports both SSE streaming (assembling fragmented delta.tool_calls by index)
    * and non-streaming JSON responses. Never sends `response_format` when `tools`
@@ -1714,17 +1733,17 @@ Return ONLY valid JSON, no additional text.`;
     const REQUEST_TIMEOUT_MS = isLocalOrCustom ? 900000 : 180000;
 
     const { response, model: usedModel } = await retryWithBackoff(async (model) => {
+      const sampling = getAgenticSamplingParams(model);
       const requestBody = {
         model: model,
         max_tokens: maxTokens || getDefaultMaxTokens(model),
-        temperature: temperature !== undefined ? temperature
-          : ((model.toLowerCase().includes('deepseek') || model.toLowerCase().includes('kimi')) ? 1.0 : 0.1),
+        temperature: temperature !== undefined ? temperature : sampling.temperature,
         stream: true,
         messages: messages
       };
-      if (temperature === undefined && model.toLowerCase().includes('deepseek')) {
-        requestBody.top_p = 0.95;
-        requestBody.repetition_penalty = 1.1;
+      if (temperature === undefined) {
+        if (sampling.top_p !== undefined) requestBody.top_p = sampling.top_p;
+        if (sampling.repetition_penalty !== undefined) requestBody.repetition_penalty = sampling.repetition_penalty;
       }
       if (isLocalOrCustom || provider === 'dataplan' || provider === 'dataplan-gemma') {
         if (model.includes('gpt-oss') || model.toLowerCase().includes('inkling')) {
@@ -1938,6 +1957,7 @@ Return ONLY valid JSON, no additional text.`;
   // Export public API
   window.Elab2ArcLLM = {
     getSelectedModel: getSelectedModel,
+    getAgenticSamplingParams: getAgenticSamplingParams,
     getModelContextWindow: getModelContextWindow,
     getDefaultMaxTokens: getDefaultMaxTokens,
     estimateTokens: estimateTokens,

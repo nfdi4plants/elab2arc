@@ -213,6 +213,84 @@ test('normalizeSampleCharacteristics splits multi-facet compound strings into at
   assert.ok(cats.includes('Reporter=LSSmApple'), JSON.stringify(cats));
 });
 
+test('materializeDesignRows expands factorial & multi-run designs and COLLAPSED_FACTOR_ARRAY warns on 1-row arrays', () => {
+  // 1. detectRunDates picks up ISO and EU dated logbook headers
+  const dates = ArcAgent.detectRunDates('08.09.25\nInoculate\n09.09.25\nWash\n2025-09-10\nTreat');
+  assert.deepStrictEqual(dates, ['08.09.25', '09.09.25', '2025-09-10']);
+
+  // 2. COLLAPSED_FACTOR_ARRAY warns when 1 row carries a multi-level array
+  const collapsed = ArcAgent.validateLlmDataDraft({
+    samples: [{ name: 'S1' }],
+    protocols: [{
+      name: 'Treatment',
+      inputs: ['S1'],
+      outputs: ['S1_out'],
+      factors: [{ name: 'Dose', value: ['0', '10', '50'], unit: 'µM' }]
+    }]
+  });
+  assert.strictEqual(collapsed.ok, false);
+  assert.ok(collapsed.warnings.some(w => w.code === 'COLLAPSED_FACTOR_ARRAY'), JSON.stringify(collapsed.warnings));
+
+  // 3. materializeDesignRows expands 3 samples × 2 runs × 5 doses across chained protocols
+  const draft = {
+    samples: [{ name: 'WT' }, { name: 'MutA' }, { name: 'MutB' }],
+    protocols: [
+      {
+        name: 'Preculture',
+        inputs: [],
+        outputs: [],
+        parameters: [{ name: 'Temperature', value: '37', unit: '°C' }],
+        rowDesign: {
+          inputs: ['WT', 'MutA', 'MutB'],
+          factors: [{ name: 'Run', values: ['R1', 'R2'], asParameter: true }],
+          outputSuffix: 'pre'
+        }
+      },
+      {
+        name: 'Dose_treatment',
+        inputs: [],
+        outputs: [],
+        rowDesign: {
+          factors: [{ name: 'Compound concentration', values: ['0', '1', '4', '16', '64'], unit: 'µM' }],
+          outputSuffix: 'dose'
+        }
+      }
+    ]
+  };
+  ArcAgent.materializeDesignRows(draft);
+  ArcAgent.materializeDesignRows(draft); // idempotency check
+  assert.strictEqual(draft.protocols[0].inputs.length, 6);
+  assert.strictEqual(draft.protocols[0].outputs.length, 6);
+  assert.strictEqual(new Set(draft.protocols[0].outputs).size, 6);
+  assert.strictEqual(draft.protocols[0].parameters.find(p => p.name === 'Run').value.length, 6);
+
+  // Second protocol inherited the 6 outputs of Preculture and crossed with 5 doses = 30 rows
+  assert.strictEqual(draft.protocols[1].inputs.length, 30);
+  assert.strictEqual(draft.protocols[1].outputs.length, 30);
+  assert.strictEqual(new Set(draft.protocols[1].outputs).size, 30);
+  assert.strictEqual(draft.protocols[1].factors[0].name, 'Compound concentration');
+  assert.strictEqual(draft.protocols[1].factors[0].unit, 'µM');
+  assert.strictEqual(draft.protocols[1].factors[0].value.length, 30);
+
+  const valid = ArcAgent.validateLlmDataDraft(draft);
+  assert.strictEqual(valid.ok, true, JSON.stringify(valid.errors));
+});
+
+test('getAgenticSamplingParams selects model-card optimal temperature/top_p per family', () => {
+  const dom = new JSDOM('<!doctype html><html><body></body></html>', { runScripts: 'outside-only', url: 'http://localhost/' });
+  const w = dom.window;
+  w.console = { log() {}, warn() {}, error() {}, info() {} };
+  w.eval(fs.readFileSync(path.join(APP_JS, 'modules', 'llm-service20260504.js'), 'utf8'));
+  const fn = m => ({ ...w.Elab2ArcLLM.getAgenticSamplingParams(m) });
+  assert.deepStrictEqual(fn('deepseek-ai/DeepSeek-V4.1-Flash'), { temperature: 1.0, top_p: 0.95, repetition_penalty: 1.1 });
+  assert.deepStrictEqual(fn('kimi-k3.1-pro'), { temperature: 1.0, top_p: 0.95 });
+  assert.deepStrictEqual(fn('MiniMax-M3.1-Flash'), { temperature: 1.0, top_p: 0.95 });
+  assert.deepStrictEqual(fn('glm-5.3-flash'), { temperature: 1.0, top_p: 0.95 });
+  assert.deepStrictEqual(fn('thinkingmachines/inkling-2-mini'), { temperature: 0.7, top_p: 0.95 });
+  assert.deepStrictEqual(fn('Qwen/Qwen3-32B'), { temperature: 0.7, top_p: 0.95 });
+  assert.deepStrictEqual(fn('gpt-4o'), { temperature: 0.2 });
+});
+
 (async () => {
   let passed = 0;
   for (const [name, fn] of tests) {
