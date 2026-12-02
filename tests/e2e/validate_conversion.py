@@ -25,17 +25,26 @@ def gitlab_get(path, token):
 
 
 def check_pushed_files(project_id, token, commit_sha):
-    tree = gitlab_get(
-        f"/projects/{project_id}/repository/tree"
-        f"?recursive=true&ref={commit_sha}&per_page=100",
-        token,
-    )
-    paths = {item["path"] for item in tree}
+    paths = set()
+    page = 1
+    while True:
+        batch = gitlab_get(
+            f"/projects/{project_id}/repository/tree"
+            f"?recursive=true&ref={commit_sha}&per_page=100&page={page}",
+            token,
+        )
+        if not batch:
+            break
+        for item in batch:
+            paths.add(item["path"])
+        if len(batch) < 100:
+            break
+        page += 1
     if "isa.investigation.xlsx" not in paths:
         sys.exit(f"FAIL: isa.investigation.xlsx missing from commit {commit_sha}")
     if not any(p.startswith("assays/") and p.endswith("isa.assay.xlsx") for p in paths):
         sys.exit(f"FAIL: no assays/.../isa.assay.xlsx found in commit {commit_sha}")
-    print(f"OK: commit {commit_sha} contains isa.investigation.xlsx and an assay xlsx")
+    print(f"OK: commit {commit_sha} contains isa.investigation.xlsx and an assay xlsx ({len(paths)} total paths)")
 
 
 def validate_isa_json(isa_json_path):
