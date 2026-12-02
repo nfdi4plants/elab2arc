@@ -157,12 +157,41 @@
 
     if (!file) return;
     const ext = extOf(file.name);
-    if (!ACCEPTED_ARCHIVE_EXTS.includes(ext) && !ACCEPTED_SINGLE_EXTS.includes(ext)) {
-      summary.innerHTML = `<span class="text-danger">${escapeHtml('Unsupported file type. Select .eln, .zip, .md, .markdown, .html, or .htm.')}</span>`;
+    const isOcrSingle = Boolean(window.Elab2ArcEdgeOCR && window.Elab2ArcEdgeOCR.isOcrCandidate(file.name));
+    if (!ACCEPTED_ARCHIVE_EXTS.includes(ext) && !ACCEPTED_SINGLE_EXTS.includes(ext) && !isOcrSingle) {
+      summary.innerHTML = `<span class="text-danger">${escapeHtml('Unsupported file type. Select .eln, .zip, .md, .markdown, .html, .htm, .pdf, or an image (.png, .jpg, .webp).')}</span>`;
       return;
     }
 
     state.fileName = file.name;
+    if (isOcrSingle) {
+      summary.innerHTML = `<span class="text-muted">Running edge PDF/OCR on ${escapeHtml(file.name)}...</span>`;
+      const buf = new Uint8Array(await file.arrayBuffer());
+      const ocrRes = await window.Elab2ArcEdgeOCR.extractContextFromAttachments([{ name: file.name, bytes: buf }]);
+      const baseTitle = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || 'Uploaded document';
+      state.parseResult = {
+        format: 'single-file',
+        experiments: [{
+          sourceFormat: 'single-file',
+          sourceEln: window.Elab2ArcEdgeOCR.isPdfFilename(file.name) ? 'PDF (Edge OCR)' : 'Image / Note (Edge OCR)',
+          elabid: file.name,
+          title: baseTitle,
+          tags: [],
+          authors: [],
+          fullname: '', firstname: '', lastname: '', email: '', orcid: '', teamName: '',
+          protocolEntries: [{
+            title: baseTitle,
+            markdownOrHtml: ocrRes.text || `Uploaded file: ${file.name} (no text extracted by edge OCR).`,
+            isHtml: false,
+            attachments: []
+          }],
+          datasetFiles: [{ name: file.name, path: file.name, getData: async () => buf }]
+        }],
+        warnings: ocrRes.text ? [] : [`Edge OCR extracted no text from ${file.name}; file will still be attached in dataset/.`]
+      };
+      renderParseResult(state.parseResult);
+      return;
+    }
     if (ACCEPTED_SINGLE_EXTS.includes(ext)) {
       state.singleFileText = await file.text();
     } else {
@@ -270,7 +299,20 @@
         await writeAttachments(fs, datasetPath, entry.attachments, seenNames);
       }
 
-      const mdTrimmed = String(written.markdown || '').trim();
+      let textForLlm = String(written.markdown || '');
+      try {
+        if (window.Elab2ArcEdgeOCR && typeof window.Elab2ArcEdgeOCR.extractContextFromAttachments === 'function' &&
+            entry.attachments && entry.attachments.length) {
+          const ocrRes = await window.Elab2ArcEdgeOCR.extractContextFromAttachments(entry.attachments);
+          if (ocrRes && ocrRes.text) {
+            textForLlm = textForLlm ? `${textForLlm}\n\n${ocrRes.text}` : ocrRes.text;
+            log(`Edge PDF/OCR added ${ocrRes.text.length} chars from ${ocrRes.items.length} attachment(s)`);
+          }
+        }
+      } catch (ocrErr) {
+        log(`Edge PDF/OCR skipped for "${entry.title}": ${ocrErr.message}`);
+      }
+      const mdTrimmed = textForLlm.trim();
       const useAgentic = Boolean(
         window.Elab2ArcAgent &&
         typeof window.Elab2ArcAgent.runExtractionAgent === 'function' &&
@@ -287,12 +329,12 @@
           let llmData = null;
           if (useAgentic) {
             const agentRes = await window.Elab2ArcAgent.runExtractionAgent({
-              protocolText: written.markdown,
+              protocolText: textForLlm,
               metadata: llmMeta
             });
             llmData = agentRes && agentRes.llmData ? agentRes.llmData : null;
           } else {
-            llmData = await window.Elab2ArcLLM.callTogetherAI(written.markdown, false, llmMeta);
+            llmData = await window.Elab2ArcLLM.callTogetherAI(textForLlm, false, llmMeta);
           }
           if (llmData) llmResults.push(llmData);
         } catch (llmError) {

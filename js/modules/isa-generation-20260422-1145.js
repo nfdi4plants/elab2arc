@@ -549,6 +549,80 @@
     return processTable;
   }
 
+  // OLS4-verified standard SI & laboratory Unit Ontology (UO) mappings
+  const STANDARD_UO_UNITS = {
+    '°c': ['degree Celsius', 'UO:0000027', 'http://purl.obolibrary.org/obo/UO_0000027'],
+    '℃': ['degree Celsius', 'UO:0000027', 'http://purl.obolibrary.org/obo/UO_0000027'],
+    'c': ['degree Celsius', 'UO:0000027', 'http://purl.obolibrary.org/obo/UO_0000027'],
+    'degree celsius': ['degree Celsius', 'UO:0000027', 'http://purl.obolibrary.org/obo/UO_0000027'],
+    'k': ['kelvin', 'UO:0000012', 'http://purl.obolibrary.org/obo/UO_0000012'],
+    'kelvin': ['kelvin', 'UO:0000012', 'http://purl.obolibrary.org/obo/UO_0000012'],
+    's': ['second', 'UO:0000010', 'http://purl.obolibrary.org/obo/UO_0000010'],
+    'sec': ['second', 'UO:0000010', 'http://purl.obolibrary.org/obo/UO_0000010'],
+    'second': ['second', 'UO:0000010', 'http://purl.obolibrary.org/obo/UO_0000010'],
+    'min': ['minute', 'UO:0000031', 'http://purl.obolibrary.org/obo/UO_0000031'],
+    'minute': ['minute', 'UO:0000031', 'http://purl.obolibrary.org/obo/UO_0000031'],
+    'h': ['hour', 'UO:0000032', 'http://purl.obolibrary.org/obo/UO_0000032'],
+    'hr': ['hour', 'UO:0000032', 'http://purl.obolibrary.org/obo/UO_0000032'],
+    'hour': ['hour', 'UO:0000032', 'http://purl.obolibrary.org/obo/UO_0000032'],
+    'd': ['day', 'UO:0000033', 'http://purl.obolibrary.org/obo/UO_0000033'],
+    'day': ['day', 'UO:0000033', 'http://purl.obolibrary.org/obo/UO_0000033'],
+    'days': ['day', 'UO:0000033', 'http://purl.obolibrary.org/obo/UO_0000033'],
+    'l': ['liter', 'UO:0000099', 'http://purl.obolibrary.org/obo/UO_0000099'],
+    'liter': ['liter', 'UO:0000099', 'http://purl.obolibrary.org/obo/UO_0000099'],
+    'ml': ['milliliter', 'UO:0000098', 'http://purl.obolibrary.org/obo/UO_0000098'],
+    'milliliter': ['milliliter', 'UO:0000098', 'http://purl.obolibrary.org/obo/UO_0000098'],
+    'µl': ['microliter', 'UO:0000101', 'http://purl.obolibrary.org/obo/UO_0000101'],
+    'μl': ['microliter', 'UO:0000101', 'http://purl.obolibrary.org/obo/UO_0000101'],
+    'ul': ['microliter', 'UO:0000101', 'http://purl.obolibrary.org/obo/UO_0000101'],
+    'microliter': ['microliter', 'UO:0000101', 'http://purl.obolibrary.org/obo/UO_0000101'],
+    'g': ['gram', 'UO:0000021', 'http://purl.obolibrary.org/obo/UO_0000021'],
+    'gram': ['gram', 'UO:0000021', 'http://purl.obolibrary.org/obo/UO_0000021'],
+    'mg': ['milligram', 'UO:0000022', 'http://purl.obolibrary.org/obo/UO_0000022'],
+    'µg': ['microgram', 'UO:0000023', 'http://purl.obolibrary.org/obo/UO_0000023'],
+    'μg': ['microgram', 'UO:0000023', 'http://purl.obolibrary.org/obo/UO_0000023'],
+    'ug': ['microgram', 'UO:0000023', 'http://purl.obolibrary.org/obo/UO_0000023'],
+    'ng': ['nanogram', 'UO:0000024', 'http://purl.obolibrary.org/obo/UO_0000024'],
+    'm': ['molar', 'UO:0000062', 'http://purl.obolibrary.org/obo/UO_0000062'],
+    'molar': ['molar', 'UO:0000062', 'http://purl.obolibrary.org/obo/UO_0000062'],
+    'mm': ['millimolar', 'UO:0000063', 'http://purl.obolibrary.org/obo/UO_0000063'],
+    'µm': ['micromolar', 'UO:0000064', 'http://purl.obolibrary.org/obo/UO_0000064'],
+    'μm': ['micromolar', 'UO:0000064', 'http://purl.obolibrary.org/obo/UO_0000064'],
+    'um': ['micromolar', 'UO:0000064', 'http://purl.obolibrary.org/obo/UO_0000064'],
+    'nm_conc': ['nanomolar', 'UO:0000065', 'http://purl.obolibrary.org/obo/UO_0000065'],
+    'pm': ['picomolar', 'UO:0000066', 'http://purl.obolibrary.org/obo/UO_0000066'],
+    '%': ['percent', 'UO:0000187', 'http://purl.obolibrary.org/obo/UO_0000187'],
+    'percent': ['percent', 'UO:0000187', 'http://purl.obolibrary.org/obo/UO_0000187'],
+    'nm': ['nanometer', 'UO:0000018', 'http://purl.obolibrary.org/obo/UO_0000018'],
+    'bp': ['base pair', 'UO:0000244', 'http://purl.obolibrary.org/obo/UO_0000244'],
+    'mg/ml': ['milligram per milliliter', 'UO:0000176', 'http://purl.obolibrary.org/obo/UO_0000176'],
+    'µg/ml': ['microgram per milliliter', 'UO:0000274', 'http://purl.obolibrary.org/obo/UO_0000274'],
+    'μg/ml': ['microgram per milliliter', 'UO:0000274', 'http://purl.obolibrary.org/obo/UO_0000274'],
+    'ug/ml': ['microgram per milliliter', 'UO:0000274', 'http://purl.obolibrary.org/obo/UO_0000274'],
+    'ng/µl': ['nanogram per microliter', 'UO:0010050', 'http://purl.obolibrary.org/obo/UO_0010050'],
+    'ng/μl': ['nanogram per microliter', 'UO:0010050', 'http://purl.obolibrary.org/obo/UO_0010050'],
+    'ng/ul': ['nanogram per microliter', 'UO:0010050', 'http://purl.obolibrary.org/obo/UO_0010050'],
+    'g/l': ['gram per liter', 'UO:0000175', 'http://purl.obolibrary.org/obo/UO_0000175']
+  };
+
+  function resolveUnitOntology(rawUnit, explicitSource = '', explicitAccession = '') {
+    const u = safeString(rawUnit).trim();
+    if (!u) return { name: '', termSource: '', termAccession: '' };
+    if (explicitSource || explicitAccession) {
+      return { name: u, termSource: safeString(explicitSource), termAccession: safeString(explicitAccession) };
+    }
+    // Distinguish case-sensitive nM (nanomolar) vs nm (nanometer)
+    if (u === 'nM') {
+      return { name: u, termSource: 'UO', termAccession: 'http://purl.obolibrary.org/obo/UO_0000065' };
+    }
+    const key = u.toLowerCase();
+    const hit = STANDARD_UO_UNITS[key];
+    if (hit) {
+      return { name: u, termSource: 'UO', termAccession: hit[2] };
+    }
+    return { name: u, termSource: '', termAccession: '' };
+  }
+
   /**
    * Reconcile a protocol's inputs/outputs/dataFiles arrays to one common row
    * count, padding any shorter array by repeating its last entry.
@@ -606,19 +680,22 @@
       return padded;
     };
 
-    const paramValues = (protocol.parameters || []).map(param => {
-      const value = param ? param.value : undefined;
+    const reconcileColumnValues = (items, kindLabel) => (items || []).map(item => {
+      const value = item ? item.value : undefined;
       if (Array.isArray(value) && (value.length === rowCount || value.length === 1)) {
         return value.length === rowCount ? value.map(safeString) : Array(rowCount).fill(safeString(value[0]));
       }
       if (Array.isArray(value) && value.length > 1) {
         console.warn(
-          `[IO Reconcile] Protocol "${protocol.name || 'unnamed'}": parameter "${safeString(param.name)}" has ${value.length} values ` +
+          `[IO Reconcile] Protocol "${protocol.name || 'unnamed'}": ${kindLabel} "${safeString(item.name)}" has ${value.length} values ` +
           `for ${rowCount} row(s) - not per-row, written joined on every row.`
         );
       }
       return Array(rowCount).fill(safeString(value));
     });
+
+    const paramValues = reconcileColumnValues(protocol.parameters, 'parameter');
+    const factorValues = reconcileColumnValues(protocol.factors, 'factor');
 
     return {
       rowCount,
@@ -626,6 +703,7 @@
       outputs: padToLength(outputs, 'outputs'),
       dataFiles: dataFiles ? padToLength(dataFiles, 'dataFiles') : null,
       paramValues,
+      factorValues,
       mismatched: (inputs.length > 0 && inputs.length !== rowCount) ||
                   (outputs.length > 0 && outputs.length !== rowCount) ||
                   (dataFiles !== null && dataFiles.length > 0 && dataFiles.length !== rowCount)
@@ -824,12 +902,13 @@
               }
 
               if (paramUnit && paramUnit.trim() !== '') {
-                // Value with unit - use unitized cell
-                const unitOA = new window.arctrl.OntologyAnnotation(paramUnit, "", "");
+                // Value with unit - ground standard SI/lab units in Unit Ontology (UO)
+                const resolvedUnit = resolveUnitOntology(paramUnit, param.unitTermSource, param.unitTermAccession);
+                const unitOA = new window.arctrl.OntologyAnnotation(resolvedUnit.name, resolvedUnit.termSource, resolvedUnit.termAccession);
                 return window.arctrl.CompositeCell.createUnitized(paramValue, unitOA);
               } else {
                 // Value without unit - use term cell with OntologyAnnotation
-                const valueOA = new window.arctrl.OntologyAnnotation(paramValue, "", "");
+                const valueOA = new window.arctrl.OntologyAnnotation(paramValue, safeString(param.termSource), safeString(param.termAccession));
                 return window.arctrl.CompositeCell.createTerm(valueOA);
               }
             });
@@ -842,6 +921,37 @@
           } catch (paramError) {
             console.error(`[ISA Elab2Arc] Error adding parameter "${safeString(param?.name)}":`, paramError);
             // Skip this parameter and continue with others
+          }
+        });
+      }
+
+      // Add Factor columns (independent experimental variables such as treatment dose, stress, timepoint)
+      if (protocol.factors && protocol.factors.length > 0 && typeof window.arctrl.CompositeHeader.factor === 'function') {
+        protocol.factors.forEach((factor, factorIndex) => {
+          try {
+            const factorName = safeString(factor.name) || 'Factor';
+            const factorOA = new window.arctrl.OntologyAnnotation(factorName, safeString(factor.headerTermSource), safeString(factor.headerTermAccession));
+            const factorHeader = window.arctrl.CompositeHeader.factor(factorOA);
+            const rowValues = io.factorValues[factorIndex] || Array(rowCount).fill(safeString(factor.value));
+            const factorUnit = safeString(factor.unit);
+
+            const factorCells = rowValues.map(factorValue => {
+              if (!factorValue || factorValue.trim() === '') {
+                return window.arctrl.CompositeCell.createTerm(new window.arctrl.OntologyAnnotation('', '', ''));
+              }
+              if (factorUnit && factorUnit.trim() !== '') {
+                const resolvedUnit = resolveUnitOntology(factorUnit, factor.unitTermSource, factor.unitTermAccession);
+                const unitOA = new window.arctrl.OntologyAnnotation(resolvedUnit.name, resolvedUnit.termSource, resolvedUnit.termAccession);
+                return window.arctrl.CompositeCell.createUnitized(factorValue, unitOA);
+              }
+              const valueOA = new window.arctrl.OntologyAnnotation(factorValue, safeString(factor.termSource), safeString(factor.termAccession));
+              return window.arctrl.CompositeCell.createTerm(valueOA);
+            });
+
+            processTable.AddColumn(factorHeader, factorCells);
+            console.log(`  - Added factor: ${factorName} (${rowCount} row(s))`);
+          } catch (factorError) {
+            console.error(`[ISA Elab2Arc] Error adding factor "${safeString(factor?.name)}":`, factorError);
           }
         });
       }
@@ -1103,15 +1213,34 @@
 
       // Use .init() to create ArcAssay, then set properties
       const myAssay = window.arctrl.ArcAssay.init(safeAssayName);
-      if (safeMetadata.measurementType && safeMetadata.measurementType.name) {
+      const mtSource = (safeMetadata.measurementType && safeMetadata.measurementType.name)
+        ? safeMetadata.measurementType
+        : (llmData && llmData.assayMetadata && llmData.assayMetadata.measurementType && llmData.assayMetadata.measurementType.name
+          ? llmData.assayMetadata.measurementType : null);
+      if (mtSource && mtSource.name) {
         try {
           myAssay.MeasurementType = new window.arctrl.OntologyAnnotation(
-            safeMetadata.measurementType.name,
-            safeMetadata.measurementType.termSource || '',
-            safeMetadata.measurementType.termAccession || ''
+            mtSource.name,
+            mtSource.termSource || '',
+            mtSource.termAccession || ''
           );
         } catch (mtErr) {
           console.warn('[ISA Elab2Arc] Could not set MeasurementType:', mtErr);
+        }
+      }
+      const ttSource = (safeMetadata.technologyType && safeMetadata.technologyType.name)
+        ? safeMetadata.technologyType
+        : (llmData && llmData.assayMetadata && llmData.assayMetadata.technologyType && llmData.assayMetadata.technologyType.name
+          ? llmData.assayMetadata.technologyType : null);
+      if (ttSource && ttSource.name) {
+        try {
+          myAssay.TechnologyType = new window.arctrl.OntologyAnnotation(
+            ttSource.name,
+            ttSource.termSource || '',
+            ttSource.termAccession || ''
+          );
+        } catch (ttErr) {
+          console.warn('[ISA Elab2Arc] Could not set TechnologyType:', ttErr);
         }
       }
 
@@ -1703,6 +1832,7 @@
     createProcessTable: createProcessTable,
     uniqueTableName: uniqueTableName,
     reconcileProtocolIO: reconcileProtocolIO,
+    resolveUnitOntology: resolveUnitOntology,
     resolveProtocolInputs: resolveProtocolInputs,
     generateIsaAssayElab2arcWithDatamap: generateIsaAssayElab2arcWithDatamap,
     generateIsaStudy: generateIsaStudy,

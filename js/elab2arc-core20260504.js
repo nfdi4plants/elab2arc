@@ -6729,12 +6729,36 @@ ${res.uploads && res.uploads.length > 0 ?
               assayId: assayId
             };
 
+            // Edge PDF & Image OCR: extract text from attached PDFs, screenshots, or handwritten notes
+            let protocolTextForLlm = markdown;
+            try {
+              if (window.Elab2ArcEdgeOCR && typeof window.Elab2ArcEdgeOCR.extractContextFromAttachments === 'function' && window.FS?.fs?.existsSync(datasetPath)) {
+                const dsFiles = window.FS.fs.readdirSync(datasetPath)
+                  .filter(fname => window.Elab2ArcEdgeOCR.isOcrCandidate(fname))
+                  .map(fname => ({
+                    name: fname,
+                    path: `${datasetPath}/${fname}`,
+                    getData: async () => window.FS.fs.readFileSync(`${datasetPath}/${fname}`)
+                  }));
+                if (dsFiles.length > 0) {
+                  updateInfo(`🔎 Running edge PDF/OCR on ${dsFiles.length} attachment(s) for: <b>${assayId}</b>`, baseProgress + 0.32);
+                  const ocrRes = await window.Elab2ArcEdgeOCR.extractContextFromAttachments(dsFiles);
+                  if (ocrRes && ocrRes.text) {
+                    protocolTextForLlm = `${markdown}\n\n${ocrRes.text}`;
+                    console.log(`[EdgeOCR] Added ${ocrRes.text.length} chars from ${ocrRes.items.length} attachment(s) to LLM context`);
+                  }
+                }
+              }
+            } catch (ocrErr) {
+              console.warn('[EdgeOCR] Attachment OCR skipped:', ocrErr && ocrErr.message ? ocrErr.message : ocrErr);
+            }
+
             const agentSwitch = document.getElementById('enableAgenticModeSwitch');
             const useAgenticMode = Boolean(agentSwitch && agentSwitch.checked && window.Elab2ArcAgent && typeof window.Elab2ArcAgent.runExtractionAgent === 'function');
             if (useAgenticMode) {
               updateInfo(`🧠 Running agentic tool_use extraction (OLS4 + ISA check) for: <b>${assayId}</b>`, baseProgress + 0.35);
               const agentRes = await window.Elab2ArcAgent.runExtractionAgent({
-                protocolText: markdown,
+                protocolText: protocolTextForLlm,
                 metadata: protocolMetadata,
                 context: {
                   fetchLinkedEntry: async (linkedId, linkedType) => {
@@ -6749,7 +6773,7 @@ ${res.uploads && res.uploads.length > 0 ?
               if (!Array.isArray(window._lastAgentReports)) window._lastAgentReports = [];
               window._lastAgentReports.push({ entry: `${entryType} ${elabid}`, ...agentRes.report });
             } else {
-              llmData = await window.Elab2ArcLLM.callTogetherAI(markdown, false, protocolMetadata);  // Now returns multi-protocol structure
+              llmData = await window.Elab2ArcLLM.callTogetherAI(protocolTextForLlm, false, protocolMetadata);  // Now returns multi-protocol structure
             }
 
             // After LLM finishes, collapse stream and re-expand status
