@@ -86,6 +86,14 @@ test('ISA generation grounds standard SI/lab units in UO and emits Factor [...] 
   assert.strictEqual(uNM.termAccession, 'http://purl.obolibrary.org/obo/UO_0000065');
   const uNm = w.Elab2ArcISA.resolveUnitOntology('nm');
   assert.strictEqual(uNm.termAccession, 'http://purl.obolibrary.org/obo/UO_0000018');
+  // Safety checks: centrifugal force / rpm / bare 'c' must NOT be mis-grounded as gram or Celsius
+  assert.strictEqual(w.Elab2ArcISA.resolveUnitOntology('× g').termAccession, '');
+  assert.strictEqual(w.Elab2ArcISA.resolveUnitOntology('4000 x g').termAccession, '');
+  assert.strictEqual(w.Elab2ArcISA.resolveUnitOntology('rpm').termAccession, '');
+  assert.strictEqual(w.Elab2ArcISA.resolveUnitOntology('c').termAccession, '');
+  assert.strictEqual(w.Elab2ArcISA.resolveUnitOntology('kb').termAccession, 'http://purl.obolibrary.org/obo/UO_0000328');
+  assert.strictEqual(w.Elab2ArcISA.resolveUnitOntology('Mbp').termAccession, 'http://purl.obolibrary.org/obo/UO_0000329');
+  assert.strictEqual(w.Elab2ArcISA.resolveUnitOntology('Gb').termAccession, 'http://purl.obolibrary.org/obo/UO_0000330');
 
   const tbl = w.Elab2ArcISA.createProcessTable({
     name: 'Treatment',
@@ -117,6 +125,92 @@ test('validateLlmDataDraft emits generalized LOW_PARAMETER_COVERAGE warning when
   const check = ArcAgent.validateLlmDataDraft(sparseDraft, richProtocol);
   assert.strictEqual(check.ok, true);
   assert.ok(check.warnings.some(w => w.code === 'LOW_PARAMETER_COVERAGE'), JSON.stringify(check.warnings));
+});
+
+test('extractSourceTables + segmentProtocolBranches + materializeTableRows expand ALL table rows deterministically', () => {
+  const md = [
+    '## Culture Growth',
+    'Incubate at 37 °C for 16 h at 200 rpm.',
+    '',
+    '## Dose Response Plate',
+    '| Sample | Dose (µM) | Volume (µL) | Raw File |',
+    '| --- | --- | --- | --- |',
+    '| S1 | 0 | 200 | run1.csv |',
+    '| S2 | 12.5 | 200 | run2.csv |',
+    '| S3 | 25 | 200 | run3.csv |',
+    '| S4 | 50 | 200 | run4.csv |',
+    '| S5 | 100 | 200 | run5.csv |'
+  ].join('\n');
+
+  const tables = ArcAgent.extractSourceTables(md);
+  assert.strictEqual(tables.length, 1);
+  assert.strictEqual(tables[0].id, 'T1');
+  assert.strictEqual(tables[0].rowCount, 5);
+  assert.strictEqual(tables[0].headers[1].name, 'Dose');
+  assert.strictEqual(tables[0].headers[1].unit, 'µM');
+
+  const branches = ArcAgent.segmentProtocolBranches(md, tables);
+  assert.strictEqual(branches.length, 2);
+  assert.deepStrictEqual(branches[1].tableIds, ['T1']);
+
+  // Before binding rowSource, validateLlmDataDraft warns UNCOVERED_TABLE
+  const uncovered = ArcAgent.validateLlmDataDraft({
+    samples: [{ name: 'S1' }],
+    protocols: [{ name: 'Growth', inputs: ['S1'], outputs: ['S1_grown'] }]
+  }, md, tables);
+  assert.ok(uncovered.warnings.some(w => w.code === 'UNCOVERED_TABLE'), JSON.stringify(uncovered.warnings));
+
+  // With rowSource bound, materializeTableRows expands all 5 rows + units idempotently
+  const draft = {
+    samples: [{ name: 'S1' }],
+    protocols: [{
+      name: 'Dose Response',
+      inputs: [],
+      outputs: [],
+      parameters: [{ name: 'Temperature', value: '30', unit: '°C' }],
+      rowSource: {
+        table: 'T1',
+        columnMap: {
+          'Sample': 'input',
+          'Dose (µM)': 'factor:Final concentration',
+          'Volume (µL)': 'param:Reaction volume',
+          'Raw File': 'dataFile'
+        }
+      }
+    }]
+  };
+  ArcAgent.materializeTableRows(draft, tables);
+  ArcAgent.materializeTableRows(draft, tables); // idempotency check
+  const p = draft.protocols[0];
+  assert.strictEqual(p.inputs.length, 5);
+  assert.strictEqual(p.outputs.length, 5);
+  assert.deepStrictEqual(p.dataFiles, ['run1.csv', 'run2.csv', 'run3.csv', 'run4.csv', 'run5.csv']);
+  assert.strictEqual(p.factors.length, 1);
+  assert.strictEqual(p.factors[0].name, 'Final concentration');
+  assert.strictEqual(p.factors[0].unit, 'µM');
+  assert.deepStrictEqual(p.factors[0].value, ['0', '12.5', '25', '50', '100']);
+  assert.strictEqual(p.parameters.length, 2);
+  assert.strictEqual(p.parameters[1].unit, 'µL');
+
+  const covered = ArcAgent.validateLlmDataDraft(draft, md, tables);
+  assert.strictEqual(covered.ok, true);
+  assert.ok(!covered.warnings.some(w => w.code === 'UNCOVERED_TABLE'), JSON.stringify(covered.warnings));
+});
+
+test('normalizeSampleCharacteristics splits multi-facet compound strings into atomic characteristics', () => {
+  const samples = [{
+    name: 'Culture1',
+    characteristics: [
+      { category: 'Organism', value: 'Escherichia coli', termSource: 'NCBITAXON', termAccession: 'NCBITaxon:562' },
+      { category: 'Strain', value: 'XL1-Blue, pBad33-sensor, LSSmApple' }
+    ]
+  }];
+  ArcAgent.normalizeSampleCharacteristics(samples);
+  const cats = samples[0].characteristics.map(c => `${c.category}=${c.value}`);
+  assert.ok(cats.includes('Organism=Escherichia coli'));
+  assert.ok(cats.includes('Strain background=XL1-Blue'), JSON.stringify(cats));
+  assert.ok(cats.includes('Plasmid=pBad33-sensor'), JSON.stringify(cats));
+  assert.ok(cats.includes('Reporter=LSSmApple'), JSON.stringify(cats));
 });
 
 (async () => {

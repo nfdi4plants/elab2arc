@@ -553,7 +553,6 @@
   const STANDARD_UO_UNITS = {
     '°c': ['degree Celsius', 'UO:0000027', 'http://purl.obolibrary.org/obo/UO_0000027'],
     '℃': ['degree Celsius', 'UO:0000027', 'http://purl.obolibrary.org/obo/UO_0000027'],
-    'c': ['degree Celsius', 'UO:0000027', 'http://purl.obolibrary.org/obo/UO_0000027'],
     'degree celsius': ['degree Celsius', 'UO:0000027', 'http://purl.obolibrary.org/obo/UO_0000027'],
     'k': ['kelvin', 'UO:0000012', 'http://purl.obolibrary.org/obo/UO_0000012'],
     'kelvin': ['kelvin', 'UO:0000012', 'http://purl.obolibrary.org/obo/UO_0000012'],
@@ -595,6 +594,10 @@
     'percent': ['percent', 'UO:0000187', 'http://purl.obolibrary.org/obo/UO_0000187'],
     'nm': ['nanometer', 'UO:0000018', 'http://purl.obolibrary.org/obo/UO_0000018'],
     'bp': ['base pair', 'UO:0000244', 'http://purl.obolibrary.org/obo/UO_0000244'],
+    'kb': ['kilo base pair', 'UO:0000328', 'http://purl.obolibrary.org/obo/UO_0000328'],
+    'kbp': ['kilo base pair', 'UO:0000328', 'http://purl.obolibrary.org/obo/UO_0000328'],
+    'mbp': ['mega base pair', 'UO:0000329', 'http://purl.obolibrary.org/obo/UO_0000329'],
+    'gb': ['giga base pair', 'UO:0000330', 'http://purl.obolibrary.org/obo/UO_0000330'],
     'mg/ml': ['milligram per milliliter', 'UO:0000176', 'http://purl.obolibrary.org/obo/UO_0000176'],
     'µg/ml': ['microgram per milliliter', 'UO:0000274', 'http://purl.obolibrary.org/obo/UO_0000274'],
     'μg/ml': ['microgram per milliliter', 'UO:0000274', 'http://purl.obolibrary.org/obo/UO_0000274'],
@@ -610,6 +613,10 @@
     if (!u) return { name: '', termSource: '', termAccession: '' };
     if (explicitSource || explicitAccession) {
       return { name: u, termSource: safeString(explicitSource), termAccession: safeString(explicitAccession) };
+    }
+    // Never mis-ground centrifugal force ("x g" / "× g" / "rcf"), rpm, or dimensionless OD as mass (gram)
+    if (/^(?:[\d.]+\s*)?(?:[x×]\s*g|rcf|rpm|od\d*)$/i.test(u)) {
+      return { name: u, termSource: '', termAccession: '' };
     }
     // Distinguish case-sensitive nM (nanomolar) vs nm (nanometer)
     if (u === 'nM') {
