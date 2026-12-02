@@ -78,7 +78,12 @@ async function scenario(fsImpl, dir) {
   const { records, invalid } = await Sync.readAllRecords(fsImpl, dir);
   assert.deepStrictEqual(invalid, []);
   assert.deepStrictEqual(records.map(r => r.source.id).sort(), [40, 41, 42]);
-  const matrix = await git.statusMatrix({ fs: fsImpl, dir, filepaths: ['.elab2arc'] });
+  const syncPaths = [
+    'assays/Experiment_40/elab2arc-metadata/sync.json',
+    'assays/Experiment_41/elab2arc-metadata/sync.json',
+    'assays/Experiment_42/elab2arc-metadata/sync.json'
+  ];
+  const matrix = await git.statusMatrix({ fs: fsImpl, dir, filepaths: syncPaths });
   assert.ok(matrix.length === 3 && matrix.every(([, h, w, s]) => h === 1 && w === 1 && s === 1), JSON.stringify(matrix));
 }
 
@@ -92,15 +97,16 @@ const tests = [
     await scenario(fs, dir);
     const cli = (...args) => execFileSync('git', ['-C', dir, ...args]).toString().trim();
     assert.strictEqual(cli('status', '--porcelain'), '', 'clean tree');
-    const commits40 = cli('log', '--format=%H', '--', '.elab2arc/sync/elab.dataplan.top/experiment-40.json').split('\n');
+    const sync40 = 'assays/Experiment_40/elab2arc-metadata/sync.json';
+    const commits40 = cli('log', '--format=%H', '--', sync40).split('\n');
     assert.strictEqual(commits40.length, 2);
     // Native git diff directly shows both the ELN body change and the Excel cell temp change!
-    const diff40 = cli('diff', commits40[1], commits40[0], '--', '.elab2arc/sync/elab.dataplan.top/experiment-40.json');
+    const diff40 = cli('diff', commits40[1], commits40[0], '--', sync40);
     assert.ok(diff40.includes('-    "body": "v1"') && diff40.includes('+    "body": "v2"'), diff40);
     assert.ok(diff40.includes('"37"') && diff40.includes('"30"'), diff40);
     // Semantic daff diff across the two stored ISA snapshots confirms 37 -> 30 on cell Temp
-    const recOld = JSON.parse(cli('show', `${commits40[1]}:.elab2arc/sync/elab.dataplan.top/experiment-40.json`));
-    const recNew = JSON.parse(cli('show', `${commits40[0]}:.elab2arc/sync/elab.dataplan.top/experiment-40.json`));
+    const recOld = JSON.parse(cli('show', `${commits40[1]}:${sync40}`));
+    const recNew = JSON.parse(cli('show', `${commits40[0]}:${sync40}`));
     const isaD = Sync.diffIsa(recOld.isa, recNew.isa);
     assert.strictEqual(isaD.cellChanges[0].oldValue, '37');
     assert.strictEqual(isaD.cellChanges[0].newValue, '30');

@@ -229,7 +229,7 @@ test('connects to Kadi4Mat REST API, escapes titles safely, converts record with
   expect(mdText).toContain('**Temperature**: 60 °C');
   expect(tree.some(p => p.includes('501-Catalysis_Screen/dataset/kinetics.csv'))).toBe(true);
   expect(tree.some(p => p.includes('501-Catalysis_Screen/isa.assay.xlsx'))).toBe(true);
-  expect(tree.some(p => p.startsWith('.elab2arc/sync/') && p.endsWith('/experiment-501.json'))).toBe(true);
+  expect(tree.some(p => p.includes('501-Catalysis_Screen/elab2arc-metadata/sync.json'))).toBe(true);
 
   const cookies = await page.evaluate(() => document.cookie);
   expect(cookies).not.toContain(DATAHUB_TOKEN);

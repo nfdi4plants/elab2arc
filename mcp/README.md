@@ -70,7 +70,7 @@ https://git.nfdi4plants.org/mygroup/my-arc.git? Update the ARC with those."*
 
 ## How change detection works
 
-Each conversion writes a canonical JSON snapshot `.elab2arc/sync/<eLabFTW host>/<experiment|resource>-<id>.json`
+Each conversion writes a canonical JSON snapshot `<assays|studies>/<folder>/elab2arc-metadata/sync.json`
 into the ARC, capturing the normalized ELN `entry` fields and an `isa` snapshot (`metadata` and 2D table
 `sheets`) of the generated workbook. Each conversion commit carries matching git trailers
 (`eLabFTW-Entry`, `eLabFTW-Instance`, `eLabFTW-Modified-At`, `eLabFTW-Target`). Subsequent checks compare

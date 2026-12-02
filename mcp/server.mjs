@@ -201,7 +201,7 @@ function createServer() {
     title: 'Check ARC for eLabFTW changes',
     description:
       'Read-only for the ARC remote (it clones the ARC; nothing is pushed). Compares every eLabFTW entry the ARC ' +
-      'has a sync record for (.elab2arc/sync/ in the ARC), plus the given entries, with the live notebook. ' +
+      'has a sync record for (<target>/elab2arc-metadata/sync.json in the ARC), plus the given entries, with the live notebook. ' +
       'Reports per entry: new, changed, unchanged, missing (ARC folder gone), deleted (gone from eLabFTW), ...' + UNTRUSTED,
     inputSchema: z.object({
       arc_url: arcUrl,

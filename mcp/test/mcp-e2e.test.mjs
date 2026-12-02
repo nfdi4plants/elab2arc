@@ -186,8 +186,11 @@ step('convert_entries converts both and pushes records + trailers', async () => 
   const entries = sh('git', ['-C', bare, 'log', '--format=%(trailers:key=eLabFTW-Entry,valueonly,separator=%x2C)', 'main'])
     .split('\n').filter(Boolean);
   assert.deepEqual(entries.sort(), ['experiment/201', 'experiment/202']);
-  assert.deepEqual(sh('git', ['-C', bare, 'ls-tree', '--name-only', 'main', '.elab2arc/sync/127.0.0.1_3a8787~http/']).split('\n').map(p => p.split('/').pop()),
-    ['experiment-201.json', 'experiment-202.json']);
+  const syncFiles = sh('git', ['-C', bare, 'ls-tree', '-r', '--name-only', 'main'])
+    .split('\n').filter(p => p.endsWith('/elab2arc-metadata/sync.json'));
+  assert.equal(syncFiles.length, 2, `expected 2 per-folder elab2arc-metadata/sync.json files, got ${JSON.stringify(syncFiles)}`);
+  assert.ok(!sh('git', ['-C', bare, 'ls-tree', '-r', '--name-only', 'main']).includes('.elab2arc/sync/'),
+    'no legacy .elab2arc/sync/ directory should be written');
   assert.equal(sh('git', ['-C', bare, 'log', '--format=%s', 'main']).split('\n').filter(s => s.startsWith('chore: initialize Git LFS')).length, 1,
     'the LFS setup commit is made once, not on every clone');
 });
@@ -206,8 +209,8 @@ step('after an edit in eLabFTW only the edited entry is reported and re-converte
   assert.deepEqual(result.structuredContent.converted, ['experiment 202']);
   assert.deepEqual(result.structuredContent.skipped_unchanged, ['experiment 201']);
   const touched = sh('git', ['-C', bare, 'diff', '--name-only', head, 'main']);
-  assert.match(touched, /experiment-202\.json/);
-  assert.doesNotMatch(touched, /experiment-201\.json|Seed_germination/);
+  assert.match(touched, /Root_length_assay\/elab2arc-metadata\/sync\.json/);
+  assert.doesNotMatch(touched, /Seed_germination/);
 
   const after = await call('check_arc_changes', { arc_url: ARC_URL, target_path: TARGET });
   assert.deepEqual(statusOf(after.structuredContent.rows), { 'experiment 201': 'unchanged', 'experiment 202': 'unchanged' });

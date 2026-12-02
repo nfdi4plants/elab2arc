@@ -2,9 +2,12 @@
 // SYNC STATE MODULE — canonical JSON state & HEAD diffing (no SHA-256)
 // =============================================================================
 //
-// Every converted ELN entry writes a compact canonical JSON record into the ARC:
+// Every converted ELN entry writes a compact canonical JSON record into its own
+// per-assay/study metadata folder inside the ARC:
 //
-//     .elab2arc/sync/<host>/<experiment|resource>-<id>.json
+//     <assays|studies>/<folder>/elab2arc-metadata/sync.json
+//
+// (Read-only fallback is kept for legacy `.elab2arc/sync/<host>/<type>-<id>.json`.)
 //
 // The record stores:
 //   - `entry`: canonical JSON of the ELN fields consumed during conversion
@@ -31,7 +34,11 @@
   'use strict';
 
   const RECORD_SCHEMA = 'elab2arc-sync/2';
-  const SYNC_DIR = '.elab2arc/sync';
+  const METADATA_DIR = 'elab2arc-metadata';
+  const SYNC_FILENAME = 'sync.json';
+  const LEGACY_SYNC_DIR = '.elab2arc/sync';
+  const SYNC_DIR = METADATA_DIR;
+  const ARC_SECTIONS = ['assays', 'studies', 'resources'];
   const ENTRY_TYPES = ['experiment', 'resource'];
 
   // ---------------------------------------------------------------------------
@@ -535,8 +542,24 @@
     return Number(text);
   }
 
-  function recordRelativePath(instance, entryType, id) {
-    return `${SYNC_DIR}/${instanceKey(instance)}/${normalizeEntryType(entryType)}-${canonicalId(id)}.json`;
+  function legacyRecordRelativePath(instance, entryType, id) {
+    return `${LEGACY_SYNC_DIR}/${instanceKey(instance)}/${normalizeEntryType(entryType)}-${canonicalId(id)}.json`;
+  }
+
+  function syncRecordPathForTarget(targetPath) {
+    const t = normalizeTarget(targetPath);
+    if (!isSafeTarget(t)) throw new Error(`Invalid ARC target path for sync record: ${targetPath}`);
+    return `${t}/${METADATA_DIR}/${SYNC_FILENAME}`;
+  }
+
+  function recordRelativePath(instanceOrTarget, entryType, id, targetPath) {
+    if (arguments.length === 1) {
+      return syncRecordPathForTarget(instanceOrTarget);
+    }
+    if (targetPath && isSafeTarget(normalizeTarget(targetPath))) {
+      return syncRecordPathForTarget(targetPath);
+    }
+    return legacyRecordRelativePath(instanceOrTarget, entryType, id);
   }
 
   function joinPath(gitRoot, relativePath) {
@@ -600,35 +623,100 @@
   }
 
   async function writeRecord(fs, gitRoot, record) {
-    const relativePath = recordRelativePath(record.source.instance, record.source.type, record.source.id);
+    const relativePath = (record.target && isSafeTarget(normalizeTarget(record.target)))
+      ? syncRecordPathForTarget(record.target)
+      : legacyRecordRelativePath(record.source.instance, record.source.type, record.source.id);
     const fullPath = joinPath(gitRoot, relativePath);
     await fs.promises.mkdir(fullPath.slice(0, fullPath.lastIndexOf('/')), { recursive: true });
     await fs.promises.writeFile(fullPath, serializeRecord(record));
     return relativePath;
   }
 
-  async function readRecord(fs, gitRoot, instance, entryType, id) {
-    const relativePath = recordRelativePath(instance, entryType, id);
-    const fullPath = joinPath(gitRoot, relativePath);
-    let text;
+  async function readRecord(fs, gitRoot, instance, entryType, id, targetPath) {
+    const base = instanceBaseUrl(instance);
+    const type = normalizeEntryType(entryType);
+    const numId = canonicalId(id);
+
+    // 1. Direct check in target's elab2arc-metadata/sync.json when targetPath is known
+    if (targetPath && isSafeTarget(normalizeTarget(targetPath))) {
+      const directRel = syncRecordPathForTarget(targetPath);
+      const directFull = joinPath(gitRoot, directRel);
+      try {
+        const text = await fs.promises.readFile(directFull, 'utf8');
+        const rec = parseRecord(String(text));
+        if (rec.source.instance === base && rec.source.type === type && Number(rec.source.id) === numId) {
+          return rec;
+        }
+      } catch (error) {
+        if (!error || error.code !== 'ENOENT') throw error;
+      }
+    }
+
+    // 2. Scan all per-folder elab2arc-metadata/sync.json (plus legacy .elab2arc/sync/ fallback)
+    const { records, invalid } = await readAllRecords(fs, gitRoot);
+    const found = records.find(r =>
+      r.source.instance === base && r.source.type === type && Number(r.source.id) === numId
+    );
+    if (found) return found;
+
+    // 3. Check if a broken file exists at the legacy path for this entry
+    const legacyRel = legacyRecordRelativePath(instance, entryType, id);
+    const legacyInvalid = invalid.find(inv => inv.path === legacyRel);
+    if (legacyInvalid) throw new Error(legacyInvalid.error);
+
+    // Also check if legacy path holds a record for a different entry (spoofed/mismatched)
+    const legacyFull = joinPath(gitRoot, legacyRel);
     try {
-      text = await fs.promises.readFile(fullPath, 'utf8');
+      const text = await fs.promises.readFile(legacyFull, 'utf8');
+      const rec = parseRecord(String(text));
+      if (rec.source.instance !== base || rec.source.type !== type || Number(rec.source.id) !== numId) {
+        throw new Error(`${legacyRel} describes ${rec.source.type} ${rec.source.id} of ${rec.source.instance}`);
+      }
+      return rec;
     } catch (error) {
       if (error && error.code === 'ENOENT') return null;
       throw error;
     }
-    const record = parseRecord(String(text));
-    if (record.source.instance !== instanceBaseUrl(instance) ||
-        record.source.type !== normalizeEntryType(entryType) || Number(record.source.id) !== canonicalId(id)) {
-      throw new Error(`${relativePath} describes ${record.source.type} ${record.source.id} of ${record.source.instance}`);
-    }
-    return record;
   }
 
   async function readAllRecords(fs, gitRoot) {
     const records = [];
     const invalid = [];
-    const syncRoot = joinPath(gitRoot, SYNC_DIR);
+    const seenKeys = new Set();
+    const recordKey = (r) => `${r.source.instance}|${r.source.type}|${Number(r.source.id)}`;
+
+    // 1. Primary: <assays|studies|resources>/<folder>/elab2arc-metadata/sync.json
+    for (const section of ARC_SECTIONS) {
+      const sectionFull = joinPath(gitRoot, section);
+      let folders;
+      try {
+        folders = await fs.promises.readdir(sectionFull);
+      } catch (error) {
+        if (error && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) continue;
+        throw error;
+      }
+      for (const folder of folders.map(String).sort()) {
+        const syncRel = `${section}/${folder}/${METADATA_DIR}/${SYNC_FILENAME}`;
+        const syncFull = joinPath(gitRoot, syncRel);
+        let text;
+        try {
+          text = await fs.promises.readFile(syncFull, 'utf8');
+        } catch (error) {
+          if (error && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) continue;
+          throw error;
+        }
+        try {
+          const rec = parseRecord(String(text));
+          seenKeys.add(recordKey(rec));
+          records.push(rec);
+        } catch (error) {
+          invalid.push({ path: syncRel, error: error.message });
+        }
+      }
+    }
+
+    // 2. Read-only fallback: legacy .elab2arc/sync/<host>/*.json
+    const syncRoot = joinPath(gitRoot, LEGACY_SYNC_DIR);
     let hosts;
     try {
       hosts = await fs.promises.readdir(syncRoot);
@@ -641,9 +729,14 @@
       if (!(await fs.promises.stat(hostDir)).isDirectory()) continue;
       for (const name of (await fs.promises.readdir(hostDir)).map(String).sort()) {
         if (!name.endsWith('.json')) continue;
-        const path = `${SYNC_DIR}/${host}/${name}`;
+        const path = `${LEGACY_SYNC_DIR}/${host}/${name}`;
         try {
-          records.push(parseRecord(String(await fs.promises.readFile(`${hostDir}/${name}`, 'utf8'))));
+          const rec = parseRecord(String(await fs.promises.readFile(`${hostDir}/${name}`, 'utf8')));
+          const key = recordKey(rec);
+          if (!seenKeys.has(key)) {
+            seenKeys.add(key);
+            records.push(rec);
+          }
         } catch (error) {
           invalid.push({ path, error: error.message });
         }
@@ -696,7 +789,7 @@
     const liveNorm = normalizeEntry(entry);
     let record;
     try {
-      record = await readRecord(fs, gitRoot, instance, entryType, entry.id);
+      record = await readRecord(fs, gitRoot, instance, entryType, entry.id, expectedTarget);
     } catch (error) {
       if (error && error.code !== undefined) throw error;
       return { status: 'invalid-record', record: null, liveEntry: liveNorm, changes: [], needsConversion: true, error: error.message };
@@ -758,7 +851,7 @@
     }
 
     const recoverable = [];
-    const ownPrefix = `${SYNC_DIR}/${instanceKey(instance)}/`;
+    const ownPrefix = `${LEGACY_SYNC_DIR}/${instanceKey(instance)}/`;
     for (const { path } of invalid) {
       const match = path.startsWith(ownPrefix) && path.slice(ownPrefix.length).match(/^(experiment|resource)-([1-9]\d*)\.json$/);
       if (match) recoverable.push({ type: match[1], id: Number(match[2]) });
@@ -807,6 +900,9 @@
 
   const api = {
     RECORD_SCHEMA,
+    METADATA_DIR,
+    SYNC_FILENAME,
+    LEGACY_SYNC_DIR,
     SYNC_DIR,
     ENTRY_TYPES,
     canonicalize,
@@ -824,6 +920,8 @@
     instanceBaseUrl,
     instanceKey,
     normalizeEntryType,
+    syncRecordPathForTarget,
+    legacyRecordRelativePath,
     recordRelativePath,
     entryUrl,
     buildRecord,

@@ -193,7 +193,18 @@ async function convert(page, ids, options = {}) {
 }
 
 const gitLog = (...args) => sh('git', ['-C', bare, 'log', ...args]);
-const recordAt = (rev, id) => JSON.parse(sh('git', ['-C', bare, 'show', `${rev}:.elab2arc/sync/elab.mock.test/experiment-${id}.json`]));
+const syncPathAt = (rev, id) => {
+  const files = sh('git', ['-C', bare, 'ls-tree', '-r', '--name-only', rev]).split('\n')
+    .filter(p => p.endsWith('/elab2arc-metadata/sync.json'));
+  for (const p of files) {
+    try {
+      const rec = JSON.parse(sh('git', ['-C', bare, 'show', `${rev}:${p}`]));
+      if (rec?.source?.id === id) return p;
+    } catch (_) {}
+  }
+  throw new Error(`No elab2arc-metadata/sync.json for id ${id} at ${rev}`);
+};
+const recordAt = (rev, id) => JSON.parse(sh('git', ['-C', bare, 'show', `${rev}:${syncPathAt(rev, id)}`]));
 const trailer = (key, rev = 'main') => gitLog('-1', `--format=%(trailers:key=${key},valueonly)`, rev).trim();
 
 // Every request the app's own web server has seen.
@@ -227,7 +238,7 @@ test('incremental sync: records in git, skip unchanged, convert changed, check f
     expect(record.isa.sheets && Object.keys(record.isa.sheets).length).toBeGreaterThan(0);
     expect(record.target).toMatch(/^assays\//);
     expect(sh('git', ['-C', bare, 'ls-tree', '--name-only', 'main', record.target + '/'])).toContain('protocols');
-    const sha = gitLog('-1', '--format=%H', 'main', '--', `.elab2arc/sync/elab.mock.test/experiment-${id}.json`).trim();
+    const sha = gitLog('-1', '--format=%H', 'main', '--', `${record.target}/elab2arc-metadata/sync.json`).trim();
     expect(trailer('eLabFTW-Entry', sha)).toBe(`experiment/${id}`);
     expect(trailer('eLabFTW-Target', sha)).toBe(record.target);
     expect(trailer('eLabFTW-Fingerprint', sha)).toBe('');

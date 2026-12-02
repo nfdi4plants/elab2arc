@@ -303,19 +303,19 @@ async function storageSuite(label, fsImpl, gitRoot) {
   assert.deepStrictEqual(await Sync.readAllRecords(fsImpl, gitRoot), { records: [], invalid: [] }, `${label}: no sync dir`);
 
   const rel = await Sync.writeRecord(fsImpl, gitRoot, record);
-  assert.strictEqual(rel, '.elab2arc/sync/elab.dataplan.top/experiment-40.json');
+  assert.strictEqual(rel, 'assays/Experiment_1_Bacterial_Cultivation/elab2arc-metadata/sync.json');
   assert.deepStrictEqual(await Sync.readRecord(fsImpl, gitRoot, INSTANCE, 'experiment', 40), JSON.parse(Sync.serializeRecord(record)));
 
   const other = makeRecord({ ...ENTRY, id: 5 }, { entryType: 'resource', targetPath: 'studies/S' });
   await Sync.writeRecord(fsImpl, gitRoot, { ...other, source: { ...other.source, instance: 'http://localhost:8443/' } });
+  await fsImpl.promises.mkdir(`${gitRoot}/.elab2arc/sync/elab.dataplan.top`, { recursive: true });
   await fsImpl.promises.writeFile(`${gitRoot}/.elab2arc/sync/elab.dataplan.top/broken.json`, '{not json');
   await fsImpl.promises.writeFile(`${gitRoot}/.elab2arc/sync/elab.dataplan.top/notes.txt`, 'ignored');
   const all = await Sync.readAllRecords(fsImpl, gitRoot);
   assert.deepStrictEqual(all.records.map(r => `${r.source.type}-${r.source.id}`).sort(), ['experiment-40', 'resource-5']);
   assert.deepStrictEqual(all.invalid.map(i => i.path), ['.elab2arc/sync/elab.dataplan.top/broken.json']);
 
-  assert.strictEqual((await Sync.checkEntry(fsImpl, gitRoot, INSTANCE, 'experiment', ENTRY)).status, 'missing');
-  await fsImpl.promises.mkdir(`${gitRoot}/assays/Experiment_1_Bacterial_Cultivation`, { recursive: true });
+  // Directory already exists because writeRecord created assays/Experiment_1_Bacterial_Cultivation/elab2arc-metadata/
   const unchanged = await Sync.checkEntry(fsImpl, gitRoot, INSTANCE, 'experiment', clone(ENTRY));
   assert.strictEqual(unchanged.status, 'unchanged');
   assert.strictEqual(unchanged.needsConversion, false);
@@ -346,7 +346,7 @@ async function storageSuite(label, fsImpl, gitRoot) {
   assert.strictEqual((await Sync.checkEntry(fsImpl, gitRoot, INSTANCE, 'experiment', { ...ENTRY, id: 45 })).status, 'invalid-record');
 
   const fileTarget = makeRecord({ ...ENTRY, id: 43 }, { targetPath: 'assays/not_a_dir' });
-  await Sync.writeRecord(fsImpl, gitRoot, fileTarget);
+  await fsImpl.promises.writeFile(`${gitRoot}/.elab2arc/sync/elab.dataplan.top/experiment-43.json`, Sync.serializeRecord(fileTarget));
   await fsImpl.promises.writeFile(`${gitRoot}/assays/not_a_dir`, 'x');
   assert.strictEqual((await Sync.checkEntry(fsImpl, gitRoot, INSTANCE, 'experiment', { ...ENTRY, id: 43 })).status, 'missing');
 
@@ -369,12 +369,12 @@ test('storage on memfs 3.6 (the browser filesystem)', async () => {
 test('collectStatuses: recorded + extra entries, field changes, other instances, unreadable records, retargets', async () => {
   const mfs = createFsFromVolume(new Volume());
   const root = '/arc';
-  mfs.mkdirSync(`${root}/assays/A`, { recursive: true });
   const e = id => ({ ...clone(ENTRY), id });
   for (const id of [1, 2, 3]) {
-    await Sync.writeRecord(mfs, root, Sync.buildRecord({ instance: INSTANCE, entryType: 'experiment', entry: e(id), targetPath: 'assays/A' }));
+    await Sync.writeRecord(mfs, root, Sync.buildRecord({ instance: INSTANCE, entryType: 'experiment', entry: e(id), targetPath: `assays/A${id}` }));
   }
-  await Sync.writeRecord(mfs, root, Sync.buildRecord({ instance: 'https://other.example/api/v2/', entryType: 'experiment', entry: e(9), targetPath: 'assays/A' }));
+  await Sync.writeRecord(mfs, root, Sync.buildRecord({ instance: 'https://other.example/api/v2/', entryType: 'experiment', entry: e(9), targetPath: 'assays/A9' }));
+  await mfs.promises.mkdir(`${root}/.elab2arc/sync/elab.dataplan.top`, { recursive: true });
   await mfs.promises.writeFile(`${root}/.elab2arc/sync/elab.dataplan.top/resource-7.json`, '{broken');
   const live = { 1: e(1), 2: { ...e(2), body: 'edited' }, 5: e(5), 7: { ...e(7) } };
   const fetched = [];
@@ -382,7 +382,7 @@ test('collectStatuses: recorded + extra entries, field changes, other instances,
     fs: mfs, gitRoot: root, instance: INSTANCE,
     fetchEntry: async (type, id) => { fetched.push(`${type}-${id}`); if (id === 4) throw new Error('HTTP 500'); return live[id] ?? null; },
     extraEntries: [{ type: 'experiment', id: 1 }, { type: 'experiment', id: 5 }, { type: 'experiment', id: 4 }],
-    expectedTargetFor: (type, entry) => entry.id === 1 ? 'studies/A' : 'assays/A'
+    expectedTargetFor: (type, entry) => entry.id === 1 ? 'studies/A1' : `assays/A${entry.id}`
   });
   const byEntry = Object.fromEntries(rows.map(r => [`${r.type} ${r.id}`, r.status]));
   assert.deepStrictEqual(byEntry, {

@@ -6,7 +6,7 @@ description: Keep an ARC (Annotated Research Context git repository on PLANTdata
 # Syncing eLabFTW into an ARC with elab2ARC
 
 The `elab2arc` MCP server drives the real elab2ARC web app. Every entry it converts leaves a
-compact canonical JSON sync record in the ARC (`.elab2arc/sync/<eLabFTW host>/<experiment|resource>-<id>.json`)
+compact canonical JSON sync record in each assay/study metadata folder (`<assays|studies>/<folder>/elab2arc-metadata/sync.json`)
 holding the normalized ELN entry content and ISA workbook snapshot as converted, and each conversion
 commit carries `eLabFTW-*` git trailers. Change detection compares the live notebook directly against
 those committed records in Git `HEAD` (reporting field-level diffs when an entry changed), so it works
