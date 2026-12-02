@@ -173,9 +173,11 @@ function createServer() {
     {
       instructions:
         'Keeps an ARC (Annotated Research Context, a git repository of ISA metadata) in sync with ' +
-        'an eLabFTW electronic lab notebook through the elab2ARC app. Typical loop: ' +
-        'check_arc_changes -> show the user what is new/changed -> after the user confirms, ' +
-        'convert_entries with only_changed=true. Load the "elab2arc-sync" skill for the full workflow.' + UNTRUSTED
+        'an eLabFTW electronic lab notebook (and supports multi-ELN .eln RO-Crate / Kadi4Mat workflows) ' +
+        'through the elab2ARC app. Sync snapshots live in each folder\'s elab2arc-metadata/sync.json. ' +
+        'Typical loop: check_arc_changes -> show the user what is new/changed -> after the user confirms, ' +
+        'convert_entries with only_changed=true (optionally llm=true, llm_mode="agentic") -> validate_arc_isa. ' +
+        'Load the "elab2arc-sync" skill for the full workflow and ELN Consortium dialect know-how.' + UNTRUSTED
     }
   );
 
