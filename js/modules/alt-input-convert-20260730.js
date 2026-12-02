@@ -270,14 +270,31 @@
         await writeAttachments(fs, datasetPath, entry.attachments, seenNames);
       }
 
-      if (ctx.llmEnabled && window.Elab2ArcLLM) {
+      const mdTrimmed = String(written.markdown || '').trim();
+      const useAgentic = Boolean(
+        window.Elab2ArcAgent &&
+        typeof window.Elab2ArcAgent.runExtractionAgent === 'function' &&
+        (ctx.llmMode === 'agentic' || ctx.llmMode === 'auto' ||
+          document.getElementById('enableAgenticModeSwitch')?.checked)
+      );
+      if (ctx.llmEnabled && window.Elab2ArcLLM && mdTrimmed.length >= 40) {
         try {
-          const llmData = await window.Elab2ArcLLM.callTogetherAI(written.markdown, false, {
+          const llmMeta = {
             protocolFilename: written.filename,
             protocolPath: `assays/${assayName}/protocols/${written.filename}`,
             assayId: assayName
-          });
-          llmResults.push(llmData);
+          };
+          let llmData = null;
+          if (useAgentic) {
+            const agentRes = await window.Elab2ArcAgent.runExtractionAgent({
+              protocolText: written.markdown,
+              metadata: llmMeta
+            });
+            llmData = agentRes && agentRes.llmData ? agentRes.llmData : null;
+          } else {
+            llmData = await window.Elab2ArcLLM.callTogetherAI(written.markdown, false, llmMeta);
+          }
+          if (llmData) llmResults.push(llmData);
         } catch (llmError) {
           log(`LLM annotation failed for "${entry.title}": ${llmError.message}`);
         }
@@ -296,7 +313,15 @@
       familyName: exp.lastname || '',
       email: exp.email || '',
       orcid: exp.orcid || '',
-      affiliation: exp.teamName || ''
+      affiliation: exp.teamName || '',
+      authors: Array.isArray(exp.authors) ? exp.authors : [],
+      sourceEln: exp.sourceEln || ctx.sourceLabel || '',
+      sourceFile: exp.sourceFile || '',
+      sourceEntryId: exp.elabid ? String(exp.elabid) : '',
+      keywords: Array.isArray(exp.tags) ? exp.tags : [],
+      license: exp.license || '',
+      entryGenre: exp.genre || '',
+      measurementType: exp.measurementType || null
     };
 
     await window.Elab2ArcISA.generateIsaAssayElab2arcWithDatamap(
@@ -428,14 +453,19 @@
     });
 
     for (const exp of experiments) {
-      if ((exp.firstname || exp.lastname) && window.Elab2ArcISA.addInvestigationContact) {
-        window.Elab2ArcISA.addInvestigationContact(investigation, {
-          firstName: exp.firstname || '',
-          lastName: exp.lastname || '',
-          email: exp.email || '',
-          orcid: exp.orcid || '',
-          affiliation: exp.teamName || ''
-        });
+      const people = Array.isArray(exp.authors) && exp.authors.length > 0
+        ? exp.authors
+        : [{ firstname: exp.firstname, lastname: exp.lastname, email: exp.email, orcid: exp.orcid, affiliation: exp.teamName }];
+      for (const p of people) {
+        if ((p.firstname || p.lastname || p.email) && window.Elab2ArcISA.addInvestigationContact) {
+          window.Elab2ArcISA.addInvestigationContact(investigation, {
+            firstName: p.firstname || '',
+            lastName: p.lastname || '',
+            email: p.email || '',
+            orcid: p.orcid || '',
+            affiliation: p.affiliation || exp.teamName || ''
+          });
+        }
       }
     }
 
