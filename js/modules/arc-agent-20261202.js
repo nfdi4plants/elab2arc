@@ -1137,7 +1137,7 @@
       metadata = {},
       context = {},
       maxTurns = 6,
-      maxToolCalls = 12,
+      maxToolCalls = 20,
       maxOlsLookups = 5,
       signal,
       llmImpl,
@@ -1257,6 +1257,7 @@
     const seenCallHashes = new Map();
     let totalToolCalls = 0;
     let malformedArgCount = 0;
+    let lastValidDraft = null;
 
     for (let turn = 1; turn <= maxTurns; turn++) {
       report.turns = turn;
@@ -1313,7 +1314,11 @@
 
       for (const tc of resp.toolCalls) {
         totalToolCalls++;
-        if (totalToolCalls > maxToolCalls) {
+        if (totalToolCalls > maxToolCalls && tc.name !== 'submit_extraction') {
+          if (lastValidDraft) {
+            report.validationOk = true;
+            return { llmData: lastValidDraft, report };
+          }
           return fallbackToOneShot('max_tool_calls_exceeded');
         }
 
@@ -1383,6 +1388,9 @@
             normalizeSampleCharacteristics(draftCopy.samples);
             toolResult = validateLlmDataDraft(draftCopy, protocolText, sourceTables);
             report.validationOk = toolResult.ok;
+            if (toolResult.ok && Array.isArray(draftCopy.protocols) && draftCopy.protocols.length > 0) {
+              lastValidDraft = draftCopy;
+            }
           } else if (tc.name === 'submit_extraction') {
             const candidate = {
               samples: Array.isArray(args.samples) ? JSON.parse(JSON.stringify(args.samples)) : [],
@@ -1426,6 +1434,10 @@
       }
     }
 
+    if (lastValidDraft) {
+      report.validationOk = true;
+      return { llmData: lastValidDraft, report };
+    }
     return fallbackToOneShot('max_turns_exceeded');
   }
 
