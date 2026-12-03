@@ -312,8 +312,22 @@ test('incremental sync: records in git, skip unchanged, convert changed, check f
   await cancelConfirmModal(page);
   await expect(confirmModal).toBeHidden();
   await page.locator('#arcBtn').click(); // the button lives on the ARCs tab
+  // With only [103] selected, unselected ARC entries (101, 102) are NOT shown
   await page.locator('#syncCheckBtn').click({ timeout: 30000 });
   await expect(page.locator('#syncCheckTable')).toBeVisible({ timeout: 120000 });
+  const selectedOnlyRows = await page.locator('#syncCheckTable tbody tr').evaluateAll(trs =>
+    trs.map(tr => [tr.cells[0].innerText.trim(), tr.dataset.syncStatus]));
+  expect(Object.fromEntries(selectedOnlyRows)).toEqual({ 'experiment 103': 'new' });
+  await page.locator('#syncCheckModal .btn-close').click();
+  await expect(page.locator('#syncCheckModal')).toBeHidden();
+
+  // Selecting [101, 102, 103] compares all three against the ARC
+  await page.evaluate(() => {
+    document.getElementById('elabExperimentid').value = '101,102,103';
+    document.getElementById('elabExperimentid').dispatchEvent(new Event('input'));
+  });
+  await page.locator('#syncCheckBtn').click({ timeout: 30000 });
+  await expect(page.locator('#syncCheckTable tbody tr')).toHaveCount(3, { timeout: 120000 });
   const rows = await page.locator('#syncCheckTable tbody tr').evaluateAll(trs =>
     trs.map(tr => [tr.cells[0].innerText.trim(), tr.dataset.syncStatus]));
   expect(Object.fromEntries(rows)).toEqual({ 'experiment 101': 'changed', 'experiment 102': 'deleted', 'experiment 103': 'new' });

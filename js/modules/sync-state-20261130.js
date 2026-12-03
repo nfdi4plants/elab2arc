@@ -808,7 +808,7 @@
     return { status, record, liveEntry: liveNorm, changes, needsConversion: needsConversion(status) };
   }
 
-  async function collectStatuses({ fs, gitRoot, instance, fetchEntry, extraEntries = [], expectedTargetFor }) {
+  async function collectStatuses({ fs, gitRoot, instance, fetchEntry, extraEntries = [], expectedTargetFor, onlySelected = false }) {
     const base = instanceBaseUrl(instance);
     const { records, invalid } = await readAllRecords(fs, gitRoot);
     const rows = [];
@@ -836,6 +836,22 @@
       row.needsConversion = needsConversion(row.status);
       return row;
     };
+
+    if (onlySelected && extraEntries.length > 0) {
+      const recordByKey = new Map();
+      for (const record of records) {
+        if (record.source.instance === base) {
+          recordByKey.set(keyOf(record.source.type, record.source.id), record);
+        }
+      }
+      for (const { type, id } of extraEntries) {
+        const key = keyOf(type, id);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        rows.push(await checkOne(type, id, recordByKey.get(key) || null));
+      }
+      return { rows, invalid };
+    }
 
     for (const record of records) {
       const key = keyOf(record.source.type, record.source.id);

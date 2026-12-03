@@ -89,27 +89,77 @@ test('deselecting via linkCheck when row is filtered out of DOM still removes th
   assert.strictEqual(w.document.getElementById('elabExperimentid').value, '101,102');
 });
 
-test('renderSyncCheck labels selected vs in-ARC rows and supports Show only currently selected filter', () => {
+test('renderSyncCheck uses plain-language footer with Details hover tooltip and onlySelected collectStatuses skips unselected ARC entries', async () => {
   const w = makeSelectionDom();
   const data = {
     rows: [
-      { type: 'experiment', id: 101, title: 'A', status: 'unchanged', needsConversion: false, selected: false },
-      { type: 'experiment', id: 102, title: 'B', status: 'changed', needsConversion: true, selected: false },
-      { type: 'experiment', id: 103, title: 'C', status: 'new', needsConversion: true, selected: true },
-      { type: 'experiment', id: 104, title: 'D', status: 'new', needsConversion: true, selected: true }
+      { type: 'experiment', id: 103, title: 'C', status: 'new', needsConversion: true },
+      { type: 'experiment', id: 104, title: 'D', status: 'changed', needsConversion: true }
     ],
     invalid: []
   };
   w._lastSyncCheck = data;
-  w._test.renderSyncCheck(data, false);
-  assert.strictEqual(w.document.querySelectorAll('#syncCheckTable tbody tr').length, 4);
-  assert.ok(w.document.getElementById('syncCheckOnlySelected'), 'expected onlySelected toggle');
-  // Cell 0 stays clean ("experiment 103") without badge text polluting it
-  assert.strictEqual(w.document.querySelectorAll('#syncCheckTable tbody tr')[2].cells[0].textContent.trim(), 'experiment 103');
+  w._test.renderSyncCheck(data);
+  const trs = w.document.querySelectorAll('#syncCheckTable tbody tr');
+  assert.strictEqual(trs.length, 2);
+  assert.strictEqual(trs[0].cells[0].textContent.trim(), 'experiment 103');
+  const bodyHtml = w.document.getElementById('syncCheckBody').innerHTML;
+  assert.ok(bodyHtml.includes('Compared with the last conversion stored in the ARC.'), bodyHtml);
+  assert.ok(bodyHtml.includes('Details') && bodyHtml.includes('elab2arc-metadata/sync.json'), bodyHtml);
 
-  // Toggle "Show only currently selected" -> shows strictly the 2 selected rows
-  w._test.renderSyncCheck(data, true);
-  assert.strictEqual(w.document.querySelectorAll('#syncCheckTable tbody tr').length, 2);
+  // Verify Elab2ArcSync.collectStatuses({ onlySelected: true }) never fetches or returns unselected ARC entries
+  const vm = require('vm');
+  vm.runInThisContext(fs.readFileSync(path.resolve(__dirname, '..', '..', 'js', 'modules', 'sync-state-20261130.js'), 'utf8'));
+  const Sync = globalThis.Elab2ArcSync;
+  const files = {
+    '/arc/assays/exp101/elab2arc-metadata/sync.json': JSON.stringify({
+      schema: 'elab2arc-sync/2',
+      source: { instance: 'https://elab.test', type: 'experiment', id: 101 },
+      target: 'assays/exp101',
+      entry: { id: 101, title: 'Old 101', body: '' },
+      isa: { sheets: {} }
+    }),
+    '/arc/assays/exp102/elab2arc-metadata/sync.json': JSON.stringify({
+      schema: 'elab2arc-sync/2',
+      source: { instance: 'https://elab.test', type: 'experiment', id: 102 },
+      target: 'assays/exp102',
+      entry: { id: 102, title: 'Old 102', body: '' },
+      isa: { sheets: {} }
+    })
+  };
+  const mockFs = {
+    existsSync: p => Boolean(files[p]) || p === '/arc/assays' || p === '/arc/assays/exp101' || p === '/arc/assays/exp102' || p === '/arc/assays/exp101/elab2arc-metadata' || p === '/arc/assays/exp102/elab2arc-metadata',
+    readdirSync: p => p === '/arc/assays' ? ['exp101', 'exp102'] : [],
+    statSync: p => ({ isDirectory: () => !files[p] }),
+    readFileSync: p => files[p],
+    promises: {
+      readdir: async p => {
+        if (p === '/arc/assays') return ['exp101', 'exp102'];
+        const err = new Error('ENOENT'); err.code = 'ENOENT'; throw err;
+      },
+      stat: async p => {
+        if (files[p] || p === '/arc/assays' || p === '/arc/assays/exp101' || p === '/arc/assays/exp102') {
+          return { isDirectory: () => !files[p] };
+        }
+        const err = new Error('ENOENT'); err.code = 'ENOENT'; throw err;
+      },
+      readFile: async p => {
+        if (files[p]) return files[p];
+        const err = new Error('ENOENT'); err.code = 'ENOENT'; throw err;
+      }
+    }
+  };
+  const fetchedIds = [];
+  const res = await Sync.collectStatuses({
+    fs: mockFs,
+    gitRoot: '/arc',
+    instance: 'https://elab.test/api/v2/',
+    extraEntries: [{ type: 'experiment', id: 103 }, { type: 'experiment', id: 104 }],
+    onlySelected: true,
+    fetchEntry: async (_type, id) => { fetchedIds.push(id); return { id, title: `Exp ${id}`, body: '' }; }
+  });
+  assert.deepStrictEqual(fetchedIds, [103, 104]);
+  assert.deepStrictEqual(res.rows.map(r => r.id), [103, 104]);
 });
 
 (async () => {
