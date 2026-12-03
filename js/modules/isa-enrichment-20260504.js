@@ -622,6 +622,69 @@
         }
       });
 
+      // Fix #4b — ARCtrl JSON-LD deduplication writes full FactorValue objects on the
+      // first sample and @id-only stubs ({"@id":"#FactorValue/..."}) on subsequent
+      // samples, while leaving study.factors empty for assay-level Factor [...] columns.
+      // Hydrate every stub with category/value/unit and register all used factors in study.factors
+      // so ISA-API (isatools.isajson.validate) never fails with KeyError('category').
+      if (!Array.isArray(study.factors)) study.factors = [];
+      var allStudySamples = [].concat(materials.samples || []);
+      (study.assays || []).forEach(function(a) {
+        if (a && a.materials && Array.isArray(a.materials.samples)) {
+          allStudySamples = allStudySamples.concat(a.materials.samples);
+        }
+      });
+      var fvById = {};
+      allStudySamples.forEach(function(sample) {
+        (sample.factorValues || []).forEach(function(fv) {
+          if (fv && typeof fv === 'object' && fv['@id'] && fv.category) {
+            fvById[fv['@id']] = fv;
+          }
+        });
+      });
+      var declaredFactorIds = {};
+      study.factors.forEach(function(f) {
+        if (f && f['@id']) declaredFactorIds[f['@id']] = true;
+      });
+      allStudySamples.forEach(function(sample) {
+        if (!Array.isArray(sample.factorValues)) sample.factorValues = [];
+        sample.factorValues = sample.factorValues.map(function(fv, fvIdx) {
+          if (!fv || typeof fv !== 'object') return fv;
+          var full = (!fv.category && fv['@id'] && fvById[fv['@id']]) ? fvById[fv['@id']] : null;
+          var catObj = fv.category || (full && full.category) || null;
+          var valObj = fv.value !== undefined ? fv.value : (full && full.value);
+          var unitObj = fv.unit !== undefined ? fv.unit : (full && full.unit);
+          var catId = '';
+          var factorName = '';
+          var factorType = null;
+          if (catObj && typeof catObj === 'object') {
+            catId = catObj['@id'] || ('#Factor/' + (catObj.factorName || ('Factor_' + fvIdx)));
+            factorName = catObj.factorName || nameFromId(catId);
+            factorType = catObj.factorType || { annotationValue: factorName };
+          } else {
+            var rawId = String(fv['@id'] || ('Factor_' + fvIdx));
+            var baseName = rawId.replace(/^#?FactorValue\//i, '').split('=')[0].trim() || ('Factor_' + fvIdx);
+            catId = '#Factor/' + baseName;
+            factorName = baseName;
+            factorType = { annotationValue: baseName };
+          }
+          if (!declaredFactorIds[catId]) {
+            study.factors.push({
+              '@id': catId,
+              factorName: factorName,
+              factorType: factorType
+            });
+            declaredFactorIds[catId] = true;
+          }
+          var out = {
+            category: { '@id': catId },
+            value: valObj !== undefined ? valObj : ''
+          };
+          if (unitObj !== undefined) out.unit = unitObj;
+          return out;
+        });
+      });
+
       // Fix #28 — protocol @id -> name lookup, used below to infer each
       // assay's measurementType/technologyType from what it actually runs.
       var protocolNameById = {};

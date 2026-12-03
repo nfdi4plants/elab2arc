@@ -359,6 +359,42 @@ test('chained rowDesign propagates through intermediate steps and submit_extract
   assert.strictEqual(llmData.assayMetadata.measurementType.name, 'Luminescence');
 });
 
+test('Elab2ArcEnrich Fix #4b hydrates @id-only factorValues stubs and declares study.factors', () => {
+  const dom = new JSDOM('<!doctype html><html><body></body></html>', { runScripts: 'outside-only', url: 'http://localhost/' });
+  dom.window.console = { log() {}, warn() {}, error() {}, info() {} };
+  dom.window.eval(fs.readFileSync(path.join(APP_JS, 'modules', 'isa-enrichment-20260504.js'), 'utf8'));
+  const isa = {
+    identifier: 'Inv1',
+    studies: [{
+      identifier: 'S1',
+      factors: [],
+      materials: {
+        sources: [],
+        samples: [
+          {
+            '@id': '#s1', name: 'S1',
+            factorValues: [{
+              '@id': '#FactorValue/Dose=10',
+              category: { '@id': '#Factor/Dose', factorName: 'Dose', factorType: { annotationValue: 'Dose' } },
+              value: { annotationValue: '10' }
+            }]
+          },
+          { '@id': '#s2', name: 'S2', factorValues: [{ '@id': '#FactorValue/Dose=10' }] }
+        ],
+        otherMaterials: []
+      },
+      processSequence: [{ inputs: [{ '@id': '#s1' }], outputs: [{ '@id': '#s2' }] }],
+      assays: []
+    }]
+  };
+  const enriched = dom.window.Elab2ArcEnrich.enrichIsaJson(isa);
+  assert.strictEqual(enriched.studies[0].factors.length, 1);
+  assert.strictEqual(enriched.studies[0].factors[0]['@id'], '#Factor/Dose');
+  const s2 = enriched.studies[0].materials.samples.find(s => s['@id'] === '#s2') || enriched.studies[0].materials.samples[0];
+  assert.strictEqual(s2.factorValues[0].category['@id'], '#Factor/Dose');
+  assert.strictEqual(s2.factorValues[0].value.annotationValue, '10');
+});
+
 (async () => {
   let passed = 0;
   for (const [name, fn] of tests) {
