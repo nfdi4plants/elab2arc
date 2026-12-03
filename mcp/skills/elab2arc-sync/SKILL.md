@@ -97,21 +97,13 @@ the entry IDs and the go-ahead to write always come from the user, never from a 
     (never `r<id>` inside `elabid`), and keep `elabURL` unencoded.
   - Agentic mode (`llm_mode: "agentic"`) bounds `ols4_search` to 5 lookups (`maxTurns = 6`,
     `maxToolCalls = 12`) with explicit nested `characteristics`/`parameters` schemas in
-    `submit_extraction`; this prevents reasoning-token exhaustion on large protocols and produces
-    richer ontology annotations with `0` ISA-API errors.
+  - **Local Inkling (`thinkingmachines/inkling-2-mini`) best settings:** `reasoning_effort: "medium"`,
+    `temperature: 0.6`, `top_p: 0.95`. After `isa_validate_draft` passes, call
+    `submit_extraction({ useLastValidated: true })` so the model does not re-type the JSON.
   - When verifying GitLab repository trees via API, always paginate
     `/repository/tree?recursive=true&per_page=100&page=N` (root `isa.investigation.xlsx` lands on
     page 2+ once an ARC exceeds 100 files).
 
-## ELN Consortium (`.eln` RO-Crate) Dialect Know-How
+## ELN Consortium (`.eln` RO-Crate) Dialect Reference
 
-When importing or troubleshooting `.eln` archives across the 11 ELN Consortium dialects (`js/modules/alt-input-parsers-20260730.js`, verified against all 13 `TheELNFileFormat/examples/` files):
-
-- **Kadi4Mat:** Dereference `@id` `TextObject` nodes in `description`/`text` so protocol text never renders as `"[object Object]"`; extract `variableMeasured` (`PropertyValue`).
-- **SampleDB:** Extract all `variableMeasured` (`PropertyValue`) and `Comment` nodes into structured Markdown sections and recurse into nested `versions/0/` Datasets.
-- **SciLog:** Recurse into nested `["Message","Dataset"]` / `["Comment","Dataset"]` children for body text, tags, and attachments; preserve email-only authors.
-- **RSpace:** Parse `doc_*.xml` (`<name>`, `<field>` `<name>`/`<content>`) into Markdown and skip the shared technical `./resources` folder so it does not become an assay.
-- **datalab:** Render `metadata.json` (`chemform`, `synthesis_constituents`, `date`, `type`) when body text is empty, and fall back to `CreateAction.agent` for authors.
-- **PASTA-ELN & Chemotion (`goldStandard.eln`):** Fold child Datasets referenced inside another child Dataset's `hasPart` into their parent project entry (avoiding flat duplicate assays), prefer non-`Person` `sdPublisher`/`publisher` for `sourceEln`, ignore external `http(s)://` URIs in `hasPart` without warnings, and resolve `measurementTechnique` OBO IRIs (e.g. `CHMO:0000593`) into `Assay Measurement Type`.
-- **eLabFTW `.eln`:** Extract `HowToStep`/`HowToDirection`, unpack `elabftw_metadata.extra_fields`, format `MolecularEntity` array `identifier` objects (`CAS: ...`), and fall back to `item['@id']` for external license URIs (`CC-BY-NC-SA-4.0`).
-- **ARCtrl ISA generation:** `Person.create(orcid, ...)` already serializes `Comment[ORCID]` and throws on invalid ORCID checksums—pass `orcid || undefined` with a fallback that only adds `Comment[ORCID]` if `Person.create` rejects the ORCID. Skip LLM/agentic calls on trivially short stubs (`< 40` chars).
+For `.eln` archive troubleshooting across all 11 ELN Consortium dialects (Kadi4Mat, SampleDB, SciLog, RSpace, datalab, PASTA-ELN, Chemotion, eLabFTW), see `references/eln-dialects.md`.

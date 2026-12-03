@@ -296,6 +296,69 @@ test('getAgenticSamplingParams selects model-card optimal temperature/top_p per 
   assert.ok(emptyCheck.errors.some(e => e.code === 'EMPTY_PROTOCOLS'));
 });
 
+test('chained rowDesign propagates through intermediate steps and submit_extraction({useLastValidated:true}) avoids re-typing JSON', async () => {
+  // 1. Compact AGENT_TOOLS schema check (slimmed from 5195 chars)
+  const schemaChars = JSON.stringify(ArcAgent.AGENT_TOOLS).length;
+  assert.ok(schemaChars < 3800, `Expected compact AGENT_TOOLS (<3800 chars), got ${schemaChars}`);
+
+  // 2. Intermediate step with inputs:[], outputs:[] OR repeated upstream dimension (Run) preserves 6-row chain before 5-dose expansion = 30 rows
+  const chained = {
+    samples: [{ name: 'S1' }, { name: 'S2' }, { name: 'S3' }],
+    protocols: [
+      { name: 'Preculture', inputs: [], outputs: [], rowDesign: { inputs: ['S1', 'S2', 'S3'], factors: [{ name: 'Run', values: ['R1', 'R2'], asParameter: true }], outputSuffix: 'pre' } },
+      { name: 'Growth', inputs: [], outputs: [], rowDesign: { factors: [{ name: 'Run', values: ['R1', 'R2'], asParameter: true }], outputSuffix: 'grow' } },
+      { name: 'Wash', inputs: [], outputs: [], parameters: [{ name: 'Buffer', value: 'M9' }] },
+      { name: 'Treatment', inputs: [], outputs: [], rowDesign: { factors: [{ name: 'Dose', values: ['0', '1', '4', '16', '64'], unit: 'µM' }], outputSuffix: 'tx' } }
+    ]
+  };
+  ArcAgent.materializeDesignRows(chained);
+  assert.strictEqual(chained.protocols[0].outputs.length, 6);
+  assert.strictEqual(chained.protocols[1].inputs.length, 6);
+  assert.strictEqual(chained.protocols[1].outputs.length, 6);
+  assert.strictEqual(chained.protocols[2].inputs.length, 6);
+  assert.strictEqual(chained.protocols[2].outputs.length, 6);
+  assert.strictEqual(chained.protocols[3].inputs.length, 30);
+  assert.strictEqual(chained.protocols[3].outputs.length, 30);
+
+  // 3. submit_extraction({ useLastValidated: true }) returns the cached validated draft directly
+  let turn = 0;
+  const mockLlm = {
+    getSelectedProvider: () => 'mock',
+    getSelectedModel: () => 'mock-model',
+    async chatCompletion() {
+      turn++;
+      if (turn === 1) {
+        return {
+          content: '',
+          toolCalls: [{
+            id: 'c1',
+            name: 'isa_validate_draft',
+            argumentsText: JSON.stringify(chained),
+            arguments: chained
+          }]
+        };
+      }
+      return {
+        content: '',
+        toolCalls: [{
+          id: 'c2',
+          name: 'submit_extraction',
+          argumentsText: '{"useLastValidated":true}',
+          arguments: { useLastValidated: true, assayMetadata: { measurementType: { name: 'Luminescence' } } }
+        }]
+      };
+    }
+  };
+  const { llmData, report } = await ArcAgent.runExtractionAgent({
+    protocolText: 'Grow S1, S2, S3 in 2 runs, wash in M9, treat with 0-64 µM dose.',
+    llmImpl: mockLlm
+  });
+  assert.strictEqual(report.mode, 'agentic');
+  assert.strictEqual(report.turns, 2);
+  assert.strictEqual(llmData.protocols[3].outputs.length, 30);
+  assert.strictEqual(llmData.assayMetadata.measurementType.name, 'Luminescence');
+});
+
 (async () => {
   let passed = 0;
   for (const [name, fn] of tests) {

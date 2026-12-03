@@ -1749,7 +1749,9 @@ Return ONLY valid JSON, no additional text.`;
         if (sampling.repetition_penalty !== undefined) requestBody.repetition_penalty = sampling.repetition_penalty;
       }
       if (isLocalOrCustom || provider === 'dataplan' || provider === 'dataplan-gemma') {
-        if (model.includes('gpt-oss') || model.toLowerCase().includes('inkling')) {
+        if (model.toLowerCase().includes('inkling')) {
+          requestBody.reasoning_effort = 'medium';
+        } else if (model.includes('gpt-oss')) {
           requestBody.reasoning_effort = 'low';
         } else {
           requestBody.enable_thinking = false;

@@ -205,9 +205,7 @@ function createServer() {
   server.registerTool('check_arc_changes', {
     title: 'Check ARC for eLabFTW changes',
     description:
-      'Read-only for the ARC remote (it clones the ARC; nothing is pushed). Compares every eLabFTW entry the ARC ' +
-      'has a sync record for (<target>/elab2arc-metadata/sync.json in the ARC), plus the given entries, with the live notebook. ' +
-      'Reports per entry: new, changed, unchanged, missing (ARC folder gone), deleted (gone from eLabFTW), ...' + UNTRUSTED,
+      'Read-only: clones the ARC and compares elab2arc-metadata/sync.json records (plus extra IDs) against eLabFTW, returning per-entry status (new/changed/unchanged/missing/deleted).' + UNTRUSTED,
     inputSchema: z.object({
       arc_url: arcUrl,
       target_path: targetPath,
@@ -235,12 +233,8 @@ function createServer() {
   server.registerTool('convert_entries', {
     title: 'Convert eLabFTW entries into the ARC',
     description:
-      'Converts eLabFTW entries into ARC assays/studies (protocol markdown, ISA metadata, attachments), ' +
-      'commits each entry with eLabFTW-* git trailers and pushes the main branch of the ARC (never forced: changes ' +
-      'others pushed meanwhile are merged in; if they overlap, nothing is pushed and the entry is reported as failed). ' +
-      'Requires at least one experiment or resource ID. ' +
-      'With only_changed=true (default) entries unchanged since their last conversion into this ARC are skipped. ' +
-      'Writes to a shared repository: get the user\'s explicit confirmation of the ARC and the entries first.' + UNTRUSTED,
+      'Converts eLabFTW entries into ARC assays/studies, commits with eLabFTW-* trailers, and safely pushes main (merges remote changes; never force-pushes). ' +
+      'Requires >=1 ID. Default only_changed=true skips unchanged entries. Ask the user to confirm ARC and entry IDs before calling.' + UNTRUSTED,
     inputSchema: z.object({
       arc_url: arcUrl,
       target_path: targetPath,
@@ -325,7 +319,7 @@ function createServer() {
 
   server.registerTool('validate_arc_isa', {
     title: 'Validate ARC ISA workbooks',
-    description: 'Read-only: clones the ARC in memfs and validates isa.investigation.xlsx + isa.assay.xlsx via ARCtrl round-trip, ISA enrichment, and structural/referential checks.' + UNTRUSTED,
+    description: 'Read-only: clones the ARC in memfs and validates ISA workbooks via ARCtrl round-trip + structural checks.' + UNTRUSTED,
     inputSchema: z.object({
       arc_url: arcUrl,
       target_path: targetPath

@@ -592,20 +592,20 @@
   }
 
   // ---------------------------------------------------------------------------
-  // OpenAI-compatible Tool Definitions for the In-Browser Agent
+  // OpenAI-compatible Tool Definitions for the In-Browser Agent (compact schema)
   // ---------------------------------------------------------------------------
   const AGENT_TOOLS = [
     {
       type: 'function',
       function: {
         name: 'ols4_search',
-        description: 'Search EBI OLS4 ontologies (OBI, EFO, UO, NCIT, NCBITaxon, PATO, etc.) for a verified ontology term, OBO ID, and IRI.',
+        description: 'Search OLS4 (NCBITaxon, OBI, UO, EFO, NCIT) for verified OBO IDs/IRIs.',
         parameters: {
           type: 'object',
           properties: {
-            query: { type: 'string', description: 'Term to search, e.g. "Escherichia coli", "temperature", "DNA extraction"' },
-            ontology: { type: 'string', description: 'Optional ontology prefix filter, e.g. "ncbitaxon", "obi", "uo", "efo", "ncit"' },
-            rows: { type: 'integer', minimum: 1, maximum: 10, description: 'Max results (default 5)' }
+            query: { type: 'string', description: 'Term, e.g. "Escherichia coli"' },
+            ontology: { type: 'string', description: 'Optional prefix: ncbitaxon, obi, uo, efo, ncit' },
+            rows: { type: 'integer', minimum: 1, maximum: 10 }
           },
           required: ['query']
         }
@@ -615,12 +615,12 @@
       type: 'function',
       function: {
         name: 'eln_get_linked_entry',
-        description: 'Fetch a linked experiment or resource referenced by ID in the current protocol on the same ELN instance.',
+        description: 'Fetch a linked ELN experiment/resource by numeric ID.',
         parameters: {
           type: 'object',
           properties: {
-            id: { type: 'integer', description: 'Numeric ELN entry ID' },
-            type: { type: 'string', enum: ['experiment', 'resource'], description: 'Entry type (default experiment)' }
+            id: { type: 'integer' },
+            type: { type: 'string', enum: ['experiment', 'resource'] }
           },
           required: ['id']
         }
@@ -630,12 +630,13 @@
       type: 'function',
       function: {
         name: 'isa_validate_draft',
-        description: 'Validate a candidate {samples, protocols} extraction for ISA structural/array-length/dataFile invariants before final submission.',
+        description: 'Validate {samples, protocols, assayMetadata?} and expand rowSource/rowDesign before submitting.',
         parameters: {
           type: 'object',
           properties: {
             samples: { type: 'array', items: { type: 'object' } },
-            protocols: { type: 'array', items: { type: 'object' } }
+            protocols: { type: 'array', items: { type: 'object' } },
+            assayMetadata: { type: 'object' }
           },
           required: ['samples', 'protocols']
         }
@@ -645,10 +646,11 @@
       type: 'function',
       function: {
         name: 'submit_extraction',
-        description: 'Submit the final verified ISA extraction JSON ({samples, protocols}) and finish the task.',
+        description: 'Finish and submit the verified extraction. Pass {useLastValidated:true} after a passing isa_validate_draft to avoid re-sending JSON.',
         parameters: {
           type: 'object',
           properties: {
+            useLastValidated: { type: 'boolean', description: 'Submit the last passing isa_validate_draft directly without re-typing JSON' },
             samples: {
               type: 'array',
               items: {
@@ -664,8 +666,8 @@
                         category: { type: 'string' },
                         value: { type: 'string' },
                         unit: { type: 'string' },
-                        termSource: { type: 'string', description: 'Ontology prefix from ols4_search, e.g. NCBITAXON, OBI, EFO, NCIT, UO' },
-                        termAccession: { type: 'string', description: 'Verified OBO ID or IRI from ols4_search, e.g. NCBITaxon:562' }
+                        termSource: { type: 'string' },
+                        termAccession: { type: 'string' }
                       },
                       required: ['category', 'value']
                     }
@@ -688,21 +690,19 @@
                       type: 'object',
                       properties: {
                         name: { type: 'string' },
-                        value: { description: 'Single string value or per-row array of strings matching inputs length' },
-                        unit: { type: 'string' },
-                        description: { type: 'string' }
+                        value: { description: 'Scalar string or per-row array' },
+                        unit: { type: 'string' }
                       },
                       required: ['name', 'value']
                     }
                   },
                   factors: {
                     type: 'array',
-                    description: 'Independent experimental variables varied across conditions (e.g. treatment compound/dose, stress, timepoint)',
                     items: {
                       type: 'object',
                       properties: {
                         name: { type: 'string' },
-                        value: { description: 'Single string value or per-row array of strings matching inputs length' },
+                        value: { description: 'Scalar string or per-row array' },
                         unit: { type: 'string' },
                         termSource: { type: 'string' },
                         termAccession: { type: 'string' }
@@ -714,37 +714,33 @@
                   dataFiles: { type: 'array', items: { type: 'string' } },
                   rowSource: {
                     type: 'object',
-                    description: 'Optional: bind a detected source table (e.g. T1) so JS deterministically expands ALL table rows without manual transcription.',
+                    description: 'Bind Detected Table ID (e.g. T1) to expand all rows.',
                     properties: {
-                      table: { type: 'string', description: 'Table ID from Detected Tables, e.g. "T1"' },
-                      columnMap: {
-                        type: 'object',
-                        description: 'Map source column header -> "input" | "output" | "dataFile" | "param:<Name>" | "factor:<Name>"'
-                      }
+                      table: { type: 'string' },
+                      columnMap: { type: 'object', description: 'Header -> input|output|dataFile|param:<Name>|factor:<Name>' }
                     },
                     required: ['table', 'columnMap']
                   },
                   rowDesign: {
                     type: 'object',
-                    description: 'Optional: declaratively expand a factorial or multi-run design (inputs × factors × replicates) into 1 ISA row per instance without manually transcribing dozens/hundreds of rows.',
+                    description: 'Expand factorial/multi-run design (inputs × factors × replicates).',
                     properties: {
-                      inputs: { type: 'array', items: { type: 'string' }, description: 'Base input sample/material names (omit to inherit previous protocol outputs)' },
+                      inputs: { type: 'array', items: { type: 'string' } },
                       factors: {
                         type: 'array',
-                        description: 'Factor or run/batch dimensions to cross with inputs (Cartesian product)',
                         items: {
                           type: 'object',
                           properties: {
                             name: { type: 'string' },
                             values: { type: 'array', items: { type: 'string' } },
                             unit: { type: 'string' },
-                            asParameter: { type: 'boolean', description: 'Set true to emit as Parameter [...] (e.g. Run ID, Dilution) instead of Factor [...]' }
+                            asParameter: { type: 'boolean' }
                           },
                           required: ['name', 'values']
                         }
                       },
-                      replicates: { type: 'integer', minimum: 1, maximum: 24, description: 'Number of replicates per combination (default 1)' },
-                      outputSuffix: { type: 'string', description: 'Short suffix for unique output names (e.g. "treated", "plate", "seq")' }
+                      replicates: { type: 'integer', minimum: 1, maximum: 24 },
+                      outputSuffix: { type: 'string' }
                     }
                   }
                 },
@@ -753,14 +749,12 @@
             },
             assayMetadata: {
               type: 'object',
-              description: 'Optional ISA assay measurementType and technologyType (grounded via ols4_search when helpful)',
               properties: {
                 measurementType: { type: 'object', properties: { name: { type: 'string' }, termSource: { type: 'string' }, termAccession: { type: 'string' } } },
                 technologyType: { type: 'object', properties: { name: { type: 'string' }, termSource: { type: 'string' }, termAccession: { type: 'string' } } }
               }
             }
-          },
-          required: ['samples', 'protocols']
+          }
         }
       }
     }
@@ -964,6 +958,9 @@
     if (!llmData || !Array.isArray(llmData.protocols)) return llmData;
     const sanitizeTag = s => String(s || '').trim().replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 24);
     let prevOutputs = [];
+    // Track dimensions already crossed upstream so downstream chained protocols
+    // that repeat e.g. { name: "Run", values: [...] } propagate instead of re-crossing!
+    let prevExpandedDimNames = new Set();
 
     for (const proto of llmData.protocols) {
       if (!proto || typeof proto !== 'object') continue;
@@ -973,22 +970,50 @@
       }
       const rd = proto.rowDesign;
       if (!rd || typeof rd !== 'object') {
+        const noInputs = !Array.isArray(proto.inputs) || proto.inputs.length === 0;
+        const noOutputs = !Array.isArray(proto.outputs) || proto.outputs.length === 0;
+        if (noInputs && noOutputs && prevOutputs.length > 1 && prevOutputs.length <= 100) {
+          const stepTag = sanitizeTag(proto.name || 'step') || 'step';
+          proto.inputs = prevOutputs.slice();
+          proto.outputs = prevOutputs.map((inp) => `${inp}_${stepTag}`);
+          proto._designMaterialized = true;
+        }
         if (Array.isArray(proto.outputs) && proto.outputs.length) prevOutputs = proto.outputs;
         continue;
       }
 
-      const baseInputs = (Array.isArray(rd.inputs) && rd.inputs.length)
+      const explicitInputs = (Array.isArray(rd.inputs) && rd.inputs.length)
         ? rd.inputs.map(v => String(v || '').trim()).filter(Boolean)
         : ((Array.isArray(proto.inputs) && proto.inputs.length)
           ? proto.inputs.map(v => String(v || '').trim()).filter(Boolean)
-          : prevOutputs.slice());
-      const dims = Array.isArray(rd.factors)
+          : []);
+      const inheritedFromPrev = explicitInputs.length === 0 && prevOutputs.length > 0;
+      const baseInputs = inheritedFromPrev ? prevOutputs.slice() : explicitInputs;
+      if (!inheritedFromPrev) prevExpandedDimNames = new Set();
+
+      const rawDims = Array.isArray(rd.factors)
         ? rd.factors.filter(d => d && d.name && Array.isArray(d.values) && d.values.length > 0)
         : [];
+      // Skip re-crossing dimensions already expanded upstream on inherited inputs
+      const dims = inheritedFromPrev
+        ? rawDims.filter(d => !prevExpandedDimNames.has(String(d.name).trim().toLowerCase()))
+        : rawDims;
       const reps = Math.max(1, Math.min(24, Number.isInteger(rd.replicates) ? rd.replicates : 1));
 
-      if (!baseInputs.length || (!dims.length && reps <= 1)) {
+      if (!baseInputs.length) {
         if (Array.isArray(proto.outputs) && proto.outputs.length) prevOutputs = proto.outputs;
+        continue;
+      }
+      if (!dims.length && reps <= 1) {
+        if (inheritedFromPrev && baseInputs.length > 1) {
+          const stepTag = sanitizeTag(rd.outputSuffix || proto.name || 'step') || 'step';
+          proto.inputs = baseInputs;
+          proto.outputs = baseInputs.map(inp => `${inp}_${stepTag}`);
+          proto._designMaterialized = true;
+          prevOutputs = proto.outputs;
+        } else if (Array.isArray(proto.outputs) && proto.outputs.length) {
+          prevOutputs = proto.outputs;
+        }
         continue;
       }
 
@@ -1055,6 +1080,7 @@
       }
 
       proto._designMaterialized = true;
+      dims.forEach(d => prevExpandedDimNames.add(String(d.name).trim().toLowerCase()));
       prevOutputs = proto.outputs;
     }
     return llmData;
@@ -1212,7 +1238,7 @@
       '7. Canonical ARCtrl pattern example (structure only, never copy values):',
       '   - Sequential step: { name: "Incubation", inputs: ["S1","S2"], outputs: ["S1_inc","S2_inc"], parameters: [{ name: "Temperature", value: "37", unit: "°C" }, { name: "Duration", value: "16", unit: "h" }] }',
       '   - Factorial treatment step: { name: "Dose_treatment", inputs: [], outputs: [], parameters: [{ name: "Volume", value: "200", unit: "µL" }], rowDesign: { factors: [{ name: "Compound concentration", values: ["0","10","50"], unit: "µM" }], outputSuffix: "dose" } }',
-      '8. Finish quickly: after at most 1-2 lookup turns, validate once with isa_validate_draft (fix any errors or COLLAPSED_FACTOR_ARRAY/UNCOVERED_TABLE warnings) and immediately call submit_extraction.'
+      '8. Finish quickly: after at most 1-2 lookup turns, validate once with isa_validate_draft (fix any errors or COLLAPSED_FACTOR_ARRAY/UNCOVERED_TABLE warnings); once validation passes, call submit_extraction({ useLastValidated: true }) so you do not need to re-type the JSON.'
     ].join('\n');
 
     const outlineLines = [];
@@ -1390,8 +1416,20 @@
             report.validationOk = toolResult.ok;
             if (toolResult.ok && Array.isArray(draftCopy.protocols) && draftCopy.protocols.length > 0) {
               lastValidDraft = draftCopy;
+              toolResult = {
+                ...toolResult,
+                hint: 'Draft passed validation and is cached. Call submit_extraction({ useLastValidated: true }) now without re-typing JSON (you may also include assayMetadata).'
+              };
             }
           } else if (tc.name === 'submit_extraction') {
+            if (args.useLastValidated === true && lastValidDraft) {
+              if (args.assayMetadata && typeof args.assayMetadata === 'object') {
+                lastValidDraft.assayMetadata = args.assayMetadata;
+              }
+              report.validationOk = true;
+              report.toolCalls.push({ name: tc.name, ok: true });
+              return { llmData: lastValidDraft, report };
+            }
             const candidate = {
               samples: Array.isArray(args.samples) ? JSON.parse(JSON.stringify(args.samples)) : [],
               protocols: Array.isArray(args.protocols) ? JSON.parse(JSON.stringify(args.protocols)) : [],
