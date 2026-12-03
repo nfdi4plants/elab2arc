@@ -678,9 +678,9 @@
           }
           var out = {
             category: { '@id': catId },
-            value: valObj !== undefined ? valObj : ''
+            value: (valObj !== undefined && valObj !== null) ? valObj : ''
           };
-          if (unitObj !== undefined) out.unit = unitObj;
+          if (unitObj && typeof unitObj === 'object') out.unit = unitObj;
           return out;
         });
       });
