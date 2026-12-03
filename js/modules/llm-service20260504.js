@@ -1260,25 +1260,9 @@ Return ONLY valid JSON, no additional text.`;
               requestBody.repetition_penalty = 1.1;
             }
 
-            // Disable thinking/reasoning mode for providers that support it
-            // This prevents the model from generating analysis text before the JSON response
-            if (isLocalOrCustom || provider === 'dataplan' || provider === 'dataplan-gemma') {
-              if (model.includes('gpt-oss')) {
-                // gpt-oss models use reasoning_effort (harmony format) rather than enable_thinking
-                requestBody.reasoning_effort = 'low';
-                console.log('[Datamap LLM] Set low reasoning effort for gpt-oss model:', model);
-              } else if (model.toLowerCase().includes('inkling')) {
-                requestBody.reasoning_effort = 'low';
-                console.log('[Datamap LLM] Set reasoning_effort=low for Inkling model:', model);
-              } else {
-                requestBody.enable_thinking = false;
-                // Jinja templates such as LFM3/oMLX read enable_thinking inside chat_template_kwargs
-                if (isLocalOrCustom) {
-                  requestBody.chat_template_kwargs = { enable_thinking: false };
-                }
-                console.log('[Datamap LLM] Disabled thinking mode for provider:', provider);
-              }
-            }
+            // Apply model-specific thinking/reasoning budget defaults across all providers
+            // (prevents unbounded reasoning loops on GLM-5/Kimi-K3 and analysis preambles before JSON).
+            applyModelThinkingParams(requestBody, model, provider, 'oneshot');
 
             if (useJsonResponseFormat) {
               requestBody.response_format = { type: 'json_object' };
@@ -1684,7 +1668,8 @@ Return ONLY valid JSON, no additional text.`;
       return { temperature: 1.0, top_p: 0.95, repetition_penalty: 1.1 };
     }
     if (m.includes('kimi')) {
-      return { temperature: 1.0, top_p: 0.95 };
+      // Kimi instant mode (thinking: disabled) requires temperature=0.6
+      return { temperature: 0.6, top_p: 0.95 };
     }
     if (m.includes('minimax') || m.includes('glm')) {
       return { temperature: 0.4, top_p: 0.95 };
@@ -1693,6 +1678,44 @@ Return ONLY valid JSON, no additional text.`;
       return { temperature: 0.6, top_p: 0.95 };
     }
     return { temperature: 0.2 };
+  }
+
+  /**
+   * Apply model-specific thinking/reasoning budget controls in both one-shot and
+   * agentic modes. Applied unconditionally across all providers for Kimi and GLM
+   * models so large protocols never overflow max_tokens in unbounded reasoning.
+   */
+  function applyModelThinkingParams(requestBody, model, provider, mode = 'agentic') {
+    const m = String(model || '').toLowerCase();
+    const isLocalOrCustom = provider === 'lmstudio' || provider === 'ollama' || provider === 'custom';
+
+    if (m.includes('kimi')) {
+      // Kimi instant mode avoids >70k-char reasoning overflow and runs ~15x faster;
+      // Kimi/Ark API requires temperature=0.6 when thinking.type === 'disabled'.
+      requestBody.thinking = { type: 'disabled' };
+      requestBody.enable_thinking = false;
+      requestBody.temperature = 0.6;
+      return requestBody;
+    }
+    if (m.includes('glm')) {
+      // GLM-5 on Volcengine Ark rejects thinking.type='disabled' with HTTP 400;
+      // reasoning_effort='low' bounds reasoning cleanly (~10x faster, zero overflow).
+      requestBody.reasoning_effort = 'low';
+      return requestBody;
+    }
+    if (isLocalOrCustom || provider === 'dataplan' || provider === 'dataplan-gemma') {
+      if (m.includes('inkling')) {
+        requestBody.reasoning_effort = mode === 'agentic' ? 'medium' : 'low';
+      } else if (m.includes('gpt-oss')) {
+        requestBody.reasoning_effort = 'low';
+      } else {
+        requestBody.enable_thinking = false;
+        if (isLocalOrCustom) {
+          requestBody.chat_template_kwargs = { enable_thinking: false };
+        }
+      }
+    }
+    return requestBody;
   }
 
   /**
@@ -1748,18 +1771,7 @@ Return ONLY valid JSON, no additional text.`;
         if (sampling.top_p !== undefined) requestBody.top_p = sampling.top_p;
         if (sampling.repetition_penalty !== undefined) requestBody.repetition_penalty = sampling.repetition_penalty;
       }
-      if (isLocalOrCustom || provider === 'dataplan' || provider === 'dataplan-gemma') {
-        if (model.toLowerCase().includes('inkling')) {
-          requestBody.reasoning_effort = 'medium';
-        } else if (model.includes('gpt-oss')) {
-          requestBody.reasoning_effort = 'low';
-        } else {
-          requestBody.enable_thinking = false;
-          if (isLocalOrCustom) {
-            requestBody.chat_template_kwargs = { enable_thinking: false };
-          }
-        }
-      }
+      applyModelThinkingParams(requestBody, model, provider, 'agentic');
       if (Array.isArray(tools) && tools.length > 0) {
         requestBody.tools = tools;
         requestBody.tool_choice = toolChoice || 'auto';
@@ -1963,6 +1975,7 @@ Return ONLY valid JSON, no additional text.`;
   window.Elab2ArcLLM = {
     getSelectedModel: getSelectedModel,
     getAgenticSamplingParams: getAgenticSamplingParams,
+    applyModelThinkingParams: applyModelThinkingParams,
     getModelContextWindow: getModelContextWindow,
     getDefaultMaxTokens: getDefaultMaxTokens,
     estimateTokens: estimateTokens,

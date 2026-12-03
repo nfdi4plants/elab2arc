@@ -283,12 +283,34 @@ test('getAgenticSamplingParams selects model-card optimal temperature/top_p per 
   w.eval(fs.readFileSync(path.join(APP_JS, 'modules', 'llm-service20260504.js'), 'utf8'));
   const fn = m => ({ ...w.Elab2ArcLLM.getAgenticSamplingParams(m) });
   assert.deepStrictEqual(fn('deepseek-ai/DeepSeek-V4.1-Flash'), { temperature: 1.0, top_p: 0.95, repetition_penalty: 1.1 });
-  assert.deepStrictEqual(fn('kimi-k3.1-pro'), { temperature: 1.0, top_p: 0.95 });
+  assert.deepStrictEqual(fn('kimi-k3.1-pro'), { temperature: 0.6, top_p: 0.95 });
   assert.deepStrictEqual(fn('MiniMax-M3.1-Flash'), { temperature: 0.4, top_p: 0.95 });
   assert.deepStrictEqual(fn('glm-5.3-flash'), { temperature: 0.4, top_p: 0.95 });
   assert.deepStrictEqual(fn('thinkingmachines/inkling-2-mini'), { temperature: 0.6, top_p: 0.95 });
   assert.deepStrictEqual(fn('Qwen/Qwen3-32B'), { temperature: 0.6, top_p: 0.95 });
   assert.deepStrictEqual(fn('gpt-4o'), { temperature: 0.2 });
+
+  // Thinking-budget controls apply across ALL providers and both one-shot & agentic modes for Kimi & GLM
+  const apply = (model, provider, mode) => {
+    const body = { model, temperature: 0.1 };
+    w.Elab2ArcLLM.applyModelThinkingParams(body, model, provider, mode);
+    return JSON.parse(JSON.stringify(body));
+  };
+  for (const prov of ['custom', 'together', 'openrouter', 'dataplan']) {
+    for (const mode of ['oneshot', 'agentic']) {
+      const k = apply('kimi-k3.1-pro', prov, mode);
+      assert.deepStrictEqual(k.thinking, { type: 'disabled' });
+      assert.strictEqual(k.enable_thinking, false);
+      assert.strictEqual(k.temperature, 0.6);
+
+      const g = apply('glm-5.3-flash', prov, mode);
+      assert.strictEqual(g.reasoning_effort, 'low');
+      assert.strictEqual(g.thinking, undefined);
+      assert.strictEqual(g.enable_thinking, undefined);
+    }
+  }
+  assert.strictEqual(apply('thinkingmachines/inkling-2-mini', 'custom', 'agentic').reasoning_effort, 'medium');
+  assert.strictEqual(apply('thinkingmachines/inkling-2-mini', 'custom', 'oneshot').reasoning_effort, 'low');
 
   // Empty protocols must be rejected by validateLlmDataDraft
   const emptyCheck = ArcAgent.validateLlmDataDraft({ samples: [], protocols: [] });
