@@ -701,19 +701,38 @@
         // Fix #28 — infer from the assay's own protocol names (matched against
         // ISA-API's registered config list) rather than defaulting every
         // assay to metagenome sequencing regardless of content.
+        var isRegisteredPair = function(mtVal, ttVal) {
+          var mtL = String(mtVal || '').trim().toLowerCase();
+          var ttL = String(ttVal || '').trim().toLowerCase();
+          if (!mtL || !ttL) return false;
+          if (mtL === MEASUREMENT_TYPE_DEFAULT.annotationValue.toLowerCase() &&
+              ttL === TECHNOLOGY_TYPE_DEFAULT.annotationValue.toLowerCase()) return true;
+          for (var pIdx = 0; pIdx < MEASUREMENT_TYPE_PATTERNS.length; pIdx++) {
+            var pat = MEASUREMENT_TYPE_PATTERNS[pIdx];
+            if (mtL === pat.measurementType.annotationValue.toLowerCase() &&
+                ttL === pat.technologyType.annotationValue.toLowerCase()) return true;
+          }
+          return false;
+        };
         if (!assay.measurementType || !assay.measurementType.annotationValue ||
-            !assay.technologyType || !assay.technologyType.annotationValue) {
+            !assay.technologyType || !assay.technologyType.annotationValue ||
+            !isRegisteredPair(assay.measurementType.annotationValue, assay.technologyType.annotationValue)) {
           var assayProtocolNames = (assay.processSequence || []).map(function(proc) {
             var pid = proc.executesProtocol && proc.executesProtocol['@id'];
             return pid ? protocolNameById[pid] : '';
           });
+          if (assay.measurementType && assay.measurementType.annotationValue) {
+            assayProtocolNames.unshift(assay.measurementType.annotationValue);
+          }
           var inferred = inferMeasurementTechnologyType(assayProtocolNames);
-          if (!assay.measurementType || !assay.measurementType.annotationValue) {
-            assay.measurementType = inferred.measurementType;
+          // Preserve custom non-ISA-config labels in comments so no semantic detail is lost
+          if (assay.measurementType && assay.measurementType.annotationValue &&
+              assay.measurementType.annotationValue.toLowerCase() !== inferred.measurementType.annotationValue.toLowerCase()) {
+            if (!Array.isArray(assay.comments)) assay.comments = [];
+            assay.comments.push({ name: 'Original Measurement Type', value: assay.measurementType.annotationValue });
           }
-          if (!assay.technologyType || !assay.technologyType.annotationValue) {
-            assay.technologyType = inferred.technologyType;
-          }
+          assay.measurementType = inferred.measurementType;
+          assay.technologyType = inferred.technologyType;
         }
         if (!assay.materials) assay.materials = { sources: [], samples: [], otherMaterials: [] };
         if (!Array.isArray(assay.materials.sources)) assay.materials.sources = [];
