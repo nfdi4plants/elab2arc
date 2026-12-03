@@ -214,7 +214,7 @@ video {
               Selected eLabFTW Experiment ID&nbsp;ℹ️</button>
           </label>
           <textarea type="text" name="elabid" class="form-control " autocomplete="username" id="elabExperimentid"
-            aria-describedby="elabexpHelp" onchange="elabCheckSync();elabListSync()"></textarea>
+            aria-describedby="elabexpHelp" oninput="elabListSync()" onchange="elabCheckSync();elabListSync()"></textarea>
           <div id="elabexpHelp" class="form-text d-none">Experiment ID can be found in the address bar of the browser.
           </div>
         </div>
@@ -225,7 +225,7 @@ video {
               Selected eLabFTW Resource ID&nbsp;ℹ️</button>
           </label>
           <textarea type="text" name="elabid" class="form-control " autocomplete="username" id="elabResourceid"
-            aria-describedby="elabresourceHelp" onchange="elabCheckSync();elabListSync()"></textarea>
+            aria-describedby="elabresourceHelp" oninput="elabListSync()" onchange="elabCheckSync();elabListSync()"></textarea>
           <div id="elabresourceHelp" class="form-text d-none">Experiment ID can be found in the address bar of the
             browser.
           </div>
