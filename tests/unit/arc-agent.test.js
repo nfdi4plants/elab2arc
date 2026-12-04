@@ -432,6 +432,29 @@ function makeSseResponse(lines) {
     assert.equal(outlierRes.scores.find(s => s.idx === 0).isHighOutlier, true);
     assert.equal(outlierRes.scores.find(s => s.idx === 3).isLowOutlier, true);
     assert.ok(outlierRes.selectedIndex === 1 || outlierRes.selectedIndex === 2, 'clean 40-row peer must beat 200-row and 13-row outliers');
+
+    // Cross-datasheet alignment checks: UNEXPANDED_SAMPLES & BROKEN_SHEET_ALIGNMENT
+    const collapsedSamplesDraft = {
+      samples: Array.from({ length: 10 }, (_, i) => ({ name: `S${i + 1}`, organism: 'E. coli', characteristics: [] })),
+      protocols: [
+        { name: 'Cultivation', inputs: ['E. coli'], outputs: ['Culture'], parameters: [] },
+        { name: 'Harvest', inputs: ['Culture'], outputs: ['Pellet'], parameters: [] }
+      ]
+    };
+    const chkUnexp = w.Elab2ArcAgent.validateLlmDataDraft(collapsedSamplesDraft, protoText, []);
+    assert.ok(chkUnexp.warnings.some(x => x.code === 'UNEXPANDED_SAMPLES'), 'must flag UNEXPANDED_SAMPLES when 10 samples collapse to 1 protocol input');
+    assert.equal(w.Elab2ArcAgent.scoreExtractionCandidate(collapsedSamplesDraft, protoText, [], 2).penalized, true);
+
+    const brokenChainDraft = {
+      samples: Array.from({ length: 5 }, (_, i) => ({ name: `S${i + 1}`, organism: 'E. coli', characteristics: [] })),
+      protocols: [
+        { name: 'Cultivation', inputs: ['S1', 'S2', 'S3', 'S4', 'S5'], outputs: ['O1', 'O2', 'O3', 'O4', 'O5'], parameters: [] },
+        { name: 'Washing', inputs: ['O1'], outputs: ['W1'], parameters: [] }
+      ]
+    };
+    const chkBroken = w.Elab2ArcAgent.validateLlmDataDraft(brokenChainDraft, protoText, []);
+    assert.ok(chkBroken.warnings.some(x => x.code === 'BROKEN_SHEET_ALIGNMENT'), 'must flag BROKEN_SHEET_ALIGNMENT when 5 outputs collapse to 1 input on Washing');
+    assert.equal(w.Elab2ArcAgent.scoreExtractionCandidate(brokenChainDraft, protoText, [], 6).penalized, true);
   }
 
   console.log('arc-agent: 8/8 test groups passed');

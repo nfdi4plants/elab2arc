@@ -505,6 +505,34 @@
       }
     }
 
+    // Cross-datasheet alignment checks (Sample sheet -> Step 1 -> Step i+1)
+    {
+      const nSamples = Array.isArray(llmData.samples) ? llmData.samples.length : 0;
+      const maxProtoRows = protocols.reduce((m, p) => Math.max(m, Array.isArray(p?.inputs) ? p.inputs.length : 0), 0);
+      if (nSamples >= 3 && protocols.length > 0 && maxProtoRows < nSamples) {
+        warnings.push({
+          code: 'UNEXPANDED_SAMPLES',
+          path: 'protocols[0].inputs',
+          message: `Cross-sheet alignment: Sample sheet defines ${nSamples} samples, but max protocol row count is only ${maxProtoRows}. List all ${nSamples} sample names in Step 1 inputs (or rowDesign.inputs) with ${nSamples} matching outputs so every sample aligns across datasheets.`
+        });
+      }
+      const POOLING_RE = /pool|sequenc|combin|merg|analy|bioinform/i;
+      let prevRowCount = 0;
+      for (let i = 0; i < protocols.length; i++) {
+        const p = protocols[i];
+        const inLen = Array.isArray(p?.inputs) ? p.inputs.length : 0;
+        const outLen = Array.isArray(p?.outputs) ? p.outputs.length : 0;
+        if (i > 0 && prevRowCount >= 3 && inLen === 1 && !POOLING_RE.test(String(p?.name || ''))) {
+          warnings.push({
+            code: 'BROKEN_SHEET_ALIGNMENT',
+            path: `protocols[${i}].inputs`,
+            message: `Cross-sheet alignment: "${protocols[i - 1]?.name || 'previous step'}" outputs ${prevRowCount} rows, but "${p?.name || `step ${i + 1}`}" collapses to 1 input. Omit inputs ([]) to inherit all ${prevRowCount} upstream rows, or list all ${prevRowCount} matching inputs.`
+          });
+        }
+        prevRowCount = outLen > 0 ? outLen : (inLen > 0 ? inLen : prevRowCount);
+      }
+    }
+
     const tables = Array.isArray(sourceTables)
       ? sourceTables
       : (typeof protocolText === 'string' && protocolText.length > 0 ? extractSourceTables(protocolText) : []);
@@ -1386,6 +1414,7 @@
       'Rules:',
       '- Samples: keep characteristics ATOMIC (one facet each: Organism, Strain, Plasmid, Reporter, Tissue) with verified termSource/termAccession.',
       '- Completeness: cover every step, independent branch (QC, sequencing, reagent/media prep, analysis), and numeric setting+unit (°C, rpm, min, h, µL, mL, µM, mM, OD600, pH, × g, %). Never invent wildcard filenames (*.fastq) or external URLs.',
+      '- Cross-sheet alignment: if samples[] has N >= 3 entries, Step 1 MUST list all N sample names in inputs (or rowDesign.inputs) with N matching outputs; sequential downstream steps MUST omit inputs ([]) to inherit all N rows (never collapse to 1 generic placeholder unless pooling/sequencing).',
       '- One row per experimental instance (never collapse multi-run/multi-dose arrays into 1 row):',
       '  * Detected Tables: bind rowSource: { table: "T1", columnMap: { "<Header>": "input"|"output"|"dataFile"|"param:<Name>"|"factor:<Name>" } }.',
       '  * Repeated Runs/Batches: attach rowDesign with asParameter: true ONCE on the first repeated step; omit rowDesign.inputs on later sequential steps to inherit rows without re-multiplying.',
@@ -1593,7 +1622,7 @@
             if (toolResult.ok && Array.isArray(draftCopy.protocols) && draftCopy.protocols.length > 0) {
               lastValidDraft = draftCopy;
               const actionableWarn = (toolResult.warnings || []).some(w =>
-                w && (w.code === 'LOW_PARAMETER_COVERAGE' || w.code === 'MISSING_EXPERIMENTAL_FACTOR' || w.code === 'UNCOVERED_TABLE' || w.code === 'LOW_SECTION_COVERAGE' || w.code === 'UNEXPANDED_MULTI_RUN' || w.code === 'ROW_EXPLOSION')
+                w && (w.code === 'LOW_PARAMETER_COVERAGE' || w.code === 'MISSING_EXPERIMENTAL_FACTOR' || w.code === 'UNCOVERED_TABLE' || w.code === 'LOW_SECTION_COVERAGE' || w.code === 'UNEXPANDED_MULTI_RUN' || w.code === 'ROW_EXPLOSION' || w.code === 'UNEXPANDED_SAMPLES' || w.code === 'BROKEN_SHEET_ALIGNMENT')
               );
               if (actionableWarn && !enrichmentNudged && turn < maxTurns - 1) {
                 enrichmentNudged = true;
@@ -1784,7 +1813,8 @@
     // missing factors can be merged from siblings, whereas truncated row explosions cannot be un-truncated)
     if (!warnCodes.has('LOW_SECTION_COVERAGE')) score += 8;
     if (hasExplosion || warnCodes.has('ROW_EXPLOSION')) score -= 35;
-    if (hasCollapse) score -= 20;
+    if (hasCollapse || warnCodes.has('BROKEN_SHEET_ALIGNMENT')) score -= 20;
+    if (warnCodes.has('UNEXPANDED_SAMPLES')) score -= 25;
     if (!warnCodes.has('UNEXPANDED_MULTI_RUN')) score += 6;
     if (factors > 0) score += 3;
     if (draft.protocols.some(p => p && (p.rowDesign || p.rowSource || p._designMaterialized || p._materializedFrom))) score += 5;
@@ -1805,7 +1835,7 @@
     // 5. Ontology grounding (0..10 pts)
     score += Math.min(10, onts.size * 2);
 
-    const penalized = !check.ok || hasExplosion || warnCodes.has('ROW_EXPLOSION') || hasCollapse || isHighOutlier || isLowOutlier;
+    const penalized = !check.ok || hasExplosion || warnCodes.has('ROW_EXPLOSION') || hasCollapse || warnCodes.has('BROKEN_SHEET_ALIGNMENT') || warnCodes.has('UNEXPANDED_SAMPLES') || isHighOutlier || isLowOutlier;
 
     return {
       score: Number(score.toFixed(2)),
