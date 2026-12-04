@@ -3953,6 +3953,7 @@ Date: ${timestamp}`;
           'togetherAIModel',
           'togetherAPIKey',
           'togetherAIFallbackModels',
+          'omlxModel',
           'lmstudioModel',
           'ollamaModel',
           'llmCustomEndpoint',
@@ -4053,6 +4054,16 @@ Date: ${timestamp}`;
       if (window.loadApiProvider) {
         window.loadApiProvider();
       }
+
+      // Restore Agentic Mode switch & local inference tip
+      const agentSwitch = document.getElementById('enableAgenticModeSwitch');
+      if (agentSwitch) {
+        const isAgentic = window.localStorage.getItem('llmAgenticMode') === 'agentic';
+        agentSwitch.checked = isAgentic;
+        if (window.updateAgenticLocalHint) {
+          window.updateAgenticLocalHint();
+        }
+      }
     });
 
     // Save model selection to localStorage
@@ -4064,22 +4075,59 @@ Date: ${timestamp}`;
       }
     };
 
+    window.updateAgenticLocalHint = function() {
+      const hint = document.getElementById('agenticLocalHint');
+      const agentSwitch = document.getElementById('enableAgenticModeSwitch');
+      const switchBtn = document.getElementById('switchToOmlxBtn');
+      if (!hint) return;
+      const isAgentic = !!(agentSwitch && agentSwitch.checked);
+      hint.classList.toggle('d-none', !isAgentic);
+      if (switchBtn) {
+        const provider = window.localStorage.getItem('llmApiProvider') || 'dataplan';
+        switchBtn.classList.toggle('d-none', provider === 'omlx');
+      }
+    };
+
+    window.toggleAgenticMode = function(enabled) {
+      try {
+        window.localStorage.setItem('llmAgenticMode', enabled ? 'agentic' : 'oneshot');
+      } catch (_) {}
+      window.updateAgenticLocalHint();
+    };
+
+    window.selectOmlxProvider = function() {
+      const providerSelect = document.getElementById('llmApiProvider');
+      if (providerSelect) {
+        providerSelect.value = 'omlx';
+        window.saveApiProvider(true);
+      } else {
+        window.localStorage.setItem('llmApiProvider', 'omlx');
+      }
+      window.updateAgenticLocalHint();
+    };
+
     // Show/hide provider-specific fields (NOT the consent status row - that
     // renders off the store via its own subscription, see renderConsentStatusUI).
     // Pure UI sync - no localStorage writes, no consent gating.
     window.updateProviderVisibility = function(provider) {
       const togetherContainer = document.getElementById('togetherAPIKeyContainer');
       const customContainer = document.getElementById('customEndpointContainer');
+      const omlxContainer = document.getElementById('omlxContainer');
       const lmstudioContainer = document.getElementById('lmstudioContainer');
 
       // Hide all first
       togetherContainer?.classList.add('d-none');
       customContainer?.classList.add('d-none');
+      omlxContainer?.classList.add('d-none');
       lmstudioContainer?.classList.add('d-none');
 
       // Show relevant container
       if (provider === 'together') {
         togetherContainer?.classList.remove('d-none');
+      } else if (provider === 'omlx') {
+        omlxContainer?.classList.remove('d-none');
+        // Auto-fetch models when oMLX selected
+        window.fetchOmlxModels();
       } else if (provider === 'lmstudio') {
         lmstudioContainer?.classList.remove('d-none');
         // Auto-fetch models when LM Studio selected
@@ -4087,6 +4135,7 @@ Date: ${timestamp}`;
       } else if (provider === 'custom') {
         customContainer?.classList.remove('d-none');
       }
+      window.updateAgenticLocalHint();
     };
 
     // Save API provider selection.
@@ -4129,6 +4178,67 @@ Date: ${timestamp}`;
       opt.textContent = text;
       selectEl.replaceChildren(opt);
     }
+
+    // Fetch available models from oMLX (local Apple Silicon MLX server)
+    window.fetchOmlxModels = async function() {
+      const modelSelect = document.getElementById('omlxModel');
+      if (!modelSelect) return;
+
+      setSingleSelectOption(modelSelect, 'Loading...');
+
+      try {
+        const response = await fetch('http://127.0.0.1:8082/v1/models', {
+          method: 'GET',
+          headers: { 'Content-Type': 'application/json' }
+        });
+
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+
+        const data = await response.json();
+        const allModels = Array.isArray(data?.data) ? data.data : [];
+        const chatModels = allModels.filter(m => m && m.id && m.model_type !== 'embedding');
+        const models = chatModels.length > 0 ? chatModels : allModels.filter(m => m && m.id);
+
+        if (models.length === 0) {
+          setSingleSelectOption(modelSelect, 'No models found. Load a model in oMLX first.');
+          return;
+        }
+
+        modelSelect.replaceChildren(...models.map(m => {
+          const opt = document.createElement('option');
+          opt.value = m.id;
+          opt.textContent = m.id;
+          return opt;
+        }));
+
+        const savedModel = window.localStorage.getItem('omlxModel');
+        if (savedModel && models.some(m => m.id === savedModel)) {
+          modelSelect.value = savedModel;
+          console.log(`[oMLX] Restored saved model: ${savedModel}`);
+        } else {
+          const preferred = models.find(m => /inkling/i.test(m.id)) || models[0];
+          modelSelect.value = preferred.id;
+          window.localStorage.setItem('omlxModel', preferred.id);
+          console.log(`[oMLX] Auto-selected model: ${preferred.id}`);
+        }
+
+        console.log(`[oMLX] Found ${models.length} model(s):`, models.map(m => m.id).join(', '));
+      } catch (error) {
+        setSingleSelectOption(modelSelect, 'Could not connect to oMLX (http://127.0.0.1:8082). Is oMLX running?');
+        console.error('[oMLX] Error fetching models:', error);
+      }
+    };
+
+    // Save oMLX model selection
+    window.saveOmlxModel = function() {
+      const modelSelect = document.getElementById('omlxModel');
+      if (modelSelect) {
+        window.localStorage.setItem('omlxModel', modelSelect.value);
+        console.log(`[Config] Saved oMLX model: ${modelSelect.value}`);
+      }
+    };
 
     // Fetch available models from LM Studio
     window.fetchLMStudioModels = async function() {

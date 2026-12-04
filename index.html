@@ -422,13 +422,14 @@ video {
           <select class="form-select" id="llmApiProvider" onchange="saveApiProvider()">
             <option value="dataplan" selected>Community Server</option>
             <option value="dataplan-gemma">Community Server gemma</option>
+            <option value="omlx">oMLX (Local — Recommended for Agentic)</option>
             <option value="lmstudio">LM Studio (Local)</option>
             <option value="together">Together.AI (Requires API Key)</option>
             <option value="ollama">Ollama (Local)</option>
             <option value="custom">Custom API</option>
           </select>
           <small class="form-text text-muted">
-            LM Studio runs locally and requires the app to be running. Community server is free but has a waiting queue.
+            oMLX &amp; LM Studio run 100% locally with zero cloud egress (oMLX is 5–10× faster on Apple Silicon with KV prefix caching for Agentic Mode). Community server is free but has a waiting queue.
           </small>
           <div class="form-check mt-2 d-none" id="llmConsentStatusRow">
             <input class="form-check-input" type="checkbox" id="llmConsentStatusCheckbox"
@@ -439,6 +440,26 @@ video {
             <button type="button" class="btn btn-link btn-sm p-0 ms-1 align-baseline"
               id="llmConsentReviewBtn" onclick="showCloudLlmPrivacyNotice()">(view details)</button>
           </div>
+        </div>
+      </div>
+
+      <!-- oMLX model selection (shown only for oMLX provider) -->
+      <div class="row justify-content-center align-items-end d-none" id="omlxContainer">
+        <div class="my-3 col-lg-8">
+          <label for="omlxModel" class="form-label">
+            oMLX Model
+          </label>
+          <div class="input-group">
+            <select class="form-select" id="omlxModel" onchange="saveOmlxModel()">
+              <option value="">-- Click "Refresh Models" to load --</option>
+            </select>
+            <button class="btn btn-outline-secondary" type="button" onclick="fetchOmlxModels()">
+              🔄 Refresh Models
+            </button>
+          </div>
+          <small class="form-text text-muted">
+            Runs locally via Apple Silicon MLX with KV prefix caching (5–10× faster than LM Studio/Ollama on multi-turn Agentic loops, 100% private). Default endpoint: <code>http://127.0.0.1:8082</code>
+          </small>
         </div>
       </div>
 
@@ -617,7 +638,7 @@ video {
               </div>
               <div class="form-check form-switch d-inline-block ms-2">
                 <input class="form-check-input" type="checkbox" id="enableAgenticModeSwitch"
-                  onchange="try{localStorage.setItem('llmAgenticMode', this.checked ? 'agentic' : 'oneshot');}catch(_){}">
+                  onchange="toggleAgenticMode(this.checked)">
                 <label class="form-check-label" for="enableAgenticModeSwitch"
                   title="Use multi-turn tool_use agent (OLS4 ontology lookup, linked ELN inspection, ISA draft validation) with automatic fallback to one-shot mode.">
                   Agentic Mode (tool_use + OLS4)
@@ -633,6 +654,11 @@ video {
               <button type="button" class="btn btn-info btn-sm d-none" id="editPromptBtn" data-bs-toggle="modal" data-bs-target="#promptEditorModal">
                 <span class="lead">✏️ Edit Prompt</span>
               </button>
+            </div>
+            <div class="alert alert-info py-2 px-3 mt-2 mb-0 small d-none" id="agenticLocalHint" role="status">
+              <strong>Local Inference Tip (Agentic Mode):</strong> For local models on Apple Silicon, <strong>oMLX</strong> (<code>127.0.0.1:8082</code>) is strongly recommended over LM Studio or Ollama:
+              <strong>5–10× faster</strong> (~2 min vs. 10–18 min on complex multi-step protocols), native <strong>KV prefix caching</strong> across multi-turn tool-call loops, up to <strong>1M context</strong>, and <strong>100% local privacy</strong> ($0 API cost).
+              <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2 ms-2" id="switchToOmlxBtn" onclick="selectOmlxProvider()">Use oMLX</button>
             </div>
           </div>
 

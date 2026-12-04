@@ -47,6 +47,13 @@
   // API PROVIDER CONFIGURATION
   // =============================================================================
   const API_PROVIDERS = {
+    omlx: {
+      name: 'oMLX (Local — Recommended for Agentic)',
+      endpoint: 'http://127.0.0.1:8082/v1/chat/completions',
+      modelsEndpoint: 'http://127.0.0.1:8082/v1/models',
+      requiresApiKey: false,
+      headers: {}
+    },
     lmstudio: {
       name: 'LM Studio (Local)',
       endpoint: 'http://localhost:1234/v1/chat/completions',
@@ -170,6 +177,11 @@
   function getSelectedModel() {
     const provider = getSelectedProvider();
 
+    // For oMLX (local Apple Silicon MLX server with KV prefix caching)
+    if (provider === 'omlx') {
+      return (window.localStorage.getItem('omlxModel') || '').trim() || 'Inkling-2-Mini-MLX-4bit';
+    }
+
     // For LM Studio, use the selected local model
     if (provider === 'lmstudio') {
       return window.localStorage.getItem('lmstudioModel') || 'local-model';
@@ -225,9 +237,13 @@
    * second time and mask the real problem.
    * @returns {string[]} - Fallback model identifiers for the current provider
    */
+  function isLocalOrCustomProvider(provider) {
+    return provider === 'omlx' || provider === 'lmstudio' || provider === 'ollama' || provider === 'custom';
+  }
+
   function getFallbackModels() {
     const provider = getSelectedProvider();
-    if (provider === 'lmstudio' || provider === 'ollama' || provider === 'custom') {
+    if (isLocalOrCustomProvider(provider)) {
       return [];
     }
     if (provider === 'dataplan' || provider === 'dataplan-gemma') {
@@ -1197,7 +1213,7 @@ Return ONLY valid JSON, no additional text.`;
         // so retry once before giving up rather than just raising max_tokens
         // further, which would only delay the same loop at higher cost.
         const MAX_DEGENERATE_ATTEMPTS = 2;
-        const isLocalOrCustom = provider === 'lmstudio' || provider === 'ollama' || provider === 'custom';
+        const isLocalOrCustom = isLocalOrCustomProvider(provider);
         // LM Studio rejects response_format.type === 'json_object' (accepts only 'json_schema' or 'text')
         let useJsonResponseFormat = isLocalOrCustom && provider !== 'lmstudio' && !options.rawPrompt;
         let parseRetryHint = '';
@@ -1687,7 +1703,7 @@ Return ONLY valid JSON, no additional text.`;
    */
   function applyModelThinkingParams(requestBody, model, provider, mode = 'agentic') {
     const m = String(model || '').toLowerCase();
-    const isLocalOrCustom = provider === 'lmstudio' || provider === 'ollama' || provider === 'custom';
+    const isLocalOrCustom = isLocalOrCustomProvider(provider);
 
     if (m.includes('kimi')) {
       // Kimi instant mode avoids >70k-char reasoning overflow and runs ~15x faster;
@@ -1755,7 +1771,7 @@ Return ONLY valid JSON, no additional text.`;
 
     const selectedModel = getSelectedModel();
     const headers = getApiHeaders(apiKey);
-    const isLocalOrCustom = provider === 'lmstudio' || provider === 'ollama' || provider === 'custom';
+    const isLocalOrCustom = isLocalOrCustomProvider(provider);
     const REQUEST_TIMEOUT_MS = isLocalOrCustom ? 900000 : 180000;
 
     const { response, model: usedModel } = await retryWithBackoff(async (model) => {

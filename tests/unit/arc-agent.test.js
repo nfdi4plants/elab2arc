@@ -352,7 +352,76 @@ function makeSseResponse(lines) {
     assert.equal(sawBudgetError, true);
   }
 
-  console.log('arc-agent: 7/7 test groups passed');
+  // 8. Non-truncating Cartesian guard in materializeDesignRows + Best-of-N Consensus Merge
+  {
+    const w = loadAgentWindow();
+    const dates = Array.from({ length: 30 }, (_, i) => `2026-01-${String(i + 1).padStart(2, '0')}`);
+    const draftExplode = {
+      samples: [{ name: 'S1', organism: 'E. coli', characteristics: [] }],
+      protocols: [
+        {
+          name: 'Inoculation',
+          description: 'Grow',
+          inputs: [],
+          outputs: [],
+          parameters: [{ name: 'Temperature', value: '37', unit: '°C' }],
+          rowDesign: {
+            inputs: ['S1', 'S2', 'S3', 'S4', 'S5'],
+            factors: [{ name: 'Run', values: dates, asParameter: true }]
+          }
+        },
+        {
+          name: 'Drug treatment',
+          description: 'Treat with 5 doses',
+          inputs: [],
+          outputs: [],
+          parameters: [],
+          rowDesign: {
+            factors: [{ name: 'Drug concentration', values: ['62.5', '15.625', '3.9', '0.97', '0'], unit: 'µM' }]
+          }
+        }
+      ]
+    };
+    w.Elab2ArcAgent.materializeDesignRows(draftExplode, 500);
+    // Step 1 expands to 5 * 30 = 150 rows; Step 2 would be 150 * 5 = 750 > 500, so guard preserves linkage & factor values without truncation
+    assert.equal(draftExplode.protocols[0].inputs.length, 150);
+    assert.equal(draftExplode.protocols[1].inputs.length, 0);
+    assert.equal(draftExplode.protocols[1]._rowCapped, undefined);
+    assert.equal(draftExplode.protocols[1].factors.length, 1);
+    assert.equal(draftExplode.protocols[1].factors[0].name, 'Drug concentration');
+    assert.match(draftExplode.protocols[1].factors[0].value, /62\.5.*15\.625/);
+
+    // Consensus merge: prefers clean non-collapsed backbone and merges missing grounded params + factors (including EU comma decimals)
+    const protoText = 'Grow E. coli at 37 °C, 200 rpm in 5 mL. Treat with drug at 62,5, 15,625, 3,9, 0,97, 0 µM.';
+    const candCleanNoFactor = {
+      samples: [{ name: 'S1', organism: 'E. coli', characteristics: [] }],
+      protocols: [
+        { name: 'Inoculation', inputs: Array(30).fill('S1'), outputs: Array(30).fill('O1'), parameters: [{ name: 'Temperature', value: '37', unit: '°C' }] },
+        { name: 'Drug treatment', inputs: [], outputs: [], parameters: [] }
+      ]
+    };
+    const candRichSibling = {
+      samples: [{ name: 'S1', organism: 'E. coli', characteristics: [{ category: 'Strain', value: 'XL1-Blue', termSource: 'NCBITaxon', termAccession: 'NCBITaxon:562' }] }],
+      protocols: [
+        { name: 'Inoculation step', inputs: Array(30).fill('S1'), outputs: Array(30).fill('O1'), parameters: [{ name: 'Shaking speed', value: '200', unit: 'rpm' }] },
+        { name: 'Drug treatment', inputs: [], outputs: [], parameters: [{ name: 'Volume', value: '5', unit: 'mL' }], factors: [{ name: 'Drug concentration', value: ['62.5', '15.625', '3.9', '0.97', '0'], unit: 'µM' }] }
+      ]
+    };
+    const candCapped = {
+      samples: [{ name: 'S1', organism: 'E. coli', characteristics: [] }],
+      protocols: [
+        { name: 'Inoculation', inputs: Array(30).fill('S1'), outputs: Array(30).fill('O1'), parameters: [] },
+        { name: 'Drug treatment', inputs: Array(500).fill('O1'), outputs: Array(500).fill('O2'), _rowCapped: true, parameters: [] }
+      ]
+    };
+    const merged = w.Elab2ArcAgent.mergeExtractionCandidates([candCapped, candCleanNoFactor, candRichSibling], protoText, []);
+    assert.notEqual(merged.selectedIndex, 0, 'capped ROW_EXPLOSION candidate must not win');
+    assert.equal(merged.llmData.protocols[1].factors.length, 1, 'factor merged into winning backbone');
+    assert.ok(merged.llmData.protocols[0].parameters.some(p => p.name === 'Temperature' || p.name === 'Shaking speed'));
+    assert.ok(merged.llmData.protocols[0].parameters.length >= 2, 'grounded scalar parameters merged across candidates');
+  }
+
+  console.log('arc-agent: 8/8 test groups passed');
 })().catch((err) => {
   console.error(err);
   process.exit(1);

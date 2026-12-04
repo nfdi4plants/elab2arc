@@ -46,6 +46,23 @@ function loadLlmWindow(storageInit = {}) {
     assert.deepEqual([...w.Elab2ArcLLM.getFallbackModels()], []);
   }
 
+  // 2b. First-class oMLX provider defaults to http://127.0.0.1:8082 and Inkling-2-Mini-MLX-4bit with no cloud fallbacks
+  {
+    const w = loadLlmWindow({ llmApiProvider: 'omlx' });
+    assert.equal(w.Elab2ArcLLM.getSelectedProvider(), 'omlx');
+    assert.equal(w.Elab2ArcLLM.getSelectedModel(), 'Inkling-2-Mini-MLX-4bit');
+    assert.equal(w.Elab2ArcLLM.getApiEndpoint(), 'http://127.0.0.1:8082/v1/chat/completions');
+    assert.equal(w.Elab2ArcLLM.requiresApiKey(), false);
+    assert.deepEqual([...w.Elab2ArcLLM.getFallbackModels()], []);
+  }
+  {
+    const w = loadLlmWindow({
+      llmApiProvider: 'omlx',
+      omlxModel: '  LFM3-1.7B-MLX-8bit  ',
+    });
+    assert.equal(w.Elab2ArcLLM.getSelectedModel(), 'LFM3-1.7B-MLX-8bit');
+  }
+
   // 3. LM Studio provider reads lmstudioModel and uses no cloud fallback models
   {
     const w = loadLlmWindow({
