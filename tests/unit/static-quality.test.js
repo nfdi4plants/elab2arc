@@ -1,0 +1,109 @@
+// Phase 3 static quality gate + unit tests for app-state.js and ui-tables.js
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const { execFileSync } = require('child_process');
+const { JSDOM } = require('jsdom');
+
+const ROOT = path.resolve(__dirname, '..', '..');
+const MODULES_DIR = path.join(ROOT, 'js', 'modules');
+const INDEX_HTML = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+const CORE_SRC = fs.readFileSync(path.join(ROOT, 'js', 'elab2arc-core20260504.js'), 'utf8');
+
+const _stateReq = require('../../js/modules/app-state.js');
+const AppStateMod = _stateReq && _stateReq.createAppState ? _stateReq : globalThis.Elab2ArcState;
+const _tblReq = require('../../js/modules/ui-tables.js');
+const TablesMod = _tblReq && _tblReq.renderElabTableRows ? _tblReq : globalThis.Elab2ArcTables;
+
+const tests = [];
+const test = (name, fn) => tests.push([name, fn]);
+
+test('Static gate: all js/modules/*.js and core pass node --check syntax validation', () => {
+  const files = fs.readdirSync(MODULES_DIR)
+    .filter(f => f.endsWith('.js'))
+    .map(f => path.join(MODULES_DIR, f));
+  files.push(path.join(ROOT, 'js', 'elab2arc-core20260504.js'));
+  for (const f of files) {
+    execFileSync(process.execPath, ['--check', f], { stdio: 'pipe' });
+  }
+});
+
+test('Static gate: every <script src="./js/modules/..."> in index.html exists, has ?v=, and loads before core', () => {
+  const coreIdx = INDEX_HTML.indexOf('js/elab2arc-core20260504.js');
+  assert.ok(coreIdx > 0, 'elab2arc-core20260504.js script tag missing');
+  const re = /<script[^>]+src="\.\/(js\/modules\/[^"?]+)(\?v=[^"]+)?"/g;
+  let m, count = 0;
+  while ((m = re.exec(INDEX_HTML)) !== null) {
+    count++;
+    const relPath = m[1];
+    const query = m[2];
+    assert.ok(fs.existsSync(path.join(ROOT, relPath)), `Missing script on disk: ${relPath}`);
+    assert.ok(query && query.startsWith('?v='), `Missing ?v= cache buster on ${relPath}`);
+    assert.ok(m.index < coreIdx, `Module ${relPath} must load before elab2arc-core20260504.js`);
+  }
+  assert.ok(count >= 15, `Expected >=15 module script tags, found ${count}`);
+});
+
+test('Static gate: no innerHTML +=, no unescape(), and no un-prefixed multiCheck IDs in new modules & core sync paths', () => {
+  const newMods = ['selection-store.js', 'elabftw-client.js', 'app-state.js', 'ui-tables.js'];
+  for (const f of newMods) {
+    const src = fs.readFileSync(path.join(MODULES_DIR, f), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\/\/[^\n]*/g, '');
+    assert.ok(!src.includes('innerHTML +='), `${f} must not use innerHTML +=`);
+    assert.ok(!/\bunescape\s*\(/.test(src), `${f} must not use deprecated unescape()`);
+  }
+  assert.ok(!/id="multiCheck\$\{(?!type)/.test(CORE_SRC), 'Found un-prefixed id="multiCheck${...}" in core');
+  assert.ok(!/document\.getElementById\(tableid\)\.innerHTML\s*\+=/.test(CORE_SRC), 'Found table innerHTML += in core');
+});
+
+test('Elab2ArcState centralizes ARC target with DOM mirrors and fallback reads', () => {
+  const dom = new JSDOM(`<!doctype html><html><body>
+    <span id="gitlabInfo">Please select a DataHUB project</span>
+    <span id="arcInfo">Please select an ARC</span>
+  </body></html>`);
+  const st = AppStateMod.createAppState({ document: dom.window.document });
+  assert.strictEqual(st.getGitRoot(), '');
+
+  st.setArcTarget({ gitUrl: 'https://git.nfdi4plants.org/elab/test.git', arcInfo: 'test/studies', targetPath: 'test/studies' });
+  assert.strictEqual(dom.window.document.getElementById('gitlabInfo').textContent, 'https://git.nfdi4plants.org/elab/test.git');
+  assert.strictEqual(dom.window.document.getElementById('arcInfo').textContent, 'test/studies');
+  assert.strictEqual(st.getGitRoot(), 'test');
+
+  // External DOM update (e.g. MCP/legacy) is still read seamlessly
+  dom.window.document.getElementById('arcInfo').textContent = 'external_arc/assays';
+  assert.strictEqual(st.getGitRoot(), 'external_arc');
+});
+
+test('Elab2ArcTables escapes XSS, uses unique multiCheckExp/Res IDs, and renders plain-language Sync Check footer', () => {
+  const rowsHtml = TablesMod.renderElabTableRows(
+    [{ id: 70, title: 'Bad <img src=x onerror=alert(1)>', date: '2026-12-01', fullname: 'Alice' }],
+    'Experiment',
+    { short: 'Exp', displayName: 'Experiment', hasPreview: true }
+  );
+  assert.ok(rowsHtml.includes('id="checkExp70"'));
+  assert.ok(!rowsHtml.includes('<img src=x'), 'Title XSS must be escaped');
+  assert.ok(rowsHtml.includes('&lt;img src=x'));
+
+  const resHtml = TablesMod.renderLinkedItemsHtml([{ entityid: 4, title: 'Scope', category_title: 'Equip', page: 'database.php' }], { type: 'Resource', instanceUrl: 'https://elab.test/api/v2/' });
+  const expHtml = TablesMod.renderLinkedItemsHtml([{ entityid: 4, title: 'Exp4', page: 'experiments.php' }], { type: 'Experiment', instanceUrl: 'https://elab.test/api/v2/' });
+  assert.ok(resHtml.includes('id="multiCheckRes4"'));
+  assert.ok(expHtml.includes('id="multiCheckExp4"'));
+
+  const sync = TablesMod.renderSyncCheckHtml({
+    rows: [{ type: 'experiment', id: 70, title: 'A', status: 'changed', needsConversion: true }],
+    invalid: [],
+    statusStyle: { changed: ['bg-warning', 'Changed'] }
+  });
+  assert.strictEqual(sync.toConvertCount, 1);
+  assert.ok(sync.bodyHtml.includes('Compared with the last conversion stored in the ARC.'));
+  assert.ok(sync.bodyHtml.includes('Details'));
+});
+
+let passed = 0;
+for (const [name, fn] of tests) {
+  fn();
+  console.log('ok  ', name);
+  passed++;
+}
+console.log(`\n${passed}/${tests.length} passed`);
