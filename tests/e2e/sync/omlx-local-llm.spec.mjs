@@ -67,6 +67,26 @@ function shBuf(cmd, args, cwd) {
   return execFileSync(cmd, args, { cwd });
 }
 
+function findSyncRecordInRepo(bare, tree, elabHost, type, id) {
+  const candidates = tree.filter((f) => f.endsWith('/elab2arc-metadata/sync.json'));
+  const matches = [];
+  for (const p of candidates) {
+    const rec = JSON.parse(sh('git', ['-C', bare, 'show', `main:${p}`]));
+    if (rec?.source?.type === type && Number(rec?.source?.id) === Number(id)) {
+      matches.push({ syncPath: p, record: rec });
+    }
+  }
+  if (matches.length > 0) {
+    matches.sort((a, b) => String(b.record?.convertedAt || '').localeCompare(String(a.record?.convertedAt || '')));
+    return matches[0];
+  }
+  const legacy = `.elab2arc/sync/${elabHost}/${type}-${id}.json`;
+  if (tree.includes(legacy)) {
+    return { syncPath: legacy, record: JSON.parse(sh('git', ['-C', bare, 'show', `main:${legacy}`])) };
+  }
+  return null;
+}
+
 function waitForLine(child, text) {
   return new Promise((resolve, reject) => {
     let out = '';
@@ -684,9 +704,9 @@ test('oMLX local LLM E2E: convert all available eLabFTW entries, verify Git/sync
       const entryReports = [];
 
       for (const entry of allEntries) {
-        const syncPath = `.elab2arc/sync/${elabHost}/${entry.type}-${entry.id}.json`;
-        expect(tree1).toContain(syncPath);
-        const record = JSON.parse(sh('git', ['-C', bare, 'show', `main:${syncPath}`]));
+        const found = findSyncRecordInRepo(bare, tree1, elabHost, entry.type, entry.id);
+        expect(found, `sync.json missing for ${entry.type}-${entry.id}`).toBeTruthy();
+        const { syncPath, record } = found;
 
         expect(record.schema).toBe('elab2arc-sync/2');
         expect(record.source).toMatchObject({ type: entry.type, id: entry.id });
@@ -836,10 +856,10 @@ test('LM Studio local provider path E2E (routed to local oMLX model)', async ({ 
   expect(lmCalls.length).toBeGreaterThan(0);
   expect(lmCalls.every((c) => c.status === 200 && c.model === modelId)).toBe(true);
 
-  const syncPath = `.elab2arc/sync/${elabHost}/experiment-43.json`;
   const tree = sh('git', ['-C', bare, 'ls-tree', '-r', '--name-only', 'main']).split('\n').filter(Boolean);
-  expect(tree).toContain(syncPath);
-  const record = JSON.parse(sh('git', ['-C', bare, 'show', `main:${syncPath}`]));
+  const found43 = findSyncRecordInRepo(bare, tree, elabHost, 'experiment', 43);
+  expect(found43, 'sync.json missing for experiment-43').toBeTruthy();
+  const { record } = found43;
   expect(tree).toContain(`${record.target}/isa.assay.xlsx`);
   expect(tree.some((f) => f.startsWith(`${record.target}/protocols/`) && f.endsWith('.elab2arc.json'))).toBe(true);
 
@@ -894,8 +914,11 @@ test('Change tracing E2E: Check for changes, incremental re-sync, ISA Excel cell
     const res1 = await page.evaluate(() => window._lastConversionResult);
     expect(res1.converted).toEqual(['experiment 41', 'experiment 42', 'experiment 43']);
 
-    const syncRel43 = `.elab2arc/sync/${elabHost}/experiment-43.json`;
-    const record43v1 = JSON.parse(sh('git', ['-C', bare, 'show', `main:${syncRel43}`]));
+    const treeTrace = sh('git', ['-C', bare, 'ls-tree', '-r', '--name-only', 'main']).split('\n').filter(Boolean);
+    const foundTrace43 = findSyncRecordInRepo(bare, treeTrace, elabHost, 'experiment', 43);
+    expect(foundTrace43, 'sync.json missing for experiment-43 in trace repo').toBeTruthy();
+    const syncRel43 = foundTrace43.syncPath;
+    const record43v1 = foundTrace43.record;
 
     // 2. Apply mutable route overlay on Experiment #43 (title + body parameter value) while #41 & #42 stay untouched
     entryOverrides.set('experiments/43', (orig) => ({
@@ -942,7 +965,11 @@ test('Change tracing E2E: Check for changes, incremental re-sync, ISA Excel cell
     expect(res2.skippedUnchanged).toEqual(['experiment 41', 'experiment 42']);
     expect(llmCalls.length).toBeGreaterThan(llmCountBeforeResync);
 
-    const record43v2 = JSON.parse(sh('git', ['-C', bare, 'show', `main:${syncRel43}`]));
+    const treeTrace2 = sh('git', ['-C', bare, 'ls-tree', '-r', '--name-only', 'main']).split('\n').filter(Boolean);
+    const foundTrace43v2 = findSyncRecordInRepo(bare, treeTrace2, elabHost, 'experiment', 43);
+    expect(foundTrace43v2, 'updated sync.json missing for experiment-43').toBeTruthy();
+    const syncRel43v2 = foundTrace43v2.syncPath;
+    const record43v2 = foundTrace43v2.record;
     expect(record43v2.target).toContain('Retest');
     const isaBetweenVersions = await page.evaluate(
       ({ prevIsa, nextIsa }) => window.Elab2ArcSync.diffIsa(prevIsa, nextIsa),
@@ -995,7 +1022,7 @@ test('Change tracing E2E: Check for changes, incremental re-sync, ISA Excel cell
     expect(savedExcelDiff).toContain('cell(s)');
 
     // 6. Immediately open sync JSON in File Explorer -> edit field -> Diff vs. HEAD diffs the JSON (not stale Excel!)
-    await page.evaluate((p) => window.showFilePreview(p), `./${repoName}/${syncRel43}`);
+    await page.evaluate((p) => window.showFilePreview(p), `./${repoName}/${syncRel43v2}`);
     await page.locator('#text-editor').waitFor({ state: 'visible', timeout: 30000 });
     await page.locator('#text-editor').evaluate((ta) => {
       const next = ta.value.includes('"tool": "elab2ARC"')
