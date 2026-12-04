@@ -2097,8 +2097,16 @@ CC BY 4.0
       // A brand-new session has no "elabid" key in localStorage yet - JSON.parse(null)
       // returns null, and null.elabExperimentid would throw before this function ever
       // reaches its own try/catch. Fall back to an empty selection instead.
-      const storedElabid = localStorage.getItem("elabid");
-      const elabid = storedElabid ? JSON.parse(storedElabid) : { elabExperimentid: [], elabResourceid: [] };
+      const elabid = (window.Elab2ArcSelection && window.Elab2ArcSelection.defaultStore)
+        ? window.Elab2ArcSelection.defaultStore.loadFromStorage()
+        : (() => {
+            try {
+              const storedElabid = localStorage.getItem("elabid");
+              return storedElabid ? JSON.parse(storedElabid) : { elabExperimentid: [], elabResourceid: [] };
+            } catch (_) {
+              return { elabExperimentid: [], elabResourceid: [] };
+            }
+          })();
       const params = await getParameters(elabid.elabExperimentid, elabid.elabResourceid);
       // const elabtoken = document.getElementById("elabToken").value;
       // const datahubtoken = document.getElementById("datahubToken").value;
@@ -2898,16 +2906,9 @@ CC BY 4.0
         elabURL = 'https://elab.dataplan.top/api/v2/';
         showInfoToast('eLabFTW URL has been set to https://elab.dataplan.top/');
       }
-      var elabURL1 = unescape(elabURL);
-      elabURL1.slice(-1) == "/" ? {} : elabURL1 = elabURL1 + "/";
-      try {
-        const split = elabURL1.split("/api");
-        split.length == 1 ? elabURL1 = elabURL1 + "api/v2/" : {};
-        elabURL1 = elabURL1.replace("login.php", "");
-
-      } catch (error) {
-
-      }
+      const elabURL1 = (window.Elab2ArcElabClient && window.Elab2ArcElabClient.normalizeInstanceUrl)
+        ? window.Elab2ArcElabClient.normalizeInstanceUrl(elabURL)
+        : elabURL;
       window.localStorage.setItem('instance', elabURL1);
 
       document.getElementById('elabURLInput1').textContent = 'instance: ' + elabURL1;
