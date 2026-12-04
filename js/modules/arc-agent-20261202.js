@@ -1788,19 +1788,33 @@
     if (!warnCodes.has('UNEXPANDED_MULTI_RUN')) score += 6;
     if (factors > 0) score += 3;
     if (draft.protocols.some(p => p && (p.rowDesign || p.rowSource || p._designMaterialized || p._materializedFrom))) score += 5;
-    // 4. Medoid row-count stability bonus (0..25 pts) — rejects collapsed stubs & exploded outliers
+    // 4. Medoid row-count stability bonus & explicit outlier penalties — rejects collapsed stubs & exploded outliers
+    let isHighOutlier = false;
+    let isLowOutlier = false;
     if (medianRows && medianRows > 0) {
       const relDist = Math.min(1, Math.abs(totalRows - medianRows) / medianRows);
       score += 25 * (1 - relDist);
+      if (totalRows > medianRows * 2.5) {
+        isHighOutlier = true;
+        score -= 40;
+      } else if (medianRows >= 10 && totalRows < medianRows * 0.4) {
+        isLowOutlier = true;
+        score -= 25;
+      }
     }
     // 5. Ontology grounding (0..10 pts)
     score += Math.min(10, onts.size * 2);
+
+    const penalized = !check.ok || hasExplosion || warnCodes.has('ROW_EXPLOSION') || hasCollapse || isHighOutlier || isLowOutlier;
 
     return {
       score: Number(score.toFixed(2)),
       totalRows,
       hasExplosion,
       hasCollapse,
+      isHighOutlier,
+      isLowOutlier,
+      penalized,
       params,
       factors,
       onts: onts.size,
@@ -1948,33 +1962,59 @@
       }
     }
 
+    const penalizedCount = scored.filter(s => s.penalized).length;
+    const cleanCount = scored.length - penalizedCount;
+
     return {
       llmData: merged,
-      scores: scored.map(({ idx, score, totalRows, params, factors, onts, groundedNums, ok }) => ({
-        idx, score, totalRows, params, factors, onts, groundedNums, ok
+      scores: scored.map(({ idx, score, totalRows, params, factors, onts, groundedNums, ok, penalized, isHighOutlier, isLowOutlier }) => ({
+        idx, score, totalRows, params, factors, onts, groundedNums, ok, penalized, isHighOutlier, isLowOutlier
       })),
       selectedIndex: best.idx,
       medianRows,
-      mergedParamsAdded
+      mergedParamsAdded,
+      cleanCount,
+      penalizedCount
     };
   }
 
   async function runConsensusExtraction(opts = {}) {
     const k = Math.max(1, Math.min(5, Number(opts.candidates || 3)));
+    const maxExtraRuns = Math.max(0, Math.min(4, opts.maxExtraRuns !== undefined ? Number(opts.maxExtraRuns) : 2));
+    const sourceTables = extractSourceTables(opts.protocolText || '');
     const runs = [];
     for (let i = 0; i < k; i++) {
       const r = await runExtractionAgent(opts);
       runs.push(r);
     }
-    const validDrafts = runs.map(r => r.llmData).filter(Boolean);
-    const sourceTables = extractSourceTables(opts.protocolText || '');
-    const merged = mergeExtractionCandidates(validDrafts, opts.protocolText || '', sourceTables);
+
+    let validDrafts = runs.map(r => r.llmData).filter(Boolean);
+    let merged = mergeExtractionCandidates(validDrafts, opts.protocolText || '', sourceTables);
+    let extraRunsUsed = 0;
+
+    // Adaptive outlier replacement: if any candidate was penalized (row explosion,
+    // mid-chain collapse, high/low row outlier, or validation failure), run a
+    // replacement candidate (up to maxExtraRuns) until we have K clean candidates.
+    // Re-evaluating the expanded pool also refines medianRows and can expose
+    // additional hidden outliers.
+    while (extraRunsUsed < maxExtraRuns && (validDrafts.length < k || (merged.cleanCount || 0) < k)) {
+      const extra = await runExtractionAgent(opts);
+      runs.push(extra);
+      extraRunsUsed++;
+      validDrafts = runs.map(r => r.llmData).filter(Boolean);
+      merged = mergeExtractionCandidates(validDrafts, opts.protocolText || '', sourceTables);
+    }
+
     const bestRun = runs[merged.selectedIndex] || runs[0] || {};
     return {
       llmData: merged.llmData,
       report: {
         ...(bestRun.report || { mode: 'agentic' }),
         consensusK: k,
+        consensusTotalRuns: runs.length,
+        consensusExtraRuns: extraRunsUsed,
+        consensusCleanCount: merged.cleanCount,
+        consensusPenalizedCount: merged.penalizedCount,
         consensusScores: merged.scores,
         consensusSelectedIndex: merged.selectedIndex,
         consensusMedianRows: merged.medianRows,

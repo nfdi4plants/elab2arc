@@ -419,6 +419,19 @@ function makeSseResponse(lines) {
     assert.equal(merged.llmData.protocols[1].factors.length, 1, 'factor merged into winning backbone');
     assert.ok(merged.llmData.protocols[0].parameters.some(p => p.name === 'Temperature' || p.name === 'Shaking speed'));
     assert.ok(merged.llmData.protocols[0].parameters.length >= 2, 'grounded scalar parameters merged across candidates');
+
+    // High (5x) & low (<0.4x) row outliers relative to median are flagged as penalized and never beat clean peers
+    const mkRows = (n) => ({
+      samples: [{ name: 'S1', organism: 'E. coli', characteristics: [] }],
+      protocols: [{ name: 'Cultivation', inputs: Array(n).fill('S1'), outputs: Array(n).fill('O1'), parameters: [{ name: 'Temperature', value: '37', unit: '°C' }] }]
+    });
+    const outlierRes = w.Elab2ArcAgent.mergeExtractionCandidates([mkRows(200), mkRows(40), mkRows(40), mkRows(13)], protoText, []);
+    assert.equal(outlierRes.medianRows, 40);
+    assert.equal(outlierRes.cleanCount, 2);
+    assert.equal(outlierRes.penalizedCount, 2);
+    assert.equal(outlierRes.scores.find(s => s.idx === 0).isHighOutlier, true);
+    assert.equal(outlierRes.scores.find(s => s.idx === 3).isLowOutlier, true);
+    assert.ok(outlierRes.selectedIndex === 1 || outlierRes.selectedIndex === 2, 'clean 40-row peer must beat 200-row and 13-row outliers');
   }
 
   console.log('arc-agent: 8/8 test groups passed');
