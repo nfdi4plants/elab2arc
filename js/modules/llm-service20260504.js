@@ -1751,7 +1751,8 @@ Return ONLY valid JSON, no additional text.`;
       maxTokens,
       temperature,
       signal,
-      streamContainerId
+      streamContainerId,
+      onStreamDelta
     } = params;
     currentStreamContainerId = streamContainerId || 'llmStreamContent';
     lastLLMError = null;
@@ -1774,54 +1775,81 @@ Return ONLY valid JSON, no additional text.`;
     const isLocalOrCustom = isLocalOrCustomProvider(provider);
     const REQUEST_TIMEOUT_MS = isLocalOrCustom ? 900000 : 180000;
 
-    const { response, model: usedModel } = await retryWithBackoff(async (model) => {
-      const sampling = getAgenticSamplingParams(model);
-      // Cap per-turn max_tokens in agentic mode to 16384 so local reasoning models
-      // (e.g. Inkling-2 with 131k context -> 65k default) cannot burn 60+ minutes in a single turn.
-      const defaultAgentMax = Math.min(getDefaultMaxTokens(model), 16384);
-      const requestBody = {
-        model: model,
-        max_tokens: maxTokens || defaultAgentMax,
-        temperature: temperature !== undefined ? temperature : sampling.temperature,
-        stream: true,
-        messages: messages
-      };
-      if (temperature === undefined) {
-        if (sampling.top_p !== undefined) requestBody.top_p = sampling.top_p;
-        if (sampling.repetition_penalty !== undefined) requestBody.repetition_penalty = sampling.repetition_penalty;
-      }
-      applyModelThinkingParams(requestBody, model, provider, 'agentic');
-      if (Array.isArray(tools) && tools.length > 0) {
-        requestBody.tools = tools;
-        requestBody.tool_choice = toolChoice || 'auto';
-      }
-
-      const abortController = new AbortController();
-      const timeoutId = setTimeout(() => abortController.abort(), REQUEST_TIMEOUT_MS);
-      const onExternalAbort = () => abortController.abort();
-      if (signal) {
-        if (signal.aborted) abortController.abort();
-        else signal.addEventListener('abort', onExternalAbort, { once: true });
-      }
-      try {
-        return await fetch(endpoint, {
-          method: 'POST',
-          headers: headers,
-          body: JSON.stringify(requestBody),
-          signal: abortController.signal
-        });
-      } catch (fetchError) {
-        if (fetchError.name === 'AbortError') {
-          throw new Error(signal?.aborted
-            ? 'Agent request cancelled by user'
-            : `Request to ${new URL(endpoint).host} timed out after ${REQUEST_TIMEOUT_MS / 1000}s`);
+    let response;
+    let usedModel = selectedModel;
+    try {
+      const resObj = await retryWithBackoff(async (model) => {
+        if (signal?.aborted) {
+          const err = new Error('Agent request cancelled by user');
+          err.isUserAbort = true;
+          throw err;
         }
-        throw fetchError;
-      } finally {
-        clearTimeout(timeoutId);
-        if (signal) signal.removeEventListener('abort', onExternalAbort);
+        const sampling = getAgenticSamplingParams(model);
+        // Cap per-turn max_tokens in agentic mode to 16384 so local reasoning models
+        // (e.g. Inkling-2 with 131k context -> 65k default) cannot burn 60+ minutes in a single turn.
+        const defaultAgentMax = Math.min(getDefaultMaxTokens(model), 16384);
+        const requestBody = {
+          model: model,
+          max_tokens: maxTokens || defaultAgentMax,
+          temperature: temperature !== undefined ? temperature : sampling.temperature,
+          stream: true,
+          messages: messages
+        };
+        if (temperature === undefined) {
+          if (sampling.top_p !== undefined) requestBody.top_p = sampling.top_p;
+          if (sampling.repetition_penalty !== undefined) requestBody.repetition_penalty = sampling.repetition_penalty;
+        }
+        applyModelThinkingParams(requestBody, model, provider, 'agentic');
+        if (Array.isArray(tools) && tools.length > 0) {
+          requestBody.tools = tools;
+          requestBody.tool_choice = toolChoice || 'auto';
+        }
+
+        const abortController = new AbortController();
+        const timeoutId = setTimeout(() => abortController.abort(), REQUEST_TIMEOUT_MS);
+        const onExternalAbort = () => abortController.abort();
+        if (signal) {
+          if (signal.aborted) abortController.abort();
+          else signal.addEventListener('abort', onExternalAbort, { once: true });
+        }
+        try {
+          return await fetch(endpoint, {
+            method: 'POST',
+            headers: headers,
+            body: JSON.stringify(requestBody),
+            signal: abortController.signal
+          });
+        } catch (fetchError) {
+          if (fetchError.name === 'AbortError' || signal?.aborted) {
+            const err = new Error(signal?.aborted
+              ? 'Agent request cancelled by user'
+              : `Request to ${new URL(endpoint).host} timed out after ${REQUEST_TIMEOUT_MS / 1000}s`);
+            if (signal?.aborted) err.isUserAbort = true;
+            throw err;
+          }
+          throw fetchError;
+        } finally {
+          clearTimeout(timeoutId);
+          if (signal) signal.removeEventListener('abort', onExternalAbort);
+        }
+      }, selectedModel, 2, 2000);
+      response = resObj.response;
+      usedModel = resObj.model;
+    } catch (outerErr) {
+      if (outerErr?.isUserAbort || signal?.aborted) {
+        return {
+          content: '',
+          reasoningChars: 0,
+          toolCalls: [],
+          finishReason: 'aborted',
+          model: usedModel,
+          toolsUnsupported: false,
+          aborted: true,
+          error: 'Agent request cancelled by user'
+        };
       }
-    }, selectedModel, 2, 2000);
+      throw outerErr;
+    }
 
     if (!response.ok) {
       const errorText = await response.text().catch(() => '');
@@ -1934,9 +1962,23 @@ Return ONLY valid JSON, no additional text.`;
       }
       const stepTimeoutMs = Math.min(STREAM_IDLE_TIMEOUT_MS, remainingWallMs);
       let idleTimer = null;
+      let onStreamAbort = null;
       let readResult;
       try {
-        readResult = await Promise.race([
+        if (signal?.aborted) {
+          try { reader.cancel(); } catch (_) {}
+          return {
+            content,
+            reasoningChars,
+            toolCalls: [],
+            finishReason: 'aborted',
+            model: usedModel,
+            toolsUnsupported: false,
+            aborted: true,
+            error: 'Agent request cancelled by user'
+          };
+        }
+        const racers = [
           reader.read(),
           new Promise((_, reject) => {
             idleTimer = setTimeout(() => {
@@ -1944,21 +1986,37 @@ Return ONLY valid JSON, no additional text.`;
               reject(new Error(`Stream timeout after ${Math.round(stepTimeoutMs / 1000)}s`));
             }, stepTimeoutMs);
           })
-        ]);
+        ];
+        if (signal) {
+          racers.push(new Promise((_, reject) => {
+            onStreamAbort = () => {
+              try { reader.cancel(); } catch (_) {}
+              const err = new Error('Agent request cancelled by user');
+              err.isUserAbort = true;
+              reject(err);
+            };
+            signal.addEventListener('abort', onStreamAbort, { once: true });
+          }));
+        }
+        readResult = await Promise.race(racers);
       } catch (streamErr) {
         if (idleTimer) clearTimeout(idleTimer);
+        if (signal && onStreamAbort) signal.removeEventListener('abort', onStreamAbort);
+        const isAbort = Boolean(streamErr?.isUserAbort || signal?.aborted);
         lastLLMError = String(streamErr.message || streamErr);
         return {
           content,
           reasoningChars,
           toolCalls: [],
-          finishReason: finishReason || 'timeout',
+          finishReason: isAbort ? 'aborted' : (finishReason || 'timeout'),
           model: usedModel,
           toolsUnsupported: false,
+          aborted: isAbort,
           error: lastLLMError
         };
       }
       if (idleTimer) clearTimeout(idleTimer);
+      if (signal && onStreamAbort) signal.removeEventListener('abort', onStreamAbort);
       const { done, value } = readResult;
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
@@ -1976,10 +2034,16 @@ Return ONLY valid JSON, no additional text.`;
           if (delta.reasoning_content) {
             reasoningChars += delta.reasoning_content.length;
             appendToLLMStream(delta.reasoning_content);
+            if (typeof onStreamDelta === 'function') {
+              try { onStreamDelta({ kind: 'reasoning', delta: delta.reasoning_content }); } catch (_) {}
+            }
           }
           if (delta.content) {
             content += delta.content;
             appendToLLMStream(delta.content);
+            if (typeof onStreamDelta === 'function') {
+              try { onStreamDelta({ kind: 'content', delta: delta.content }); } catch (_) {}
+            }
           }
           if (Array.isArray(delta.tool_calls)) {
             for (const tc of delta.tool_calls) {

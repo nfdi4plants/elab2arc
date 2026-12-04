@@ -6835,9 +6835,29 @@ ${res.uploads && res.uploads.length > 0 ?
             const useAgenticMode = Boolean(agentSwitch && agentSwitch.checked && window.Elab2ArcAgent && typeof window.Elab2ArcAgent.runExtractionAgent === 'function');
             if (useAgenticMode) {
               updateInfo(`🧠 Running agentic tool_use extraction (OLS4 + ISA check) for: <b>${assayId}</b>`, baseProgress + 0.35);
+              const steering = typeof window.Elab2ArcAgent.createSteeringController === 'function'
+                ? window.Elab2ArcAgent.createSteeringController()
+                : null;
+              let agentUiCtrl = null;
+              const agentAccItem = document.getElementById('agentActivityAccordionItem');
+              const agentPanel = document.getElementById('agentActivityPanel');
+              const agentCollapseEl = document.getElementById('agentActivityCollapse');
+              if (agentPanel && window.Elab2ArcAgentUI && typeof window.Elab2ArcAgentUI.createAgentPanelController === 'function') {
+                if (!window._elab2arcAgentUiCtrl) {
+                  window._elab2arcAgentUiCtrl = window.Elab2ArcAgentUI.createAgentPanelController(agentPanel);
+                }
+                agentUiCtrl = window._elab2arcAgentUiCtrl;
+                agentAccItem?.classList.remove('d-none');
+                agentUiCtrl.attachRun({ steering });
+                if (agentCollapseEl && window.bootstrap?.Collapse) {
+                  window.bootstrap.Collapse.getOrCreateInstance(agentCollapseEl).show();
+                }
+              }
               const agentRes = await window.Elab2ArcAgent.runExtractionAgent({
                 protocolText: protocolTextForLlm,
                 metadata: protocolMetadata,
+                steering,
+                onEvent: agentUiCtrl ? (ev) => agentUiCtrl.handleEvent(ev) : undefined,
                 context: {
                   fetchLinkedEntry: async (linkedId, linkedType) => {
                     const kindPath = linkedType === 'resource' ? 'items' : 'experiments';

@@ -1228,6 +1228,45 @@ video {
                       </div>
                     </div>
                   </div>
+                  <div class="accordion-item d-none" id="agentActivityAccordionItem">
+                    <h2 class="accordion-header" id="agentActivityHeading">
+                      <button class="accordion-button" type="button" data-bs-toggle="collapse"
+                        data-bs-target="#agentActivityCollapse" aria-expanded="true" aria-controls="agentActivityCollapse">
+                        <span class="me-2">🤖 Agent Workspace</span>
+                        <span class="badge bg-secondary" id="agentRunStatusBadge">Idle</span>
+                      </button>
+                    </h2>
+                    <div id="agentActivityCollapse" class="accordion-collapse collapse show" aria-labelledby="agentActivityHeading">
+                      <div class="accordion-body bg-light p-2" id="agentActivityPanel">
+                        <div class="d-flex justify-content-between align-items-center mb-2 px-1">
+                          <small class="fw-semibold text-truncate" id="agentRunTitle">Waiting for agent run…</small>
+                          <small class="text-muted">Enter = queue · Ctrl/Cmd+Enter = interrupt</small>
+                        </div>
+                        <div id="agentTimelineFeed" class="mb-2" style="max-height: 220px; overflow-y: auto;"></div>
+                        <details class="mb-2">
+                          <summary class="small text-muted" style="cursor: pointer;">Live model thinking / token stream</summary>
+                          <pre id="agentLiveStreamPre" class="mt-1 mb-0 p-2 border rounded bg-white" style="max-height: 150px; overflow-y: auto; font-size: 11px; white-space: pre-wrap;"></pre>
+                        </details>
+                        <div id="agentDraftTablesContainer"></div>
+                        <div class="input-group input-group-sm mt-2">
+                          <input type="text" class="form-control" id="agentSteerInput" disabled
+                            placeholder="Add instructions or corrections (e.g. 'Split Washing into 2 steps, keep CCCP as a Factor')...">
+                          <button class="btn btn-outline-primary" type="button" id="agentSteerQueueBtn" disabled
+                            title="Inject instruction at the next turn without aborting the current turn">
+                            Send
+                          </button>
+                          <button class="btn btn-warning" type="button" id="agentSteerInterruptBtn" disabled
+                            title="Abort the current turn immediately and steer the agent with your instruction">
+                            ⚡ Interrupt &amp; Steer
+                          </button>
+                          <button class="btn btn-outline-danger" type="button" id="agentStopBtn" disabled
+                            title="Stop the agent run cleanly">
+                            ⏹ Stop
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
                   <div class="accordion-item">
                     <h2 class="accordion-header" id="llmStreamHeading">
                       <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse"
@@ -1564,7 +1603,7 @@ video {
   <script src="./js/modules/git-safe-push-20261130.js?v=20261130" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/isa-generation-20260422-1145.js?v=20261202c" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/isa-enrichment-20260504.js?v=20261203" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/llm-service20260504.js?v=20261204b" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/llm-service20260504.js?v=20261204c" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/extra-fields-handler.js?v=20260304120114" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/git-lfs-service.js?v=20260825" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/arc-skeleton-service.js?v=20260821" type="text/javascript" charset="utf-8"></script>
@@ -1572,7 +1611,8 @@ video {
 
   <!-- Multi-ELN & alternative input plugins (Kadi4Mat API, .eln RO-Crate, vault/file upload) -->
   <script src="./js/modules/eln-adapter-20261201.js?v=20261201" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/arc-agent-20261202.js?v=20261204b" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/arc-agent-20261202.js?v=20261204c" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/agent-ui.js?v=20261204c" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/edge-ocr-20261202.js?v=20261202" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/alt-input-parsers-20260730.js?v=20261202" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/alt-input-convert-20260730.js?v=20261202b" type="text/javascript" charset="utf-8"></script>
@@ -1584,7 +1624,7 @@ video {
   <script src="./js/modules/ui-tables.js?v=20261204" type="text/javascript" charset="utf-8"></script>
 
   <!-- Main application core -->
-  <script src="./js/elab2arc-core20260504.js?v=20261204b" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/elab2arc-core20260504.js?v=20261204c" type="text/javascript" charset="utf-8"></script>
 
   <!-- vis-network for LLM process graph visualization -->
   <script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js?v=20260505"></script>

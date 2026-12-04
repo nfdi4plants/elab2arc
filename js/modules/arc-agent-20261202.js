@@ -1342,6 +1342,62 @@
   // ---------------------------------------------------------------------------
   // Main Agentic Extraction Loop (with automatic fallback to one-shot)
   // ---------------------------------------------------------------------------
+  function createSteeringController() {
+    let activeController = null;
+    let stopRequested = false;
+    let interruptRequested = false;
+    const pendingQueue = [];
+
+    return {
+      queueInstruction(text) {
+        const clean = String(text || '').trim();
+        if (!clean) return false;
+        pendingQueue.push(clean);
+        return true;
+      },
+      interruptAndSteer(text) {
+        const clean = String(text || '').trim();
+        if (clean) pendingQueue.push(clean);
+        interruptRequested = true;
+        if (activeController) {
+          try { activeController.abort(); } catch (_) {}
+        }
+        return true;
+      },
+      stop() {
+        stopRequested = true;
+        if (activeController) {
+          try { activeController.abort(); } catch (_) {}
+        }
+      },
+      isStopped() {
+        return stopRequested;
+      },
+      takeInterruptFlag() {
+        const was = interruptRequested;
+        interruptRequested = false;
+        return was;
+      },
+      hasPending() {
+        return pendingQueue.length > 0;
+      },
+      consumePending() {
+        return pendingQueue.splice(0, pendingQueue.length);
+      },
+      beginTurn(outerSignal) {
+        activeController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        if (activeController && outerSignal) {
+          if (outerSignal.aborted) activeController.abort();
+          else outerSignal.addEventListener('abort', () => { try { activeController?.abort(); } catch (_) {} }, { once: true });
+        }
+        return activeController ? activeController.signal : outerSignal;
+      },
+      endTurn() {
+        activeController = null;
+      }
+    };
+  }
+
   async function runExtractionAgent(opts = {}) {
     const {
       protocolText = '',
@@ -1467,29 +1523,120 @@
       }
     ];
 
+    const steering = opts.steering || null;
+    const emit = (ev) => {
+      if (typeof opts.onEvent === 'function') {
+        try { opts.onEvent({ ts: Date.now(), ...ev }); } catch (_) {}
+      }
+    };
+    const summarizeToolArgs = (name, a) => {
+      if (!a || typeof a !== 'object') return '';
+      if (name === 'ols4_search') return `"${String(a.query || '').slice(0, 60)}"${a.ontology ? ` (${a.ontology})` : ''}`;
+      if (name === 'eln_get_linked_entry') return `${a.type || 'experiment'} #${a.id}`;
+      if (name === 'isa_validate_draft') return `${(a.samples || []).length} samples, ${(a.protocols || []).length} steps`;
+      if (name === 'submit_extraction') return a.useLastValidated ? 'useLastValidated' : `${(a.samples || []).length} samples, ${(a.protocols || []).length} steps`;
+      return '';
+    };
+    const summarizeToolResult = (name, r, draft) => {
+      if (!r || typeof r !== 'object') return '';
+      if (r.ok === false && r.error) return String(r.error).slice(0, 120);
+      if (name === 'ols4_search') {
+        const top = Array.isArray(r.terms) && r.terms[0];
+        return top ? `${top.label || top.name} (${top.oboId || top.shortForm || ''})` : `${(r.terms || []).length} matches`;
+      }
+      if (name === 'eln_get_linked_entry') return r.title ? `"${String(r.title).slice(0, 80)}"` : 'Loaded linked entry';
+      if (name === 'isa_validate_draft') {
+        const sheets = (draft?.protocols?.length || 0) + (draft?.samples?.length ? 1 : 0);
+        const rows = (draft?.protocols || []).reduce((s, p) => s + Math.max(1, Array.isArray(p?.inputs) ? p.inputs.length : 1), 0) + (draft?.samples?.length || 0);
+        const wCnt = (r.warnings || []).length;
+        const eCnt = (r.errors || []).length;
+        return eCnt > 0 ? `${eCnt} error(s), ${wCnt} warning(s)` : `${sheets} sheets, ${rows} rows${wCnt ? `, ${wCnt} warning(s)` : ' · valid'}`;
+      }
+      if (name === 'submit_extraction') return 'Submitted verified ISA extraction';
+      return 'OK';
+    };
+
+    emit({
+      type: 'run_start',
+      assayId: metadata.assayId || '',
+      title: metadata.title || metadata.assayId || 'Protocol',
+      model,
+      provider,
+      maxTurns
+    });
+
     const seenCallHashes = new Map();
     let totalToolCalls = 0;
     let malformedArgCount = 0;
     let lastValidDraft = null;
     let enrichmentNudged = false;
+    let effectiveMaxTurns = maxTurns;
 
-    for (let turn = 1; turn <= maxTurns; turn++) {
+    for (let turn = 1; turn <= effectiveMaxTurns; turn++) {
+      if (steering?.isStopped()) {
+        report.aborted = true;
+        emit({ type: 'run_end', ok: Boolean(lastValidDraft), aborted: true, mode: 'agentic', turns: report.turns, draft: lastValidDraft });
+        return { llmData: lastValidDraft, report };
+      }
+
+      // Inject any queued user steering instructions before this turn starts
+      if (steering?.hasPending()) {
+        const queued = steering.consumePending();
+        const combined = queued.join('\n');
+        messages.push({
+          role: 'user',
+          content: `USER EXTRA INSTRUCTION (highest priority — follow this in your extraction and re-validate with isa_validate_draft):\n${combined}`
+        });
+        emit({ type: 'user_steer', turn, instruction: combined, interrupted: false });
+      }
+
       report.turns = turn;
-      const resp = await llm.chatCompletion({
-        messages,
-        tools: AGENT_TOOLS,
-        toolChoice: 'auto',
-        signal,
-        streamContainerId: opts.streamContainerId
-      });
+      emit({ type: 'turn_start', turn, maxTurns: effectiveMaxTurns });
+
+      const turnSignal = steering ? steering.beginTurn(signal) : signal;
+      let resp;
+      try {
+        resp = await llm.chatCompletion({
+          messages,
+          tools: AGENT_TOOLS,
+          toolChoice: 'auto',
+          signal: turnSignal,
+          streamContainerId: opts.streamContainerId,
+          onStreamDelta: (d) => emit({ type: 'stream_delta', turn, kind: d.kind, delta: d.delta })
+        });
+      } finally {
+        if (steering) steering.endTurn();
+      }
+
+      if (resp.aborted || steering?.isStopped()) {
+        if (steering?.isStopped()) {
+          report.aborted = true;
+          emit({ type: 'run_end', ok: Boolean(lastValidDraft), aborted: true, mode: 'agentic', turns: report.turns, draft: lastValidDraft });
+          return { llmData: lastValidDraft, report };
+        }
+        if (steering?.takeInterruptFlag()) {
+          const queued = steering.consumePending();
+          const combined = queued.join('\n') || 'Re-check the current extraction carefully.';
+          messages.push({
+            role: 'user',
+            content: `USER INTERRUPTED THE PREVIOUS TURN WITH A CORRECTION (highest priority — incorporate this immediately and call isa_validate_draft):\n${combined}`
+          });
+          effectiveMaxTurns = Math.min(maxTurns + 4, effectiveMaxTurns + 1);
+          emit({ type: 'user_steer', turn, instruction: combined, interrupted: true });
+          continue;
+        }
+      }
 
       if (resp.toolsUnsupported) {
         writeToolCapability(capKey, 'no');
+        emit({ type: 'run_end', ok: false, mode: 'oneshot_fallback', turns: report.turns, fallbackReason: 'provider_rejected_tools' });
         return fallbackToOneShot('provider_rejected_tools');
       }
 
       if (resp.error && !resp.content && (!resp.toolCalls || resp.toolCalls.length === 0)) {
-        return fallbackToOneShot(`chat_error:${String(resp.error).slice(0, 120)}`);
+        const reason = `chat_error:${String(resp.error).slice(0, 120)}`;
+        emit({ type: 'run_end', ok: false, mode: 'oneshot_fallback', turns: report.turns, fallbackReason: reason });
+        return fallbackToOneShot(reason);
       }
 
       // If the model emitted no tool calls, check if it returned valid JSON directly
@@ -1582,6 +1729,8 @@
         }
 
         let toolResult;
+        let draftForEvent = null;
+        emit({ type: 'tool_start', turn, id: tc.id, name: tc.name, argsPreview: summarizeToolArgs(tc.name, args) });
         try {
           if (tc.name === 'ols4_search') {
             if (report.olsLookups >= maxOlsLookups) {
@@ -1617,6 +1766,7 @@
             materializeTableRows(draftCopy, sourceTables);
             materializeDesignRows(draftCopy);
             normalizeSampleCharacteristics(draftCopy.samples);
+            draftForEvent = draftCopy;
             toolResult = validateLlmDataDraft(draftCopy, protocolText, sourceTables);
             report.validationOk = toolResult.ok;
             if (toolResult.ok && Array.isArray(draftCopy.protocols) && draftCopy.protocols.length > 0) {
@@ -1624,7 +1774,7 @@
               const actionableWarn = (toolResult.warnings || []).some(w =>
                 w && (w.code === 'LOW_PARAMETER_COVERAGE' || w.code === 'MISSING_EXPERIMENTAL_FACTOR' || w.code === 'UNCOVERED_TABLE' || w.code === 'LOW_SECTION_COVERAGE' || w.code === 'UNEXPANDED_MULTI_RUN' || w.code === 'ROW_EXPLOSION' || w.code === 'UNEXPANDED_SAMPLES' || w.code === 'BROKEN_SHEET_ALIGNMENT')
               );
-              if (actionableWarn && !enrichmentNudged && turn < maxTurns - 1) {
+              if (actionableWarn && !enrichmentNudged && turn < effectiveMaxTurns - 1) {
                 enrichmentNudged = true;
                 toolResult = {
                   ...toolResult,
@@ -1644,6 +1794,8 @@
               }
               report.validationOk = true;
               report.toolCalls.push({ name: tc.name, ok: true });
+              emit({ type: 'tool_end', turn, id: tc.id, name: tc.name, ok: true, summary: 'Submitted verified ISA extraction', draft: lastValidDraft });
+              emit({ type: 'run_end', ok: true, mode: 'agentic', turns: report.turns, draft: lastValidDraft });
               return { llmData: lastValidDraft, report };
             }
             const candidate = {
@@ -1657,7 +1809,8 @@
             const check = validateLlmDataDraft(candidate, protocolText, sourceTables);
             report.validationOk = check.ok;
             report.toolCalls.push({ name: tc.name, ok: check.ok });
-            if (!check.ok && turn < maxTurns) {
+            if (!check.ok && turn < effectiveMaxTurns) {
+              emit({ type: 'tool_end', turn, id: tc.id, name: tc.name, ok: false, summary: `${(check.errors || []).length} validation error(s)`, errors: check.errors, draft: candidate });
               messages.push({
                 role: 'tool',
                 tool_call_id: tc.id,
@@ -1665,6 +1818,8 @@
               });
               continue;
             }
+            emit({ type: 'tool_end', turn, id: tc.id, name: tc.name, ok: check.ok, summary: 'Submitted verified ISA extraction', draft: candidate });
+            emit({ type: 'run_end', ok: check.ok, mode: 'agentic', turns: report.turns, draft: candidate });
             return { llmData: candidate, report };
           } else {
             toolResult = { ok: false, error: `Unknown tool: ${tc.name}` };
@@ -1673,14 +1828,26 @@
           toolResult = { ok: false, error: String(err.message || err) };
         }
 
-        report.toolCalls.push({ name: tc.name, ok: Boolean(toolResult && toolResult.ok !== false) });
+        const toolOk = Boolean(toolResult && toolResult.ok !== false);
+        report.toolCalls.push({ name: tc.name, ok: toolOk });
+        emit({
+          type: 'tool_end',
+          turn,
+          id: tc.id,
+          name: tc.name,
+          ok: toolOk,
+          summary: summarizeToolResult(tc.name, toolResult, draftForEvent),
+          warnings: Array.isArray(toolResult?.warnings) ? toolResult.warnings : undefined,
+          errors: Array.isArray(toolResult?.errors) ? toolResult.errors : undefined,
+          draft: draftForEvent || undefined
+        });
         messages.push({
           role: 'tool',
           tool_call_id: tc.id,
           content: truncateToolOutput(toolResult, extraSecrets)
         });
       }
-      if (turn === maxTurns - 1) {
+      if (turn === effectiveMaxTurns - 1 && !steering?.hasPending()) {
         messages.push({
           role: 'user',
           content: 'You have 1 turn remaining. Stop all lookups and call submit_extraction with your final {samples, protocols} JSON now.'
@@ -1690,8 +1857,10 @@
 
     if (lastValidDraft) {
       report.validationOk = true;
+      emit({ type: 'run_end', ok: true, mode: 'agentic', turns: report.turns, draft: lastValidDraft });
       return { llmData: lastValidDraft, report };
     }
+    emit({ type: 'run_end', ok: false, mode: 'oneshot_fallback', turns: report.turns, fallbackReason: 'max_turns_exceeded' });
     return fallbackToOneShot('max_turns_exceeded');
   }
 
@@ -2074,6 +2243,7 @@
     readIsaWorkbook,
     editIsaCells,
     validateArcInMemfs,
+    createSteeringController,
     runExtractionAgent,
     runConsensusExtraction
   };
