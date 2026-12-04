@@ -1760,9 +1760,12 @@ Return ONLY valid JSON, no additional text.`;
 
     const { response, model: usedModel } = await retryWithBackoff(async (model) => {
       const sampling = getAgenticSamplingParams(model);
+      // Cap per-turn max_tokens in agentic mode to 16384 so local reasoning models
+      // (e.g. Inkling-2 with 131k context -> 65k default) cannot burn 60+ minutes in a single turn.
+      const defaultAgentMax = Math.min(getDefaultMaxTokens(model), 16384);
       const requestBody = {
         model: model,
-        max_tokens: maxTokens || getDefaultMaxTokens(model),
+        max_tokens: maxTokens || defaultAgentMax,
         temperature: temperature !== undefined ? temperature : sampling.temperature,
         stream: true,
         messages: messages
@@ -1891,12 +1894,56 @@ Return ONLY valid JSON, no additional text.`;
       };
     }
 
-    // Standard SSE stream
+    // Standard SSE stream (with per-chunk idle timeout + per-turn wall-clock cap so runaway loops cannot hang forever)
+    const STREAM_IDLE_TIMEOUT_MS = isLocalOrCustom ? 300000 : 120000;
+    const MAX_TURN_WALL_MS = isLocalOrCustom ? 420000 : 300000;
+    const streamStartMs = Date.now();
     const reader = response.body.getReader();
     const decoder = new TextDecoder('utf-8');
     let buffer = '';
     while (true) {
-      const { done, value } = await reader.read();
+      const remainingWallMs = MAX_TURN_WALL_MS - (Date.now() - streamStartMs);
+      if (remainingWallMs <= 0) {
+        try { reader.cancel(); } catch (_) {}
+        lastLLMError = `Turn wall-clock limit (${MAX_TURN_WALL_MS / 1000}s) exceeded during streaming`;
+        return {
+          content,
+          reasoningChars,
+          toolCalls: [],
+          finishReason: finishReason || 'timeout',
+          model: usedModel,
+          toolsUnsupported: false,
+          error: lastLLMError
+        };
+      }
+      const stepTimeoutMs = Math.min(STREAM_IDLE_TIMEOUT_MS, remainingWallMs);
+      let idleTimer = null;
+      let readResult;
+      try {
+        readResult = await Promise.race([
+          reader.read(),
+          new Promise((_, reject) => {
+            idleTimer = setTimeout(() => {
+              try { reader.cancel(); } catch (_) {}
+              reject(new Error(`Stream timeout after ${Math.round(stepTimeoutMs / 1000)}s`));
+            }, stepTimeoutMs);
+          })
+        ]);
+      } catch (streamErr) {
+        if (idleTimer) clearTimeout(idleTimer);
+        lastLLMError = String(streamErr.message || streamErr);
+        return {
+          content,
+          reasoningChars,
+          toolCalls: [],
+          finishReason: finishReason || 'timeout',
+          model: usedModel,
+          toolsUnsupported: false,
+          error: lastLLMError
+        };
+      }
+      if (idleTimer) clearTimeout(idleTimer);
+      const { done, value } = readResult;
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
       const lines = buffer.split('\n');

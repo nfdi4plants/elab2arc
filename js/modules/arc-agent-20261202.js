@@ -1305,18 +1305,35 @@
       }
 
       // If the model emitted no tool calls, check if it returned valid JSON directly
+      // (including unwrapped local-runtime tool envelopes like {"name":"submit_extraction","args":{...}})
       if (!resp.toolCalls || resp.toolCalls.length === 0) {
         if (resp.content && typeof llm.tryParseJsonResponse === 'function') {
           const { parsed } = llm.tryParseJsonResponse(resp.content, '');
-          if (parsed && (Array.isArray(parsed.samples) || Array.isArray(parsed.protocols))) {
-            materializeTableRows(parsed, sourceTables);
-            materializeDesignRows(parsed);
-            normalizeSampleCharacteristics(parsed.samples);
-            const check = validateLlmDataDraft(parsed, protocolText, sourceTables);
-            report.validationOk = check.ok;
-            return { llmData: parsed, report };
+          if (parsed && typeof parsed === 'object') {
+            const isToolEnvelope = typeof parsed.name === 'string' && (parsed.args || parsed.arguments);
+            const envName = isToolEnvelope ? parsed.name : null;
+            const candidate = isToolEnvelope ? (parsed.args || parsed.arguments) : parsed;
+
+            // Recover {"name":"submit_extraction","args":{"useLastValidated":true}}
+            if (envName === 'submit_extraction' && candidate && candidate.useLastValidated && lastValidDraft) {
+              report.validationOk = true;
+              return { llmData: lastValidDraft, report };
+            }
+            // Recover {"name":"isa_validate_draft","args":{...}} by executing it as a synthetic tool call
+            if (envName === 'isa_validate_draft' && candidate && (Array.isArray(candidate.samples) || Array.isArray(candidate.protocols))) {
+              resp.toolCalls = [{ id: `recovered_call_${turn}`, name: 'isa_validate_draft', arguments: candidate, argumentsText: JSON.stringify(candidate) }];
+            } else if (candidate && (Array.isArray(candidate.samples) || Array.isArray(candidate.protocols))) {
+              materializeTableRows(candidate, sourceTables);
+              materializeDesignRows(candidate);
+              normalizeSampleCharacteristics(candidate.samples);
+              const check = validateLlmDataDraft(candidate, protocolText, sourceTables);
+              report.validationOk = check.ok;
+              return { llmData: candidate, report };
+            }
           }
         }
+      }
+      if (!resp.toolCalls || resp.toolCalls.length === 0) {
         if (turn === 1) {
           return fallbackToOneShot('no_tool_calls_or_json_on_turn_1');
         }
