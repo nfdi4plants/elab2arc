@@ -1948,16 +1948,23 @@ Return ONLY valid JSON, no additional text.`;
       let m;
       while ((m = inlineRegex.exec(content)) !== null) {
         const rawJson = extractBalancedJsonObject(m[1]) || m[1].trim();
+        let obj = null;
         try {
-          const obj = JSON.parse(rawJson);
-          if (obj && typeof obj.name === 'string') {
-            orderedCalls.push({
-              id: `inline_call_${orderedCalls.length + 1}`,
-              name: obj.name,
-              argumentsText: JSON.stringify(obj.args || obj.arguments || {})
-            });
+          obj = JSON.parse(rawJson);
+        } catch (_) {
+          // Repair minor 1-char trailing brace typos emitted by local MLX/GGUF models (e.g. Inkling-2)
+          const repaired = tryParseJsonResponse(rawJson);
+          if (repaired && repaired.parsed && typeof repaired.parsed === 'object') {
+            obj = repaired.parsed;
           }
-        } catch (_) {}
+        }
+        if (obj && typeof obj.name === 'string') {
+          orderedCalls.push({
+            id: `inline_call_${orderedCalls.length + 1}`,
+            name: obj.name,
+            argumentsText: JSON.stringify(obj.args || obj.arguments || {})
+          });
+        }
       }
     }
 

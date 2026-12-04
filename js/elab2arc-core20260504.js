@@ -3601,7 +3601,7 @@ Date: ${timestamp}`;
     const REVISION_BANNER_DISMISS_KEY = 'elab2arcBannerDismissed_v20260819';
     // Flip to true to bring the banner back for a future revision period -
     // everything else (element, offset logic, dismiss button) stays intact.
-    const REVISION_BANNER_ENABLED = false;
+    const REVISION_BANNER_ENABLED = true;
 
     window.dismissRevisionBanner = function() {
       const banner = document.getElementById('revisionBanner');
