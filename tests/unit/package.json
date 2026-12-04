@@ -3,7 +3,7 @@
   "private": true,
   "description": "Node unit tests for js/modules/isa-generation (loaded with the real ARCtrl bundle under jsdom)",
   "scripts": {
-    "test": "node resolve-protocol-inputs.test.js && node person-order.test.js && node per-row-parameters.test.js && node download-link-strip.test.js && node prompt-editor-default.test.js && node llm-default-model.test.js && node llm-local-provider.test.js && node arc-agent.test.js && node edge-ocr.test.js && node selection-deselect.test.js && node sync-state.test.js && node sync-git-roundtrip.test.js && node lfs-fallback.test.js && node message-html.test.js && node sanitize-protocol.test.js && node project-list-buttons.test.js && node datahub-link-host.test.js && node datahub-arc-url.test.js && node token-store.test.js && node git-safe-push.test.js && node alt-input-eln.test.js && node eln-adapter-kadi4mat.test.js"
+    "test": "node resolve-protocol-inputs.test.js && node person-order.test.js && node per-row-parameters.test.js && node download-link-strip.test.js && node prompt-editor-default.test.js && node llm-default-model.test.js && node llm-local-provider.test.js && node arc-agent.test.js && node edge-ocr.test.js && node selection-deselect.test.js && node selection-store-and-client.test.js && node sync-state.test.js && node sync-git-roundtrip.test.js && node lfs-fallback.test.js && node message-html.test.js && node sanitize-protocol.test.js && node project-list-buttons.test.js && node datahub-link-host.test.js && node datahub-arc-url.test.js && node token-store.test.js && node git-safe-push.test.js && node alt-input-eln.test.js && node eln-adapter-kadi4mat.test.js"
   },
   "devDependencies": {
     "daff": "^1.4.2",

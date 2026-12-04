@@ -46,12 +46,14 @@ function makeSelectionDom() {
   w.elabCheckSync = () => {};
   w.fillElabTable = async () => {};
 
+  const storeSrc = fs.readFileSync(path.resolve(__dirname, '..', '..', 'js', 'modules', 'selection-store.js'), 'utf8');
   const listSyncCode = extractFunction(CORE_SRC, 'function elabListSync(newList)', 'window.updateelabList =');
   const helpersCode = extractFunction(CORE_SRC, 'const textToElabid = (text) =>', 'window.elabPreview =');
   const addIdCode = extractFunction(CORE_SRC, 'function addidToText(ele)', 'window.fillElabTable =');
   const renderSyncCode = extractFunction(CORE_SRC, 'function renderSyncCheck({ rows, invalid }', 'window.selectEntriesNeedingSync =');
 
   w.eval(`
+    ${storeSrc}
     ${helpersCode}
     ${listSyncCode}
     ${addIdCode}

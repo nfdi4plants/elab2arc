@@ -214,7 +214,7 @@ video {
               Selected eLabFTW Experiment ID&nbsp;ℹ️</button>
           </label>
           <textarea type="text" name="elabid" class="form-control " autocomplete="username" id="elabExperimentid"
-            aria-describedby="elabexpHelp" oninput="elabListSync()" onchange="elabCheckSync();elabListSync()"></textarea>
+            aria-describedby="elabexpHelp" oninput="elabListSync()" onchange="elabCheckSync()"></textarea>
           <div id="elabexpHelp" class="form-text d-none">Experiment ID can be found in the address bar of the browser.
           </div>
         </div>
@@ -225,7 +225,7 @@ video {
               Selected eLabFTW Resource ID&nbsp;ℹ️</button>
           </label>
           <textarea type="text" name="elabid" class="form-control " autocomplete="username" id="elabResourceid"
-            aria-describedby="elabresourceHelp" oninput="elabListSync()" onchange="elabCheckSync();elabListSync()"></textarea>
+            aria-describedby="elabresourceHelp" oninput="elabListSync()" onchange="elabCheckSync()"></textarea>
           <div id="elabresourceHelp" class="form-text d-none">Experiment ID can be found in the address bar of the
             browser.
           </div>
@@ -1551,8 +1551,12 @@ video {
   <script src="./js/modules/alt-input-parsers-20260730.js?v=20261202" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/alt-input-convert-20260730.js?v=20261202b" type="text/javascript" charset="utf-8"></script>
 
+  <!-- Selection store & eLabFTW client modules -->
+  <script src="./js/modules/selection-store.js?v=20261204" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/elabftw-client.js?v=20261204" type="text/javascript" charset="utf-8"></script>
+
   <!-- Main application core -->
-  <script src="./js/elab2arc-core20260504.js?v=20261203c" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/elab2arc-core20260504.js?v=20261204" type="text/javascript" charset="utf-8"></script>
 
   <!-- vis-network for LLM process graph visualization -->
   <script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js?v=20260505"></script>

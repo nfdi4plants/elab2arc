@@ -1298,43 +1298,32 @@ CC BY 4.0
      * @returns {Object} - Updated or existing elablist object
      */
     function elabListSync(newList) {
+      const store = window.Elab2ArcSelection && window.Elab2ArcSelection.defaultStore;
+      if (store) {
+        if (newList) {
+          return store.set(newList, { writeTextareas: true });
+        }
+        return store.readFromTextareas({ normalizeTextareas: false });
+      }
       const expInput = document.getElementById("elabExperimentid");
       const resInput = document.getElementById("elabResourceid");
       const expInfo = document.getElementById("elabExpInfo");
       const resInfo = document.getElementById("elabResInfo");
-
       let elablist;
-
       if (newList) {
-        // Use provided list and update inputs
-        const expIDs = ElabidToText(newList.elabExperimentid);
-        const resIDs = ElabidToText(newList.elabResourceid);
-
-        expInput.value = expIDs;
-        resInput.value = resIDs;
-
-        // Save to localStorage
+        expInput.value = ElabidToText(newList.elabExperimentid);
+        resInput.value = ElabidToText(newList.elabResourceid);
         localStorage.setItem('elabid', JSON.stringify(newList));
-
         elablist = newList;
-
       } else {
-        // Read from inputs and convert to arrays
-        const expIDs = textToElabid(expInput.value);
-        const resIDs = textToElabid(resInput.value);
-
         elablist = {
-          elabExperimentid: expIDs,
-          elabResourceid: resIDs
+          elabExperimentid: textToElabid(expInput.value),
+          elabResourceid: textToElabid(resInput.value)
         };
-
-        // Update localStorage with latest values
         localStorage.setItem('elabid', JSON.stringify(elablist));
       }
-
       expInfo.textContent = "Experiment IDs: " + expInput.value;
       resInfo.textContent = "Resource IDs: " + resInput.value;
-
       return elablist;
     }
 
@@ -1345,45 +1334,23 @@ CC BY 4.0
 
 
     const elabCheckSync = async () => {
-      let newExp = [], newRes = [];
-      let elablist = elabListSync();
-      const expChecks = document.querySelectorAll('[data-type="Experiment"]');
-      expChecks.forEach(e => { e.checked = false });
-      const resChecks = document.querySelectorAll('[data-type="Resource"]');
-      resChecks.forEach(e => { e.checked = false });
-      for (let e of elablist.elabExperimentid) {
-        try {
-          document.getElementById("checkExp" + e).checked = true;
-          newExp.push(e);
-        } catch (error) {
-          try {
-            await fillElabTable("?q=" + e + "&order=last_activity_at&sort=des&limit=999&", "elabTable", "append", { "Experiment": window.typeConfig.Experiment }, e);
-            document.getElementById("checkExp" + e).checked = true;
-            newExp.push(e);
-          } catch (error) {
-            showErrorToast("Error: " + error + ". Experiment No. " + e + " can not be accessed and has been removed from the list.");
+      const store = window.Elab2ArcSelection && window.Elab2ArcSelection.defaultStore;
+      if (store) {
+        return store.syncWithTable({
+          // Only fetch missing rows if the table already has rows or user has a token;
+          // never silently drop valid IDs just because the table hasn't been loaded yet.
+          pruneOnFetchError: false,
+          fetchMissing: async (type, id) => {
+            if (!window.typeConfig || !window.typeConfig[type]) return;
+            const order = type === 'Experiment' ? 'last_activity_at' : 'id';
+            await fillElabTable(`?q=${id}&order=${order}&sort=des&limit=999&`, "elabTable", "append", { [type]: window.typeConfig[type] }, id);
+          },
+          onMissingError: (type, id, error) => {
+            showErrorToast(`Error: ${error}. ${type} No. ${id} could not be loaded into the table.`);
           }
-        }
+        });
       }
-      for (let e of elablist.elabResourceid) {
-        try {
-          document.getElementById("checkRes" + e).checked = true;
-          newRes.push(e);
-        } catch (error) {
-          try {
-            await fillElabTable("?q=" + e + "&order=id&sort=des&limit=999&", "elabTable", "append", { "Resource": window.typeConfig.Resource }, e);
-            document.getElementById("checkRes" + e).checked = true;
-            newRes.push(e);
-          } catch (error) {
-            showErrorToast("Error: " + error + ". Resource No. " + e + " can not be accessed and has been removed from the list.");
-          }
-        }
-      }
-      elablist.elabExperimentid = newExp;
-      elablist.elabResourceid = newRes;
-      elablist.elabExperimentid.forEach(e => { document.getElementById("checkExp" + e).checked = true; })
-      elablist.elabResourceid.forEach(e => { document.getElementById("checkRes" + e).checked = true; })
-      elabListSync(elablist)
+      return elabListSync();
     }
 
 
@@ -1393,19 +1360,20 @@ CC BY 4.0
 
     // Convert comma-separated text to unique ID array
     const textToElabid = (text) => {
-      return text.split(',')
+      if (window.Elab2ArcSelection) return window.Elab2ArcSelection.parseIdText(text);
+      return String(text || '').split(',')
         .map(item => item.trim())
         .filter(item => {
-          // Check if item is a positive integer
           const num = parseInt(item, 10);
           return item !== '' && !isNaN(num) && num > 0 && /^\d+$/.test(item);
         })
-        .map(Number) // Convert strings to numbers
-        .filter((item, index, self) => self.indexOf(item) === index); // Remove duplicates
+        .map(Number)
+        .filter((item, index, self) => self.indexOf(item) === index);
     };
     // Convert array of IDs back to comma-separated text
     const ElabidToText = (arr) => {
-      return arr.filter(Boolean).join(',');
+      if (window.Elab2ArcSelection) return window.Elab2ArcSelection.formatIdText(arr);
+      return (arr || []).filter(Boolean).join(',');
     };
 
     window.elabPreview = async (element) => {
@@ -2720,19 +2688,23 @@ CC BY 4.0
 
 
     function addidToText(ele) {
+      const store = window.Elab2ArcSelection && window.Elab2ArcSelection.defaultStore;
+      if (store) {
+        // Capture checked state BEFORE readFromTextareas() syncs DOM checkboxes
+        const isChecked = !!ele.checked;
+        store.readFromTextareas({ normalizeTextareas: false });
+        return store.toggle(ele.dataset.type, ele.dataset.id, isChecked);
+      }
       const type = ele.dataset.type;
       const key = "elab" + type + "id";
       const targetId = Number(ele.dataset.id);
       const list = elabListSync();
       const current = Array.isArray(list[key]) ? list[key].map(Number).filter(n => !isNaN(n) && n > 0) : [];
-      // Keep any duplicate DOM checkboxes for the same type+id in sync
       document.querySelectorAll(`input[type="checkbox"][data-type="${type}"][data-id="${ele.dataset.id}"]`).forEach(cb => {
         cb.checked = !!ele.checked;
       });
       if (ele.checked) {
-        if (!isNaN(targetId) && targetId > 0 && !current.includes(targetId)) {
-          current.push(targetId);
-        }
+        if (!isNaN(targetId) && targetId > 0 && !current.includes(targetId)) current.push(targetId);
       } else {
         list[key] = current.filter(id => id !== targetId);
         elabListSync(list);
@@ -2744,28 +2716,40 @@ CC BY 4.0
     const linkCheck = async (checkbox) => {
       const str = checkbox.dataset.type1;
       const e = checkbox.dataset.id;
+      const isChecked = !!checkbox.checked;
+      const store = window.Elab2ArcSelection && window.Elab2ArcSelection.defaultStore;
+      if (store) {
+        store.readFromTextareas({ normalizeTextareas: false });
+        store.toggle(str, e, isChecked);
+        // If checking an item not yet rendered in #elabTable, append it cleanly (deduplicated)
+        if (isChecked && window.typeConfig && window.typeConfig[str]) {
+          const check = document.getElementById("check" + window.typeConfig[str].short + e);
+          if (!check) {
+            await fillElabTable("?q=" + e + "&order=id&sort=des&limit=99&", "elabTable", "append", { [str]: window.typeConfig[str] }, e);
+          }
+          store.syncDom({ writeTextareas: false });
+        }
+        return;
+      }
       let typeConfig = [];
       typeConfig[str] = window.typeConfig[str];
       let check = document.getElementById("check" + typeConfig[str].short + e);
       if (checkbox.checked) {
-        try {
-          check.checked = true;
-          check.onchange();
-        } catch (error) {
+        if (!check) {
           await fillElabTable("?q=" + e + "&order=id&sort=des&limit=99&", "elabTable", "append", typeConfig, e);
           check = document.getElementById("check" + typeConfig[str].short + e);
-          elabCheckSync();
-          if (check) {
-            check.checked = true;
-            check.onchange();
-          }
+        }
+        if (check) {
+          check.checked = true;
+          if (typeof check.onchange === 'function') check.onchange();
+          else addidToText(check);
         }
       } else {
         if (check) {
           check.checked = false;
-          check.onchange();
+          if (typeof check.onchange === 'function') check.onchange();
+          else addidToText(check);
         } else {
-          // Row not currently in DOM (e.g. filtered/paginated): still remove ID cleanly
           const key = "elab" + str + "id";
           const list = elabListSync();
           const numId = Number(e);
@@ -2879,17 +2863,24 @@ CC BY 4.0
           return tableHTML;
         };
 
-        // Insert the generated table HTML into the DOM
+        // Insert the generated table HTML into the DOM (deduplicated & preserving checked state)
         tableHTML = await fetchAndBuildTable(params, typeConfig);
-        switch (action) {
-          case "update":
-            document.getElementById(tableid).innerHTML = tableHTML;
-            break;
-          case "append":
-            document.getElementById(tableid).innerHTML += tableHTML;
-            break;
-          default:
-            break;
+        const tbody = document.getElementById(tableid);
+        const selStore = window.Elab2ArcSelection && window.Elab2ArcSelection.defaultStore;
+        if (selStore && tbody && (action === "update" || action === "append")) {
+          selStore.readFromTextareas({ normalizeTextareas: false });
+          selStore.applyTableRows(tbody, tableHTML, action);
+        } else if (tbody) {
+          switch (action) {
+            case "update":
+              tbody.innerHTML = tableHTML;
+              break;
+            case "append":
+              tbody.insertAdjacentHTML('beforeend', tableHTML);
+              break;
+            default:
+              break;
+          }
         }
 
 
@@ -2923,112 +2914,40 @@ CC BY 4.0
       document.getElementById('elabURLInput1').value = elabURL1;
 
     }
+    function getElabClient() {
+      if (!window.Elab2ArcElabClient) return null;
+      return window.Elab2ArcElabClient.createElabClient({
+        fetchFn: fetchWithProxyFallback,
+        tryFallbackFn: tryElabFallbackRequest,
+        fallbackApiKey: ELABFTW_FALLBACK_API_KEY,
+        onFallbackSuccess: () => {
+          showToast('eLabFTW API key was invalid. Automatically switched to test key.', 'info', 6000);
+          reset401RetryCounter('elabftw');
+        },
+        onError: (msg) => showError(msg)
+      });
+    }
+
     async function fetchElabJSON(elabToken, query = 'experiments/', elabURL) {
-      // Define the API endpoint
-      const targetUrl = elabURL + query;
-      const headers = { 'accept': 'application/json', 'Authorization': elabToken, 'Origin': 'x-requested-with' };
-      // Make the fetch request with proxy fallback
-      try {
-        const response = await fetchWithProxyFallback(targetUrl, { headers, method: 'GET' });
-
-        // If auth failed and we haven't tried the fallback yet, retry once with fallback key
-        if ((response.status === 401 || response.status === 403) && elabToken !== ELABFTW_FALLBACK_API_KEY) {
-          const fbResponse = await tryElabFallbackRequest(elabToken, targetUrl, { headers, method: 'GET' });
-          if (fbResponse) {
-            const fbJson = await fbResponse.json();
-            fbJson.statuscode = fbResponse.status;
-            if (fbResponse.status === 200) {
-              showToast('eLabFTW API key was invalid. Automatically switched to test key.', 'info', 6000);
-              reset401RetryCounter('elabftw');
-            }
-            return fbJson;
-          }
-        }
-
-        const json = await response.json();
-        json.statuscode = response.status;
-        return json;
-      } catch (error) {
-        // Check if this looks like an auth error (HTML response instead of JSON)
-        if (error.message.includes(`is not valid JSON`) || error.message.includes(`Invalid host`) || error.message.includes(`!DOCTYPE`)) {
-          // Try fallback once if not already using it
-          if (elabToken !== ELABFTW_FALLBACK_API_KEY) {
-            const fbResponse = await tryElabFallbackRequest(elabToken, targetUrl, { headers, method: 'GET' });
-            if (fbResponse) {
-              try {
-                const fbJson = await fbResponse.json();
-                fbJson.statuscode = fbResponse.status;
-                if (fbResponse.status === 200) {
-                  showToast('eLabFTW API key was invalid. Automatically switched to test key.', 'info', 6000);
-                  reset401RetryCounter('elabftw');
-                }
-                return fbJson;
-              } catch (fbError) {
-                // Fallback also failed, show original error below
-              }
-            }
-          }
-          showError("Access of eLabFTW is not successful, the eLabFTW API key might be wrong, or the elabFTW instance might be wrong. Please first check the eLabFTW instance and then go to the settings of the eLabFTW to create a new API key and use it");
-        } else {
-          showError("Access of eLabFTW is not successful, error message is " + error);
-        }
-        return error;
-      }
+      const client = getElabClient();
+      if (client) return client.fetchJSON(elabToken, query, elabURL);
+      const response = await fetchWithProxyFallback(elabURL + query, {
+        headers: { 'accept': 'application/json', 'Authorization': elabToken, 'Origin': 'x-requested-with' },
+        method: 'GET'
+      });
+      const json = await response.json();
+      json.statuscode = response.status;
+      return json;
     }
 
     async function fetchElabFiles(elabToken, query = 'experiments/', elabURL) {
-      // Define the API endpoint
-      const targetUrl = elabURL + query;
-      const headers = { 'accept': '*/*', 'Authorization': elabToken, 'Origin': 'x-requested-with' };
-      // Make the fetch request with proxy fallback
-      try {
-        const response = await fetchWithProxyFallback(targetUrl, { headers, method: 'GET' });
-
-        // If auth failed and we haven't tried the fallback yet, retry once with fallback key
-        if (!response.ok && elabToken !== ELABFTW_FALLBACK_API_KEY) {
-          const fbResponse = await tryElabFallbackRequest(elabToken, targetUrl, { headers, method: 'GET' });
-          if (fbResponse) {
-            const fbBlob = await fbResponse.blob();
-            console.log(`[fetchElabFiles] Fetched file with fallback token, type: ${fbBlob.type}, size: ${fbBlob.size} bytes`);
-            if (fbResponse.ok) {
-              showToast('eLabFTW API key was invalid. Automatically switched to test key.', 'info', 6000);
-              reset401RetryCounter('elabftw');
-            }
-            return fbBlob;
-          }
-        }
-
-        const blob = await response.blob();
-        console.log(`[fetchElabFiles] Fetched file with type: ${blob.type}, size: ${blob.size} bytes`);
-        return blob;
-      } catch (error) {
-        // Try fallback on auth-looking errors
-        if (elabToken !== ELABFTW_FALLBACK_API_KEY &&
-            (error.message.includes(`Unexpected token 'N'`) || error.message.includes(`is not valid JSON`) || error.message.includes(`!DOCTYPE`))) {
-          const fbResponse = await tryElabFallbackRequest(elabToken, targetUrl, { headers, method: 'GET' });
-          if (fbResponse) {
-            try {
-              const fbBlob = await fbResponse.blob();
-              console.log(`[fetchElabFiles] Fetched file with fallback token, type: ${fbBlob.type}, size: ${fbBlob.size} bytes`);
-              if (fbResponse.ok) {
-                showToast('eLabFTW API key was invalid. Automatically switched to test key.', 'info', 6000);
-                reset401RetryCounter('elabftw');
-              }
-              return fbBlob;
-            } catch (fbError) {
-              // Fallback also failed, show original error below
-            }
-          }
-        }
-        if (error.message.includes(`Unexpected token 'N', "No corresp"... is not valid JSON`)) {
-          console.error(error);
-          showError("Access of eLabFTW is not successful, the eLabFTW API key might be wrong, please go to settings to create a new API key and use it");
-        } else {
-          showError("Access of eLabFTW is not successful, error message is " + error);
-        }
-
-        return error;
-      }
+      const client = getElabClient();
+      if (client) return client.fetchFile(elabToken, query, elabURL);
+      const response = await fetchWithProxyFallback(elabURL + query, {
+        headers: { 'accept': '*/*', 'Authorization': elabToken, 'Origin': 'x-requested-with' },
+        method: 'GET'
+      });
+      return response.blob();
     }
 
     function gitUrlCheck(url) {
@@ -7490,8 +7409,8 @@ ${res.uploads && res.uploads.length > 0 ?
                     </a>
                 </li>
                 <div class="form-check-inline">
-                        <input class="form-check-input" type="checkbox" value="" name="multiElabCheckbox" id="multiCheck${data.id}" data-id="${data.id}" data-type1="${type}" data-elabtitle="${escapeSyncHtml(data.title)}" onclick="linkCheck(this)">
-                        <label class="form-check-label" for="multiCheck${data.id}">
+                        <input class="form-check-input" type="checkbox" value="" name="multiElabCheckbox" id="multiCheck${type === 'Resource' ? 'Res' : 'Exp'}${data.id}" data-id="${data.id}" data-type1="${type}" data-elabtitle="${escapeSyncHtml(data.title)}" onclick="linkCheck(this)">
+                        <label class="form-check-label" for="multiCheck${type === 'Resource' ? 'Res' : 'Exp'}${data.id}">
 
                         </label>
                         </div>`;
@@ -7646,13 +7565,11 @@ ${res.uploads && res.uploads.length > 0 ?
             // Related items
             const relatedItems = document.getElementById('relatedItems');
             if (relatedItems && data.items_links) {
-                relatedItems.innerHTML= "";
-                data.items_links.forEach(item => {
-                relatedItems.innerHTML += `
+                relatedItems.innerHTML = data.items_links.map(item => `
                     <li>
                     <div class="form-check-inline">
-                        <input class="form-check-input" type="checkbox" value="" name="multiElabCheckbox" id="multiCheck${item.entityid}" data-id="${item.entityid}" data-type1="Resource" onclick="linkCheck(this)" data-elabtitle="${escapeSyncHtml(item.title)}">
-                        <label class="form-check-label" for="multiCheck${item.entityid}">
+                        <input class="form-check-input" type="checkbox" value="" name="multiElabCheckbox" id="multiCheckRes${item.entityid}" data-id="${item.entityid}" data-type1="Resource" onclick="linkCheck(this)" data-elabtitle="${escapeSyncHtml(item.title)}">
+                        <label class="form-check-label" for="multiCheckRes${item.entityid}">
 
                         </label>
                         </div>
@@ -7662,19 +7579,16 @@ ${res.uploads && res.uploads.length > 0 ?
 
 
                     </li>
-                `;
-                });
+                `).join('');
             }
 
             const relatedExps = document.getElementById('relatedExps');
             if (relatedExps && data.experiments_links) {
-                relatedExps.innerHTML= "";
-                data.experiments_links.forEach(item => {
-                relatedExps.innerHTML += `
+                relatedExps.innerHTML = data.experiments_links.map(item => `
                     <li>
                         <div class="form-check-inline">
-                        <input class="form-check-input" type="checkbox" value="" name="multiElabCheckbox" id="multiCheck${item.entityid}" data-id="${item.entityid}" data-type1="Experiment" onclick="linkCheck(this)"  data-elabtitle="${escapeSyncHtml(item.title)}">
-                        <label class="form-check-label" for="multiCheck${item.entityid}">
+                        <input class="form-check-input" type="checkbox" value="" name="multiElabCheckbox" id="multiCheckExp${item.entityid}" data-id="${item.entityid}" data-type1="Experiment" onclick="linkCheck(this)" data-elabtitle="${escapeSyncHtml(item.title)}">
+                        <label class="form-check-label" for="multiCheckExp${item.entityid}">
 
                         </label>
                         </div>
@@ -7684,8 +7598,11 @@ ${res.uploads && res.uploads.length > 0 ?
 
 
                     </li>
-                `;
-            });
+                `).join('');
+            }
+
+            if (window.Elab2ArcSelection && window.Elab2ArcSelection.defaultStore) {
+                window.Elab2ArcSelection.defaultStore.syncDom({ writeTextareas: false });
             }
 
             const expContentEl = document.getElementById('expContent');
