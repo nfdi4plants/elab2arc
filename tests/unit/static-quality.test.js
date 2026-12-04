@@ -98,6 +98,32 @@ test('Elab2ArcTables escapes XSS, uses unique multiCheckExp/Res IDs, and renders
   assert.strictEqual(sync.toConvertCount, 1);
   assert.ok(sync.bodyHtml.includes('Compared with the last conversion stored in the ARC.'));
   assert.ok(sync.bodyHtml.includes('Details'));
+
+  const diffHtml = TablesMod.renderChangedEntryDiffHtml({
+    mdStatus: 'modified',
+    isaStatus: 'modified',
+    isaDiff: { changed: true, summary: 'Sheet1: ~1 cell(s)' },
+    isaRelPath: 'assays/A1/isa.assay.xlsx',
+    jsonStatus: 'modified',
+    jsonDiff: [{ path: 'protocols[0].name', type: 'CHANGE', oldValue: 'A', newValue: '<script>xss</script>' }],
+    jsonRelPath: 'assays/A1/protocols/p.elab2arc.json',
+    renderIsaDiffHtml: () => '<div>ISA_DIFF_OK</div>',
+    renderJsonDiffHtml: () => '<div>JSON_DIFF_OK</div>'
+  });
+  assert.ok(diffHtml.includes('MD: Modified'));
+  assert.ok(diffHtml.includes('ISA_DIFF_OK'));
+  assert.ok(diffHtml.includes('JSON_DIFF_OK'));
+  assert.ok(!diffHtml.includes('<script>xss</script>'));
+
+  const newJsonHtml = TablesMod.renderChangedEntryDiffHtml({
+    mdStatus: 'new',
+    isaStatus: 'new',
+    currIsaSnapshot: { sheets: { S1: [] } },
+    jsonStatus: 'new',
+    currJson: { samples: [{ name: '</textarea><script>bad()</script>' }], protocols: [] }
+  });
+  assert.ok(newJsonHtml.includes('JSON: New (1 samples, 0 steps)'));
+  assert.ok(!newJsonHtml.includes('<script>bad()</script>'), 'new JSON preview must escape script tags');
 });
 
 let passed = 0;

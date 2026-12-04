@@ -466,22 +466,31 @@
     return html + '</table></div></div>';
   }
 
-  function renderJsonDiffHtml(changes, leftLabel = 'HEAD', rightLabel = 'Current') {
+  function renderJsonDiffHtml(changes, leftLabel = 'HEAD', rightLabel = 'Current', maxRows = 100) {
     if (!changes || changes.length === 0) {
       return '<p class="text-muted small mb-0">No JSON / metadata field changes vs. HEAD.</p>';
     }
-    const fmt = v => v === undefined ? '' : escapeHtml(typeof v === 'string' ? v : JSON.stringify(v));
+    const fmt = v => {
+      if (v === undefined) return '';
+      const raw = typeof v === 'string' ? v : JSON.stringify(v);
+      const clipped = raw && raw.length > 240 ? `${raw.slice(0, 237)}...` : raw;
+      return escapeHtml(clipped);
+    };
     const badgeCls = t => t === 'CREATE' ? 'bg-success' : t === 'REMOVE' ? 'bg-danger' : 'bg-warning text-dark';
-    const body = changes.map(c => `<tr>
+    const shown = changes.slice(0, maxRows);
+    const body = shown.map(c => `<tr>
       <td><code>${escapeHtml(c.path)}</code></td>
       <td><span class="badge ${badgeCls(c.type)}">${escapeHtml(c.type)}</span></td>
       <td>${fmt(c.oldValue)}</td>
       <td>${fmt(c.newValue)}</td>
     </tr>`).join('');
-    return `<div class="table-responsive mb-3"><table class="table table-sm table-bordered mb-0" style="font-size:0.8rem;">
+    const truncNote = changes.length > maxRows
+      ? `<div class="small text-muted mt-1">Showing first ${maxRows} of ${changes.length} field changes.</div>`
+      : '';
+    return `<div class="table-responsive mb-2"><table class="table table-sm table-bordered mb-0" style="font-size:0.8rem;">
       <thead><tr><th>Field Path</th><th>Change</th><th>${escapeHtml(leftLabel)}</th><th>${escapeHtml(rightLabel)}</th></tr></thead>
       <tbody>${body}</tbody>
-    </table></div>`;
+    </table>${truncNote}</div>`;
   }
 
   function renderIsaDiffHtml(isaDiff) {
@@ -489,10 +498,12 @@
       return '<div class="alert alert-success py-2 small mb-0">No metadata or cell changes compared to HEAD.</div>';
     }
     const parts = [`<div class="alert alert-warning py-2 small mb-2"><strong>Changes vs. HEAD:</strong> ${escapeHtml(isaDiff.summary)}</div>`];
-    if (isaDiff.metadataChanges.length) {
-      parts.push('<h6 class="mb-1">ISA Metadata Fields</h6>' + renderJsonDiffHtml(isaDiff.metadataChanges));
+    const metaChanges = Array.isArray(isaDiff.metadataChanges) ? isaDiff.metadataChanges : [];
+    const sheetDiffs = Array.isArray(isaDiff.sheetDiffs) ? isaDiff.sheetDiffs : [];
+    if (metaChanges.length) {
+      parts.push('<h6 class="mb-1">ISA Metadata Fields</h6>' + renderJsonDiffHtml(metaChanges));
     }
-    for (const sd of isaDiff.sheetDiffs) {
+    for (const sd of sheetDiffs) {
       parts.push(renderSheetDiffHtml(sd));
     }
     return parts.join('');

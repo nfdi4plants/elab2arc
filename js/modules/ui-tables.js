@@ -172,11 +172,86 @@
     return { bodyHtml, toConvertCount: toConvert.length, buttonText };
   }
 
+  /**
+   * Build a compact, XSS-safe, zero-listener (<details>/<summary>) diff panel
+   * for a single converted entry inside `#filesChanged` ("Files Changed in ARC").
+   * Shows ISA spreadsheet diff vs. HEAD, converted `.elab2arc.json` diff vs. HEAD
+   * (or safe truncated JSON preview for new files), and protocol `.md` status.
+   */
+  function renderChangedEntryDiffHtml(info = {}) {
+    const syncApi = typeof window !== 'undefined' ? window.Elab2ArcSync : null;
+    const renderIsa = typeof info.renderIsaDiffHtml === 'function'
+      ? info.renderIsaDiffHtml
+      : (d => (syncApi && typeof syncApi.renderIsaDiffHtml === 'function' ? syncApi.renderIsaDiffHtml(d) : ''));
+    const renderJson = typeof info.renderJsonDiffHtml === 'function'
+      ? info.renderJsonDiffHtml
+      : ((c, l, r) => (syncApi && typeof syncApi.renderJsonDiffHtml === 'function' ? syncApi.renderJsonDiffHtml(c, l, r) : ''));
+
+    const badge = (cls, text) => `<span class="badge ${cls} me-1">${escapeHtml(text)}</span>`;
+    const badges = [];
+    const drawers = [];
+
+    // 1. Protocol Markdown status
+    if (info.mdStatus === 'new') badges.push(badge('bg-success', 'MD: New'));
+    else if (info.mdStatus === 'modified') badges.push(badge('bg-warning text-dark', 'MD: Modified'));
+    else if (info.mdStatus === 'unchanged') badges.push(badge('bg-secondary', 'MD: Unchanged'));
+
+    // 2. ISA Spreadsheet diff vs. HEAD
+    const isaStatus = info.isaStatus || 'none';
+    if (isaStatus === 'modified' && info.isaDiff) {
+      const sum = info.isaDiff.summary ? ` (${info.isaDiff.summary})` : '';
+      badges.push(badge('bg-warning text-dark', `ISA: Modified${sum}`));
+      const pathNote = info.isaRelPath ? `<div class="small text-muted mb-1"><code>${escapeHtml(info.isaRelPath)}</code>${info.isaBaselinePath && info.isaBaselinePath !== info.isaRelPath ? ` vs. <code>${escapeHtml(info.isaBaselinePath)}</code>` : ''}</div>` : '';
+      drawers.push(`<details class="border rounded p-2 mt-2 bg-light">
+        <summary class="small fw-semibold" style="cursor:pointer;">🧪 View ISA Spreadsheet Diff vs. HEAD${escapeHtml(sum)}</summary>
+        <div class="mt-2">${pathNote}${renderIsa(info.isaDiff)}</div>
+      </details>`);
+    } else if (isaStatus === 'unchanged') {
+      badges.push(badge('bg-secondary', 'ISA: Unchanged vs. HEAD'));
+    } else if (isaStatus === 'new') {
+      const sheetCount = info.currIsaSnapshot && info.currIsaSnapshot.sheets ? Object.keys(info.currIsaSnapshot.sheets).length : 0;
+      badges.push(badge('bg-success', `ISA: New${sheetCount ? ` (${sheetCount} sheets)` : ''}`));
+    }
+
+    // 3. Converted .elab2arc.json diff vs. HEAD (or safe truncated preview if new)
+    const jsonStatus = info.jsonStatus || 'none';
+    if (jsonStatus === 'modified' && Array.isArray(info.jsonDiff)) {
+      badges.push(badge('bg-info text-dark', `JSON: ${info.jsonDiff.length} change${info.jsonDiff.length === 1 ? '' : 's'}`));
+      const pathNote = info.jsonRelPath ? `<div class="small text-muted mb-1"><code>${escapeHtml(info.jsonRelPath)}</code>${info.jsonBaselinePath && info.jsonBaselinePath !== info.jsonRelPath ? ` vs. <code>${escapeHtml(info.jsonBaselinePath)}</code>` : ''}</div>` : '';
+      drawers.push(`<details class="border rounded p-2 mt-2 bg-light">
+        <summary class="small fw-semibold" style="cursor:pointer;">📄 View Converted JSON Diff vs. HEAD (${info.jsonDiff.length} field change${info.jsonDiff.length === 1 ? '' : 's'})</summary>
+        <div class="mt-2">${pathNote}${renderJson(info.jsonDiff, 'Previous (HEAD)', 'New Conversion')}</div>
+      </details>`);
+    } else if (jsonStatus === 'unchanged') {
+      badges.push(badge('bg-secondary', 'JSON: Unchanged vs. HEAD'));
+    } else if (jsonStatus === 'new' && info.currJson) {
+      const nSamples = Array.isArray(info.currJson.samples) ? info.currJson.samples.length : 0;
+      const nProtos = Array.isArray(info.currJson.protocols) ? info.currJson.protocols.length : 0;
+      badges.push(badge('bg-success', `JSON: New (${nSamples} samples, ${nProtos} steps)`));
+      const pretty = JSON.stringify(info.currJson, null, 2) || '';
+      const clipped = pretty.length > 6000 ? `${pretty.slice(0, 6000)}\n... (truncated, ${pretty.length} chars total)` : pretty;
+      drawers.push(`<details class="border rounded p-2 mt-2 bg-light">
+        <summary class="small fw-semibold" style="cursor:pointer;">📄 View Converted JSON (New file — not in HEAD yet)</summary>
+        <pre class="mt-2 mb-0 p-2 border rounded bg-white" style="max-height:260px;overflow:auto;font-size:11px;"><code>${escapeHtml(clipped)}</code></pre>
+      </details>`);
+    }
+
+    if (badges.length === 0 && drawers.length === 0) return '';
+    return `<div class="mt-2 pt-2 border-top text-start">
+      <div class="d-flex flex-wrap align-items-center gap-1 small">
+        <span class="fw-semibold text-muted me-1">Changes vs. HEAD:</span>
+        ${badges.join('')}
+      </div>
+      ${drawers.join('')}
+    </div>`;
+  }
+
   return {
     escapeHtml,
     safeIntId,
     renderElabTableRows,
     renderLinkedItemsHtml,
-    renderSyncCheckHtml
+    renderSyncCheckHtml,
+    renderChangedEntryDiffHtml
   };
 });
