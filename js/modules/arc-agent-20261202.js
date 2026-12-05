@@ -1432,7 +1432,13 @@
       toolCalls: [],
       olsLookups: 0,
       validationOk: null,
-      fallbackReason: null
+      fallbackReason: null,
+      trace: []
+    };
+    const runT0 = Date.now();
+    const recordTrace = (entry) => {
+      if (report.trace.length >= 60) return;
+      report.trace.push({ dtMs: Math.max(0, Date.now() - runT0), ...entry });
     };
 
     const fallbackToOneShot = async (reason) => {
@@ -1591,10 +1597,12 @@
           content: `USER EXTRA INSTRUCTION (highest priority — follow this in your extraction and re-validate with isa_validate_draft):\n${combined}`
         });
         emit({ type: 'user_steer', turn, instruction: combined, interrupted: false });
+        recordTrace({ type: 'user_steer', turn, interrupted: false, text: String(scrubSecrets(combined, extraSecrets)).slice(0, 300) });
       }
 
       report.turns = turn;
       emit({ type: 'turn_start', turn, maxTurns: effectiveMaxTurns });
+      recordTrace({ type: 'turn', turn });
 
       const turnSignal = steering ? steering.beginTurn(signal) : signal;
       let resp;
@@ -1626,6 +1634,7 @@
           });
           effectiveMaxTurns = Math.min(maxTurns + 4, effectiveMaxTurns + 1);
           emit({ type: 'user_steer', turn, instruction: combined, interrupted: true });
+          recordTrace({ type: 'user_steer', turn, interrupted: true, text: String(scrubSecrets(combined, extraSecrets)).slice(0, 300) });
           continue;
         }
       }
@@ -1797,6 +1806,7 @@
               }
               report.validationOk = true;
               report.toolCalls.push({ name: tc.name, ok: true });
+              recordTrace({ type: 'tool', turn, name: tc.name, ok: true, args: 'useLastValidated', summary: 'Submitted verified ISA extraction' });
               emit({ type: 'tool_end', turn, id: tc.id, name: tc.name, ok: true, summary: 'Submitted verified ISA extraction', draft: lastValidDraft });
               emit({ type: 'run_end', ok: true, mode: 'agentic', turns: report.turns, draft: lastValidDraft });
               return { llmData: lastValidDraft, report };
@@ -1832,14 +1842,30 @@
         }
 
         const toolOk = Boolean(toolResult && toolResult.ok !== false);
+        const toolSummary = summarizeToolResult(tc.name, toolResult, draftForEvent);
+        const argsSummary = summarizeToolArgs(tc.name, args);
         report.toolCalls.push({ name: tc.name, ok: toolOk });
+        recordTrace({
+          type: 'tool',
+          turn,
+          name: tc.name,
+          ok: toolOk,
+          args: String(scrubSecrets(argsSummary, extraSecrets)).slice(0, 120),
+          summary: String(scrubSecrets(toolSummary, extraSecrets)).slice(0, 160),
+          ...(Array.isArray(toolResult?.warnings) && toolResult.warnings.length
+            ? { warnings: toolResult.warnings.slice(0, 8).map(w => w.code || String(w).slice(0, 60)) }
+            : {}),
+          ...(Array.isArray(toolResult?.errors) && toolResult.errors.length
+            ? { errors: toolResult.errors.slice(0, 6).map(e => e.code || String(e.message || e).slice(0, 80)) }
+            : {})
+        });
         emit({
           type: 'tool_end',
           turn,
           id: tc.id,
           name: tc.name,
           ok: toolOk,
-          summary: summarizeToolResult(tc.name, toolResult, draftForEvent),
+          summary: toolSummary,
           warnings: Array.isArray(toolResult?.warnings) ? toolResult.warnings : undefined,
           errors: Array.isArray(toolResult?.errors) ? toolResult.errors : undefined,
           draft: draftForEvent || undefined
@@ -2225,9 +2251,39 @@
     };
   }
 
+  /**
+   * Build a storage-bounded, secret-scrubbed summary of an agentic run suitable
+   * for archiving inside `{assayPath}/elab2arc-metadata/conversion-{UUID}.json`.
+   * Excludes raw protocol text, full drafts, and chain-of-thought streams so each
+   * archived trace stays tiny (typically 1-4 KB, hard-capped at `maxBytes`).
+   */
+  function compactAgentTrace(report, extraSecrets = [], maxBytes = 16384) {
+    if (!report || typeof report !== 'object') return null;
+    const base = {
+      schema: 'elab2arc-agent-trace/1',
+      mode: report.mode || 'agentic',
+      provider: report.provider || '',
+      model: report.model || '',
+      turns: Number(report.turns || 0),
+      olsLookups: Number(report.olsLookups || 0),
+      validationOk: Boolean(report.validationOk),
+      aborted: Boolean(report.aborted),
+      fallbackReason: report.fallbackReason || null,
+      events: Array.isArray(report.trace) ? scrubSecrets(report.trace, extraSecrets) : [],
+      truncated: false
+    };
+    while (JSON.stringify(base).length > maxBytes && base.events.length > 2) {
+      // Drop from the middle so start (initial lookups) and end (validation/submit) stay intact
+      base.events.splice(Math.floor(base.events.length / 2), 1);
+      base.truncated = true;
+    }
+    return base;
+  }
+
   const api = {
     AGENT_TOOLS,
     scrubSecrets,
+    compactAgentTrace,
     assertSafeMemfsPath,
     ols4Search,
     clearOlsCache,

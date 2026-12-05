@@ -677,3 +677,99 @@ display: block;
   float: right;
   font-weight: 500;
 }
+
+/* Agent Workspace & Mobile Responsive Layout */
+.agent-steer-bar {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 0.4rem;
+  align-items: stretch;
+}
+.agent-steer-bar .agent-steer-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.agent-steer-bar .agent-steer-actions {
+  display: flex;
+  gap: 0.35rem;
+  flex-shrink: 0;
+}
+#agentActivityPanel .sheet-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  gap: 0.35rem;
+  padding-bottom: 0.25rem;
+}
+#agentActivityPanel .sheet-tab {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+#filesChanged {
+  max-width: 100%;
+  overflow-x: auto;
+}
+#filesChanged table {
+  max-width: 100%;
+}
+
+@media (max-width: 767.98px) {
+  #statusModal .modal-body {
+    padding: 0.65rem;
+  }
+  #conversionTabs {
+    flex-wrap: wrap;
+    gap: 0.25rem;
+  }
+  #conversionTabs .ms-auto {
+    margin-left: 0 !important;
+    width: 100%;
+    justify-content: flex-start;
+  }
+  #agentActivityPanel {
+    padding: 0.5rem !important;
+  }
+  #agentTimelineFeed {
+    max-height: 190px !important;
+  }
+  #agentTimelineFeed .d-flex {
+    flex-wrap: wrap;
+    gap: 0.25rem;
+  }
+  #agentTimelineFeed .fw-semibold {
+    word-break: break-word;
+  }
+  .agent-steer-bar {
+    flex-direction: column;
+    gap: 0.45rem;
+  }
+  .agent-steer-bar .agent-steer-input {
+    width: 100%;
+    font-size: 16px; /* Prevents iOS Safari auto-zoom on focus */
+    min-height: 40px;
+  }
+  .agent-steer-bar .agent-steer-actions {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1.6fr 1fr;
+    gap: 0.35rem;
+  }
+  .agent-steer-bar .agent-steer-actions .btn {
+    min-height: 40px;
+    padding: 0.35rem 0.4rem;
+    font-size: 0.82rem;
+    white-space: nowrap;
+  }
+  #agentDraftTablesContainer .excel-sheet-container {
+    max-height: 240px !important;
+    -webkit-overflow-scrolling: touch;
+  }
+  #filesChanged .table {
+    font-size: 0.8rem;
+  }
+  #filesChanged td,
+  #filesChanged th {
+    word-break: break-word;
+  }
+}

@@ -19,7 +19,7 @@ video {
 }
   </style>
   <link href="./css/bootstrap.min.css?v=20260505" rel="stylesheet">
-  <link href="./css/custom0929.css?v=20260921" rel="stylesheet" />
+  <link href="./css/custom0929.css?v=20261205c" rel="stylesheet" />
   <link href="./css/bs5-intro-tour.css?v=20260505" rel="stylesheet" />
   <link href="./css/MEMfsGUI0929.css?v=20260505" rel="stylesheet" />
   <link href="./css/elabGUI1305.css?v=20260505" rel="stylesheet" />
@@ -1238,9 +1238,9 @@ video {
                     </h2>
                     <div id="agentActivityCollapse" class="accordion-collapse collapse show" aria-labelledby="agentActivityHeading">
                       <div class="accordion-body bg-light p-2" id="agentActivityPanel">
-                        <div class="d-flex justify-content-between align-items-center mb-2 px-1">
+                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-1 mb-2 px-1">
                           <small class="fw-semibold text-truncate" id="agentRunTitle">Waiting for agent run…</small>
-                          <small class="text-muted">Enter = queue · Ctrl/Cmd+Enter = interrupt</small>
+                          <small class="text-muted d-none d-sm-inline">Enter = queue · Ctrl/Cmd+Enter = interrupt</small>
                         </div>
                         <div id="agentTimelineFeed" class="mb-2" style="max-height: 220px; overflow-y: auto;"></div>
                         <details class="mb-2">
@@ -1248,21 +1248,23 @@ video {
                           <pre id="agentLiveStreamPre" class="mt-1 mb-0 p-2 border rounded bg-white" style="max-height: 150px; overflow-y: auto; font-size: 11px; white-space: pre-wrap;"></pre>
                         </details>
                         <div id="agentDraftTablesContainer"></div>
-                        <div class="input-group input-group-sm mt-2">
-                          <input type="text" class="form-control" id="agentSteerInput" disabled
+                        <div class="agent-steer-bar mt-2">
+                          <input type="text" class="form-control form-control-sm agent-steer-input" id="agentSteerInput" disabled
                             placeholder="Add instructions or corrections (e.g. 'Split Washing into 2 steps, keep CCCP as a Factor')...">
-                          <button class="btn btn-outline-primary" type="button" id="agentSteerQueueBtn" disabled
-                            title="Inject instruction at the next turn without aborting the current turn">
-                            Send
-                          </button>
-                          <button class="btn btn-warning" type="button" id="agentSteerInterruptBtn" disabled
-                            title="Abort the current turn immediately and steer the agent with your instruction">
-                            ⚡ Interrupt &amp; Steer
-                          </button>
-                          <button class="btn btn-outline-danger" type="button" id="agentStopBtn" disabled
-                            title="Stop the agent run cleanly">
-                            ⏹ Stop
-                          </button>
+                          <div class="agent-steer-actions">
+                            <button class="btn btn-outline-primary btn-sm" type="button" id="agentSteerQueueBtn" disabled
+                              title="Inject instruction at the next turn without aborting the current turn">
+                              Send
+                            </button>
+                            <button class="btn btn-warning btn-sm" type="button" id="agentSteerInterruptBtn" disabled
+                              title="Abort the current turn immediately and steer the agent with your instruction">
+                              ⚡ Interrupt &amp; Steer
+                            </button>
+                            <button class="btn btn-outline-danger btn-sm" type="button" id="agentStopBtn" disabled
+                              title="Stop the agent run cleanly">
+                              ⏹ Stop
+                            </button>
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -1597,7 +1599,7 @@ video {
   <script src="./js/vendor/microdiff.js?v=1.6.0"></script>
 
   <!-- Load modular components before core -->
-  <script src="./js/modules/conversion-metadata.js?v=20260327163322" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/conversion-metadata.js?v=20261205c" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/sync-state-20261130.js?v=20261204d" type="text/javascript" charset="utf-8"></script>
   <!-- Pushes to the DataHUB without ever forcing: a rejected push is merged and retried -->
   <script src="./js/modules/git-safe-push-20261130.js?v=20261130" type="text/javascript" charset="utf-8"></script>
@@ -1611,7 +1613,7 @@ video {
 
   <!-- Multi-ELN & alternative input plugins (Kadi4Mat API, .eln RO-Crate, vault/file upload) -->
   <script src="./js/modules/eln-adapter-20261201.js?v=20261201" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/arc-agent-20261202.js?v=20261204g" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/arc-agent-20261202.js?v=20261205c" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/agent-ui.js?v=20261204c" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/edge-ocr-20261202.js?v=20261202" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/alt-input-parsers-20260730.js?v=20261202" type="text/javascript" charset="utf-8"></script>
@@ -1624,7 +1626,7 @@ video {
   <script src="./js/modules/ui-tables.js?v=20261204d" type="text/javascript" charset="utf-8"></script>
 
   <!-- Main application core -->
-  <script src="./js/elab2arc-core20260504.js?v=20261204f" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/elab2arc-core20260504.js?v=20261205c" type="text/javascript" charset="utf-8"></script>
 
   <!-- vis-network for LLM process graph visualization -->
   <script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js?v=20260505"></script>

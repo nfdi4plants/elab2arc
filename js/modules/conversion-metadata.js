@@ -44,6 +44,9 @@
       // File paths
       files = {},
 
+      // Optional compact agentic conversation trace (storage-bounded <= 16 KB)
+      agentTrace = null,
+
       // Timing
       startTime = null,
       endTime = null
@@ -114,6 +117,8 @@
         isaPath: files.isaPath || '',
         dataFiles: files.dataFiles || []
       },
+
+      ...(agentTrace ? { agentTrace } : {}),
 
       tool: {
         name: 'elab2arc',

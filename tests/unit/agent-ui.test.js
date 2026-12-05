@@ -291,7 +291,42 @@ function makeSseResponse(lines) {
     console.log('ok   Stop button cancels cleanly without one-shot fallback');
   }
 
-  console.log('agent-ui: 4/4 test groups passed');
+  // 5. Compact agent trace archiving: secret-scrubbed, storage-bounded (<= 16 KB), wired into Elab2ArcMetadata
+  {
+    const w = loadUiWindow();
+    w.eval(fs.readFileSync(path.join(APP_JS, 'modules', 'conversion-metadata.js'), 'utf8'));
+    const secretTok = 'SUPER_SECRET_ELAB_TOKEN_999';
+    const bigEvents = Array.from({ length: 80 }, (_, i) => ({
+      dtMs: i * 100,
+      type: 'tool',
+      turn: (i % 5) + 1,
+      name: 'ols4_search',
+      ok: true,
+      args: `query_${i}_${'x'.repeat(80)}`,
+      summary: `Bearer ${secretTok} result_${i}_${'y'.repeat(100)}`
+    }));
+    const trace = w.Elab2ArcAgent.compactAgentTrace(
+      { mode: 'agentic', provider: 'dataplan', model: 'glm-5.3-flash', turns: 4, olsLookups: 4, validationOk: true, trace: bigEvents },
+      [secretTok],
+      4096
+    );
+    const serialized = JSON.stringify(trace);
+    assert.equal(trace.schema, 'elab2arc-agent-trace/1');
+    assert.ok(serialized.length <= 4096, `compactAgentTrace must respect maxBytes cap (got ${serialized.length})`);
+    assert.equal(trace.truncated, true, 'oversized trace must mark truncated=true');
+    assert.ok(!serialized.includes(secretTok), 'compactAgentTrace must scrub secret tokens');
+
+    const meta = w.Elab2ArcMetadata.createConversionMetadata({
+      elabftw: { experimentId: 40, title: 'Exp 40' },
+      llmEnabled: true,
+      llmModel: 'glm-5.3-flash',
+      agentTrace: trace
+    });
+    assert.deepEqual(meta.agentTrace, trace, 'conversion metadata must archive agentTrace');
+    console.log('ok   compactAgentTrace scrubs secrets, caps storage size, and archives into conversion-metadata');
+  }
+
+  console.log('agent-ui: 5/5 test groups passed');
 })().catch((err) => {
   console.error(err);
   process.exit(1);
