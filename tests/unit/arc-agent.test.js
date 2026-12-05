@@ -600,6 +600,10 @@ function makeSseResponse(lines) {
           return {
             content: '',
             toolCalls: [{
+              id: 'c0',
+              name: 'ontology',
+              arguments: { query: 'Escherichia coli' }
+            }, {
               id: 'c1',
               name: 'isa_validate_draft',
               arguments: {

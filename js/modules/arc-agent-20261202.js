@@ -2262,10 +2262,10 @@
         }))
       });
 
-      for (const tc of resp.toolCalls) {
+      for (const rawTc of resp.toolCalls) {
         totalToolCalls++;
-        const resolvedName = resolveToolName(tc.name);
-        if (resolvedName !== tc.name) tc = { ...tc, name: resolvedName };
+        const resolvedName = resolveToolName(rawTc.name);
+        const tc = resolvedName !== rawTc.name ? { ...rawTc, name: resolvedName } : rawTc;
         if (totalToolCalls > maxToolCalls && tc.name !== 'submit_extraction') {
           if (lastValidDraft) {
             report.validationOk = true;
