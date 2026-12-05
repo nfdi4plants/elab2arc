@@ -1990,10 +1990,10 @@ Return ONLY valid JSON, no additional text.`;
         if (signal) {
           racers.push(new Promise((_, reject) => {
             onStreamAbort = () => {
-              try { reader.cancel(); } catch (_) {}
               const err = new Error('Agent request cancelled by user');
               err.isUserAbort = true;
               reject(err);
+              try { reader.cancel(); } catch (_) {}
             };
             signal.addEventListener('abort', onStreamAbort, { once: true });
           }));
@@ -2017,6 +2017,19 @@ Return ONLY valid JSON, no additional text.`;
       }
       if (idleTimer) clearTimeout(idleTimer);
       if (signal && onStreamAbort) signal.removeEventListener('abort', onStreamAbort);
+      if (signal?.aborted) {
+        try { reader.cancel(); } catch (_) {}
+        return {
+          content,
+          reasoningChars,
+          toolCalls: [],
+          finishReason: 'aborted',
+          model: usedModel,
+          toolsUnsupported: false,
+          aborted: true,
+          error: 'Agent request cancelled by user'
+        };
+      }
       const { done, value } = readResult;
       if (done) break;
       buffer += decoder.decode(value, { stream: true });

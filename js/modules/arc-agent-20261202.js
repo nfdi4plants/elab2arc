@@ -1373,6 +1373,9 @@
       isStopped() {
         return stopRequested;
       },
+      hasInterrupt() {
+        return interruptRequested;
+      },
       takeInterruptFlag() {
         const was = interruptRequested;
         interruptRequested = false;
@@ -1608,7 +1611,7 @@
         if (steering) steering.endTurn();
       }
 
-      if (resp.aborted || steering?.isStopped()) {
+      if (resp.aborted || steering?.isStopped() || steering?.hasInterrupt()) {
         if (steering?.isStopped()) {
           report.aborted = true;
           emit({ type: 'run_end', ok: Boolean(lastValidDraft), aborted: true, mode: 'agentic', turns: report.turns, draft: lastValidDraft });
