@@ -571,3 +571,117 @@
             font-weight: 500;
             margin-bottom: 0.5rem;
         }
+
+        /* Mobile & tablet responsive overrides for MEMfs file explorer */
+        @media (max-width: 991.98px) {
+            #address-bar {
+                flex-wrap: wrap;
+                gap: 0.4rem;
+                max-width: 100%;
+            }
+            #address-bar > span {
+                display: none;
+            }
+            #back-button {
+                min-height: 40px;
+                min-width: 44px;
+                margin-right: 0;
+                order: 1;
+            }
+            #new-folder-button {
+                min-height: 40px;
+                margin-left: auto;
+                order: 2;
+            }
+            #current-path {
+                min-width: 0;
+                flex: 1 1 100%;
+                margin: 0;
+                order: 3;
+                font-size: 16px;
+                min-height: 40px;
+            }
+            .main-content,
+            .main-content.with-preview {
+                grid-template-columns: 220px 1fr;
+                height: auto;
+                min-height: 55vh;
+            }
+            .main-content.with-preview #preview-panel {
+                position: fixed;
+                inset: 0;
+                z-index: 1060;
+                width: 100%;
+                max-height: 100vh;
+                max-height: 100dvh;
+                border-left: none;
+                padding-top: env(safe-area-inset-top);
+                padding-bottom: env(safe-area-inset-bottom);
+                overflow: hidden;
+            }
+            #preview-offcanvas {
+                z-index: 1065;
+            }
+            .preview-header {
+                flex-wrap: wrap;
+                gap: 0.5rem;
+            }
+            .preview-header h5 {
+                max-width: none;
+                flex: 1 1 0;
+                min-width: 0;
+            }
+            #preview-panel .excel-preview,
+            #preview-offcanvas .excel-preview {
+                overflow: auto;
+                -webkit-overflow-scrolling: touch;
+            }
+            #preview-panel .excel-preview table,
+            #preview-offcanvas .excel-preview table {
+                table-layout: auto !important;
+                width: max-content;
+                min-width: 100%;
+            }
+            #preview-panel .table-preview,
+            #preview-offcanvas .table-preview {
+                overflow-x: auto;
+                -webkit-overflow-scrolling: touch;
+            }
+            .clone-arc-btn {
+                min-width: 120px;
+            }
+            #folderModal .modal-footer {
+                flex-wrap: wrap;
+                gap: 0.45rem;
+            }
+            #folderModal .modal-footer > .btn {
+                flex: 1 1 calc(50% - 0.45rem);
+                min-height: 40px;
+                white-space: normal;
+            }
+        }
+
+        @media (max-width: 767.98px) {
+            .main-content,
+            .main-content.with-preview {
+                grid-template-columns: 1fr !important;
+                grid-auto-rows: auto;
+                height: auto;
+                min-height: 0;
+            }
+            #sidebar {
+                border-right: none;
+                border-bottom: 1px solid #ddd;
+                max-height: 28vh;
+                overflow: auto;
+            }
+            #main-area {
+                min-height: 30vh;
+                max-height: 45vh;
+                overflow: auto;
+            }
+            .convert-container {
+                padding-left: 0.75rem;
+                padding-right: 0.75rem;
+            }
+        }

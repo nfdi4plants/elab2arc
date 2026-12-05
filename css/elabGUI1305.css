@@ -21,3 +21,71 @@
     max-width: 100%; /* Ensures images never overflow their container */
     height: auto;    /* Maintains aspect ratio */
   }
+
+  /* Responsive overrides for eLabFTW preview, linked items, and diff tables */
+  @media (max-width: 991.98px) {
+    .list-group-item,
+    .section li {
+      word-break: normal;
+      overflow-wrap: anywhere;
+    }
+
+    #filesChanged .table-responsive > .table,
+    .diff-table {
+      width: max-content;
+      min-width: 100%;
+    }
+
+    #filesChanged .table-responsive td:not(:first-child) {
+      min-width: 95px;
+      max-width: 240px;
+      word-break: normal;
+      overflow-wrap: anywhere;
+    }
+
+    #filesChanged .table-responsive :is(th, td),
+    #syncCheckTable :is(th, td) {
+      min-width: 0;
+      word-break: normal;
+      overflow-wrap: anywhere;
+    }
+
+    #syncCheckTable :is(th, td):nth-child(2) {
+      min-width: 150px;
+    }
+
+    .section {
+      padding: 0.75rem;
+      margin-bottom: 1rem;
+    }
+    #elabPreviewCanvas pre,
+    #elabPreviewCanvas code,
+    #filesChanged pre,
+    #filesChanged code {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    #filesChanged .table-responsive {
+      -webkit-overflow-scrolling: touch;
+      touch-action: pan-x pan-y;
+    }
+  }
+
+  @media (max-width: 767.98px) {
+    #filesChanged > div > table > thead {
+      display: none;
+    }
+    #filesChanged > div > table,
+    #filesChanged > div > table > tbody,
+    #filesChanged > div > table > tbody > tr,
+    #filesChanged > div > table > tbody > tr > td {
+      display: block;
+      width: 100% !important;
+    }
+    #filesChanged > div > table > tbody > tr > td {
+      border-left: 0;
+      border-right: 0;
+      padding-left: 0.25rem;
+      padding-right: 0.25rem;
+    }
+  }

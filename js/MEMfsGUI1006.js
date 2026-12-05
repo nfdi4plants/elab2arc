@@ -260,15 +260,22 @@ function setupEventListeners() {
         }
     });
 
-    // Enhanced double-click handler for both folders and files
+    // Enhanced double-click handler for both folders and files (plus single-tap on touch devices)
+    const openExplorerItem = (target) => {
+        const item = target && target.closest ? target.closest('.folder-item, .file-item') : null;
+        if (!item) return;
+        if (item.classList.contains('folder-item')) {
+            navigateTo(item.dataset.path);
+        } else if (item.classList.contains('file-item')) {
+            showFilePreview(item.dataset.path);
+        }
+    };
     document.getElementById('main-area').addEventListener('dblclick', (e) => {
-        const item = e.target.closest('.folder-item, .file-item');
-        if (item) {
-            if (item.classList.contains('folder-item')) {
-                navigateTo(item.dataset.path);
-            } else if (item.classList.contains('file-item')) {
-                showFilePreview(item.dataset.path);
-            }
+        openExplorerItem(e.target);
+    });
+    document.getElementById('main-area').addEventListener('click', (e) => {
+        if (window.matchMedia && window.matchMedia('(hover: none) and (pointer: coarse)').matches) {
+            openExplorerItem(e.target);
         }
     });
 
