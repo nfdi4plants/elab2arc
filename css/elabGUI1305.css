@@ -43,15 +43,50 @@
       overflow-wrap: anywhere;
     }
 
-    #filesChanged .table-responsive :is(th, td),
-    #syncCheckTable :is(th, td) {
+    #filesChanged .table-responsive :is(th, td) {
       min-width: 0;
       word-break: normal;
       overflow-wrap: anywhere;
     }
 
-    #syncCheckTable :is(th, td):nth-child(2) {
-      min-width: 150px;
+    /* Sync Check Table cards (<= 991.98px): zero horizontal scroll, zero 18px column collapse */
+    #syncCheckModal .table-responsive {
+      overflow-x: clip;
+    }
+    #syncCheckTable.mobile-card-table > tbody > tr {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0.3rem;
+    }
+    #syncCheckTable.mobile-card-table > tbody > tr > td {
+      white-space: normal !important;
+      word-break: normal;
+      overflow-wrap: break-word;
+    }
+    #syncCheckTable.mobile-card-table > tbody > tr > td.sync-col-entry {
+      font-weight: 700;
+      font-size: 0.88rem;
+      color: #212529;
+    }
+    #syncCheckTable.mobile-card-table > tbody > tr > td.sync-col-title {
+      font-weight: 600;
+      font-size: 0.95rem;
+    }
+    #syncCheckTable.mobile-card-table > tbody > tr > td.sync-col-status {
+      padding: 0.15rem 0 0.25rem !important;
+      border-bottom: 1px solid #e9ecef !important;
+    }
+    #syncCheckTable.mobile-card-table > tbody > tr > td.sync-col-folder::before,
+    #syncCheckTable.mobile-card-table > tbody > tr > td.sync-col-converted::before,
+    #syncCheckTable.mobile-card-table > tbody > tr > td.sync-col-modified::before {
+      content: attr(data-label) ": ";
+      font-weight: 600;
+      color: #5c636a;
+    }
+    #syncCheckTable.mobile-card-table > tbody > tr > td.sync-col-folder code {
+      overflow-wrap: anywhere;
+    }
+    #syncCheckTable.mobile-card-table > tbody > tr > td.sync-cell-empty {
+      display: none !important;
     }
 
     .section {
@@ -87,5 +122,15 @@
       border-right: 0;
       padding-left: 0.25rem;
       padding-right: 0.25rem;
+    }
+    #filesChanged > div > table > tbody > tr > td[data-label]::before {
+      content: attr(data-label);
+      display: block;
+      font-size: 0.75rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.02em;
+      color: #495057;
+      margin-bottom: 0.25rem;
     }
   }

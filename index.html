@@ -20,10 +20,10 @@ video {
 }
   </style>
   <link href="./css/bootstrap.min.css?v=20260505" rel="stylesheet">
-  <link href="./css/custom0929.css?v=20261205f" rel="stylesheet" />
+  <link href="./css/custom0929.css?v=20261205g" rel="stylesheet" />
   <link href="./css/bs5-intro-tour.css?v=20260505" rel="stylesheet" />
   <link href="./css/MEMfsGUI0929.css?v=20261205e" rel="stylesheet" />
-  <link href="./css/elabGUI1305.css?v=20261205e" rel="stylesheet" />
+  <link href="./css/elabGUI1305.css?v=20261205f" rel="stylesheet" />
 
   <!-- Diff2html for version comparison -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/diff2html/bundles/css/diff2html.min.css" />
@@ -171,33 +171,30 @@ video {
 
       <div class="justify-content-center align-items-center mt-1" >
         <div class="col-lg-12">
-          <div class="rounded border table-scroll-x" style="height:60vh; overflow: auto">
+          <div class="table-search-toolbar d-flex flex-wrap align-items-center gap-2 mb-2" role="search" aria-label="Search eLabFTW entries">
+            <input class="form-control form-control-sm table-search-input" type="search" id="elabSearch" placeholder="Search eLabFTW entries by name…" aria-label="Search eLabFTW entries">
+            <div class="table-search-actions d-flex gap-2">
+              <button id="elabSearchBtn" class="btn btn-sm btn-outline-primary"
+                onclick="updateelabList(document.getElementById('elabSearch').value)">Search</button>
+              <button id="elabSearchResetBtn" class="btn btn-sm btn-secondary" onclick="fillElabTable()">Reset</button>
+            </div>
+          </div>
+          <div class="rounded border table-scroll-x selection-table-wrap">
 
-            <table class="table table-striped table-hover border-0 mb-0"
-              style="table-layout:auto ; width:100%; ">
+            <table class="table table-striped table-hover border-0 mb-0 mobile-card-table elab-selection-table">
               <thead class="align-middle">
                 <tr>
                   <th scope="col">Type</th>
-                  <th scope="col">ID&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</th>
-                  <th scope="col">Name
-                    <input class="" type="search" id="elabSearch" placeholder="Search">
-                    <button id="elabSearchBtn" class="btn btn-sm"
-                      onclick="updateelabList(document.getElementById('elabSearch').value)">Search</button>
-                    <button id="elabSearchResetBtn" class="btn btn-sm" onclick="fillElabTable()">Reset</button>
-                  </th>
+                  <th scope="col">ID</th>
+                  <th scope="col">Name</th>
                   <th scope="col">Creation Date</th>
                   <th scope="col">Author</th>
                   <th scope="col">Selection/Preview</th>
                 </tr>
               </thead>
               <tbody id="elabTable">
-                <tr>
-                  <th></th>
-                  <td> No eLabFTW experiments/resources available. Use <a href="#token">Token tab</a> to add an eLabFTW
-                    API key</td>
-                  <td></td>
-                  <td></td>
-                  <td></td>
+                <tr class="mobile-empty-row">
+                  <td colspan="6" class="text-muted">No eLabFTW experiments/resources available. Use <a href="#token">Token tab</a> to add an eLabFTW API key</td>
                 </tr>
 
               </tbody>
@@ -563,29 +560,29 @@ video {
 
       <h2 class="text-center">Please choose your ARC</h2>
 
-      <div class="rounded border table-scroll-x" style="height:60vh; overflow: auto">
+      <div class="table-search-toolbar d-flex flex-wrap align-items-center gap-2 mb-2" role="search" aria-label="Search ARCs">
+        <input class="form-control form-control-sm table-search-input" type="search" id="arcSearch" placeholder="Search ARCs by repo name…" aria-label="Search ARCs">
+        <div class="table-search-actions d-flex gap-2">
+          <button id="arcSearchBtn" class="btn btn-sm btn-outline-primary"
+            onclick="updateARCList(document.getElementById('arcSearch').value)">Search</button>
+          <button id="arcSearchResetBtn" class="btn btn-sm btn-secondary" onclick="updateARCList('')">Reset</button>
+        </div>
+      </div>
 
-        <table class="table table-striped table-hover border-0 mb-0"
-          style="table-layout:auto ; width:100%; ">
+      <div class="rounded border table-scroll-x selection-table-wrap">
+
+        <table class="table table-striped table-hover border-0 mb-0 mobile-card-table arc-selection-table">
           <thead class="align-middle">
             <tr>
               <th scope="col">Number</th>
-              <th scope="col">Repo Name <span class="" role="search">
-                  <input class="" type="search" id="arcSearch" placeholder="Search" aria-label="Search">
-                  <button id="arcSearchBtn" class="btn btn-sm"
-                    onclick="updateARCList(document.getElementById('arcSearch').value)">Search</button>
-                  <button id="arcSearchResetBtn" class="btn btn-sm" onclick="updateARCList('')">Reset</button>
-                </span> </th>
-              <th scope="col">Link &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</th>
-              <th scope="col">Select the target ARC directory &nbsp;&nbsp;&nbsp;&nbsp;</th>
+              <th scope="col">Repo Name</th>
+              <th scope="col">Link</th>
+              <th scope="col">Select the target ARC directory</th>
             </tr>
           </thead>
           <tbody id="userProjectsTable">
-            <tr>
-              <th></th>
-              <td> No ARC available. Use <a href="#home">home tab</a> to start a conversion</td>
-              <td></td>
-              <td></td>
+            <tr class="mobile-empty-row">
+              <td colspan="4" class="text-muted">No ARC available. Use <a href="#home">home tab</a> to start a conversion</td>
             </tr>
           </tbody>
         </table>
@@ -756,8 +753,8 @@ video {
               </div>
             </div>
 
-            <div class="table-responsive mt-3 d-none" id="kadiRecordsContainer" style="max-height: 28vh; overflow-y: auto;">
-              <table class="table table-sm table-striped align-middle mb-0">
+            <div class="table-responsive mt-3 d-none kadi-records-wrap" id="kadiRecordsContainer">
+              <table class="table table-sm table-striped align-middle mb-0 mobile-card-table kadi-selection-table">
                 <thead>
                   <tr>
                     <th scope="col" style="width: 2.5rem;">Select</th>
@@ -1225,7 +1222,7 @@ video {
                     </h2>
                     <div id="submitStatus" class="accordion-collapse collapse show" aria-labelledby="statusHeading"
                       data-bs-parent="#accordionUI">
-                      <div class="accordion-body" id="detailedStatus" style="max-height: 300px; overflow-y: auto;">
+                      <div class="accordion-body detailed-status-body" id="detailedStatus">
 
                       </div>
                     </div>
@@ -1390,14 +1387,14 @@ video {
                 <label for="dmpMcpUrlInput" class="form-label small mb-1">DataPLAN MCP Endpoint (direct browser CORS, zero credentials sent)</label>
                 <input type="url" class="form-control form-control-sm" id="dmpMcpUrlInput" value="https://mcp.dataplan.top/mcp" />
               </div>
-              <div class="col-6 col-md-3">
+              <div class="col-12 col-sm-6 col-md-3">
                 <label for="dmpAuditModeSelect" class="form-label small mb-1">Audit Mode</label>
                 <select class="form-select form-select-sm" id="dmpAuditModeSelect">
                   <option value="full" selected>Full (SwateDB + OLS4)</option>
                   <option value="fast">Fast (structural only)</option>
                 </select>
               </div>
-              <div class="col-6 col-md-4">
+              <div class="col-12 col-sm-6 col-md-4">
                 <label for="dmpTemplateSelect" class="form-label small mb-1">Funder Template (for DMP Sync)</label>
                 <select class="form-select form-select-sm" id="dmpTemplateSelect">
                   <option value="horizon_europe" selected>Horizon Europe</option>
@@ -1663,7 +1660,7 @@ video {
   <script src="./js/modules/isa-generation-20260422-1145.js?v=20261202c" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/isa-enrichment-20260504.js?v=20261203" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/llm-service20260504.js?v=20261205b" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/extra-fields-handler.js?v=20260304120114" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/extra-fields-handler.js?v=20261205a" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/git-lfs-service.js?v=20260825" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/arc-skeleton-service.js?v=20260821" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/readme-generator20260504.js?v=20261202" type="text/javascript" charset="utf-8"></script>
@@ -1675,16 +1672,16 @@ video {
   <script src="./js/modules/dataplan-dmp-bridge.js?v=20261205a" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/edge-ocr-20261202.js?v=20261202" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/alt-input-parsers-20260730.js?v=20261202" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/alt-input-convert-20260730.js?v=20261202b" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/alt-input-convert-20260730.js?v=20261205a" type="text/javascript" charset="utf-8"></script>
 
   <!-- Selection store, eLabFTW client, app state & table rendering modules -->
   <script src="./js/modules/selection-store.js?v=20261204" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/elabftw-client.js?v=20261204" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/app-state.js?v=20261204" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/ui-tables.js?v=20261204d" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/ui-tables.js?v=20261205a" type="text/javascript" charset="utf-8"></script>
 
   <!-- Main application core -->
-  <script src="./js/elab2arc-core20260504.js?v=20261205c" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/elab2arc-core20260504.js?v=20261205d" type="text/javascript" charset="utf-8"></script>
 
   <!-- vis-network for LLM process graph visualization -->
   <script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js?v=20260505"></script>

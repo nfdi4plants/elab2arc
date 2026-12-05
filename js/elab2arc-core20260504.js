@@ -2505,12 +2505,12 @@ CC BY 4.0
         ? `<a href="${escapeSyncHtml(webUrl)}" target="_blank" rel="noopener noreferrer">View</a>`
         : 'View';
       return `
-              <tr>
-                <th scope="row">${index}</th>
-                <td>${nameCell}</td>
-                <td>${viewCell}</td>
-                <td>
-                  <div class="" role="group" aria-label="Basic example">
+              <tr class="arc-project-row">
+                <th scope="row" class="arc-col-num" data-label="#">${index}</th>
+                <td class="arc-col-name" data-label="Repo Name">${nameCell}</td>
+                <td class="arc-col-link" data-label="Link">${viewCell}</td>
+                <td class="arc-col-actions" data-label="Target Directory">
+                  <div class="arc-row-actions" role="group" aria-label="Target ARC directory actions">
                     <button type="button" data-action="select-assay" data-name="${name}" data-url="${repoUrl}" class="btn btn-success btn-sm">
                      Select assay
                     </button>
@@ -2666,14 +2666,14 @@ CC BY 4.0
         const canCreateArc = !(window.userId && isProjectOrGroupBotToken(window.userId.username));
         if (canCreateArc) {
           tableHTML += `
-              <tr>
-                <th scope="row">New ARC</th>
-                <td><input type="text" class="form-control" id="projectnameInput"  placeholder="Project Name" aria-label="Projectname"></td>
-                <td> </td>
-                <td>
-                  <div class="" role="group" aria-label="Basic example">
+              <tr class="arc-new-row">
+                <th scope="row" class="arc-col-num">New ARC</th>
+                <td class="arc-col-name"><input type="text" class="form-control" id="projectnameInput" placeholder="Project Name" aria-label="Projectname"></td>
+                <td class="arc-col-link arc-cell-empty"></td>
+                <td class="arc-col-actions">
+                  <div class="arc-row-actions arc-new-actions" role="group" aria-label="Create new ARC">
                    <input type="text" class="form-control d-none" id="descriptionInput" value="An ARC created by elab2arc tool" placeholder="Project Name" aria-label="Projectname">
-        <button class="btn btn" onclick="createNewArc()"> Create a new ARC </button>
+        <button class="btn btn btn-outline-primary" onclick="createNewArc()"> Create a new ARC </button>
                   </div>
                 </td>
               </tr>
@@ -2847,30 +2847,33 @@ CC BY 4.0
                 : '';
 
               const extraDiv = config.hasPreview
-                ? `<div id="linked${typeKey}${entry.id}"></div>`
+                ? `<div class="elab-linked-slot" id="linked${typeKey}${entry.id}"></div>`
                 : '';
 
               tableHTML += `
-                  <tr>
-                    <th scope="row">${config.displayName}</th>
-                    <td>${escapeSyncHtml(entry.id)}</td>
-                    <td><a href="javascript:void(0)" onclick="elabPreview(this)" data-id="${escapeSyncHtml(entry.id)}" data-type="${typeKey}">${escapeSyncHtml(entry.title)}</a></td>
-
-                    <td>${escapeSyncHtml(entry.date)}</td>
-                    <td>${escapeSyncHtml(entry.fullname)}</td>
-                    <td>
-                      <div class="form-check form-check-inline">
-                        <input class="form-check-input" type="checkbox"
-                              data-id="${entry.id}"
-                              data-type="${typeKey}"
-                              id="${checkboxId}"
-                              onchange="addidToText(this)"
-                              value="option1">
-                        <label class="form-check-label" for="${checkboxId}"></label>
-                        ${extraDiv}
+                  <tr class="elab-entry-row">
+                    <th scope="row" class="elab-col-type" data-label="Type">${config.displayName}</th>
+                    <td class="elab-col-id" data-label="ID">${escapeSyncHtml(entry.id)}</td>
+                    <td class="elab-col-name" data-label="Name"><a href="javascript:void(0)" onclick="elabPreview(this)" data-id="${escapeSyncHtml(entry.id)}" data-type="${typeKey}">${escapeSyncHtml(entry.title)}</a></td>
+                    <td class="elab-col-date" data-label="Date">${escapeSyncHtml(entry.date)}</td>
+                    <td class="elab-col-author" data-label="Author">${escapeSyncHtml(entry.fullname)}</td>
+                    <td class="elab-col-actions" data-label="Actions">
+                      <div class="elab-action-bar">
+                        <div class="form-check form-check-inline elab-select-check">
+                          <input class="form-check-input" type="checkbox"
+                                data-id="${entry.id}"
+                                data-type="${typeKey}"
+                                id="${checkboxId}"
+                                onchange="addidToText(this)"
+                                value="option1">
+                          <label class="form-check-label" for="${checkboxId}"><span class="elab-select-text">Select</span></label>
+                        </div>
+                        <div class="elab-action-btns">
                           ${previewBtn}
                           ${graphBtn}
+                        </div>
                       </div>
+                      ${extraDiv}
                     </td>
                   </tr>
                 `;
@@ -4503,23 +4506,11 @@ Date: ${timestamp}`;
       // Build optional link badges
       const linksHtml = formatStatusLinks(links);
 
-      statusInfo += `<div style="margin-bottom: 8px; padding: 6px; border-left: 3px solid ${color}; background-color: rgba(0,0,0,0.02);">
-        <table style="width: 100%; table-layout: fixed; border-collapse: collapse;">
-          <tr>
-            <td style="width: 30px; padding: 0; vertical-align: top;">
-              <span style="color: ${color}; font-weight: bold;">${icon}</span>
-            </td>
-            <td style="width: 165px; padding: 0; vertical-align: top;">
-              <span style="color: #6c757d; font-size: 0.85em;">[${timestamp}]</span>
-            </td>
-            <td style="padding: 0 8px; vertical-align: top; word-wrap: break-word;">
-              ${safeText}${linksHtml}
-            </td>
-            <td style="width: 50px; padding: 0; text-align: right; vertical-align: top; white-space: nowrap;">
-              <span style="color: ${color}; font-weight: bold;">${percentRounded}%</span>
-            </td>
-          </tr>
-        </table>
+      statusInfo += `<div class="status-log-entry" style="--status-color: ${color}; border-left: 3px solid ${color};">
+        <span class="status-log-icon" style="color: ${color};">${icon}</span>
+        <span class="status-log-time">[${timestamp}]</span>
+        <span class="status-log-msg">${safeText}${linksHtml}</span>
+        <span class="status-log-pct" style="color: ${color};">${percentRounded}%</span>
       </div>`;
       detailedInfo.innerHTML = statusInfo;
 
@@ -5528,7 +5519,8 @@ Generated by elab2ARC`
       container.appendChild(dmpEl('h6', 'mt-2 mb-1',
         `Ontology Terminology (${term.verified_count ?? 0}/${term.total_unique_terms ?? 0} verified · ${term.ungrounded_count ?? 0} ungrounded · ${term.invalid_count ?? 0} invalid · ${term.obsolete_count ?? 0} obsolete)`));
       if (Array.isArray(term.suggested_fixes) && term.suggested_fixes.length > 0) {
-        const tbl = dmpEl('table', 'table table-sm table-bordered small mb-2');
+        const wrap = dmpEl('div', 'table-responsive');
+        const tbl = dmpEl('table', 'table table-sm table-bordered small mb-2 mobile-card-table dmp-fixes-table');
         const thead = document.createElement('thead');
         const htr = document.createElement('tr');
         for (const h of ['Location', 'Current Term', 'Suggested Ontology Term', 'Resolver']) {
@@ -5539,14 +5531,20 @@ Generated by elab2ARC`
         const tbody = document.createElement('tbody');
         for (const fix of term.suggested_fixes.slice(0, 12)) {
           const tr = document.createElement('tr');
-          tr.appendChild(dmpEl('td', 'font-monospace', fix.location || ''));
-          tr.appendChild(dmpEl('td', '', fix.current?.value || ''));
-          tr.appendChild(dmpEl('td', '', `${fix.suggested?.value || ''} (${fix.suggested?.tan || ''})`));
-          tr.appendChild(dmpEl('td', '', fix.suggested?.resolver || ''));
+          const locTd = dmpEl('td', 'font-monospace dmp-col-loc', fix.location || '');
+          locTd.setAttribute('data-label', 'Location');
+          const curTd = dmpEl('td', 'dmp-col-cur', fix.current?.value || '');
+          curTd.setAttribute('data-label', 'Current Term');
+          const sugTd = dmpEl('td', 'dmp-col-sug', `${fix.suggested?.value || ''} (${fix.suggested?.tan || ''})`);
+          sugTd.setAttribute('data-label', 'Suggested Term');
+          const resTd = dmpEl('td', 'dmp-col-res', fix.suggested?.resolver || '');
+          resTd.setAttribute('data-label', 'Resolver');
+          tr.append(locTd, curTd, sugTd, resTd);
           tbody.appendChild(tr);
         }
         tbl.appendChild(tbody);
-        container.appendChild(tbl);
+        wrap.appendChild(tbl);
+        container.appendChild(wrap);
       }
     }
 
@@ -5777,13 +5775,16 @@ Generated by elab2ARC`
       const tableRows = rows.map(r => {
         const [badge, help] = SYNC_STATUS_STYLE[r.status] || ['bg-dark', r.status];
         const record = r.record;
+        const targetPath = record?.target || '';
+        const convertedAt = record?.convertedAt || '';
+        const modifiedAt = r.sourceModifiedAt || '';
         return `<tr data-sync-status="${escapeSyncHtml(r.status)}">
-          <td class="text-nowrap">${escapeSyncHtml(r.type)} ${escapeSyncHtml(r.id)}</td>
-          <td class="text-break">${escapeSyncHtml(r.title || '')}</td>
-          <td class="text-break"><span class="badge ${badge}" title="${escapeSyncHtml(help)}">${escapeSyncHtml(r.status)}</span>${r.error ? `<div class="small text-danger">${escapeSyncHtml(r.error)}</div>` : ''}${formatSyncEntryChanges(r.changes)}</td>
-          <td class="text-break"><code>${escapeSyncHtml(record?.target || '')}</code></td>
-          <td class="small text-nowrap">${escapeSyncHtml(record?.convertedAt || '')}</td>
-          <td class="small text-nowrap">${escapeSyncHtml(r.sourceModifiedAt || '')}</td>
+          <td class="sync-col-entry" data-label="Entry">${escapeSyncHtml(r.type)} ${escapeSyncHtml(r.id)}</td>
+          <td class="sync-col-title" data-label="Title">${escapeSyncHtml(r.title || '')}</td>
+          <td class="sync-col-status" data-label="Status"><span class="badge ${badge}" title="${escapeSyncHtml(help)}">${escapeSyncHtml(r.status)}</span>${r.error ? `<div class="small text-danger mt-1">${escapeSyncHtml(r.error)}</div>` : ''}${formatSyncEntryChanges(r.changes)}</td>
+          <td class="sync-col-folder${targetPath ? '' : ' sync-cell-empty'}" data-label="ARC folder">${targetPath ? `<code>${escapeSyncHtml(targetPath)}</code>` : ''}</td>
+          <td class="small sync-col-converted${convertedAt ? '' : ' sync-cell-empty'}" data-label="Last converted">${escapeSyncHtml(convertedAt)}</td>
+          <td class="small sync-col-modified${modifiedAt ? '' : ' sync-cell-empty'}" data-label="eLabFTW modified">${escapeSyncHtml(modifiedAt)}</td>
         </tr>`;
       }).join('');
       const invalidNote = invalid.length
@@ -5793,7 +5794,7 @@ Generated by elab2ARC`
       body.innerHTML = `
         <p>${summary}</p>
         ${invalidNote}
-        <div class="table-responsive"><table class="table table-sm table-hover align-middle" id="syncCheckTable">
+        <div class="table-responsive"><table class="table table-sm table-hover align-middle mobile-card-table sync-check-table" id="syncCheckTable">
           <thead><tr><th>Entry</th><th>Title</th><th>Status</th><th>ARC folder</th><th>Last converted</th><th>eLabFTW modified</th></tr></thead>
           <tbody>${tableRows}</tbody>
         </table></div>
@@ -7043,8 +7044,8 @@ Generated by elab2ARC`
             </thead>
             <tbody>
               <tr>
-                <td id="protocolHTML">${sanitizeProtocolHtml(protocolHTML)}</td>
-                <td>
+                <td id="protocolHTML" data-label="eLabFTW Experiment ${escapeSyncHtml(elabid)}">${sanitizeProtocolHtml(protocolHTML)}</td>
+                <td data-label="ARC files updated">
                   ARC file path is ${escapeSyncHtml(protocolPath)}/${escapeSyncHtml(protocolFilename)}
                   <br>
                   <a href="${escapeSyncHtml(buildRepoFileUrl(gitName, mainOrMaster, baseAssayPath.replace(gitRoot, "") + '/protocols/' + protocolFilename))}" target="_blank">Click to check the file</a>
@@ -9348,7 +9349,7 @@ ${res.uploads && res.uploads.length > 0 ?
       const body = document.getElementById('confirmConvertBody');
       if (body) {
         body.innerHTML = `
-          <table class="table table-borderless">
+          <table class="table table-borderless confirm-convert-table">
             <tr><td><strong>eLabFTW Instance:</strong></td><td>${escapeSyncHtml(instance)}</td></tr>
             <tr><td><strong>Experiment ID(s):</strong></td><td>${escapeSyncHtml(elabid)}</td></tr>
             <tr><td><strong>Resource ID(s):</strong></td><td>${escapeSyncHtml(elabResourceid)}</td></tr>

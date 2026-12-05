@@ -125,11 +125,22 @@ function startMockElabServer() {
 }
 
 const VIEWPORTS = [
+  { name: 'mobile-360', width: 360, height: 800, isCompact: true, isPhone: true },
   { name: 'mobile-375', width: 375, height: 667, isCompact: true, isPhone: true },
   { name: 'mobile-390', width: 390, height: 844, isCompact: true, isPhone: true },
   { name: 'tablet-768', width: 768, height: 1024, isCompact: true, isPhone: false },
+  { name: 'landscape-844', width: 844, height: 390, isCompact: true, isPhone: false },
   { name: 'desktop-1440', width: 1440, height: 900, isCompact: false, isPhone: false }
 ];
+
+async function assertNoInnerHorizontalScroll(page, selector, label) {
+  const dims = await page.locator(selector).first().evaluate((el) => ({
+    clientW: Math.round(el.clientWidth),
+    scrollW: Math.round(el.scrollWidth)
+  }));
+  expect(dims.clientW, `${label}: ${selector} clientWidth is 0`).toBeGreaterThan(0);
+  expect(dims.scrollW, `${label}: ${selector} scrollWidth (${dims.scrollW}) > clientWidth (${dims.clientW})`).toBeLessThanOrEqual(dims.clientW + 1);
+}
 
 async function assertNoDocOverflow(page, label) {
   const dims = await page.evaluate(() => ({
@@ -281,6 +292,18 @@ for (const vp of VIEWPORTS) {
       await page.waitForSelector('#checkExp43');
       await assertNoDocOverflow(page, `${vp.name} elabftwTab`);
       await assertRectFitsViewport(page, '#elabftwTab .table-scroll-x', `${vp.name} elab table wrapper`);
+      await assertNoInnerHorizontalScroll(page, '#elabftwTab .table-scroll-x', `${vp.name} elab selection table`);
+      await assertRectFitsViewport(page, '#previewExp43', `${vp.name} preview button visible without scrolling`);
+      const elabRowInfo = await page.locator('#elabTable tr').first().evaluate((tr) => ({
+        display: getComputedStyle(tr).display,
+        titleW: Math.round(tr.querySelector('td:nth-child(3)').getBoundingClientRect().width)
+      }));
+      if (vp.isCompact) {
+        expect(elabRowInfo.display, `${vp.name} elab row should render as card grid`).toBe('grid');
+        expect(elabRowInfo.titleW, `${vp.name} elab title column too narrow (${elabRowInfo.titleW}px)`).toBeGreaterThanOrEqual(vp.width * 0.7);
+      } else {
+        expect(elabRowInfo.display, `${vp.name} desktop elab row must remain table-row`).toBe('table-row');
+      }
       if (vp.isCompact) {
         await assertTouchInputMetrics(page, '#elabSearch', `${vp.name} elabSearch`);
         await assertMinTapHeight(page, '#elabSearchBtn', `${vp.name} elabSearchBtn`);
@@ -312,12 +335,23 @@ for (const vp of VIEWPORTS) {
         window.showTab('arcTab');
         const tbody = document.getElementById('userProjectsTable');
         tbody.innerHTML = `
-          <tr>
-            <th scope="row">1</th>
-            <td><a href="https://git.nfdi4plants.org/test/stress-profiling-arc" target="_blank">stress-profiling-arc</a></td>
-            <td><a href="https://git.nfdi4plants.org/test/stress-profiling-arc" target="_blank">View</a></td>
-            <td>
-              <div role="group">
+          <tr class="arc-new-row">
+            <th scope="row" class="arc-col-num">New ARC</th>
+            <td class="arc-col-name"><input type="text" class="form-control" id="projectnameInput" placeholder="Project Name" aria-label="Projectname"></td>
+            <td class="arc-col-link arc-cell-empty"></td>
+            <td class="arc-col-actions">
+              <div class="arc-row-actions arc-new-actions" role="group">
+                <input type="text" class="form-control d-none" id="descriptionInput" value="An ARC created by elab2arc tool">
+                <button class="btn btn-outline-primary" onclick="createNewArc()">Create a new ARC</button>
+              </div>
+            </td>
+          </tr>
+          <tr class="arc-project-row">
+            <th scope="row" class="arc-col-num" data-label="#">1</th>
+            <td class="arc-col-name" data-label="Repo Name"><a href="https://git.nfdi4plants.org/test/stress-profiling-arc" target="_blank">stress-profiling-arc</a></td>
+            <td class="arc-col-link" data-label="Link"><a href="https://git.nfdi4plants.org/test/stress-profiling-arc" target="_blank">View</a></td>
+            <td class="arc-col-actions" data-label="Target Directory">
+              <div class="arc-row-actions" role="group">
                 <button type="button" data-action="select-assay" data-name="stress-profiling-arc" data-url="https://git.nfdi4plants.org/test/stress-profiling-arc.git" class="btn btn-success btn-sm">Select assay</button>
                 <button type="button" data-action="select-study" data-name="stress-profiling-arc" data-url="https://git.nfdi4plants.org/test/stress-profiling-arc.git" class="btn btn-success btn-sm">Select study</button>
                 <button type="button" data-action="clone-arc" data-name="stress-profiling-arc" data-url="https://git.nfdi4plants.org/test/stress-profiling-arc.git" class="btn btn-success btn-sm clone-arc-btn btn-loading-state" id="clone-arc-btn-101">
@@ -335,6 +369,10 @@ for (const vp of VIEWPORTS) {
       await page.waitForSelector('#agenticLocalHint:not(.d-none)');
       await assertNoDocOverflow(page, `${vp.name} arcTab`);
       await assertRectFitsViewport(page, '#arcTab .table-scroll-x', `${vp.name} arc table wrapper`);
+      await assertNoInnerHorizontalScroll(page, '#arcTab .table-scroll-x', `${vp.name} arc selection table`);
+      await assertRectFitsViewport(page, '#clone-arc-btn-101', `${vp.name} clone ARC folder btn visible without scrolling`);
+      const arcRepoText = await page.locator('#userProjectsTable tr.arc-project-row td:nth-child(2)').textContent();
+      expect(arcRepoText.trim(), `${vp.name}: repo-name cell textContent must remain exact`).toBe('stress-profiling-arc');
       await assertRectFitsViewport(page, '#targetPath', `${vp.name} targetPath`);
       await assertRectFitsViewport(page, '#statusModalBtn', `${vp.name} statusModalBtn`);
       await assertRectFitsViewport(page, '#syncCheckBtn', `${vp.name} syncCheckBtn`);
@@ -353,9 +391,24 @@ for (const vp of VIEWPORTS) {
         expect(Math.abs(infoBox.y - actionsBox.y)).toBeLessThanOrEqual(40);
       }
 
-      // 6. Other ELNs tab (#extensionTab)
-      await page.evaluate(() => window.showTab('extensionTab'));
+      // 6. Other ELNs tab (#extensionTab) + Kadi4Mat records table
+      await page.evaluate(() => {
+        window.showTab('extensionTab');
+        const c = document.getElementById('kadiRecordsContainer');
+        const tb = document.getElementById('kadiRecordsTable');
+        if (c && tb) {
+          c.classList.remove('d-none');
+          tb.innerHTML = `<tr class="kadi-record-row">
+            <td class="kadi-col-select" data-label="Select"><input type="checkbox" class="form-check-input kadi-record-checkbox" data-record-id="9021" aria-label="Select Kadi4Mat record 9021"></td>
+            <td class="kadi-col-id" data-label="ID"><code>9021</code></td>
+            <td class="kadi-col-title" data-label="Title">Arabidopsis Drought Growth Protocol</td>
+            <td class="kadi-col-identifier" data-label="Identifier"><code>arabidopsis-drought-protocol-v2</code></td>
+            <td class="kadi-col-creator" data-label="Creator">Alice Researcher</td>
+          </tr>`;
+        }
+      });
       await assertNoDocOverflow(page, `${vp.name} extensionTab`);
+      await assertNoInnerHorizontalScroll(page, '#kadiRecordsContainer', `${vp.name} kadiRecordsContainer`);
       if (vp.isCompact) {
         await assertTouchInputMetrics(page, '#kadiInstanceUrl', `${vp.name} kadiInstanceUrl`);
         await assertTouchInputMetrics(page, '#kadiTokenInput', `${vp.name} kadiTokenInput`);
@@ -441,10 +494,33 @@ for (const vp of VIEWPORTS) {
           <div class="entry-diff-slot">${diffHtml}</div>
         </div>`;
 
+        // Populate #detailedStatus with realistic status-log-entry rows (including long paths & link badges)
+        const ds = document.getElementById('detailedStatus');
+        if (ds) {
+          ds.innerHTML = `<div class="status-log-entry" style="--status-color: #28a745; border-left: 3px solid #28a745;">
+            <span class="status-log-icon" style="color: #28a745;">✓</span>
+            <span class="status-log-time">[05/12/2026, 12:01:18]</span>
+            <span class="status-log-msg">Agentic extraction completed for assays/Arabidopsis_Drought_Time_Course/isa.assay.xlsx with 9 SwateDB/OLS4 ontology terms<a href="https://git.nfdi4plants.org/test/arc" target="_blank" rel="noopener noreferrer" class="badge bg-light text-dark border ms-1" style="text-decoration:none;font-size:0.75em;">Inspect isa.assay.xlsx</a></span>
+            <span class="status-log-pct" style="color: #28a745;">85%</span>
+          </div>`;
+        }
+
         window.bootstrap.Modal.getOrCreateInstance(modalEl).show();
       });
       await page.waitForSelector('#statusModal.show');
       await assertNoDocOverflow(page, `${vp.name} statusModal Agent Workspace`);
+      await assertNoInnerHorizontalScroll(page, '#detailedStatus', `${vp.name} detailedStatus`);
+      const statusMsgMetrics = await page.evaluate(() => {
+        const ds = document.getElementById('detailedStatus');
+        const msg = ds.querySelector('.status-log-msg');
+        return {
+          containerW: Math.round(ds.clientWidth),
+          msgW: Math.round(msg.getBoundingClientRect().width),
+          msgH: Math.round(msg.getBoundingClientRect().height)
+        };
+      });
+      expect(statusMsgMetrics.msgW, `${vp.name}: status message column crushed (${statusMsgMetrics.msgW}px in ${statusMsgMetrics.containerW}px)`).toBeGreaterThanOrEqual(Math.round(statusMsgMetrics.containerW * 0.55));
+      expect(statusMsgMetrics.msgH, `${vp.name}: status message wrapped vertically into single-char column (${statusMsgMetrics.msgH}px)`).toBeLessThanOrEqual(220);
 
       // Verify modal-backdrop z-index sits above revisionBanner (1035) and mainNavbar (1030)
       const backdropZ = await page.evaluate(() => {
@@ -570,8 +646,41 @@ for (const vp of VIEWPORTS) {
       await page.waitForSelector('#syncCheckModal.show');
       await assertNoDocOverflow(page, `${vp.name} syncCheckModal`);
       await assertRectFitsViewport(page, '#syncCheckModal .table-responsive', `${vp.name} syncCheck table wrapper`);
+      await assertNoInnerHorizontalScroll(page, '#syncCheckModal .table-responsive', `${vp.name} syncCheckTable`);
+      const syncMetrics = await page.evaluate(() => {
+        const tr = document.querySelector('#syncCheckTable tbody tr');
+        return {
+          cell0: tr.cells[0].innerText.trim(),
+          folderW: Math.round(tr.cells[3].getBoundingClientRect().width)
+        };
+      });
+      expect(syncMetrics.cell0, `${vp.name}: syncCheck tr.cells[0].innerText must stay intact`).toBe('experiment 43');
+      expect(syncMetrics.folderW, `${vp.name}: syncCheck ARC folder column crushed (${syncMetrics.folderW}px)`).toBeGreaterThanOrEqual(120);
       await page.locator('#syncCheckModal .btn-close').click();
       await page.waitForSelector('#syncCheckModal.show', { state: 'hidden' });
+
+      // DMP & FAIR Audit Modal suggested-fixes table
+      await page.evaluate(() => {
+        const body = document.getElementById('dmpAuditBody');
+        if (body) {
+          body.innerHTML = `<div class="table-responsive"><table class="table table-sm table-bordered small mb-2 mobile-card-table dmp-fixes-table">
+            <thead><tr><th>Location</th><th>Current Term</th><th>Suggested Ontology Term</th><th>Resolver</th></tr></thead>
+            <tbody><tr>
+              <td class="font-monospace dmp-col-loc" data-label="Location">assays/Arabidopsis_Seed_Germination/isa.assay.xlsx!Growth:G2</td>
+              <td class="dmp-col-cur" data-label="Current Term">drought stress</td>
+              <td class="dmp-col-sug" data-label="Suggested Term">drought (ENVO:1000745)</td>
+              <td class="dmp-col-res" data-label="Resolver">swatedb</td>
+            </tr></tbody>
+          </table></div>`;
+        }
+        window.bootstrap.Modal.getOrCreateInstance(document.getElementById('dmpAuditModal')).show();
+      });
+      await page.waitForSelector('#dmpAuditModal.show');
+      await assertNoDocOverflow(page, `${vp.name} dmpAuditModal`);
+      await assertNoInnerHorizontalScroll(page, '#dmpAuditModal .modal-body', `${vp.name} dmpAuditModal body`);
+      await assertRectFitsViewport(page, '#dmpAuditBody .dmp-col-res', `${vp.name} dmp resolver cell visible`);
+      await page.locator('#dmpAuditModal .btn-close').click();
+      await page.waitForSelector('#dmpAuditModal.show', { state: 'hidden' });
 
       await page.evaluate(() => {
         window.bootstrap.Modal.getOrCreateInstance(document.getElementById('llmConsentModal')).show();

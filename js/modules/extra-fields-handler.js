@@ -518,7 +518,7 @@
     };
 
     // Build HTML table
-    let html = '<h2>Extra Fields</h2>\n<table class="table table-sm table-bordered">\n<thead>\n<tr><th>Field</th><th>Value</th></tr>\n</thead>\n<tbody>\n';
+    let html = '<h2>Extra Fields</h2>\n<div class="table-responsive"><table class="table table-sm table-bordered extra-fields-table">\n<thead>\n<tr><th>Field</th><th>Value</th></tr>\n</thead>\n<tbody>\n';
 
     sortedFields.forEach(fieldName => {
       const field = extraFields[fieldName];
@@ -588,7 +588,7 @@
       html += `</td><td>${valueHTML}</td></tr>\n`;
     });
 
-    html += '</tbody>\n</table>\n';
+    html += '</tbody>\n</table></div>\n';
 
     return html;
   }

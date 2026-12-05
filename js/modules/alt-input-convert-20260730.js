@@ -598,17 +598,17 @@
 
     container.classList.remove('d-none');
     if (!records.length) {
-      tbody.innerHTML = '<tr><td colspan="5" class="text-muted text-center">No Kadi4Mat records matched.</td></tr>';
+      tbody.innerHTML = '<tr class="mobile-empty-row"><td colspan="5" class="text-muted text-center">No Kadi4Mat records matched.</td></tr>';
       return;
     }
 
     tbody.innerHTML = records.map(rec => `
-      <tr>
-        <td><input type="checkbox" class="form-check-input kadi-record-checkbox" data-record-id="${escapeHtml(rec.id)}"></td>
-        <td><code>${escapeHtml(rec.id)}</code></td>
-        <td>${escapeHtml(rec.title)}</td>
-        <td>${escapeHtml(rec.identifier)}</td>
-        <td>${escapeHtml(rec.fullname || '')}</td>
+      <tr class="kadi-record-row">
+        <td class="kadi-col-select" data-label="Select"><input type="checkbox" class="form-check-input kadi-record-checkbox" data-record-id="${escapeHtml(rec.id)}" aria-label="Select Kadi4Mat record ${escapeHtml(rec.id)}"></td>
+        <td class="kadi-col-id" data-label="ID"><code>${escapeHtml(rec.id)}</code></td>
+        <td class="kadi-col-title" data-label="Title">${escapeHtml(rec.title)}</td>
+        <td class="kadi-col-identifier" data-label="Identifier"><code>${escapeHtml(rec.identifier)}</code></td>
+        <td class="kadi-col-creator${rec.fullname ? '' : ' kadi-cell-empty'}" data-label="Creator">${escapeHtml(rec.fullname || '')}</td>
       </tr>
     `).join('');
   }

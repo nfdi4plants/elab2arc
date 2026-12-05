@@ -71,30 +71,33 @@
         : '';
 
       const extraDiv = config.hasPreview
-        ? `<div id="linked${safeType}${safeIdAttr}"></div>`
+        ? `<div class="elab-linked-slot" id="linked${safeType}${safeIdAttr}"></div>`
         : '';
 
       rows.push(`
-          <tr>
-            <th scope="row">${escapeHtml(config.displayName)}</th>
-            <td>${safeIdAttr}</td>
-            <td><a href="javascript:void(0)" onclick="elabPreview(this)" data-id="${safeIdAttr}" data-type="${safeType}">${escapeHtml(entry.title)}</a></td>
-
-            <td>${escapeHtml(entry.date)}</td>
-            <td>${escapeHtml(entry.fullname)}</td>
-            <td>
-              <div class="form-check form-check-inline">
-                <input class="form-check-input" type="checkbox"
-                      data-id="${safeIdAttr}"
-                      data-type="${safeType}"
-                      id="${checkboxId}"
-                      onchange="addidToText(this)"
-                      value="option1">
-                <label class="form-check-label" for="${checkboxId}"></label>
-                ${extraDiv}
+          <tr class="elab-entry-row">
+            <th scope="row" class="elab-col-type" data-label="Type">${escapeHtml(config.displayName)}</th>
+            <td class="elab-col-id" data-label="ID">${safeIdAttr}</td>
+            <td class="elab-col-name" data-label="Name"><a href="javascript:void(0)" onclick="elabPreview(this)" data-id="${safeIdAttr}" data-type="${safeType}">${escapeHtml(entry.title)}</a></td>
+            <td class="elab-col-date" data-label="Date">${escapeHtml(entry.date)}</td>
+            <td class="elab-col-author" data-label="Author">${escapeHtml(entry.fullname)}</td>
+            <td class="elab-col-actions" data-label="Actions">
+              <div class="elab-action-bar">
+                <div class="form-check form-check-inline elab-select-check">
+                  <input class="form-check-input" type="checkbox"
+                        data-id="${safeIdAttr}"
+                        data-type="${safeType}"
+                        id="${checkboxId}"
+                        onchange="addidToText(this)"
+                        value="option1">
+                  <label class="form-check-label" for="${checkboxId}"><span class="elab-select-text">Select</span></label>
+                </div>
+                <div class="elab-action-btns">
                   ${previewBtn}
                   ${graphBtn}
+                </div>
               </div>
+              ${extraDiv}
             </td>
           </tr>
         `);
@@ -141,13 +144,16 @@
     const tableRows = rows.map(r => {
       const [badge, help] = statusStyle[r.status] || ['bg-dark', r.status];
       const record = r.record;
+      const targetPath = (record && record.target) || '';
+      const convertedAt = (record && record.convertedAt) || '';
+      const modifiedAt = r.sourceModifiedAt || '';
       return `<tr data-sync-status="${escapeHtml(r.status)}">
-        <td class="text-nowrap">${escapeHtml(r.type)} ${escapeHtml(r.id)}</td>
-        <td class="text-break">${escapeHtml(r.title || '')}</td>
-        <td class="text-break"><span class="badge ${badge}" title="${escapeHtml(help)}">${escapeHtml(r.status)}</span>${r.error ? `<div class="small text-danger">${escapeHtml(r.error)}</div>` : ''}${formatChanges(r.changes)}</td>
-        <td class="text-break"><code>${escapeHtml(record && record.target || '')}</code></td>
-        <td class="small text-nowrap">${escapeHtml(record && record.convertedAt || '')}</td>
-        <td class="small text-nowrap">${escapeHtml(r.sourceModifiedAt || '')}</td>
+        <td class="sync-col-entry" data-label="Entry">${escapeHtml(r.type)} ${escapeHtml(r.id)}</td>
+        <td class="sync-col-title" data-label="Title">${escapeHtml(r.title || '')}</td>
+        <td class="sync-col-status" data-label="Status"><span class="badge ${badge}" title="${escapeHtml(help)}">${escapeHtml(r.status)}</span>${r.error ? `<div class="small text-danger mt-1">${escapeHtml(r.error)}</div>` : ''}${formatChanges(r.changes)}</td>
+        <td class="sync-col-folder${targetPath ? '' : ' sync-cell-empty'}" data-label="ARC folder">${targetPath ? `<code>${escapeHtml(targetPath)}</code>` : ''}</td>
+        <td class="small sync-col-converted${convertedAt ? '' : ' sync-cell-empty'}" data-label="Last converted">${escapeHtml(convertedAt)}</td>
+        <td class="small sync-col-modified${modifiedAt ? '' : ' sync-cell-empty'}" data-label="eLabFTW modified">${escapeHtml(modifiedAt)}</td>
       </tr>`;
     }).join('');
 
@@ -159,7 +165,7 @@
     const bodyHtml = `
       <p>${summary}</p>
       ${invalidNote}
-      <div class="table-responsive"><table class="table table-sm table-hover align-middle" id="syncCheckTable">
+      <div class="table-responsive"><table class="table table-sm table-hover align-middle mobile-card-table sync-check-table" id="syncCheckTable">
         <thead><tr><th>Entry</th><th>Title</th><th>Status</th><th>ARC folder</th><th>Last converted</th><th>eLabFTW modified</th></tr></thead>
         <tbody>${tableRows}</tbody>
       </table></div>
