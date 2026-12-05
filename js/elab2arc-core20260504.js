@@ -4179,24 +4179,44 @@ Date: ${timestamp}`;
       selectEl.replaceChildren(opt);
     }
 
+    async function fetchLocalModelsJson(url, onSlowHint, timeoutMs = 8000) {
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const isHttps = typeof window !== 'undefined' && window.location && window.location.protocol === 'https:';
+      const slowTimer = isHttps && typeof onSlowHint === 'function'
+        ? setTimeout(() => onSlowHint(), 1500)
+        : null;
+      const abortTimer = controller
+        ? setTimeout(() => controller.abort(), timeoutMs)
+        : null;
+      try {
+        // Simple GET without Content-Type avoids unnecessary CORS OPTIONS preflights
+        const response = await fetch(url, {
+          method: 'GET',
+          signal: controller ? controller.signal : undefined
+        });
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+        return await response.json();
+      } finally {
+        if (slowTimer) clearTimeout(slowTimer);
+        if (abortTimer) clearTimeout(abortTimer);
+      }
+    }
+
     // Fetch available models from oMLX (local Apple Silicon MLX server)
     window.fetchOmlxModels = async function() {
       const modelSelect = document.getElementById('omlxModel');
       if (!modelSelect) return;
 
+      const isHttps = window.location?.protocol === 'https:';
       setSingleSelectOption(modelSelect, 'Loading...');
 
       try {
-        const response = await fetch('http://127.0.0.1:8082/v1/models', {
-          method: 'GET',
-          headers: { 'Content-Type': 'application/json' }
-        });
-
-        if (!response.ok) {
-          throw new Error(`HTTP ${response.status}`);
-        }
-
-        const data = await response.json();
+        const data = await fetchLocalModelsJson(
+          'http://127.0.0.1:8082/v1/models',
+          () => setSingleSelectOption(modelSelect, 'Waiting for oMLX… click "Allow" if browser asks for Local Network Access')
+        );
         const allModels = Array.isArray(data?.data) ? data.data : [];
         const chatModels = allModels.filter(m => m && m.id && m.model_type !== 'embedding');
         const models = chatModels.length > 0 ? chatModels : allModels.filter(m => m && m.id);
@@ -4226,7 +4246,8 @@ Date: ${timestamp}`;
 
         console.log(`[oMLX] Found ${models.length} model(s):`, models.map(m => m.id).join(', '));
       } catch (error) {
-        setSingleSelectOption(modelSelect, 'Could not connect to oMLX (http://127.0.0.1:8082). Is oMLX running?');
+        const lnaHint = isHttps ? ' If on HTTPS, allow Local Network Access in your browser address bar and click Refresh.' : '';
+        setSingleSelectOption(modelSelect, `Could not connect to oMLX (http://127.0.0.1:8082). Is oMLX running?${lnaHint}`);
         console.error('[oMLX] Error fetching models:', error);
       }
     };
@@ -4245,19 +4266,14 @@ Date: ${timestamp}`;
       const modelSelect = document.getElementById('lmstudioModel');
       if (!modelSelect) return;
 
+      const isHttps = window.location?.protocol === 'https:';
       setSingleSelectOption(modelSelect, 'Loading...');
 
       try {
-        const response = await fetch('http://localhost:1234/v1/models', {
-          method: 'GET',
-          headers: { 'Content-Type': 'application/json' }
-        });
-
-        if (!response.ok) {
-          throw new Error(`HTTP ${response.status}`);
-        }
-
-        const data = await response.json();
+        const data = await fetchLocalModelsJson(
+          'http://localhost:1234/v1/models',
+          () => setSingleSelectOption(modelSelect, 'Waiting for LM Studio… click "Allow" if browser asks for Local Network Access')
+        );
         const models = data.data || [];
 
         if (models.length === 0) {
@@ -4288,7 +4304,8 @@ Date: ${timestamp}`;
 
         console.log(`[LM Studio] Found ${models.length} model(s):`, models.map(m => m.id).join(', '));
       } catch (error) {
-        setSingleSelectOption(modelSelect, 'Could not connect to LM Studio. Is it running?');
+        const lnaHint = isHttps ? ' If on HTTPS, allow Local Network Access in your browser address bar and click Refresh.' : '';
+        setSingleSelectOption(modelSelect, `Could not connect to LM Studio. Is it running?${lnaHint}`);
         console.error('[LM Studio] Error fetching models:', error);
       }
     };
@@ -4355,14 +4372,10 @@ Date: ${timestamp}`;
 
       if (statusEl) statusEl.textContent = `Fetching models from ${modelsUrl}...`;
       try {
-        const response = await fetch(modelsUrl, {
-          method: 'GET',
-          headers: { 'Content-Type': 'application/json' }
-        });
-        if (!response.ok) {
-          throw new Error(`HTTP ${response.status}`);
-        }
-        const data = await response.json();
+        const data = await fetchLocalModelsJson(
+          modelsUrl,
+          () => { if (statusEl) statusEl.textContent = `Waiting for ${modelsUrl}… click "Allow" if browser asks for Local Network Access.`; }
+        );
         const allModels = Array.isArray(data?.data) ? data.data : [];
         const chatModels = allModels.filter(m => m && m.id && m.model_type !== 'embedding');
         const models = chatModels.length > 0 ? chatModels : allModels.filter(m => m && m.id);
