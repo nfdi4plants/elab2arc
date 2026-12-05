@@ -2084,8 +2084,8 @@
       protocolText = '',
       metadata = {},
       context = {},
-      maxTurns = 6,
-      maxToolCalls = 20,
+      maxTurns = 8,
+      maxToolCalls = 24,
       maxOlsLookups = 5,
       signal,
       llmImpl,
@@ -2284,6 +2284,20 @@
     let enrichmentNudged = false;
     let effectiveMaxTurns = maxTurns;
 
+    const finalizeCachedDraftOrFallback = async (reason) => {
+      const saved = lastValidDraft || (lastDraft && Array.isArray(lastDraft.protocols) && lastDraft.protocols.length > 0 ? lastDraft : null);
+      if (saved) {
+        report.autoGroundedTerms = await groundDraftTermsWithSwateDB(saved, fetchImpl);
+        report.validationOk = Boolean(lastValidDraft);
+        report.completedFromCachedDraft = true;
+        report.partialReason = lastValidDraft ? reason : `${reason}_unvalidated`;
+        emit({ type: 'run_end', ok: true, mode: 'agentic', turns: report.turns, draft: saved });
+        return { llmData: saved, report };
+      }
+      emit({ type: 'run_end', ok: false, mode: 'oneshot_fallback', turns: report.turns, fallbackReason: reason });
+      return fallbackToOneShot(reason);
+    };
+
     for (let turn = 1; turn <= effectiveMaxTurns; turn++) {
       if (steering?.isStopped()) {
         report.aborted = true;
@@ -2350,8 +2364,7 @@
 
       if (resp.error && !resp.content && (!resp.toolCalls || resp.toolCalls.length === 0)) {
         const reason = `chat_error:${String(resp.error).slice(0, 120)}`;
-        emit({ type: 'run_end', ok: false, mode: 'oneshot_fallback', turns: report.turns, fallbackReason: reason });
-        return fallbackToOneShot(reason);
+        return finalizeCachedDraftOrFallback(reason);
       }
 
       // If the model emitted no tool calls, check if it returned valid JSON directly
@@ -2408,18 +2421,14 @@
         const resolvedName = resolveToolName(rawTc.name);
         const tc = resolvedName !== rawTc.name ? { ...rawTc, name: resolvedName } : rawTc;
         if (totalToolCalls > maxToolCalls && tc.name !== 'submit_extraction') {
-          if (lastValidDraft) {
-            report.validationOk = true;
-            return { llmData: lastValidDraft, report };
-          }
-          return fallbackToOneShot('max_tool_calls_exceeded');
+          return finalizeCachedDraftOrFallback('max_tool_calls_exceeded');
         }
 
         if (tc.parseError) {
           malformedArgCount++;
           report.toolCalls.push({ name: tc.name, ok: false, error: 'malformed_arguments' });
           if (malformedArgCount >= 2) {
-            return fallbackToOneShot('repeated_malformed_tool_arguments');
+            return finalizeCachedDraftOrFallback('repeated_malformed_tool_arguments');
           }
           messages.push({
             role: 'tool',
@@ -2754,18 +2763,14 @@
       if (turn === effectiveMaxTurns - 1 && !steering?.hasPending()) {
         messages.push({
           role: 'user',
-          content: 'You have 1 turn remaining. Stop all lookups and call submit_extraction with your final {samples, protocols} JSON now.'
+          content: lastValidDraft
+            ? 'You have 1 turn remaining. Stop all lookups and call submit_extraction({ useLastValidated: true }) now so your validated draft is finalized without losing work.'
+            : 'You have 1 turn remaining. Stop all lookups and call isa_patch_draft to fix any remaining error or submit_extraction with your final {samples, protocols} JSON now.'
         });
       }
     }
 
-    if (lastValidDraft) {
-      report.validationOk = true;
-      emit({ type: 'run_end', ok: true, mode: 'agentic', turns: report.turns, draft: lastValidDraft });
-      return { llmData: lastValidDraft, report };
-    }
-    emit({ type: 'run_end', ok: false, mode: 'oneshot_fallback', turns: report.turns, fallbackReason: 'max_turns_exceeded' });
-    return fallbackToOneShot('max_turns_exceeded');
+    return finalizeCachedDraftOrFallback('max_turns_reached');
   }
 
   // ---------------------------------------------------------------------------

@@ -7331,6 +7331,13 @@ ${res.uploads && res.uploads.length > 0 ?
                 window._elab2arcActiveSteering = null;
               }
               llmData = agentRes.llmData;
+              if (agentRes?.report?.completedFromCachedDraft && llmData) {
+                const savedNotice = `Saved last valid agent draft for ${assayId} (turn limit reached — nothing lost). You can re-run to continue refining it.`;
+                updateInfo(`💾 <b>Saved last valid agent draft</b> for <b>${assayId}</b> (turn limit reached — nothing lost; re-run anytime to continue refining).`, baseProgress + 0.39);
+                if (typeof showToast === 'function') {
+                  try { showToast(savedNotice, 'info'); } catch (_) {}
+                }
+              }
               if (window.Elab2ArcAgent && typeof window.Elab2ArcAgent.compactAgentTrace === 'function') {
                 lastAgentTrace = window.Elab2ArcAgent.compactAgentTrace(agentRes.report, [params.elabtoken, params.datahubtoken]);
               }

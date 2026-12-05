@@ -709,6 +709,39 @@ function makeSseResponse(lines) {
     assert.equal(linkedRes.recommended, true, 'protocol with linked ELN entry must auto-enable Agentic Mode');
     const datedRes = w.Elab2ArcAgent.shouldAutoUseAgentic('## 2025-12-01\nRun 1\n## 2025-12-08\nRun 2\n## 2025-12-15\nRun 3');
     assert.equal(datedRes.recommended, true, 'protocol with >=3 dated runs must auto-enable Agentic Mode');
+
+    // 9f. Zero-loss maxTurns exhaustion fallback returns cached lastValidDraft / lastDraft with completedFromCachedDraft=true
+    let exhaustTurn = 0;
+    const exhaustLlm = {
+      getSelectedProvider: () => 'dataplan',
+      getSelectedModel: () => 'glm-5.3',
+      async chatCompletion() {
+        exhaustTurn++;
+        if (exhaustTurn === 1) {
+          return {
+            content: '',
+            toolCalls: [{
+              id: 'ex1',
+              name: 'isa_validate_draft',
+              arguments: {
+                samples: [{ name: 'S1', organism: 'E. coli', characteristics: [] }],
+                protocols: [{ name: 'Growth', inputs: ['S1'], outputs: ['S1_out'], parameters: [{ name: 'Temperature', value: '37', unit: '°C' }] }]
+              }
+            }]
+          };
+        }
+        return { content: '', toolCalls: [{ id: `ex${exhaustTurn}`, name: 'ontology_search', arguments: { query: `term_${exhaustTurn}` } }] };
+      }
+    };
+    const exhaustRes = await w.Elab2ArcAgent.runExtractionAgent({
+      protocolText: 'Grow S1 at 37 °C.',
+      maxTurns: 2,
+      llmImpl: exhaustLlm,
+      fetchImpl: mockSwateNorm
+    });
+    assert.equal(exhaustRes.report.completedFromCachedDraft, true, 'maxTurns exhaustion with cached draft must set completedFromCachedDraft');
+    assert.equal(exhaustRes.report.partialReason, 'max_turns_reached');
+    assert.equal(exhaustRes.llmData.protocols[0].name, 'Growth', 'cached draft must be returned so no work is lost');
   }
 
   console.log('arc-agent: 9/9 test groups passed');
