@@ -494,9 +494,10 @@
           const valueTermSource = char ? safeString(char.termSource) : "";
           const valueTermAccession = char ? safeString(char.termAccession) : "";
 
-          // Check if unit is provided
-          const unitStr = char ? safeString(char.unit) : "";
-          if (unitStr.trim() !== '') {
+          // Check if unit is provided (strip dimensionless pseudo-units like OD600, pH, A260/280)
+          const rawUnitStr = char ? safeString(char.unit).trim() : "";
+          const unitStr = /^(?:od\s*_?\d*|a\d{3}(?:\s*\/\s*a?\d{3})?|ph|dimensionless|unitless|none|n\/a|[-–—])$/i.test(rawUnitStr) ? "" : rawUnitStr;
+          if (unitStr !== '') {
             // Create unitized cell with OntologyAnnotation for unit
             const unitOA = new window.arctrl.OntologyAnnotation(unitStr, "", "");
             return window.arctrl.CompositeCell.createUnitized(charValueStr, unitOA);
@@ -919,7 +920,8 @@
             // One value per row (reconcileProtocolIO: a single value is repeated,
             // a per-row array gives each row its own value)
             const rowValues = io.paramValues[paramIndex];
-            const paramUnit = safeString(param.unit);
+            const rawParamUnit = safeString(param.unit).trim();
+            const paramUnit = /^(?:od\s*_?\d*|a\d{3}(?:\s*\/\s*a?\d{3})?|ph|dimensionless|unitless|none|n\/a|[-–—])$/i.test(rawParamUnit) ? '' : rawParamUnit;
 
             // Parameters are term columns - use OntologyAnnotation for values
             const paramCells = rowValues.map(paramValue => {
@@ -960,7 +962,8 @@
             const factorOA = new window.arctrl.OntologyAnnotation(factorName, safeString(factor.headerTermSource), safeString(factor.headerTermAccession));
             const factorHeader = window.arctrl.CompositeHeader.factor(factorOA);
             const rowValues = io.factorValues[factorIndex] || Array(rowCount).fill(safeString(factor.value));
-            const factorUnit = safeString(factor.unit);
+            const rawFactorUnit = safeString(factor.unit).trim();
+            const factorUnit = /^(?:od\s*_?\d*|a\d{3}(?:\s*\/\s*a?\d{3})?|ph|dimensionless|unitless|none|n\/a|[-–—])$/i.test(rawFactorUnit) ? '' : rawFactorUnit;
 
             const factorCells = rowValues.map(factorValue => {
               if (!factorValue || factorValue.trim() === '') {

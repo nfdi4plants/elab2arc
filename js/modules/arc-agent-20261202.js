@@ -1820,13 +1820,147 @@
     return groundedCount;
   }
 
-  // Deterministic value-representation normalizer:
-  // If a protocol has N >= 2 rows and a parameter value is a comma/semicolon-separated string
-  // with exactly N entries, expand it into a per-row array so ARCtrl populates each row cleanly.
+  const DIMENSIONLESS_PSEUDO_UNIT_RE = /^(?:od\s*_?\d*|a\d{3}(?:\s*\/\s*a?\d{3})?|ph|dimensionless|unitless|none|n\/a|[-–—])$/i;
+  const SIDE_BRANCH_OR_POOL_RE = /\b(reagent|buffer|media|medium|stock|solution|primer|sequenc|pool|combin|merg|bioinform|analy|qc|quality\s*control)\b/i;
+
+  // Deterministic sequential I/O materializer with strict side-branch & overflow guards:
+  // Prevents multi-step protocols that omit outputs[] / inputs[] while carrying per-row measurement
+  // arrays from collapsing to 1 row and comma-joining all measurements into a single cell.
+  function materializeSequentialIO(draft) {
+    if (!draft || !Array.isArray(draft.protocols) || draft.protocols.length === 0) return draft;
+    const sampleNames = (Array.isArray(draft.samples) ? draft.samples : [])
+      .map(s => String(s?.name || '').trim())
+      .filter(Boolean);
+    const knownMainMaterials = new Set(sampleNames.map(n => n.toLowerCase()));
+    let mainPrevOutputs = sampleNames.slice();
+
+    const makeSlug = (name, idx) => {
+      const s = String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 12);
+      return s || `s${idx + 1}`;
+    };
+
+    const synthesizeOutputs = (inputs, protoName, stepIdx) => {
+      const slug = makeSlug(protoName, stepIdx);
+      const seen = new Set();
+      return inputs.map((inp, rIdx) => {
+        const base = String(inp || `Sample_${rIdx + 1}`).trim();
+        const suffix = base.length > 48 ? `s${stepIdx + 1}` : slug;
+        let out = `${base}_${suffix}`;
+        if (seen.has(out.toLowerCase())) out = `${out}_${rIdx + 1}`;
+        seen.add(out.toLowerCase());
+        return out;
+      });
+    };
+
+    for (let i = 0; i < draft.protocols.length; i++) {
+      const p = draft.protocols[i];
+      if (!p || typeof p !== 'object') continue;
+      const hasDataFiles = Array.isArray(p.dataFiles) && p.dataFiles.some(f => String(f || '').trim() !== '');
+      const dfLen = hasDataFiles ? p.dataFiles.length : 0;
+
+      // Never undo materializeDesignRows()'s 500-row overflow guard
+      if (p._designMaterialized || p._materializedFrom) {
+        if (Array.isArray(p.outputs) && p.outputs.length > 0 && Array.isArray(p.inputs) && p.inputs.length > 0) {
+          const overlapsMain = p.inputs.some(inp => knownMainMaterials.has(String(inp || '').trim().toLowerCase()));
+          if (overlapsMain || i === 0) {
+            mainPrevOutputs = p.outputs.slice();
+            p.outputs.forEach(o => knownMainMaterials.add(String(o || '').trim().toLowerCase()));
+          }
+        }
+        continue;
+      }
+
+      const inputs = Array.isArray(p.inputs) ? p.inputs : [];
+      const outputs = Array.isArray(p.outputs) ? p.outputs : [];
+      let inheritedFromMain = false;
+
+      if (inputs.length === 0) {
+        // Check per-row array lengths (>=2) across parameters and factors
+        const arrLens = new Set();
+        for (const list of [p.parameters, p.factors]) {
+          if (!Array.isArray(list)) continue;
+          for (const item of list) {
+            if (Array.isArray(item?.value) && item.value.length >= 2) {
+              arrLens.add(item.value.length);
+            }
+          }
+        }
+        const uniqueArrLen = arrLens.size === 1 ? [...arrLens][0] : 0;
+
+        if (uniqueArrLen >= 2) {
+          const compatDf = dfLen === 0 || dfLen === uniqueArrLen;
+          const compatOut = outputs.length === 0 || outputs.length === uniqueArrLen;
+          if (compatDf && compatOut) {
+            if (mainPrevOutputs.length === uniqueArrLen) {
+              p.inputs = mainPrevOutputs.slice();
+              p._synthesizedInputs = true;
+              inheritedFromMain = true;
+            } else if (sampleNames.length === uniqueArrLen) {
+              p.inputs = sampleNames.slice();
+              p._synthesizedInputs = true;
+              inheritedFromMain = true;
+            }
+          }
+        } else if (mainPrevOutputs.length > 0 && mainPrevOutputs.length <= 100 && !SIDE_BRANCH_OR_POOL_RE.test(String(p.name || ''))) {
+          const compatDf = dfLen === 0 || dfLen === mainPrevOutputs.length;
+          if (compatDf && outputs.length === 0) {
+            p.inputs = mainPrevOutputs.slice();
+            p._synthesizedInputs = true;
+            inheritedFromMain = true;
+          } else if (compatDf && outputs.length > 0 && outputs.length % mainPrevOutputs.length === 0) {
+            const mult = outputs.length / mainPrevOutputs.length;
+            p.inputs = mainPrevOutputs.flatMap(name => Array(mult).fill(name));
+            p._synthesizedInputs = true;
+            inheritedFromMain = true;
+          }
+        }
+      }
+
+      const curInputs = Array.isArray(p.inputs) ? p.inputs : [];
+      const curOutputs = Array.isArray(p.outputs) ? p.outputs : [];
+      if (curInputs.length > 0 && curOutputs.length === 0 && !hasDataFiles) {
+        p.outputs = synthesizeOutputs(curInputs, p.name, i);
+        p._synthesizedOutputs = true;
+      }
+
+      // Advance mainPrevOutputs ONLY if this step belongs to the main chain (never on independent side-branches)
+      const finalOutputs = Array.isArray(p.outputs) ? p.outputs : [];
+      if (finalOutputs.length > 0 && curInputs.length > 0) {
+        const overlapsMain = inheritedFromMain || curInputs.some(inp => knownMainMaterials.has(String(inp || '').trim().toLowerCase()));
+        if (overlapsMain && !SIDE_BRANCH_OR_POOL_RE.test(String(p.name || ''))) {
+          mainPrevOutputs = finalOutputs.slice();
+          finalOutputs.forEach(o => knownMainMaterials.add(String(o || '').trim().toLowerCase()));
+        }
+      }
+    }
+    return draft;
+  }
+
+  // Deterministic value-representation & dimensionless pseudo-unit normalizer:
+  // 1. Strips dimensionless pseudo-units (OD600, pH, A260/280, dimensionless, etc.) across ALL protocols/samples.
+  // 2. If a protocol has N >= 2 rows and a parameter value is a comma/semicolon-separated numeric string
+  //    with exactly N entries, expand it into a per-row array so ARCtrl populates each row cleanly.
   function normalizeDraftParameterValues(draft) {
-    if (!draft || !Array.isArray(draft.protocols)) return draft;
-    for (const p of draft.protocols) {
-      if (!p || !Array.isArray(p.parameters)) continue;
+    if (!draft || typeof draft !== 'object') return draft;
+    const stripPseudoUnit = (obj) => {
+      if (!obj || typeof obj.unit !== 'string') return;
+      if (DIMENSIONLESS_PSEUDO_UNIT_RE.test(obj.unit.trim())) {
+        obj.unit = '';
+        if ('unitTermSource' in obj) obj.unitTermSource = '';
+        if ('unitTermAccession' in obj) obj.unitTermAccession = '';
+      }
+    };
+    for (const s of (Array.isArray(draft.samples) ? draft.samples : [])) {
+      for (const ch of (Array.isArray(s?.characteristics) ? s.characteristics : [])) {
+        stripPseudoUnit(ch);
+      }
+    }
+    for (const p of (Array.isArray(draft.protocols) ? draft.protocols : [])) {
+      if (!p || typeof p !== 'object') continue;
+      for (const param of (Array.isArray(p.parameters) ? p.parameters : [])) stripPseudoUnit(param);
+      for (const fac of (Array.isArray(p.factors) ? p.factors : [])) stripPseudoUnit(fac);
+
+      if (!Array.isArray(p.parameters)) continue;
       const rowCount = Array.isArray(p.inputs) ? p.inputs.length : (Array.isArray(p.outputs) ? p.outputs.length : 0);
       if (rowCount < 2) continue;
       for (const param of p.parameters) {
@@ -1840,6 +1974,15 @@
         }
       }
     }
+    return draft;
+  }
+
+  function materializeAndNormalizeDraft(draft, sourceTables) {
+    materializeTableRows(draft, sourceTables);
+    materializeDesignRows(draft);
+    materializeSequentialIO(draft);
+    normalizeDraftParameterValues(draft);
+    normalizeSampleCharacteristics(draft.samples);
     return draft;
   }
 
@@ -2020,7 +2163,7 @@
       'T4: Call submit_extraction({ useLastValidated: true }) without re-typing JSON.',
       'Rules:',
       '- Samples & Per-Run Measurements: keep characteristics ATOMIC (one facet each: Organism, Strain, Plasmid, Reporter, Tissue) with verified termSource/termAccession. If the entry records the same procedure across multiple runs/dates/batches with individual recorded measurements (e.g. per-sample OD readings, weights, volumes, concentrations, times, dates), make EVERY physical sample of EVERY run its own entry in samples[] (e.g. "<RunDate>_<SampleName>") and keep EVERY recorded measurement as a per-row array ("value": ["0.42", "0.38", ...], matching inputs.length). Never summarize differing measurements as ranges ("0.1-0.5") or drop them.',
-      '- Completeness: cover every step, independent branch (QC, sequencing, reagent/media prep, analysis), and numeric setting+unit (°C, rpm, min, h, µL, mL, µM, mM, OD600, pH, × g, %). Never invent wildcard filenames (*.fastq) or external URLs.',
+      '- Completeness: cover every step, independent branch (QC, sequencing, reagent/media prep, analysis), and numeric setting+unit (°C, rpm, min, h, µL, mL, µM, mM, × g, %); dimensionless quantities (OD600, pH, absorbance ratios) use unit: "". Never invent wildcard filenames (*.fastq) or external URLs.',
       '- Cross-sheet alignment: if samples[] has N >= 3 entries, Step 1 MUST list all N sample names in inputs (or rowDesign.inputs) with N matching outputs; sequential downstream steps with uniform parameters may omit inputs ([]) to inherit all N rows, while steps with per-row parameter arrays MUST provide matching inputs/outputs of length N (never collapse to 1 generic placeholder unless pooling/sequencing).',
       '- One row per experimental instance (never collapse multi-run/multi-dose arrays into 1 row):',
       '  * Detected Tables: bind rowSource: { table: "T1", columnMap: { "<Header>": "input"|"output"|"dataFile"|"param:<Name>"|"factor:<Name>" } }.',
@@ -2230,9 +2373,7 @@
             if (envName === 'isa_validate_draft' && candidate && (Array.isArray(candidate.samples) || Array.isArray(candidate.protocols))) {
               resp.toolCalls = [{ id: `recovered_call_${turn}`, name: 'isa_validate_draft', arguments: candidate, argumentsText: JSON.stringify(candidate) }];
             } else if (candidate && (Array.isArray(candidate.samples) || Array.isArray(candidate.protocols))) {
-              materializeTableRows(candidate, sourceTables);
-              materializeDesignRows(candidate);
-              normalizeSampleCharacteristics(candidate.samples);
+              materializeAndNormalizeDraft(candidate, sourceTables);
               const check = validateLlmDataDraft(candidate, protocolText, sourceTables);
               report.validationOk = check.ok;
               return { llmData: candidate, report };
@@ -2337,10 +2478,7 @@
             }
           } else if (tc.name === 'isa_validate_draft') {
             const draftCopy = JSON.parse(JSON.stringify(args || {}));
-            materializeTableRows(draftCopy, sourceTables);
-            materializeDesignRows(draftCopy);
-            normalizeDraftParameterValues(draftCopy);
-            normalizeSampleCharacteristics(draftCopy.samples);
+            materializeAndNormalizeDraft(draftCopy, sourceTables);
             lastDraft = draftCopy;
             draftForEvent = draftCopy;
             toolResult = validateLlmDataDraft(draftCopy, protocolText, sourceTables);
@@ -2410,17 +2548,43 @@
                   if (idx < 0 && rawName) {
                     const targetLower = String(rawName).trim().toLowerCase();
                     idx = patched.protocols.findIndex(p => String(p?.name || '').trim().toLowerCase() === targetLower);
+                    if (idx < 0) {
+                      const pnr = targetLower.match(/^process\s+nr\.?\s*(\d+)$/);
+                      if (pnr) idx = Number(pnr[1]) - 1;
+                    }
+                    if (idx < 0) {
+                      idx = patched.protocols.findIndex(p => String(p?.name || '').trim().toLowerCase().includes(targetLower));
+                    }
                   }
                   if (idx < 0 || idx >= patched.protocols.length) {
-                    rejectedPatches.push(`patchProtocols[${pi}]: protocol not found (index=${rawIdx}, name=${rawName || 'none'}; valid 0..${patched.protocols.length - 1})`);
+                    const validSummary = patched.protocols.map((p, i) => `${i}:${p?.name || 'step'}`).slice(0, 8).join(', ');
+                    rejectedPatches.push(`patchProtocols[${pi}]: protocol not found (index=${rawIdx}, name=${rawName || 'none'}; valid: ${validSummary})`);
                     continue;
                   }
                   const proto = patched.protocols[idx];
                   if (!Array.isArray(proto.parameters)) proto.parameters = [];
+                  if (!Array.isArray(proto.factors)) proto.factors = [];
                   let mutated = false;
-                  if (Array.isArray(pp.inputs)) { proto.inputs = pp.inputs; mutated = true; }
-                  if (Array.isArray(pp.outputs)) { proto.outputs = pp.outputs; mutated = true; }
+                  if (Array.isArray(pp.inputs)) {
+                    proto.inputs = pp.inputs;
+                    delete proto._synthesizedInputs;
+                    if (!Array.isArray(pp.outputs) && proto._synthesizedOutputs) {
+                      proto.outputs = [];
+                      delete proto._synthesizedOutputs;
+                    }
+                    mutated = true;
+                  }
+                  if (Array.isArray(pp.outputs)) {
+                    proto.outputs = pp.outputs;
+                    delete proto._synthesizedOutputs;
+                    mutated = true;
+                  }
                   if (Array.isArray(pp.dataFiles)) { proto.dataFiles = pp.dataFiles; mutated = true; }
+                  if (pp.rowDesign && typeof pp.rowDesign === 'object') {
+                    proto.rowDesign = pp.rowDesign;
+                    delete proto._designMaterialized;
+                    mutated = true;
+                  }
                   if (Array.isArray(pp.addParameters)) {
                     proto.parameters.push(...pp.addParameters);
                     mutated = true;
@@ -2438,27 +2602,42 @@
                     }
                     mutated = true;
                   }
-                  if (Array.isArray(pp.setFactorNames)) {
-                    const fSet = new Set(pp.setFactorNames.map(n => String(n || '').trim().toLowerCase()));
-                    for (const param of proto.parameters) {
-                      if (fSet.has(String(param?.name || '').trim().toLowerCase())) {
-                        param.isFactor = true;
-                      }
+                  const facAdd = Array.isArray(pp.addFactors)
+                    ? pp.addFactors
+                    : (Array.isArray(pp.factors) ? pp.factors : (Array.isArray(pp.updateFactors) ? pp.updateFactors : null));
+                  if (facAdd) {
+                    for (const uf of facAdd) {
+                      if (!uf || !uf.name) continue;
+                      const fLower = String(uf.name).trim().toLowerCase();
+                      const fIdx = proto.factors.findIndex(x => String(x?.name || '').trim().toLowerCase() === fLower);
+                      if (fIdx >= 0) proto.factors[fIdx] = { ...proto.factors[fIdx], ...uf };
+                      else proto.factors.push(uf);
                     }
                     mutated = true;
                   }
+                  if (Array.isArray(pp.setFactorNames)) {
+                    const fSet = new Set(pp.setFactorNames.map(n => String(n || '').trim().toLowerCase()));
+                    const remaining = [];
+                    for (const param of proto.parameters) {
+                      if (fSet.has(String(param?.name || '').trim().toLowerCase())) {
+                        param.isFactor = true;
+                        const exists = proto.factors.some(f => String(f?.name || '').trim().toLowerCase() === String(param?.name || '').trim().toLowerCase());
+                        if (!exists) proto.factors.push({ ...param });
+                      } else {
+                        remaining.push(param);
+                      }
+                    }
+                    proto.parameters = remaining;
+                    mutated = true;
+                  }
                   if (!mutated) {
-                    rejectedPatches.push(`patchProtocols[${pi}] (proto #${idx}): no recognized edit keys (got: ${Object.keys(pp).join(', ')}; expected: inputs, outputs, dataFiles, addParameters, updateParameters, setFactorNames)`);
+                    rejectedPatches.push(`patchProtocols[${pi}] (proto #${idx}): no recognized edit keys (got: ${Object.keys(pp).join(', ')}; expected: inputs, outputs, dataFiles, addParameters, updateParameters, factors, setFactorNames, rowDesign)`);
                     continue;
                   }
                   appliedPatches++;
                 }
               }
-              materializeTableRows(patched, sourceTables);
-              materializeDesignRows(patched);
-              normalizeDraftParameterValues(patched);
-              normalizeSampleCharacteristics(patched.samples);
-              lastDraft = patched;
+              materializeAndNormalizeDraft(patched, sourceTables);
               draftForEvent = patched;
               toolResult = { ...validateLlmDataDraft(patched, protocolText, sourceTables), appliedPatches, rejectedPatches };
               const prevPop = countPopulatedParams(lastValidDraft);
@@ -2479,13 +2658,16 @@
                   regressionBlocked: true,
                   error: `Patch dropped populated parameter cells (${prevPop} -> ${nextPop}); previous valid draft was preserved. Keep existing values or call submit_extraction({ useLastValidated: true }).`
                 };
-              } else if (toolResult.ok && patched.protocols.length > 0) {
-                lastValidDraft = patched;
-                toolResult = {
-                  ...toolResult,
-                  nextAction: 'SUBMIT_NOW',
-                  hint: 'Patched draft passed validation and is cached. Call submit_extraction({ useLastValidated: true }) immediately without re-typing JSON.'
-                };
+              } else {
+                lastDraft = patched;
+                if (toolResult.ok && patched.protocols.length > 0) {
+                  lastValidDraft = patched;
+                  toolResult = {
+                    ...toolResult,
+                    nextAction: 'SUBMIT_NOW',
+                    hint: 'Patched draft passed validation and is cached. Call submit_extraction({ useLastValidated: true }) immediately without re-typing JSON.'
+                  };
+                }
               }
             }
           } else if (tc.name === 'submit_extraction') {
@@ -2506,10 +2688,7 @@
               protocols: Array.isArray(args.protocols) ? JSON.parse(JSON.stringify(args.protocols)) : [],
               ...(args.assayMetadata && typeof args.assayMetadata === 'object' ? { assayMetadata: args.assayMetadata } : {})
             };
-            materializeTableRows(candidate, sourceTables);
-            materializeDesignRows(candidate);
-            normalizeDraftParameterValues(candidate);
-            normalizeSampleCharacteristics(candidate.samples);
+            materializeAndNormalizeDraft(candidate, sourceTables);
             const check = validateLlmDataDraft(candidate, protocolText, sourceTables);
             report.validationOk = check.ok;
             report.toolCalls.push({ name: tc.name, ok: check.ok });
@@ -2996,7 +3175,9 @@
     materializeTableRows,
     materializeDesignRows,
     normalizeSampleCharacteristics,
+    materializeSequentialIO,
     normalizeDraftParameterValues,
+    materializeAndNormalizeDraft,
     resolveToolName,
     AUTO_AGENTIC_CHAR_THRESHOLD,
     shouldAutoUseAgentic,

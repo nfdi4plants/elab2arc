@@ -650,10 +650,32 @@ function makeSseResponse(lines) {
       fetchImpl: mockSwateNorm
     });
     assert.ok(!seenToolNames.includes('eln_get_linked_entry'), 'eln_get_linked_entry must be omitted when no linked fetcher/IDs exist');
-    assert.equal(patchRes.llmData.protocols[0].parameters[0].isFactor, true, 'isa_patch_draft must accept index alias and mark CCCP concentration as Factor');
-    assert.equal(patchRes.llmData.protocols[0].parameters.length, 2, 'isa_patch_draft must append Temperature parameter');
+    assert.equal(patchRes.llmData.protocols[0].factors.length, 1, 'isa_patch_draft setFactorNames must move CCCP concentration into proto.factors');
+    assert.equal(patchRes.llmData.protocols[0].factors[0].name, 'CCCP concentration');
+    assert.equal(patchRes.llmData.protocols[0].parameters.length, 1, 'isa_patch_draft must keep Temperature in proto.parameters');
     const badPatchCall = patchRes.report.toolCalls.filter(c => c.name === 'isa_patch_draft')[1];
     assert.equal(badPatchCall.ok, false, 'malformed isa_patch_draft must fail loudly rather than silent continue');
+
+    // 9e. materializeSequentialIO (omitted outputs/inputs chain + side-branch preservation) & dimensionless pseudo-unit stripping
+    const seqDraft = {
+      samples: [{ name: 'S1', characteristics: [{ category: 'pH', value: '7.2', unit: 'pH' }] }, { name: 'S2' }, { name: 'S3' }],
+      protocols: [
+        { name: 'Culture', inputs: ['S1', 'S2', 'S3'], outputs: [], parameters: [{ name: 'OD600', value: ['0.5', '0.6', '0.7'], unit: 'OD600' }, { name: 'Speed', value: '200', unit: 'rpm' }] },
+        { name: 'Wash', inputs: [], outputs: [], parameters: [{ name: 'Post-wash OD600', value: ['0.1', '0.1', '0.1'], unit: 'OD 600' }, { name: 'Dilution', value: '4', unit: 'fold' }] },
+        { name: 'Sequencing', inputs: ['Plasmid_A'], outputs: ['Seq_A'], parameters: [{ name: 'Volume', value: '15', unit: 'µL' }] },
+        { name: 'Treatment', inputs: [], outputs: [], parameters: [{ name: 'Concentration', value: ['10', '20', '30'], unit: 'µM' }] }
+      ]
+    };
+    w.Elab2ArcAgent.materializeAndNormalizeDraft(seqDraft, []);
+    assert.equal(seqDraft.protocols[0].outputs.length, 3, 'step 1 omitted outputs must be synthesized to match 3 inputs');
+    assert.equal(seqDraft.protocols[1].inputs.length, 3, 'step 2 omitted inputs must inherit step 1 synthesized outputs');
+    assert.equal(seqDraft.protocols[2].inputs.length, 1, 'independent side-branch Sequencing must keep its own 1 input');
+    assert.equal(seqDraft.protocols[3].inputs.length, 3, 'step 4 after side-branch must still inherit main chain (3 rows), not Sequencing');
+    assert.equal(seqDraft.samples[0].characteristics[0].unit, '', 'pH pseudo-unit must be normalized to empty string');
+    assert.equal(seqDraft.protocols[0].parameters[0].unit, '', 'OD600 pseudo-unit must be normalized to empty string');
+    assert.equal(seqDraft.protocols[0].parameters[1].unit, 'rpm', 'real unit rpm must be preserved');
+    assert.equal(seqDraft.protocols[1].parameters[0].unit, '', 'OD 600 pseudo-unit must be normalized to empty string');
+    assert.equal(seqDraft.protocols[1].parameters[1].unit, 'fold', 'real unit fold must be preserved');
 
     // 9c. Tool-name alias resolution & deterministic comma-list parameter expansion + range warning
     assert.equal(w.Elab2ArcAgent.resolveToolName('ontology'), 'ontology_search');
