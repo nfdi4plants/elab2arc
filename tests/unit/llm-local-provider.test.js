@@ -84,11 +84,11 @@ function loadLlmWindow(storageInit = {}) {
     assert.deepEqual([...w.Elab2ArcLLM.getFallbackModels()], []);
   }
 
-  // 5. DataPlan provider uses GLM-5.3-Flash & Community fallbacks
+  // 5. DataPlan provider uses glm-5.3-flash (Higress -> Ark) & verified fallbacks
   {
     const w = loadLlmWindow({ llmApiProvider: 'dataplan' });
-    assert.equal(w.Elab2ArcLLM.getSelectedModel(), 'zai-org/GLM-5.3-Flash');
-    assert.deepEqual([...w.Elab2ArcLLM.getFallbackModels()], ['deepseek-ai/DeepSeek-V4.1-Flash', 'openai/gpt-oss-120b']);
+    assert.equal(w.Elab2ArcLLM.getSelectedModel(), 'glm-5.3-flash');
+    assert.deepEqual([...w.Elab2ArcLLM.getFallbackModels()], ['glm-5.3', 'kimi-k3.1-pro', 'deepseek-ai/DeepSeek-V4.1-Flash']);
   }
 
   // 6. Together.AI validates against VALID_MODELS and preserves Together fallbacks

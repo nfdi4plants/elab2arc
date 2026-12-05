@@ -203,10 +203,10 @@
       return 'google/gemma-4-31B-it';
     }
 
-    // For dataplan provider, default to GLM-5.3-Flash on h.dataplan.top
-    // (~2x cheaper than DeepSeek-V4.1-Flash, native tool_use + reasoning_effort='low').
+    // For dataplan provider, default to glm-5.3-flash routed via Higress -> Volcengine Ark
+    // (2x+ cheaper than DeepSeek-V4.1-Flash, native tool_use + reasoning_effort='low').
     if (provider === 'dataplan') {
-      return 'zai-org/GLM-5.3-Flash';
+      return 'glm-5.3-flash';
     }
 
     // For other providers, use existing logic
@@ -247,7 +247,7 @@
     }
     if (provider === 'dataplan' || provider === 'dataplan-gemma') {
       // Verified reachable on h.dataplan.top independently of the primary model.
-      return ['deepseek-ai/DeepSeek-V4.1-Flash', 'openai/gpt-oss-120b'];
+      return ['glm-5.3', 'kimi-k3.1-pro', 'deepseek-ai/DeepSeek-V4.1-Flash'];
     }
     return [
       'Qwen/Qwen3-235B-A22B-Instruct-2507-tput',
@@ -269,7 +269,7 @@
       return 131072; // 131K tokens
     } else if (model.includes('DeepSeek-V4')) {
       return 131072; // 131K tokens
-    } else if (model.includes('GLM-5')) {
+    } else if (/glm-5|kimi/i.test(model)) {
       return 131072; // 131K tokens
     }
     return 131072; // Default fallback
