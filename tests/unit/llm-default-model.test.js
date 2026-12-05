@@ -1,5 +1,5 @@
-// The default LLM request of the app (provider "dataplan"): model deepseek-ai/DeepSeek-V4.1-Flash, thinking off, temperature 1.0 / top_p 0.95 / repetition_penalty 1.1, answer budget half of context window (65536 tokens).
-// Regression guard: the default model changed several times (gpt-oss-20b, DeepSeek-V4-Flash-0731, DeepSeek-V4.1-Flash); a change must be a deliberate edit of this test too.
+// The default LLM request of the app (provider "dataplan"): model zai-org/GLM-5.3-Flash, reasoning_effort='low', answer budget half of context window (65536 tokens).
+// Regression guard: the default model changed several times (gpt-oss-20b, DeepSeek-V4-Flash-0731, DeepSeek-V4.1-Flash, GLM-5.3-Flash); a change must be a deliberate edit of this test too.
 // The module is loaded under jsdom with a fake fetch that records the request and answers with a minimal valid stream; nothing leaves the machine.
 const fs = require('fs');
 const path = require('path');
@@ -25,13 +25,12 @@ const check = (name, ok, info = '') => { console.log((ok ? 'PASS  ' : 'FAIL  ') 
   const result = await w.Elab2ArcLLM.callTogetherAI('Cells were grown in LB at 37 C for 16 h.', false, { assayId: 'x' });
   check('the request reached the default host', requests.length >= 1 && /h\.dataplan\.top/.test(requests[0].url), requests[0] && requests[0].url);
   const b = (requests[0] || {}).body || {};
-  check('model is deepseek-ai/DeepSeek-V4.1-Flash', b.model === 'deepseek-ai/DeepSeek-V4.1-Flash', b.model);
-  check('thinking is switched off (enable_thinking=false)', b.enable_thinking === false && b.reasoning === undefined && b.chat_template_kwargs === undefined, JSON.stringify([b.enable_thinking, b.reasoning, b.chat_template_kwargs]));
-  check('sampling of the model card: temperature 1.0, top_p 0.95, repetition_penalty 1.1', b.temperature === 1 && b.top_p === 0.95 && b.repetition_penalty === 1.1, JSON.stringify([b.temperature, b.top_p, b.repetition_penalty]));
+  check('model is zai-org/GLM-5.3-Flash', b.model === 'zai-org/GLM-5.3-Flash', b.model);
+  check('GLM thinking budget is bounded (reasoning_effort=low)', b.reasoning_effort === 'low', JSON.stringify(b.reasoning_effort));
   check('answer budget is half of 131072 context window (65536 tokens)', b.max_tokens === 65536, b.max_tokens);
     check('streaming request and the protocol text is in the prompt', b.stream === true && /LB at 37 C/.test(JSON.stringify(b.messages)));
   check('a valid streamed answer is parsed into protocols', result && Array.isArray(result.protocols) && result.protocols.length === 1);
-  check('control: the previous default model would be detected', b.model !== 'deepseek-ai/DeepSeek-V4-Flash-0731');
+  check('control: the previous default model would be detected', b.model !== 'deepseek-ai/DeepSeek-V4.1-Flash');
   if (failed) { console.log(failed + ' FAILED'); process.exit(1); }
   console.log('llm-default-model: all cases pass');
 })().catch(e => { console.error(e); process.exit(1); });

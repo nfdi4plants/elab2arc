@@ -203,11 +203,10 @@
       return 'google/gemma-4-31B-it';
     }
 
-    // For dataplan provider, hard-wire the DeepSeek V4.1 Flash model
-    // (switched from DeepSeek-V4-Flash-0731 in September 2026; V4-Flash-0731
-    // had replaced openai/gpt-oss-20b after its removal from the server)
+    // For dataplan provider, default to GLM-5.3-Flash on h.dataplan.top
+    // (~2x cheaper than DeepSeek-V4.1-Flash, native tool_use + reasoning_effort='low').
     if (provider === 'dataplan') {
-      return 'deepseek-ai/DeepSeek-V4.1-Flash';
+      return 'zai-org/GLM-5.3-Flash';
     }
 
     // For other providers, use existing logic
@@ -248,7 +247,7 @@
     }
     if (provider === 'dataplan' || provider === 'dataplan-gemma') {
       // Verified reachable on h.dataplan.top independently of the primary model.
-      return ['openai/gpt-oss-120b'];
+      return ['deepseek-ai/DeepSeek-V4.1-Flash', 'openai/gpt-oss-120b'];
     }
     return [
       'Qwen/Qwen3-235B-A22B-Instruct-2507-tput',
@@ -269,6 +268,8 @@
     } else if (model.includes('gpt-oss-20b')) {
       return 131072; // 131K tokens
     } else if (model.includes('DeepSeek-V4')) {
+      return 131072; // 131K tokens
+    } else if (model.includes('GLM-5')) {
       return 131072; // 131K tokens
     }
     return 131072; // Default fallback
