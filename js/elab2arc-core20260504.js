@@ -4179,7 +4179,7 @@ Date: ${timestamp}`;
       selectEl.replaceChildren(opt);
     }
 
-    async function fetchLocalModelsJson(url, onSlowHint, timeoutMs = 8000) {
+    async function fetchLocalModelsJson(url, onSlowHint, timeoutMs = 30000) {
       const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
       const isHttps = typeof window !== 'undefined' && window.location && window.location.protocol === 'https:';
       const slowTimer = isHttps && typeof onSlowHint === 'function'
