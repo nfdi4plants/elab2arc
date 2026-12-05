@@ -145,8 +145,9 @@
       'Content-Type': 'application/json'
     };
 
-    if (provider === 'together' && apiKey) {
-      baseHeaders['Authorization'] = `Bearer ${apiKey}`;
+    const effectiveKey = apiKey || (provider === 'custom' ? (window.localStorage.getItem('llmCustomApiKey') || '') : '');
+    if ((provider === 'together' || provider === 'custom') && effectiveKey) {
+      baseHeaders['Authorization'] = `Bearer ${effectiveKey}`;
     } else if (provider === 'dataplan') {
       baseHeaders['Host'] = 'h.dataplan.top';
       baseHeaders['institution'] = 'IBG-4';

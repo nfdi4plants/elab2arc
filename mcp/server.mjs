@@ -35,7 +35,7 @@ import { Elab2ArcDriver } from './lib/app-driver.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
 const _arcAgentMod = require(path.resolve(HERE, '..', 'js', 'modules', 'arc-agent-20261202.js'));
-const ArcAgent = (_arcAgentMod && typeof _arcAgentMod.ols4Search === 'function')
+const ArcAgent = (_arcAgentMod && typeof _arcAgentMod.ontologySearch === 'function')
   ? _arcAgentMod
   : globalThis.Elab2ArcAgent;
 const VERSION = '0.4.0';
@@ -90,6 +90,7 @@ const driver = new Elab2ArcDriver({
   datahubToken: tokenEnv('DATAHUB_TOKEN'),
   datahubUrl,
   datahubApiSuffix: process.env.DATAHUB_API_SUFFIX || '',
+  cdpUrl: process.env.ELAB2ARC_CDP_URL || '',
   offline: IS_OFFLINE,
   llmConsentGroup: LLM_CONSENT,
   llmProvider: LLM_PROVIDER,
@@ -282,40 +283,75 @@ function createServer() {
     }
   });
 
-  server.registerTool('ols4_search_term', {
-    title: 'Search EBI OLS4 ontologies',
-    description: 'Read-only search of EBI OLS4 ontologies (OBI, EFO, UO, NCIT, NCBITaxon, etc.) for verified ontology terms, OBO IDs, and IRIs.' + UNTRUSTED,
-    inputSchema: z.object({
-      query: z.string().min(1).max(200).describe('Term to search, e.g. "Escherichia coli", "temperature"'),
-      ontology: z.string().max(40).optional().describe('Optional ontology prefix, e.g. "obi", "uo", "ncbitaxon"'),
-      limit: z.number().int().min(1).max(20).default(8)
-    }),
-    outputSchema: z.object({
-      ok: z.boolean(),
-      query: z.string().optional(),
-      ontology: z.string().nullable().optional(),
-      cached: z.boolean().optional(),
-      error: z.string().optional(),
-      terms: z.array(z.object({
-        label: z.string(),
-        obo_id: z.string(),
-        iri: z.string(),
-        ontology: z.string(),
-        description: z.string()
-      }))
-    }),
-    annotations: { readOnlyHint: true, openWorldHint: true }
-  }, async ({ query, ontology, limit }) => {
+  const ontologyInputSchema = z.object({
+    query: z.string().min(1).max(200).describe('Term to search, e.g. "Arabidopsis thaliana", "Escherichia coli", "temperature"'),
+    ontology: z.string().max(40).optional().describe('Optional ontology prefix, e.g. "dpbo", "ncbitaxon", "obi", "uo", "po", "to", "envo", "efo", "ncit"'),
+    limit: z.number().int().min(1).max(20).default(8),
+    source: z.enum(['auto', 'swatedb', 'ols4']).default('auto').describe('Resolver backend: "auto" (NFDI4Plants SwateDB default with automatic EBI OLS4 fallback), "swatedb", or "ols4"'),
+    include_obsolete: z.boolean().default(false).describe('Include obsolete ontology terms (default: false)')
+  });
+
+  const ontologyOutputSchema = z.object({
+    ok: z.boolean(),
+    query: z.string().optional(),
+    ontology: z.string().nullable().optional(),
+    source: z.enum(['swatedb', 'ols4']).optional(),
+    fallback_used: z.boolean().optional(),
+    fallback_reason: z.string().optional(),
+    cached: z.boolean().optional(),
+    error: z.string().optional(),
+    terms: z.array(z.object({
+      label: z.string(),
+      obo_id: z.string(),
+      iri: z.string(),
+      ontology: z.string(),
+      description: z.string(),
+      is_obsolete: z.boolean().optional(),
+      source: z.enum(['swatedb', 'ols4']).optional()
+    }))
+  });
+
+  const runOntologyLookup = async ({ query, ontology, limit, source, include_obsolete }) => {
     if (IS_OFFLINE) {
-      return ok({ ok: false, query, ontology: ontology || null, error: 'OLS4 search is disabled in offline mode (ELAB2ARC_MCP_OFFLINE=1)', terms: [] });
+      return ok({
+        ok: false,
+        query,
+        ontology: ontology || null,
+        source: source === 'ols4' ? 'ols4' : 'swatedb',
+        fallback_used: false,
+        error: 'Ontology search (SwateDB/OLS4) is disabled in offline mode (ELAB2ARC_MCP_OFFLINE=1)',
+        terms: []
+      });
     }
     try {
-      const res = await ArcAgent.ols4Search({ query, ontology, rows: limit });
+      const res = await ArcAgent.ontologySearch({
+        query,
+        ontology,
+        rows: limit,
+        source,
+        includeObsolete: include_obsolete
+      });
       return ok(res);
     } catch (error) {
       return toolError(error);
     }
-  });
+  };
+
+  server.registerTool('search_ontology_term', {
+    title: 'Search ontologies (SwateDB default, EBI OLS4 fallback)',
+    description: 'Read-only ontology term lookup using NFDI4Plants SwateDB (DPBO, NCBITaxon, OBI, UO, PO, TO, ENVO, EFO, NCIT) by default with automatic fallback to EBI OLS4 when SwateDB has no match or is unreachable.' + UNTRUSTED,
+    inputSchema: ontologyInputSchema,
+    outputSchema: ontologyOutputSchema,
+    annotations: { readOnlyHint: true, openWorldHint: true }
+  }, runOntologyLookup);
+
+  server.registerTool('ols4_search_term', {
+    title: 'Search ontologies (legacy alias: SwateDB default, OLS4 fallback)',
+    description: 'Backward-compatible alias for search_ontology_term: searches NFDI4Plants SwateDB by default with automatic fallback to EBI OLS4 (pass source="ols4" to query EBI OLS4 directly).' + UNTRUSTED,
+    inputSchema: ontologyInputSchema,
+    outputSchema: ontologyOutputSchema,
+    annotations: { readOnlyHint: true, openWorldHint: true }
+  }, runOntologyLookup);
 
   server.registerTool('validate_arc_isa', {
     title: 'Validate ARC ISA workbooks',

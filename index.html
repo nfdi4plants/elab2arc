@@ -627,6 +627,10 @@ video {
                 title="Compare the selected ARC with eLabFTW: which entries are new, changed or unchanged since they were last converted">
                 <span class="lead">🔍 Check for changes</span>
               </button>
+              <button type="button" class="btn btn-outline-success btn-sm" id="dmpAuditBtn" onclick="openDmpAuditModal()"
+                title="Audit this ARC against its DataPLAN DMP (MI standards + SwateDB/OLS4 terminology) or sync resources/dmp/ directly via DataPLAN MCP">
+                <span class="lead">📋 DMP &amp; FAIR Audit</span>
+              </button>
 
               <div class="form-check form-switch d-inline-block">
                 <input class="form-check-input" type="checkbox" id="enableDatamapSwitch" onchange="toggleTogetherAPIKeyField()">
@@ -638,8 +642,8 @@ video {
                 <input class="form-check-input" type="checkbox" id="enableAgenticModeSwitch"
                   onchange="toggleAgenticMode(this.checked)">
                 <label class="form-check-label" for="enableAgenticModeSwitch"
-                  title="Use multi-turn tool_use agent (OLS4 ontology lookup, linked ELN inspection, ISA draft validation) with automatic fallback to one-shot mode.">
-                  Agentic Mode (tool_use + OLS4)
+                  title="Default: One-Shot for small entries; automatically upgrades to Agentic Mode (with notice) for large/complex entries (>=8k chars, tables, linked ELN entries, or >=3 dated runs). Toggle on to always use Agentic Mode, or toggle off to force One-Shot.">
+                  Agentic Mode (auto for large entries + SwateDB/OLS4)
                 </label>
               </div>
               <div class="form-check form-switch d-inline-block ms-2">
@@ -1339,9 +1343,13 @@ video {
               </div>
             </div>
           </div>
-          <div class="modal-footer">
-            <button type="button" class="btn btn-secondary d-none" data-bs-dismiss="modal">Close</button>
-            <button type="button" class="btn btn-primary d-none">Save changes</button>
+          <div class="modal-footer flex-wrap justify-content-between align-items-center gap-2">
+            <div id="statusAgentFeedbackNotice" class="flex-grow-1"></div>
+            <div class="d-flex gap-2">
+              <button type="button" class="btn btn-outline-secondary btn-sm d-none" id="statusCopyFeedbackBtn" onclick="copyAgentFeedbackJson()" disabled title="Copy redacted JSON summary for Claude Code, Codex, Antigravity, or ChatGPT">📋 Copy Feedback JSON</button>
+              <button type="button" class="btn btn-secondary d-none" data-bs-dismiss="modal">Close</button>
+              <button type="button" class="btn btn-primary d-none">Save changes</button>
+            </div>
           </div>
         </div>
       </div>
@@ -1363,6 +1371,57 @@ video {
             <button type="button" class="btn btn-primary" id="syncCheckSelectBtn" onclick="selectEntriesNeedingSync()" disabled>
               Nothing to convert
             </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- DataPLAN DMP & FAIR Compliance Modal (Browser-First -> https://mcp.dataplan.top/mcp) -->
+    <div class="modal fade" id="dmpAuditModal" tabindex="-1" aria-labelledby="dmpAuditModalLabel" aria-hidden="true">
+      <div class="modal-dialog modal-xl modal-fullscreen-lg-down modal-dialog-scrollable">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h1 class="modal-title fs-5" id="dmpAuditModalLabel">📋 DataPLAN DMP &amp; FAIR Compliance Audit</h1>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+          </div>
+          <div class="modal-body">
+            <div class="row g-2 align-items-end mb-3 pb-2 border-bottom">
+              <div class="col-12 col-md-5">
+                <label for="dmpMcpUrlInput" class="form-label small mb-1">DataPLAN MCP Endpoint (direct browser CORS, zero credentials sent)</label>
+                <input type="url" class="form-control form-control-sm" id="dmpMcpUrlInput" value="https://mcp.dataplan.top/mcp" />
+              </div>
+              <div class="col-6 col-md-3">
+                <label for="dmpAuditModeSelect" class="form-label small mb-1">Audit Mode</label>
+                <select class="form-select form-select-sm" id="dmpAuditModeSelect">
+                  <option value="full" selected>Full (SwateDB + OLS4)</option>
+                  <option value="fast">Fast (structural only)</option>
+                </select>
+              </div>
+              <div class="col-6 col-md-4">
+                <label for="dmpTemplateSelect" class="form-label small mb-1">Funder Template (for DMP Sync)</label>
+                <select class="form-select form-select-sm" id="dmpTemplateSelect">
+                  <option value="horizon_europe" selected>Horizon Europe</option>
+                  <option value="dfg-dmp">DFG (German Research Foundation)</option>
+                  <option value="bmbf-dmp">BMBF</option>
+                  <option value="bmel-dmp">BMEL</option>
+                  <option value="NSF-dmp">NSF</option>
+                  <option value="BBSRC-dmp">BBSRC</option>
+                  <option value="msca-dmp">MSCA</option>
+                  <option value="practical-guide">Science Europe Practical Guide</option>
+                  <option value="rdmo-dmp">RDMO XML</option>
+                </select>
+              </div>
+            </div>
+            <div id="dmpAuditBody">
+              <p class="text-muted small mb-0">Select an ARC, then run a FAIR &amp; Minimal-Information audit against <code>resources/dmp/dataplan.json</code> or draft/merge a DMP into your ARC directly from the browser. Only a PII-safe structural ISA profile is sent to DataPLAN MCP — your eLabFTW and DataHUB tokens never leave the browser.</p>
+            </div>
+          </div>
+          <div class="modal-footer flex-wrap gap-2">
+            <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+            <button type="button" class="btn btn-outline-secondary btn-sm" id="dmpCopyFeedbackBtn" onclick="copyAgentFeedbackJson()" disabled title="Copy redacted JSON summary for Claude Code, Codex, Antigravity, or ChatGPT">📋 Copy Feedback JSON</button>
+            <button type="button" class="btn btn-outline-primary btn-sm" id="dmpRunAuditBtn" onclick="runDmpFairAudit()">🔍 Run FAIR &amp; MI Audit</button>
+            <button type="button" class="btn btn-outline-success btn-sm" id="dmpSyncBtn" onclick="syncDmpIntoArc()">📝 Draft / Sync DMP to ARC</button>
+            <button type="button" class="btn btn-success btn-sm" id="dmpCommitPushBtn" onclick="pushSyncedDmpToArc()" disabled>🚀 Commit &amp; Push DMP</button>
           </div>
         </div>
       </div>
@@ -1611,8 +1670,9 @@ video {
 
   <!-- Multi-ELN & alternative input plugins (Kadi4Mat API, .eln RO-Crate, vault/file upload) -->
   <script src="./js/modules/eln-adapter-20261201.js?v=20261201" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/arc-agent-20261202.js?v=20261205c" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/arc-agent-20261202.js?v=20261205d" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/agent-ui.js?v=20261204c" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/dataplan-dmp-bridge.js?v=20261205a" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/edge-ocr-20261202.js?v=20261202" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/alt-input-parsers-20260730.js?v=20261202" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/alt-input-convert-20260730.js?v=20261202b" type="text/javascript" charset="utf-8"></script>

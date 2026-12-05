@@ -112,7 +112,7 @@ step('a 2025-era client (default handshake) is still served', async () => {
   try {
     assert.equal(legacy.getNegotiatedProtocolVersion(), '2025-11-25');
     const { tools } = await legacy.listTools();
-    assert.equal(tools.length, 5);
+    assert.equal(tools.length, 6);
     const listed = await call('list_elabftw_entries', { type: 'experiment' }, legacy);
     assert.ok(!listed.isError, JSON.stringify(listed.content));
     assert.deepEqual(listed.structuredContent.entries.map(e => e.id).sort(), [201, 202, 299]);
@@ -121,12 +121,13 @@ step('a 2025-era client (default handshake) is still served', async () => {
   }
 });
 
-step('lists the five tools with honest annotations', async () => {
+step('lists the six tools with honest annotations (including SwateDB-default search_ontology_term)', async () => {
   const { tools } = await client.listTools();
   const byName = Object.fromEntries(tools.map(t => [t.name, t]));
-  assert.deepEqual(Object.keys(byName).sort(), ['check_arc_changes', 'convert_entries', 'list_elabftw_entries', 'ols4_search_term', 'validate_arc_isa']);
+  assert.deepEqual(Object.keys(byName).sort(), ['check_arc_changes', 'convert_entries', 'list_elabftw_entries', 'ols4_search_term', 'search_ontology_term', 'validate_arc_isa']);
   assert.equal(byName.check_arc_changes.annotations.readOnlyHint, true);
   assert.equal(byName.list_elabftw_entries.annotations.readOnlyHint, true);
+  assert.equal(byName.search_ontology_term.annotations.readOnlyHint, true);
   assert.equal(byName.ols4_search_term.annotations.readOnlyHint, true);
   assert.equal(byName.validate_arc_isa.annotations.readOnlyHint, true);
   assert.equal(byName.convert_entries.annotations.readOnlyHint, false);
@@ -216,12 +217,21 @@ step('after an edit in eLabFTW only the edited entry is reported and re-converte
   assert.deepEqual(statusOf(after.structuredContent.rows), { 'experiment 201': 'unchanged', 'experiment 202': 'unchanged' });
 });
 
-step('ols4_search_term returns typed offline response when ELAB2ARC_MCP_OFFLINE=1', async () => {
-  const result = await call('ols4_search_term', { query: 'temperature', ontology: 'pato', limit: 5 });
-  assert.ok(!result.isError, JSON.stringify(result.content));
-  assert.equal(result.structuredContent.ok, false);
-  assert.match(result.structuredContent.error || '', /offline/i);
-  assert.deepEqual(result.structuredContent.terms, []);
+step('search_ontology_term and legacy ols4_search_term return typed offline responses when ELAB2ARC_MCP_OFFLINE=1', async () => {
+  const primary = await call('search_ontology_term', { query: 'Arabidopsis thaliana', ontology: 'ncbitaxon', limit: 5 });
+  assert.ok(!primary.isError, JSON.stringify(primary.content));
+  assert.equal(primary.structuredContent.ok, false);
+  assert.equal(primary.structuredContent.source, 'swatedb');
+  assert.equal(primary.structuredContent.fallback_used, false);
+  assert.match(primary.structuredContent.error || '', /offline/i);
+  assert.deepEqual(primary.structuredContent.terms, []);
+
+  const legacyAlias = await call('ols4_search_term', { query: 'temperature', ontology: 'pato', limit: 5, source: 'ols4' });
+  assert.ok(!legacyAlias.isError, JSON.stringify(legacyAlias.content));
+  assert.equal(legacyAlias.structuredContent.ok, false);
+  assert.equal(legacyAlias.structuredContent.source, 'ols4');
+  assert.match(legacyAlias.structuredContent.error || '', /offline/i);
+  assert.deepEqual(legacyAlias.structuredContent.terms, []);
 });
 
 step('validate_arc_isa validates the converted ARC in memfs via ARCtrl + structural checks', async () => {

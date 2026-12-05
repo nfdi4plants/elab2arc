@@ -52,9 +52,22 @@ function makeSseResponse(lines) {
     });
 
     const llmRequests = [];
-    const olsFetches = [];
-    const mockOlsFetch = async (url) => {
-      olsFetches.push(url);
+    const ontologyFetches = [];
+    const mockOntologyFetch = async (url) => {
+      ontologyFetches.push(url);
+      if (String(url).includes('swate.nfdi4plants.org')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ([{
+            Accession: 'NCBITAXON:562',
+            Name: 'Escherichia coli',
+            Description: '"Gram-negative bacterium" []',
+            IsObsolete: false,
+            FK_Ontology: 'NCBITAXON',
+          }]),
+        };
+      }
       return {
         ok: true,
         status: 200,
@@ -76,7 +89,7 @@ function makeSseResponse(lines) {
       samples: [{
         name: 'S1',
         organism: 'Escherichia coli',
-        characteristics: [{ category: 'organism', value: 'Escherichia coli', unit: '', termSource: 'NCBITAXON', termAccession: 'NCBITaxon:562' }],
+        characteristics: [{ category: 'organism', value: 'Escherichia coli', unit: '', termSource: 'NCBITaxon', termAccession: 'NCBITaxon:562' }],
       }],
       protocols: [{
         name: 'Cultivation',
@@ -96,7 +109,7 @@ function makeSseResponse(lines) {
       if (turn === 1) {
         // Fragmented SSE delta.tool_calls across chunks + eln_get_linked_entry
         return makeSseResponse([
-          'data: ' + JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_ols_1', type: 'function', function: { name: 'ols4_search', arguments: '{"query":"Escher' } }] }, finish_reason: null }] }) + '\n',
+          'data: ' + JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_ont_1', type: 'function', function: { name: 'ontology_search', arguments: '{"query":"Escher' } }] }, finish_reason: null }] }) + '\n',
           'data: ' + JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: 'ichia coli","ontology":"ncbitaxon"}' } }] }, finish_reason: null }] }) + '\n',
           'data: ' + JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 1, id: 'call_eln_1', type: 'function', function: { name: 'eln_get_linked_entry', arguments: '{"id":42}' } }] }, finish_reason: null }] }) + '\n',
           'data: ' + JSON.stringify({ choices: [{ delta: {}, finish_reason: 'tool_calls' }] }) + '\n',
@@ -142,7 +155,7 @@ function makeSseResponse(lines) {
           body: 'Upstream media prep with leaked token SECRET_ELAB_TOKEN_999 and glpat-abcdefghijklmnop',
         }),
       },
-      fetchImpl: mockOlsFetch,
+      fetchImpl: mockOntologyFetch,
     });
 
     assert.equal(res.report.mode, 'agentic');
@@ -151,22 +164,111 @@ function makeSseResponse(lines) {
     assert.equal(res.report.validationOk, true);
     assert.equal(res.llmData.samples[0].name, 'S1');
     assert.equal(res.llmData.protocols[0].outputs[0], 'S1_grown');
-    assert.equal(olsFetches.length, 1);
+    assert.ok(ontologyFetches.length >= 1, 'agentic lookup + auto-grounding must hit SwateDB');
+    assert.ok(String(ontologyFetches[0]).includes('swate.nfdi4plants.org'), 'agentic lookup must hit SwateDB by default');
     // Secret scrubbing: neither SECRET_ELAB_TOKEN_999 nor glpat-... may appear in ANY LLM request
     const allSent = JSON.stringify(llmRequests);
     assert.ok(!allSent.includes('SECRET_ELAB_TOKEN_999'), 'stored elabtoken must be scrubbed from tool output');
     assert.ok(!allSent.includes('glpat-abcdefghijklmnop'), 'glpat token pattern must be scrubbed');
     // Request with tools must never include response_format
     assert.equal(llmRequests[0].response_format, undefined);
-    assert.ok(Array.isArray(llmRequests[0].tools) && llmRequests[0].tools.length === 4);
+    assert.ok(Array.isArray(llmRequests[0].tools) && llmRequests[0].tools.length === 5);
+    assert.equal(llmRequests[0].tools[0].function.name, 'ontology_search');
+    assert.ok(llmRequests[0].tools.some(t => t.function.name === 'isa_patch_draft'));
   }
 
-  // 2. OLS4 search session cache avoids duplicate network requests
+  // 2. Unified ontologySearch: SwateDB default (normalization + obsolete filter + cache) + automatic EBI OLS4 fallback
   {
     const w = loadAgentWindow();
     w.Elab2ArcAgent.clearOlsCache();
+
+    // 2a. SwateDB default success, obsolete filtering, NCBITAXON -> NCBITaxon normalization, PURL IRI synthesis, and cache hit
+    const calls = [];
+    const mockSwateFirst = async (url) => {
+      calls.push(String(url));
+      if (String(url).includes('swate.nfdi4plants.org')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ([
+            { Accession: 'NCBITAXON:3702', Name: 'Arabidopsis thaliana', Description: '"Thale cress" []', IsObsolete: false, FK_Ontology: 'NCBITAXON' },
+            { Accession: 'NCBITAXON:999999', Name: 'Arabidopsis old', Description: '', IsObsolete: true, FK_Ontology: 'NCBITAXON' },
+          ]),
+        };
+      }
+      throw new Error('OLS4 should not be called when SwateDB succeeds');
+    };
+    const s1 = await w.Elab2ArcAgent.ontologySearch({ query: 'Arabidopsis thaliana', ontology: 'ncbitaxon', rows: 5, fetchImpl: mockSwateFirst });
+    const s2 = await w.Elab2ArcAgent.ontologySearch({ query: 'Arabidopsis thaliana', ontology: 'ncbitaxon', rows: 5, fetchImpl: mockSwateFirst });
+    assert.equal(s1.ok, true);
+    assert.equal(s1.source, 'swatedb');
+    assert.equal(s1.fallback_used, false);
+    assert.equal(s1.cached, false);
+    assert.equal(s1.terms.length, 1, 'obsolete SwateDB terms must be filtered by default');
+    assert.equal(s1.terms[0].obo_id, 'NCBITaxon:3702');
+    assert.equal(s1.terms[0].ontology, 'NCBITaxon');
+    assert.equal(s1.terms[0].iri, 'http://purl.obolibrary.org/obo/NCBITaxon_3702');
+    assert.equal(s2.cached, true);
+    assert.equal(calls.length, 1);
+
+    // 2b. SwateDB HTTP 500 -> automatic fallback to EBI OLS4
+    w.Elab2ArcAgent.clearOlsCache();
+    const errFallbackCalls = [];
+    const mockSwate500 = async (url) => {
+      errFallbackCalls.push(String(url));
+      if (String(url).includes('swate.nfdi4plants.org')) {
+        return { ok: false, status: 500, json: async () => ({}) };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          response: {
+            docs: [{ label: 'temperature', obo_id: 'PATO:0000146', iri: 'http://purl.obolibrary.org/obo/PATO_0000146', ontology_prefix: 'PATO', is_obsolete: false }],
+          },
+        }),
+      };
+    };
+    const f1 = await w.Elab2ArcAgent.ontologySearch({ query: 'temperature', ontology: 'pato', rows: 5, fetchImpl: mockSwate500 });
+    assert.equal(f1.ok, true);
+    assert.equal(f1.source, 'ols4');
+    assert.equal(f1.fallback_used, true);
+    assert.match(f1.fallback_reason, /HTTP 500/);
+    assert.equal(f1.terms[0].obo_id, 'PATO:0000146');
+    assert.equal(errFallbackCalls.length, 2);
+    assert.ok(errFallbackCalls[0].includes('swate.nfdi4plants.org'));
+    assert.ok(errFallbackCalls[1].includes('www.ebi.ac.uk/ols4'));
+
+    // 2c. SwateDB returns 0 matching terms for requested ontology -> automatic fallback to EBI OLS4
+    w.Elab2ArcAgent.clearOlsCache();
+    const emptyFallbackCalls = [];
+    const mockSwateEmpty = async (url) => {
+      emptyFallbackCalls.push(String(url));
+      if (String(url).includes('swate.nfdi4plants.org')) {
+        return { ok: true, status: 200, json: async () => ([]) };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          response: {
+            docs: [{ label: 'confocal microscopy', obo_id: 'FBbi:00000251', iri: 'http://purl.obolibrary.org/obo/FBbi_00000251', ontology_prefix: 'fbbi' }],
+          },
+        }),
+      };
+    };
+    const f2 = await w.Elab2ArcAgent.ontologySearch({ query: 'confocal microscopy', ontology: 'fbbi', rows: 5, fetchImpl: mockSwateEmpty });
+    assert.equal(f2.ok, true);
+    assert.equal(f2.source, 'ols4');
+    assert.equal(f2.fallback_used, true);
+    assert.match(f2.fallback_reason, /0 matches/);
+    assert.equal(f2.terms[0].ontology, 'FBbi');
+    assert.equal(emptyFallbackCalls.length, 2);
+
+    // 2d. Direct ols4Search session cache still works independently
+    w.Elab2ArcAgent.clearOlsCache();
     let hits = 0;
-    const mockFetch = async () => {
+    const mockOlsOnly = async () => {
       hits++;
       return {
         ok: true,
@@ -174,9 +276,10 @@ function makeSseResponse(lines) {
         json: async () => ({ response: { docs: [{ label: 'temperature', obo_id: 'PATO:0000146', iri: 'http://purl.obolibrary.org/obo/PATO_0000146', ontology_prefix: 'PATO' }] } }),
       };
     };
-    const r1 = await w.Elab2ArcAgent.ols4Search({ query: 'temperature', ontology: 'pato', rows: 5, fetchImpl: mockFetch });
-    const r2 = await w.Elab2ArcAgent.ols4Search({ query: 'temperature', ontology: 'pato', rows: 5, fetchImpl: mockFetch });
+    const r1 = await w.Elab2ArcAgent.ols4Search({ query: 'temperature', ontology: 'pato', rows: 5, fetchImpl: mockOlsOnly });
+    const r2 = await w.Elab2ArcAgent.ols4Search({ query: 'temperature', ontology: 'pato', rows: 5, fetchImpl: mockOlsOnly });
     assert.equal(r1.ok, true);
+    assert.equal(r1.source, 'ols4');
     assert.equal(r1.cached, false);
     assert.equal(r2.cached, true);
     assert.equal(hits, 1);
@@ -313,22 +416,25 @@ function makeSseResponse(lines) {
     });
     w.Elab2ArcAgent.clearOlsCache();
     let olsNetworkCalls = 0;
-    const mockOls = async () => {
+    const mockOls = async (url) => {
       olsNetworkCalls++;
+      if (String(url).includes('swate.nfdi4plants.org')) {
+        return { ok: true, status: 200, json: async () => ([{ Accession: 'OBI:0001', Name: 'term', Description: '', IsObsolete: false, FK_Ontology: 'OBI' }]) };
+      }
       return { ok: true, status: 200, json: async () => ({ response: { docs: [{ label: 'term', obo_id: 'OBI:0001', iri: 'http://purl.obolibrary.org/obo/OBI_0001', ontology_prefix: 'OBI' }] } }) };
     };
     let turn = 0;
     let sawBudgetError = false;
     w.fetch = async (url, opts) => {
       const body = JSON.parse(opts.body);
-      if (JSON.stringify(body.messages).includes('OLS4 lookup budget')) sawBudgetError = true;
+      if (JSON.stringify(body.messages).includes('Ontology lookup budget')) sawBudgetError = true;
       turn++;
       if (turn === 1) {
         return makeSseResponse([
           'data: ' + JSON.stringify({ choices: [{ delta: { tool_calls: [
-            { index: 0, id: 'o1', type: 'function', function: { name: 'ols4_search', arguments: '{"query":"t1"}' } },
+            { index: 0, id: 'o1', type: 'function', function: { name: 'ontology_search', arguments: '{"query":"t1"}' } },
             { index: 1, id: 'o2', type: 'function', function: { name: 'ols4_search', arguments: '{"query":"t2"}' } },
-            { index: 2, id: 'o3', type: 'function', function: { name: 'ols4_search', arguments: '{"query":"t3"}' } },
+            { index: 2, id: 'o3', type: 'function', function: { name: 'ontology_search', arguments: '{"query":"t3"}' } },
           ] }, finish_reason: 'tool_calls' }] }) + '\n',
           'data: [DONE]\n',
         ]);
@@ -457,7 +563,129 @@ function makeSseResponse(lines) {
     assert.equal(w.Elab2ArcAgent.scoreExtractionCandidate(brokenChainDraft, protoText, [], 6).penalized, true);
   }
 
-  console.log('arc-agent: 8/8 test groups passed');
+  // 9. SwateDB double-prefix normalization, ISA ontology priority, isa_patch_draft, and dynamic eln_get_linked_entry gating
+  {
+    const w = loadAgentWindow();
+    w.Elab2ArcAgent.clearOlsCache();
+
+    // 9a. Double-prefix EFO:EFO_0008863 -> EFO:0008863 and NCBITaxon priority over NCIT
+    const mockSwateNorm = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ([
+        { Accession: 'NCIT:C14206', Name: 'Escherichia coli', Description: 'A gram-negative bacterium', IsObsolete: false, FK_Ontology: 'NCIT' },
+        { Accession: 'NCBITAXON:562', Name: 'Escherichia coli', Description: '', IsObsolete: false, FK_Ontology: 'NCBITAXON' },
+        { Accession: 'EFO:EFO_0008863', Name: 'PLATE-Seq', Description: 'Assay', IsObsolete: false, FK_Ontology: 'EFO' },
+        { Accession: 'OBI_0302886', Name: 'centrifugation', Description: '', IsObsolete: false, FK_Ontology: 'OBI' }
+      ])
+    });
+    const rOrg = await w.Elab2ArcAgent.swateSearch({ query: 'Escherichia coli', fetchImpl: mockSwateNorm });
+    assert.equal(rOrg.terms[0].obo_id, 'NCBITaxon:562', 'NCBITaxon must outrank NCIT on exact match even without description');
+    const efoTerm = rOrg.terms.find(t => t.label === 'PLATE-Seq');
+    assert.equal(efoTerm.obo_id, 'EFO:0008863', 'double-prefix EFO:EFO_0008863 must normalize to EFO:0008863');
+    assert.equal(efoTerm.iri, 'http://www.ebi.ac.uk/efo/EFO_0008863');
+    const obiTerm = rOrg.terms.find(t => t.label === 'centrifugation');
+    assert.equal(obiTerm.obo_id, 'OBI:0302886', 'underscore accession OBI_0302886 must normalize to OBI:0302886');
+
+    // 9b. Dynamic gating of eln_get_linked_entry + isa_patch_draft in-place patching
+    const seenToolNames = [];
+    let turnIdx = 0;
+    const patchLlm = {
+      getSelectedProvider: () => 'dataplan',
+      getSelectedModel: () => 'glm-5.3-flash',
+      async chatCompletion({ tools }) {
+        turnIdx++;
+        if (turnIdx === 1) {
+          seenToolNames.push(...tools.map(t => t.function.name));
+          return {
+            content: '',
+            toolCalls: [{
+              id: 'c1',
+              name: 'isa_validate_draft',
+              arguments: {
+                samples: [{ name: 'S1', organism: 'E. coli', characteristics: [] }],
+                protocols: [{ name: 'Treatment', inputs: ['S1'], outputs: ['S1_out'], parameters: [{ name: 'CCCP concentration', value: '10', unit: 'µM' }] }]
+              }
+            }]
+          };
+        }
+        if (turnIdx === 2) {
+          return {
+            content: '',
+            toolCalls: [{
+              id: 'c2',
+              name: 'isa_patch_draft',
+              arguments: {
+                patchProtocols: [{ index: 0, setFactorNames: ['CCCP concentration'], addParameters: [{ name: 'Temperature', value: '37', unit: '°C' }] }]
+              }
+            }]
+          };
+        }
+        if (turnIdx === 3) {
+          // Verify fail-loud rejection on invalid index / unknown keys (must not overwrite valid draft)
+          return {
+            content: '',
+            toolCalls: [{
+              id: 'c2b',
+              name: 'isa_patch_draft',
+              arguments: {
+                patchProtocols: [{ index: 99, bogusKey: true }]
+              }
+            }]
+          };
+        }
+        return {
+          content: '',
+          toolCalls: [{ id: 'c3', name: 'submit_extraction', arguments: { useLastValidated: true } }]
+        };
+      }
+    };
+    const patchRes = await w.Elab2ArcAgent.runExtractionAgent({
+      protocolText: 'Treat S1 with 10 µM CCCP at 37 °C.',
+      llmImpl: patchLlm,
+      fetchImpl: mockSwateNorm
+    });
+    assert.ok(!seenToolNames.includes('eln_get_linked_entry'), 'eln_get_linked_entry must be omitted when no linked fetcher/IDs exist');
+    assert.equal(patchRes.llmData.protocols[0].parameters[0].isFactor, true, 'isa_patch_draft must accept index alias and mark CCCP concentration as Factor');
+    assert.equal(patchRes.llmData.protocols[0].parameters.length, 2, 'isa_patch_draft must append Temperature parameter');
+    const badPatchCall = patchRes.report.toolCalls.filter(c => c.name === 'isa_patch_draft')[1];
+    assert.equal(badPatchCall.ok, false, 'malformed isa_patch_draft must fail loudly rather than silent continue');
+
+    // 9c. Tool-name alias resolution & deterministic comma-list parameter expansion + range warning
+    assert.equal(w.Elab2ArcAgent.resolveToolName('ontology'), 'ontology_search');
+    assert.equal(w.Elab2ArcAgent.resolveToolName('validate_draft'), 'isa_validate_draft');
+    const commaDraft = {
+      samples: [{ name: 'S1' }, { name: 'S2' }, { name: 'S3' }],
+      protocols: [{
+        name: 'Measurement',
+        inputs: ['S1', 'S2', 'S3'],
+        outputs: ['S1_m', 'S2_m', 'S3_m'],
+        parameters: [
+          { name: 'OD600', value: '0.42, 0.51, 0.39', unit: '' },
+          { name: 'Buffer components', value: 'Tris, NaCl, EDTA', unit: '' },
+          { name: 'Incubation time', value: '20-30', unit: 'min' }
+        ]
+      }]
+    };
+    w.Elab2ArcAgent.normalizeDraftParameterValues(commaDraft);
+    assert.deepEqual(Array.from(commaDraft.protocols[0].parameters[0].value), ['0.42', '0.51', '0.39'], 'exact-length numeric comma list must expand to per-row array');
+    assert.equal(commaDraft.protocols[0].parameters[1].value, 'Tris, NaCl, EDTA', 'non-numeric text list must NOT be split into per-row array');
+    const rangeChk = w.Elab2ArcAgent.validateLlmDataDraft(commaDraft, '', []);
+    assert.ok(rangeChk.warnings.some(x => x.code === 'COLLAPSED_RANGE_VALUE'), 'collapsed numeric range on multi-row protocol must emit COLLAPSED_RANGE_VALUE');
+
+    // 9d. Auto-agentic threshold helper (small -> One-Shot, large/complex -> auto-Agentic with reasons)
+    const smallRes = w.Elab2ArcAgent.shouldAutoUseAgentic('Grow E. coli at 37 °C for 16 h.');
+    assert.equal(smallRes.recommended, false, 'small simple protocol must stay on One-Shot');
+    const largeRes = w.Elab2ArcAgent.shouldAutoUseAgentic('A'.repeat(8500));
+    assert.equal(largeRes.recommended, true, 'protocol >= 8000 chars must auto-enable Agentic Mode');
+    assert.ok(largeRes.summary.includes('8k'), 'reason summary must state threshold');
+    const linkedRes = w.Elab2ArcAgent.shouldAutoUseAgentic('See upstream /experiments.php?mode=view&id=42 for media prep.');
+    assert.equal(linkedRes.recommended, true, 'protocol with linked ELN entry must auto-enable Agentic Mode');
+    const datedRes = w.Elab2ArcAgent.shouldAutoUseAgentic('## 2025-12-01\nRun 1\n## 2025-12-08\nRun 2\n## 2025-12-15\nRun 3');
+    assert.equal(datedRes.recommended, true, 'protocol with >=3 dated runs must auto-enable Agentic Mode');
+  }
+
+  console.log('arc-agent: 9/9 test groups passed');
 })().catch((err) => {
   console.error(err);
   process.exit(1);

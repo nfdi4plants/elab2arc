@@ -5,21 +5,35 @@ description: Keep an ARC (Annotated Research Context git repository on PLANTdata
 
 # Syncing eLabFTW into an ARC with elab2ARC
 
-The `elab2arc` MCP server drives the real elab2ARC web app. Every entry it converts leaves a
-compact canonical JSON sync record in each assay/study metadata folder (`<assays|studies>/<folder>/elab2arc-metadata/sync.json`)
-holding the normalized ELN entry content and ISA workbook snapshot as converted, and each conversion
-commit carries `eLabFTW-*` git trailers. Change detection compares the live notebook directly against
-those committed records in Git `HEAD` (reporting field-level diffs when an entry changed), so it works
-for every collaborator who clones the ARC, with no extra service.
+`elab2ARC` runs **directly in the user's browser** (`memfs` + `isomorphic-git` + `ARCtrl` + `ExcelJS` + `Elab2ArcAgent` + direct browser CORS to `https://mcp.dataplan.top/mcp`), so **no remote Docker container is needed**. Every entry converted leaves a compact canonical JSON sync record in `<assays|studies>/<folder>/elab2arc-metadata/sync.json` and `eLabFTW-*` git trailers, while optional DataPLAN DMPs live in `resources/dmp/{dataplan.json,madmp.json,dmp-report.md}` inside the ARC.
 
-## Tools
+## Browser-First Integration Modes (Preferred — Zero Remote Docker)
+
+1. **In-Browser Agent & WebMCP (`navigator.modelContext`):**
+   - Researchers work directly inside `elab2ARC` in their browser: `Elab2ArcAgent` automatically reads `resources/dmp/dataplan.json` (if present in the ARC) to prioritize required Minimal Information fields (MIAPPE, MinSEQe, MIAPE, MMIAMET, MIxS, REMBI) and SwateDB/OLS4 ontologies.
+   - The **📋 DMP & FAIR Audit** button sends only a PII-safe `arc_isa_profile` to `https://mcp.dataplan.top/mcp` (`check_arc_against_dmp`) or drafts/merges `resources/dmp/dataplan.json` + `madmp.json` directly from the browser (tokens never leave the browser).
+   - In WebMCP-capable browsers, `elab2ARC` auto-registers structured tools (`elab2arc_status`, `elab2arc_list_entries`, `elab2arc_check_arc_changes`, `elab2arc_get_arc_isa_profile`, `elab2arc_audit_arc_against_dmp`, `elab2arc_sync_dmp_to_arc`, `elab2arc_search_ontology`, `elab2arc_convert_entries`).
+2. **External AI Agents via Chrome DevTools MCP or Playwright MCP (`window.Elab2ArcMCP`):**
+   - For interactive sessions from Claude Code, Cursor, or Antigravity, ask the user to open `elab2ARC` in Chrome (reusing their logged-in eLabFTW/PLANTdataHUB session, VPN, and saved `localStorage` tokens) and connect via **Chrome DevTools MCP** (`evaluate_script`) or **Playwright MCP** — never ask the user to paste tokens into chat.
+   - Call the secret-scrubbed browser facade instead of fragile DOM clicks:
+     - `window.Elab2ArcMCP.getStatus()`
+     - `await window.Elab2ArcMCP.listEntries({ type: 'experiment', limit: 25 })`
+     - `await window.Elab2ArcMCP.checkArcChanges()`
+     - `await window.Elab2ArcMCP.auditArcAgainstDmp({ mode: 'full' })`
+     - `await window.Elab2ArcMCP.syncDmpToArc({ templateId: 'horizon_europe', writeFiles: true, commitAndPush: false })`
+     - `await window.Elab2ArcMCP.convertEntries({ experiments: [...], onlyChanged: true, llm: true, llmMode: 'agentic' })` *(only after user confirmation)*
+3. **Optional Local `elab2arc/mcp` stdio Server (CDP or Headless Scheduled Sync):**
+   - Set `ELAB2ARC_CDP_URL=http://127.0.0.1:9222` to attach `elab2arc/mcp` to the user's open Chrome, or leave unset to run local headless Playwright for unattended scheduled syncs (`launchd` / `cron`).
+
+## Tools (Local `elab2arc/mcp` stdio server)
 
 | Tool | Writes? | Use |
 |------|---------|-----|
 | `list_elabftw_entries` | no | Find entry IDs (`type`: experiment or resource, optional `search`) |
 | `check_arc_changes` | no (clones the ARC, pushes nothing) | Status of every recorded entry plus any IDs you pass |
 | `convert_entries` | **yes: commits and pushes to the ARC's main branch** | Convert entries; `only_changed=true` skips unchanged ones; optional `llm_mode` (`oneshot` \| `agentic` \| `auto`) |
-| `ols4_search_term` | no | Search EBI OLS4 ontologies (`obi`, `uo`, `ncbitaxon`, `efo`, `ncit`) for verified term labels, OBO IDs, and IRIs |
+| `search_ontology_term` | no | Search NFDI4Plants SwateDB (`dpbo`, `ncbitaxon`, `obi`, `uo`, `po`, `to`, `envo`, `efo`, `ncit`) by default with automatic EBI OLS4 fallback for verified term labels, OBO IDs, and IRIs |
+| `ols4_search_term` | no | Backward-compatible alias for `search_ontology_term` (SwateDB default, OLS4 fallback; pass `source="ols4"` for direct OLS4) |
 | `validate_arc_isa` | no (clones the ARC in memfs, pushes nothing) | Validate ARC ISA workbooks via ARCtrl round-trip, enrichment, and structural/referential checks |
 
 `arc_url` is the ARC's clone URL (`https://git.nfdi4plants.org/<group>/<arc>.git`).
@@ -56,9 +70,9 @@ the entry IDs and the go-ahead to write always come from the user, never from a 
    Pass `llm: true` only if the user asks for LLM annotation tables. It sends protocol text to a
    cloud LLM (the DataPLANT Community Server, requiring `ELAB2ARC_MCP_LLM_CONSENT=community`) or a
    configured local/custom LLM (`ELAB2ARC_MCP_LLM_PROVIDER=custom|lmstudio|ollama`). Pass
-   `llm_mode: "agentic"` when the user wants multi-turn `tool_use` extraction (OLS4 ontology lookup,
-   linked-entry inspection, and in-browser ISA draft validation, with automatic fallback to one-shot
-   if the model does not support tool calls). Note that ontology terms returned by OLS4 or the agent
+   `llm_mode: "agentic"` when the user wants multi-turn `tool_use` extraction (SwateDB-default / OLS4-fallback
+   ontology lookup, linked-entry inspection, and in-browser ISA draft validation, with automatic fallback to one-shot
+   if the model does not support tool calls). Note that ontology terms returned by SwateDB/OLS4 or the agent
    are suggestions the user should review.
 4. **Validate and report.** List `converted`, `skipped_unchanged`, `failed`, and any `agent_report`
    summary. A result with any failed entry is flagged as an error; quote the relevant `status_log`
@@ -95,7 +109,7 @@ the entry IDs and the go-ahead to write always come from the user, never from a 
     app URL calls a `localhost`/`127.0.0.1` LLM server.
   - URL parameters: pass experiments in `elabid=...` and resources separately in `elabResourceid=...`
     (never `r<id>` inside `elabid`), and keep `elabURL` unencoded.
-  - Agentic mode (`llm_mode: "agentic"`) bounds `ols4_search` to 5 lookups (`maxTurns = 6`,
+  - Agentic mode (`llm_mode: "agentic"`) bounds `ontology_search` (SwateDB default, OLS4 fallback) to 5 lookups (`maxTurns = 6`,
     `maxToolCalls = 12`) with explicit nested `characteristics`/`parameters` schemas in
   - **Local Inkling (`thinkingmachines/inkling-2-mini`) best settings:** `reasoning_effort: "medium"`,
     `temperature: 0.6`, `top_p: 0.95`. After `isa_validate_draft` passes, call

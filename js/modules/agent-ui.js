@@ -9,9 +9,11 @@
   const MAX_STREAM_TAIL = 2400;
 
   const TOOL_META = {
-    ols4_search: { icon: '🔍', label: 'OLS4 Ontology Lookup' },
+    ontology_search: { icon: '🔍', label: 'SwateDB / OLS4 Ontology Lookup' },
+    ols4_search: { icon: '🔍', label: 'SwateDB / OLS4 Ontology Lookup' },
     eln_get_linked_entry: { icon: '🔗', label: 'Linked ELN Entry' },
     isa_validate_draft: { icon: '🧪', label: 'ISA Draft Validation' },
+    isa_patch_draft: { icon: '🩹', label: 'ISA Draft Patch' },
     submit_extraction: { icon: '📦', label: 'Submit ISA Extraction' }
   };
 

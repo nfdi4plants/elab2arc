@@ -1,9 +1,13 @@
-# elab2ARC MCP server + agent skill
+# elab2ARC Browser-First WebMCP + Local MCP Server
 
-Lets an AI agent (Claude Code, Claude Desktop, or any other MCP client) keep an ARC in sync with
-an eLabFTW notebook. The server drives the real elab2ARC web app in headless Chromium
-(Playwright), so agents get exactly the conversion users get in the browser, including
-incremental sync (convert only new or changed entries).
+`elab2ARC` runs **directly in the user's browser** (`memfs` + `isomorphic-git` + `ARCtrl` + `ExcelJS` + in-browser `Elab2ArcAgent` + direct CORS calls to `https://mcp.dataplan.top/mcp`), so **no remote Docker/Playwright container is needed**:
+
+1. **Direct in-browser agent & WebMCP (`js/modules/dataplan-dmp-bridge.js`):**
+   - Reads/writes `resources/dmp/{dataplan.json,madmp.json,dmp-report.md}` inside the ARC in `memfs` and injects active DMP minimal-information requirements (`MIAPPE`, `MinSEQe`, `MIAPE`, `MMIAMET`, `MIxS`, `REMBI`) into `Elab2ArcAgent`.
+   - Calls `https://mcp.dataplan.top/mcp` directly via browser CORS with a PII-safe `arc_isa_profile` (`check_arc_against_dmp`, `render_dmp`, `validate_and_convert_madmp`, `audit_dmp_completeness`) — zero eLabFTW or DataHUB tokens ever leave the browser.
+   - Auto-registers W3C WebMCP tools (`navigator.modelContext`) and exposes a secret-redacted `window.Elab2ArcMCP` facade so **Chrome DevTools MCP** or **Playwright MCP** can attach directly to the user's open browser tab.
+2. **Optional local stdio MCP server (`mcp/server.mjs`):**
+   - For unattended scheduled syncs (`launchd` / `cron` / CI) or attaching to a running Chrome via `ELAB2ARC_CDP_URL=http://127.0.0.1:9222`, drives the real `elab2ARC` web app via Playwright.
 
 - Protocol: Model Context Protocol revision **2026-07-28**, TypeScript SDK v2
   (`@modelcontextprotocol/server`). 2025-era clients are still served.
@@ -17,7 +21,8 @@ incremental sync (convert only new or changed entries).
 | `list_elabftw_entries` | no | Lists experiments/resources (id, title, last change, owner) |
 | `check_arc_changes` | no | Clones the ARC and reports per entry: new / changed / unchanged / missing / deleted / ... |
 | `convert_entries` | yes: commit + push of `main` (never forced) | Converts entries; `only_changed` (default `true`) skips unchanged ones; optional `llm_mode` (`oneshot` \| `agentic` \| `auto`) |
-| `ols4_search_term` | no | Searches EBI OLS4 ontologies (`obi`, `uo`, `ncbitaxon`, `efo`, `ncit`) for verified term IDs & IRIs |
+| `search_ontology_term` | no | Searches NFDI4Plants SwateDB (`dpbo`, `ncbitaxon`, `obi`, `uo`, `po`, `to`, `envo`, `efo`, `ncit`) by default with automatic EBI OLS4 fallback for verified term IDs & IRIs |
+| `ols4_search_term` | no | Backward-compatible alias for `search_ontology_term` (SwateDB default, OLS4 fallback; pass `source="ols4"` for direct OLS4) |
 | `validate_arc_isa` | no | Clones the ARC in memfs and validates `isa.*.xlsx` via ARCtrl round-trip + structural ISA checks |
 
 ## Setup
@@ -37,6 +42,7 @@ pass through the model.
 | `ELABFTW_TOKEN` | yes | eLabFTW API key |
 | `DATAHUB_TOKEN` | yes | PLANTdataHUB / GitLab / GitHub token with push rights on the ARC |
 | `ELAB2ARC_APP_URL` | no | App to drive (default `https://nfdi4plants.org/elab2arc/`) |
+| `ELAB2ARC_CDP_URL` | no | Attach to user's already-running Chrome via CDP (e.g. `http://127.0.0.1:9222`) instead of launching headless Chromium |
 | `DATAHUB_URL`, `DATAHUB_API_SUFFIX` | no | Custom Git host (default: PLANTdataHUB) |
 | `ELAB2ARC_ARC_HOSTS` | no | Comma-separated ARC hosts the DataHUB token may be sent to (default: the DataHUB host) |
 | `ELAB2ARC_MCP_LLM_CONSENT` | no | `community`: consent to the app's default cloud LLM (DataPLANT Community Server); without it `llm=true` is refused |

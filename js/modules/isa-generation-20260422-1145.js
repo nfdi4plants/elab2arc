@@ -389,6 +389,15 @@
     }
   }
 
+  // SwateDB/OLS4-verified ontology terms for common ISA Characteristic column headers.
+  // Column headers denote the *category* (e.g. "Organism" = OBI:0100026), NEVER the
+  // first sample cell's *value* accession (e.g. NCBITaxon:3702 = Arabidopsis thaliana).
+  const STANDARD_CHAR_HEADERS = {
+    'organism':      { termSource: 'OBI',  termAccession: 'OBI:0100026' },
+    'organism part': { termSource: 'NCIT', termAccession: 'NCIT:C103199' },
+    'genotype':      { termSource: 'EFO',  termAccession: 'EFO:0000513' }
+  };
+
   /**
    * Helper: Create sample table from LLM-extracted sample data
    * @param {Array} samples - Array of sample objects from LLM
@@ -420,10 +429,27 @@
       sampleTable.AddColumn(sourceHeader, sourceCells);
       console.log(`  - Added ${samples.length} source names`);
 
-      // Add Organism column if any sample has organism info
-      const hasOrganism = samples.some(s => s.organism && safeString(s.organism).trim() !== '');
+      // Collect all unique characteristic categories across all samples first so we do not
+      // emit a duplicate ungrounded Characteristic [Organism] column when samples already
+      // carry an Organism characteristic with ontology grounding.
+      const charCategories = new Set();
+      samples.forEach(sample => {
+        if (sample.characteristics) {
+          sample.characteristics.forEach(char => {
+            if (char.category) {
+              charCategories.add(char.category);
+            }
+          });
+        }
+      });
+
+      const hasOrganismCharacteristic = Array.from(charCategories)
+        .some(cat => String(cat).trim().toLowerCase() === 'organism');
+
+      // Add Organism column only when samples provide sample.organism and no Organism characteristic column already exists
+      const hasOrganism = !hasOrganismCharacteristic && samples.some(s => s.organism && safeString(s.organism).trim() !== '');
       if (hasOrganism) {
-        const organismOA = new window.arctrl.OntologyAnnotation("Organism", "", "");
+        const organismOA = new window.arctrl.OntologyAnnotation("Organism", "OBI", "OBI:0100026");
         const organismHeader = window.arctrl.CompositeHeader.characteristic(organismOA);
         const organismCells = samples.map(s => {
           // Characteristic columns require Term cells (OntologyAnnotation), not FreeText
@@ -437,45 +463,39 @@
         console.log(`  - Added organism column`);
       }
 
-      // Collect all unique characteristic categories across all samples
-      const charCategories = new Set();
-      samples.forEach(sample => {
-        if (sample.characteristics) {
-          sample.characteristics.forEach(char => {
-            if (char.category) {
-              charCategories.add(char.category);
-            }
-          });
-        }
-      });
-
       // Add a column for each characteristic category
       charCategories.forEach(category => {
-        // Get the first characteristic with this category to extract term source info for header
         const firstChar = samples.find(s => s.characteristics?.some(c => c.category === category))
           ?.characteristics?.find(c => c.category === category);
 
-        const termSource = firstChar?.termSource || "";
-        const termAccession = firstChar?.termAccession || "";
-        const charOA = new window.arctrl.OntologyAnnotation(category, termSource, termAccession);
+        // Use explicit header-level term (if provided) or verified standard category term;
+        // never copy the first cell's value accession (e.g. NCBITaxon:3702) onto the header.
+        const stdHeader = STANDARD_CHAR_HEADERS[String(category).trim().toLowerCase()] || null;
+        const headerTermSource = safeString(firstChar?.headerTermSource) || (stdHeader ? stdHeader.termSource : "");
+        const headerTermAccession = safeString(firstChar?.headerTermAccession) || (stdHeader ? stdHeader.termAccession : "");
+        const charOA = new window.arctrl.OntologyAnnotation(category, headerTermSource, headerTermAccession);
         const charHeader = window.arctrl.CompositeHeader.characteristic(charOA);
+        const isOrganismCat = String(category).trim().toLowerCase() === 'organism';
 
         const charCells = samples.map(sample => {
           // Find the characteristic value for this category in this sample
           const char = sample.characteristics?.find(c => c.category === category);
 
-          const charValueStr = safeString(char?.value);
-          if (!char || charValueStr.trim() === '') {
+          let charValueStr = safeString(char?.value);
+          if ((!char || charValueStr.trim() === '') && isOrganismCat && sample.organism) {
+            charValueStr = safeString(sample.organism);
+          }
+          if (charValueStr.trim() === '') {
             return window.arctrl.CompositeCell.createTerm(new window.arctrl.OntologyAnnotation("", "", ""));
           }
 
           // Characteristic columns are term columns - values must be OntologyAnnotations
           // If LLM provided term source/accession, use them; otherwise leave empty
-          const valueTermSource = safeString(char.termSource);
-          const valueTermAccession = safeString(char.termAccession);
+          const valueTermSource = char ? safeString(char.termSource) : "";
+          const valueTermAccession = char ? safeString(char.termAccession) : "";
 
           // Check if unit is provided
-          const unitStr = safeString(char.unit);
+          const unitStr = char ? safeString(char.unit) : "";
           if (unitStr.trim() !== '') {
             // Create unitized cell with OntologyAnnotation for unit
             const unitOA = new window.arctrl.OntologyAnnotation(unitStr, "", "");
@@ -487,7 +507,7 @@
           return window.arctrl.CompositeCell.createTerm(valueOA);
         });
         sampleTable.AddColumn(charHeader, charCells);
-        console.log(`  - Added characteristic: ${category} (${termSource || 'no term source'})`);
+        console.log(`  - Added characteristic: ${category} (${headerTermSource || 'no header term source'})`);
       });
 
       // Every table ends with an output: the samples themselves, chaining into
@@ -893,7 +913,7 @@
           try {
             // Create parameter header - use safeString to ensure name is valid
             const paramName = safeString(param.name) || `Parameter`;
-            const paramOA = new window.arctrl.OntologyAnnotation(paramName, "", "");
+            const paramOA = new window.arctrl.OntologyAnnotation(paramName, safeString(param.headerTermSource), safeString(param.headerTermAccession));
             const paramHeader = window.arctrl.CompositeHeader.parameter(paramOA);
 
             // One value per row (reconcileProtocolIO: a single value is repeated,

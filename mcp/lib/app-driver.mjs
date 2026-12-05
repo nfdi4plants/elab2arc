@@ -54,6 +54,7 @@ function injectParameters({ base, query, tokens, datahubUrl, datahubApiSuffix })
 
 export class Elab2ArcDriver {
   #browserPromise = null;
+  #connectedViaCdp = false;
   #queue = Promise.resolve();
   #closing = false;
   #config;
@@ -67,6 +68,7 @@ export class Elab2ArcDriver {
    * @param {string} config.datahubToken      DataHUB / GitLab / GitHub token
    * @param {string} [config.datahubUrl]      custom Git host base URL (default: the app's PLANTdataHUB)
    * @param {string} [config.datahubApiSuffix]
+   * @param {string} [config.cdpUrl]          optional Chrome DevTools CDP URL (e.g. http://127.0.0.1:9222) to attach to user's running browser
    * @param {boolean} [config.offline]        abort every request that is not local or a static CDN GET
    * @param {string} [config.llmConsentGroup] app consent group to pre-grant for llm=true ('community' | 'together')
    * @param {number} [config.conversionTimeoutMs]
@@ -91,7 +93,11 @@ export class Elab2ArcDriver {
     this.#closing = true; // no new work may start a browser that would never be closed
     const pending = this.#browserPromise;
     this.#browserPromise = null;
-    if (pending) await (await pending.catch(() => null))?.close().catch(() => {});
+    if (pending) {
+      const b = await pending.catch(() => null);
+      if (b) await b.close().catch(() => {});
+    }
+    this.#connectedViaCdp = false;
   }
 
   // One operation at a time: two concurrent conversions of the same ARC would race each other's
@@ -104,16 +110,29 @@ export class Elab2ArcDriver {
 
   async #browser() {
     if (!this.#browserPromise) {
-      this.#browserPromise = chromium.launch({
-        headless: true,
-        // Allow HTTPS appUrl (e.g. https://nfdi4plants.org/elab2arc/) to reach local
-        // OpenAI-compatible LLM endpoints (LM Studio / oMLX / Ollama on 127.0.0.1 / localhost).
-        args: ['--disable-features=BlockInsecurePrivateNetworkRequests,LocalNetworkAccessChecks']
-      }).then(browser => {
-        browser.on('disconnected', () => { this.#browserPromise = null; }); // relaunch next time
+      const cdpUrl = String(this.#config.cdpUrl || '').trim();
+      const launcher = cdpUrl
+        ? chromium.connectOverCDP(cdpUrl).then(browser => {
+            this.#connectedViaCdp = true;
+            this.#log(`attached to user browser over CDP (${cdpUrl})`);
+            return browser;
+          })
+        : chromium.launch({
+            headless: true,
+            // Allow HTTPS appUrl (e.g. https://nfdi4plants.org/elab2arc/) to reach local
+            // OpenAI-compatible LLM endpoints (LM Studio / oMLX / Ollama on 127.0.0.1 / localhost).
+            args: ['--disable-features=BlockInsecurePrivateNetworkRequests,LocalNetworkAccessChecks']
+          });
+
+      this.#browserPromise = launcher.then(browser => {
+        browser.on('disconnected', () => {
+          this.#browserPromise = null;
+          this.#connectedViaCdp = false;
+        }); // relaunch / reconnect next time
         return browser;
       }, error => {
         this.#browserPromise = null;
+        this.#connectedViaCdp = false;
         throw error;
       });
     }

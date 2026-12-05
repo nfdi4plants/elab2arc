@@ -10,7 +10,8 @@
   },
   "scripts": {
     "start": "node server.mjs",
-    "test": "node test/mcp-e2e.test.mjs"
+    "test": "node test/mcp-e2e.test.mjs",
+    "test:abc": "node test/abc-browser-conversion-e2e.test.mjs"
   },
   "engines": {
     "node": ">=20"

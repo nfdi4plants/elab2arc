@@ -162,17 +162,25 @@ function makeSseResponse(lines) {
       ]);
     };
 
-    const mockOls = async () => ({
-      ok: true,
-      json: async () => ({ response: { docs: [{ label: 'Escherichia coli', obo_id: 'NCBITaxon:562', ontology_name: 'ncbitaxon', iri: 'http://purl.obolibrary.org/obo/NCBITaxon_562' }] } })
-    });
+    const mockOntology = async (url) => {
+      if (String(url).includes('swate.nfdi4plants.org')) {
+        return {
+          ok: true,
+          json: async () => ([{ Accession: 'NCBITAXON:562', Name: 'Escherichia coli', Description: '', IsObsolete: false, FK_Ontology: 'NCBITAXON' }])
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({ response: { docs: [{ label: 'Escherichia coli', obo_id: 'NCBITaxon:562', ontology_name: 'ncbitaxon', iri: 'http://purl.obolibrary.org/obo/NCBITaxon_562' }] } })
+      };
+    };
 
     const res = await w.Elab2ArcAgent.runExtractionAgent({
       protocolText: 'Grow E. coli at 37 C and treat with 62.5 uM CCCP.',
       metadata: { assayId: 'SteerTest', title: 'Steer Test' },
       steering,
       onEvent: (ev) => ctrl.handleEvent(ev),
-      fetchImpl: mockOls
+      fetchImpl: mockOntology
     });
 
     assert.equal(res.report.mode, 'agentic');
