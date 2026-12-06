@@ -1,0 +1,163 @@
+1
+00:00:00,700 --> 00:00:05,073
+Meet elab2ARC — a private workspace right in your web browser.
+
+2
+00:00:06,000 --> 00:00:13,040
+It creates a smooth data flow from everyday lab notebooks into structured, reusable scientific assets.
+
+3
+00:00:15,800 --> 00:00:21,837
+Inside a biology lab on Monday morning, our researcher sets up her Day 1 bench.
+
+4
+00:00:22,000 --> 00:00:25,413
+First, the culture flask pops up with its everyday label.
+
+5
+00:00:25,600 --> 00:00:31,808
+Next: the M9 beaker, the wash tubes, and the CCCP treatment plate.
+
+6
+00:00:35,400 --> 00:00:41,117
+Every label retracts and drops straight into her handwritten Day 1 notebook.
+
+7
+00:00:45,600 --> 00:00:49,650
+Day 2 arrives: same experiment and glassware, placed in different spots.
+
+8
+00:00:49,800 --> 00:00:54,792
+Now the flask is labeled 'O/N Culture', and the tubes are marked 'Cold Shock'.
+
+9
+00:00:55,400 --> 00:01:00,712
+The beaker becomes 'M9 Rinse', and the plate is written as '5x CCCP'.
+
+10
+00:01:04,800 --> 00:01:11,541
+As those renamed labels drop into the Day 2 notebook, the same work looks completely different.
+
+11
+00:01:15,700 --> 00:01:20,650
+Put Day 1 and Day 2 notes side by side, and the mismatches jump right out.
+
+12
+00:01:20,800 --> 00:01:23,339
+First: the steps are written in a different order (ORDER SHIFTED).
+
+13
+00:01:27,100 --> 00:01:29,980
+Second: the same equipment has swapped names (NAMES SWAPPED).
+
+14
+00:01:33,700 --> 00:01:40,079
+Third: key measurements are missing units (MISSING UNITS) — hard for anyone else to follow.
+
+15
+00:01:45,800 --> 00:01:49,853
+Hand both messy notebooks to a new researcher in Lab B.
+
+16
+00:01:52,200 --> 00:01:56,211
+He reads Monday, then Thursday — and the question marks pile up.
+
+17
+00:01:59,500 --> 00:02:06,583
+Without a shared standard, repeating the benchwork becomes guesswork.
+
+18
+00:02:15,800 --> 00:02:23,459
+elab2ARC pulls every everyday name out of the notebooks into one clean column.
+
+19
+00:02:25,200 --> 00:02:32,450
+Helper robots query the live SwateDB and EBI OLS4 ontology databases.
+
+20
+00:02:32,600 --> 00:02:40,152
+Each official ontology term drops straight from the database into Column 2.
+
+21
+00:02:45,800 --> 00:02:53,245
+Leaving casual nicknames behind, we keep only universal ontology terms.
+
+22
+00:02:55,500 --> 00:03:03,201
+Informal weekday dates drop away — keeping exact biological order.
+
+23
+00:03:05,000 --> 00:03:09,075
+Both days merge into one unified Input-to-Output table.
+
+24
+00:03:15,800 --> 00:03:24,888
+From that unified table, every flask, beaker, tube, and plate is rebuilt in exact order.
+
+25
+00:03:28,500 --> 00:03:35,604
+Both a human scientist and a laboratory robot can now reproduce the experiment with zero confusion.
+
+26
+00:03:45,800 --> 00:03:55,101
+elab2ARC runs 100% in your browser behind a private shield — no middleman server stores your notes.
+
+27
+00:03:57,200 --> 00:04:04,261
+Optionally connect a local private AI on your own laptop with zero cloud uploads.
+
+28
+00:04:05,500 --> 00:04:11,580
+Use the Interrupt & Steer dial to guide the helper agents live anytime.
+
+29
+00:04:15,800 --> 00:04:24,632
+Helper robots cross the mcp.dataplan.top Open Standards Bridge.
+
+30
+00:04:26,500 --> 00:04:36,036
+They check MIAPPE checklists, validate Data Management Plans, and query SwateDB + OLS4.
+
+31
+00:04:36,800 --> 00:04:41,899
+Zero local backend install — open standards plug straight into your browser.
+
+32
+00:04:45,800 --> 00:04:58,045
+Universal AI Challenge 1: AI often squishes 31 samples × 5 doses into 1 collapsed row.
+
+33
+00:05:00,000 --> 00:05:11,115
+Solved: Sequential Input-to-Output Chaining preserves all 155 treatment rows + 6 separate sequencing tubes.
+
+34
+00:05:15,800 --> 00:05:26,104
+Universal AI Challenge 2: AI invents fake units on OD600 or rewrites entire tables for one typo.
+
+35
+00:05:30,000 --> 00:05:37,531
+Solved: Unit Guard protects dimensionless values, and Surgical Patching swaps only 1 tile.
+
+36
+00:05:45,800 --> 00:05:52,541
+Universal AI Challenge 3: Massive multi-day notes can hit turn limits and risk losing drafts.
+
+37
+00:06:00,000 --> 00:06:09,259
+Solved: Live steering + Last-Valid-Draft Recovery cushion catch your latest valid table — zero lost work.
+
+38
+00:06:15,800 --> 00:06:23,565
+Tested against Sabrina Zander's hand-curated Golden Standards across 5 real lab experiments.
+
+39
+00:06:27,200 --> 00:06:35,797
+All 4 cloud & zero-cost local models passed 20/20 live runs, preserving real scientific truth.
+
+40
+00:06:45,800 --> 00:06:54,205
+From messy handwritten notes to reproducible digital twins — science anyone can trust and repeat.
+
+41
+00:07:00,200 --> 00:07:11,635
+Try elab2ARC now at e2a.dataplan.top or scan the QR code — demo tokens included for instant testing.

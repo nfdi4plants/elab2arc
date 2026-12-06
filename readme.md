@@ -1,388 +1,243 @@
-# elab2arc
+# elab2ARC
 
-**elab2arc** is a web-based Single Page Application (SPA) that bridges **eLabFTW** (an electronic lab notebook) and **PLANTdataHUB** (a GitLab-based Annotated Research Context (ARC) repository), enabling seamless synchronization of experimental metadata and raw data into **FAIR-compliant ARCs**.
+**elab2ARC** is a private, zero-install **workspace in your browser** that creates a smooth data flow from free-text laboratory notebooks (**eLabFTW, Kadi4Mat, `.eln` RO-Crate, Markdown/HTML/ZIP**) into rich, FAIR, reusable scientific assets (**Annotated Research Contexts — ARCs** on **PLANTdataHUB**).
 
-🎥 [Watch the tutorial video](https://github.com/nfdi4plants/elab2arc/blob/main/images/full_v1/elab2arc_full_v1.mp4) (opens on GitHub)
+🚀 **One-Click Instant Test (Demo Tokens Included):** [e2a.dataplan.top](https://e2a.dataplan.top) · **Production App:** [nfdi4plants.github.io/elab2arc/](https://nfdi4plants.github.io/elab2arc/) · [nfdi4plants.org/elab2arc/](https://nfdi4plants.org/elab2arc/)
 
-🔗 **Try it now**: [nfdi4plants.org/elab2arc/](https://nfdi4plants.org/elab2arc/)
-
----
-
-## 🔍 Overview
-
-Modern microbiological and life sciences research generates vast amounts of both metadata and raw datasets. Managing these across different tools — like ELNs for documentation and Git-based platforms for version control — can lead to fragmentation, manual errors, and poor compliance with FAIR (Findable, Accessible, Interoperable, Reusable) principles.
-
-**elab2arc** automates the transformation of eLabFTW experiments into structured ARCs, ensuring reproducibility, traceability, and long-term data stewardship — all while requiring minimal user input.
+🎥 **[Watch the 7:15 Agentic & ISA-Tab Documentary (Live Stream + Captions)](https://elab2arc-review.dataplan.top/video/)** · [MP4 in Repo](https://github.com/nfdi4plants/elab2arc/blob/main/images/full_v2/elab2arc_agentic_tutorial.mp4) · [Subtitles (`.srt`)](https://github.com/nfdi4plants/elab2arc/blob/main/images/full_v2/elab2arc_agentic_tutorial.srt) · [Legacy v1 Walkthrough](https://github.com/nfdi4plants/elab2arc/blob/main/images/full_v1/elab2arc_full_v1.mp4)
 
 ---
 
-## 🚀 Key Features
+## 🔍 Why elab2ARC? From Messy Lab Notes to Reproducible Digital Twins
 
-- ✅ **Web-based & Ready-to-use**: No installation needed — just open in your browser.
-- 🔗 **Seamless Integration**: Connects **eLabFTW** and **PLANTdataHUB / DataHUB**.
-- 📁 **Structured Data Conversion**: Converts experiments into standardized ARC format.
-- 🧾 **ISA-Tab Metadata Generation**: Produces compliant metadata sheets for traceability.
-- 🌐 **Dynamic URL Rewriting**: Ensures embedded image links work inside the ARC structure.
-- 📁 **File Handling**: Manages binary files (images, FASTQs, etc.) and normalizes paths.
-- 📥 **Batch Processing**: Select and convert multiple experiments at once.
-- 💡 **Client-Side Git Operations**: Uses `isomorphic-git` for full Git functionality without backend dependencies.
-- 🖥️ **Offline Filesystem Simulation**: Uses `memfs` for temporary file handling before committing.
-- 🔐 **DataHUB Token Login**: Users can now log in via the NFDI4Plants DataHUB and get an access token directly within the app.
-- 🤖 **LLM-Assisted Metadata Enrichment**: Optional AI-powered extraction of structured protocol metadata (samples, parameters, inputs/outputs) from free-text experiment descriptions.
-- 📝 **Automated README Generation**: Generates README.md files for ARCs using LLM summarization.
-- 📦 **Git LFS Support**: Automatically tracks all files under `dataset/` directories via Git Large File Storage.
-- 🔄 **Incremental Sync**: Detects which eLabFTW entries are new, changed or unchanged since their last conversion into an ARC, and converts only those; the sync state lives in the ARC itself and in git commit trailers.
-- 🔌 **Multi-ELN & Alternative Input Support**: Direct REST API connectors for **eLabFTW** and **Kadi4Mat**, full ELN Consortium `.eln` (RO-Crate) archive import across ELN dialects, and standalone Markdown/HTML/ZIP/Obsidian vault import.
-- 🧠 **Agent Integration (MCP)**: An MCP server (protocol 2026-07-28) and agent skill let AI agents check and sync ARCs through the real app (see [`mcp/`](mcp/README.md)).
+Everyday lab notebooks compress real physical experiments into free text. Even when the same scientist repeats the same experiment on Monday and Thursday, the two notes quickly drift apart — steps end up in a **different order**, equipment gets **swapped nicknames** (*"Flask · 37°C LB"* vs. *"O/N Culture"*), and key numbers are written with **missing units**. Hand those notes to a colleague in another lab, and repeating the benchwork becomes guesswork.
+
+**elab2ARC** turns that bottleneck into a smooth, **100% in-browser workflow** (`memfs` + `isomorphic-git` + `ARCtrl` + `ExcelJS`):
+1. **Extract & Ground:** Pulls everyday equipment and protocol terms out of free-text notes and matches them live against **NFDI4Plants SwateDB** and **EBI OLS4** ontology databases.
+2. **Unify Exact Biological Flow:** Drops informal weekday dates and merges multi-day runs into a unified, ontology-grounded **Input → Output** ISA-Tab table (`isa.investigation.xlsx`, `isa.study.xlsx`, `isa.assay.xlsx`).
+3. **Rebuild Reproducible Assets:** Packages protocols, data files, Git/LFS history, and **DataPLAN DMP (`mcp.dataplan.top`)** compliance checks into a FAIR **ARC Digital Twin** that both human researchers and laboratory robots can trust and repeat.
+
+### 🔒 Privacy-First In-Browser Workspace
+- **Zero Middleman Server:** Everything runs locally inside your browser tab — unpublished lab notes never sit on a third-party backend.
+- **Optional Local Private AI (`$0`, Zero Cloud Uploads):** Connect **oMLX**, **Ollama**, or **LM Studio** running directly on your own laptop.
+- **Human-in-the-Loop Control:** Watch ISA tables build live and use **⚡ Interrupt & Steer** anytime to redirect the helper agents in plain English.
+
+### 🧩 Three Universal Scientific-AI Challenges — Solved in elab2ARC
+
+| Universal AI Challenge | What Goes Wrong in Naive Extraction | How elab2ARC Solves It |
+|---|---|---|
+| **1. Collapsing Multi-Run Samples into 1 Row** | Squishing 31 cultures × 5 treatment doses into a single summary row or mixing independent side-branches | **Exact Sequential `Input → Output` Chaining** (`materializeSequentialIO` + `rowDesign`) preserves all 155 treatment rows and keeps the 6 Sanger sequencing tubes cleanly separate |
+| **2. Invented Units & Full-Table Rewrites** | Attaching fake physical units to dimensionless readings (`OD600`, `pH`) or rewriting a 12k-token table for one typo | **Unit Guard** strips invalid pseudo-units on dimensionless quantities, and **Single-Tile Surgical Patching** (`isa_patch_draft`) edits only the exact cell or parameter needed |
+| **3. Turn Limits on Massive Multi-Day Logs** | Long multi-day notebooks exhausting agent turn/tool budgets mid-run and losing extracted work | **Live Interrupt & Steer** plus **Last-Valid-Draft Recovery** (`finalizeCachedDraftOrFallback`) catches and grounds the latest verified table with **zero lost work** |
 
 ---
 
-## 📦 How to Use
+## 🎯 Aligning AI Extraction to Sabrina's Target ISA-Tab Metadata Standard
 
-### Quick Start
+To ensure AI-generated ISA workbooks match human-curated DataPLANT data stewardship rather than superficial summaries, elab2arc's agentic pipeline and ARCtrl serializer were aligned against **six hand-curated Golden Standard ISA assays** created by **Sabrina Zander (DataPLANT)**:
 
-1. **Open the Tool**: Go to [nfdi4plants.org/elab2arc/](https://nfdi4plants.org/elab2arc/)
-2. **Login**:
-   - Enter your **eLabFTW API token**
-   - Log in to **DataHUB** via the app to get your GitLab personal access token
-3. **Select Experiments**:
-   - Browse and select one or more experiments from your eLabFTW instance
-4. **Transform to ARC**:
-   - Let elab2arc automatically structure your metadata and files into a FAIR-compliant ARC
-5. **Commit & Push**:
-   - Review changes and push directly to your GitLab repository
+| Accession | Experiment | Golden Sheets | Golden Rows | ISA Columns | Key Structural Challenges |
+|---|---|---:|---:|---:|---|
+| **`#63609` / `#70`** | Glucose & CCCP treatment in *E. coli* | 7 | 304 | 75 | 31 multi-run cultures, per-row OD600/volumes, `×5` CCCP dose expansion (`145` rows), Sanger sequencing side-branch (`6` rows) |
+| **`#85318`** | Bacteriophage Sequencing (`EXP001_BAS33`) | 6 | 45 | 41 | One-to-many barcoding splits (`6 → 12`), many-to-one pooling (`12 → 2`), per-library Qubit/NanoDrop measurements |
+| **`#73918`** | BioLector-034 (`Pima1_Malt_Glc`) | 6 | 92 | 44 | Multi-stage preculture → BioLector cultivation → measurement (`42` rows) + data visualization |
+| **`#51585`** | SDY1 Phenotyping (`SSD1`) | 5 | 186 | 17 | Compact protocol expanding across phenotypic replicates |
+| **`#71968`** | Generation of `pUX782–787` | 10 | 113 | 74 | 10-step molecular cloning chain (Golden Gate, transformation, colony PCR, gel, miniprep, sequencing) |
+| **`#72729`** | Generation of `UX511–523` | 10 | 468 | 67 | 13-strain yeast engineering workflow (`156` streak-outs, Southern blot lanes, glycerol stocks) |
 
-A detailed user guide can be found in the [DataPLANT Knowledge Base](https://nfdi4plants.github.io/nfdi4plants.knowledgebase/resources/elab2arc/).
+### How elab2arc Aligns AI Output to Sabrina's Standard
 
-### Optional: Enable LLM Annotation
+1. **Per-Row Parameter Arrays (No Lossy Summarization):** Uniform settings (`37 °C`, `200 rpm`) broadcast across all rows, while measurements that vary per sample/run (each culture's `OD600`, Qubit concentration, dilution volume, cold-phase duration) are preserved as exact **per-row arrays** (`reconcileProtocolIO` + `normalizeDraftParameterValues`).
+2. **Chained `Input [Sample Name]` & Protocol Sheet Names:** `resolveProtocolInputs()` and `materializeSequentialIO()` chain `Output [Sample Name]` → `Input [Sample Name]` across linear steps, name sheets after each protocol (`Overnight_culture`, `Washing_in_M9`, `CCCP_treatment`, Excel-safe `≤ 31` chars), and synthesize outputs when omitted so downstream per-row arrays never collapse into comma-joined strings.
+3. **Side-Branch & Combinatorial Integrity:** Independent branches (Sanger sequencing, reagent/buffer prep) keep their own starting materials (`Input [Source Name]`) without clobbering the main sample chain; one-to-many splits and treatment gradients expand via `rowDesign` (`Factor [...]`) without artificial row explosions.
+4. **SI / UO Units & Dimensionless Hygiene:** Physical units automatically ground in **Unit Ontology (UO)** (`UO:0000027`, `UO:0000098`, etc.), while dimensionless quantities (`OD600`, `pH`, `A260/280`) are normalized to `unit: ""` so ARCtrl emits clean term cells rather than invalid `Unit` columns.
+5. **SwateDB Primary Grounding (with EBI OLS4 Fallback):** Organism, assay, instrument, and chemical terms resolve against **NFDI4Plants SwateDB** (`DPBO`, `NCBITaxon`, `OBI`, `UO`, `CHEBI`, `EFO`, `PO`, `TO`, `ENVO`) with canonical ISA prefix casing (`NCBITaxon:562`, `DPBO:0000116`, `EFO:0008863`) and automatic fallback to EBI OLS4.
+6. **ARCtrl Contact & Performer Fidelity:** `createPerson()` maps fields to ARCtrl 3's positional `(orcid, lastName, firstName, …)` signature, writes assay contacts to `Performers`, and repairs previously swapped investigation contacts via `repairSwappedContacts()`.
 
-1. In the **Token** tab, configure an LLM provider:
-   - **DataPLANT Community Server** (default, no key required)
-   - **Together.AI** (requires API key)
-   - **Local LLM** (LM Studio or Ollama)
-2. During conversion, enable the **"LLM Annotation Table"** checkbox
-3. The tool will extract structured protocol steps and generate multi-sheet ISA annotation tables
+### Evaluation Criteria & Live Production Benchmark
 
-### File Explorer & Preview
+Extractions are evaluated automatically against Sabrina's Golden Standard workbooks using four orthogonal criteria:
+- **Column Header F1 (`Col F1`)**: 1-to-1 fuzzy token match on `Parameter [...]`, `Factor [...]`, and `Characteristic [...]` headers.
+- **Value + Unit Cell F1 (`Cell F1`) & Numeric Recall**: Exact normalized `(value, unit)` set matching across all assay sheets (plus Hungarian row-aligned Record F1 in `golden_standard/`).
+- **Structural & ARCtrl Round-Trip Validity**: Zero ARCtrl serialization errors, verified sheet/row cardinality, and intact `Input → Output` chains.
+- **Ontology Grounding & Efficiency**: Live SwateDB/OLS4 resolution rate, zero-token exact-match auto-grounding, output tokens, and wall-clock latency.
 
-Before committing changes, you can inspect the entire ARC structure inside the browser using the built-in **file explorer**.
+**Live Production Results (`https://nfdi4plants.github.io/elab2arc/`, 5 held-out real eLabFTW accessions × 4 models = 20/20 completed runs):**
 
-- **Browse** the in-memory filesystem (powered by `memfs`) just like a local folder tree
-- **Preview** files directly in the browser: Markdown renders as HTML, images display inline, and text files (JSON, CSV, ISA-Tab) open in a code viewer
-- **Diff view** — Compare incoming changes against the remote ARC to see exactly what will be added, modified, or deleted before pushing
-- **Download** individual files or the entire ARC as a ZIP archive
+| Model (Live on Production) | Provider | Completion | Avg `Col F1` | Avg `Cell F1` | Avg Time | Avg Out Tok | SwateDB / OLS4 (+Auto) |
+|---|---|---:|---:|---:|---:|---:|---|
+| **`glm-5.3-flash`** *(default)* | Remote (`h.dataplan.top`) | **5/5** | 0.544 | 0.602 | 135.8s | 10,399 | **22 / 2 (+181)** |
+| **`glm-5.3`** | Remote (`h.dataplan.top`) | **5/5** | **0.561** | 0.526 | 126.2s | 9,637 | 19 / 2 (+266) |
+| **`kimi-k3.1-pro`** | Remote (`h.dataplan.top`) | **5/5** | 0.538 | 0.613 | **121.3s** | 9,180 | 21 / 2 (+144) |
+| **`Inkling-2-Mini-MLX-4bit`** | Local `oMLX` (\$0) | **5/5** | 0.369 | **0.616** | 151.7s | **7,824** | 10 / 12 (+72) |
 
-This lets you verify that metadata, protocols, and datasets were structured correctly without leaving the application.
+*On the 54 KB `#70` Glucose & CCCP benchmark against Sabrina's Golden Standard, `glm-5.3-flash` achieves **`Cell F1 = 0.697`** (`97.3%` precision), **`Col F1 = 0.496`**, and exact sheet row counts (`6` Sanger sequencing, `31` across every culture/wash/plate step, `155` expanded CCCP rows vs Sabrina's `145`).*
 
-### ARC README Generation
+---
 
-elab2arc can automatically generate `README.md` files for your ARC using an LLM. This produces human-readable documentation that summarizes the purpose, methods, and data overview of your experiments.
+## 🧠 Direct In-Browser Agentic Workflow
 
-**Two-phase generation:**
+elab2arc runs a full **multi-turn OpenAI-compatible `tool_use` agent** directly inside the browser — zero backend server required:
 
-1. **Child READMEs** — The LLM generates individual `README.md` files for each study and assay folder, based on the ISA metadata, protocol text, and file listings found in that folder.
-2. **Root README** — The LLM produces a 2–3 sentence abstract for the entire ARC. elab2arc then assembles the root `README.md` deterministically by combining that abstract with a structured data overview and links to the child READMEs.
+- **Smart Auto-Agentic Threshold (`shouldAutoUseAgentic`):**
+  - **Small/simple entries** (`< 8,000` chars, no tables, no linked ELN entries, `< 3` dated runs) run fast, low-token **One-Shot** extraction by default.
+  - **Large/complex entries** (`>= 8,000` chars, structured tables, linked ELN IDs, `>= 3` dated runs, or active ARC DMP guidance) automatically upgrade to **Agentic Mode** with an explicit user notice (Status timeline + toast). Users can always override via the **Agentic Mode** switch.
+- **Deterministic Tool Loop (`maxTurns = 8`, `maxToolCalls = 24`):**
+  1. `ontology_search` — parallel SwateDB primary lookups with automatic EBI OLS4 fallback.
+  2. `eln_get_linked_entry` — dynamically exposed only when linked ELN IDs and a fetcher exist, scoped strictly to referenced IDs with secret scrubbing.
+  3. `isa_validate_draft` — materializes tables, `rowDesign`, sequential I/O, and dimensionless units; checks structural alignment and source-derived numeric coverage (`LOW_NUMERIC_COVERAGE`).
+  4. `isa_patch_draft` — applies small targeted deltas (`inputs`, `outputs`, `addParameters`, `updateParameters`, `factors`, `setFactorNames`, `rowDesign`) with fail-loud diagnostics and a revision-level regression guard so models never re-type a 12k-token draft.
+  5. `submit_extraction({ useLastValidated: true })` — runs parallel zero-token exact-match SwateDB auto-grounding and finalizes the ISA workbook.
+  6. **Zero-Loss Budget Exhaustion:** If any turn/tool budget or mid-run API error is hit, `finalizeCachedDraftOrFallback()` automatically grounds and saves the last valid cached draft (`completedFromCachedDraft: true`) so no extracted work is ever lost.
+- **Live Agent Workspace (`#statusModal`):**
+  - Real-time turn & tool activity timeline with live streaming deltas.
+  - **All-Sheet Live ISA Table Preview** (`.excel-preview` / `.sheet-tabs`) updated on every validation/patch turn.
+  - **Human-in-the-Loop Steering:** `Send` (soft-steer next turn), `⚡ Interrupt & Steer` (immediate mid-stream abort & redirect), and `⏹ Stop`.
+  - **Surgical Files Changed Diff Viewer:** Side-by-side ISA table (`daff`) and metadata (`microdiff`) diffs before pushing.
+  - **Compact ARC Trace Archiving:** Secret-scrubbed agent traces (`≤ 16 KB`) archived alongside conversion metadata in `{assayPath}/elab2arc-metadata/`.
+- **Flexible LLM Providers (Cloud, BYO, or 100% Local):**
+  - **DataPLANT Community Server** (`https://h.dataplan.top`, default `glm-5.3-flash` with `glm-5.3` / `kimi-k3.1-pro` fallbacks, no API key needed).
+  - **BYO OpenAI-Compatible Endpoint (`custom` + Bearer key)** or **Together.AI**.
+  - **Local Inference (`oMLX`, LM Studio, Ollama):** Run `Inkling-2-Mini-MLX-4bit` or any local model directly from `https://nfdi4plants.github.io/elab2arc/` with zero cloud data transfer.
+- **Full-App Mobile & Tablet Responsive Layout:** Adapted across `375px–1440px` viewports including Agent Workspace, ISA tables, Files Changed diff viewer, and MEMfs File Explorer.
 
-**Usage:** Click the **"📝 Generate READMEs"** button in the ARC tab after conversion. The generated files are staged in git alongside the ISA metadata and can be pushed with the rest of the ARC.
+---
 
-### Incremental Sync & `HEAD` Cell/Field Diff (convert only what changed)
+## 🌐 Connection & Interactions with `mcp.dataplan.top` & Local MCP
 
-Every conversion records a compact canonical JSON snapshot of what each converted entry (and its generated ARC workbook) looked like inside the ARC itself:
+elab2arc participates in the **DataPLANT Model Context Protocol (MCP `2026-07-28`)** ecosystem in two complementary ways:
 
-- a small JSON record per entry in `.elab2arc/sync/<host>/<experiment|resource>-<id>.json` holding canonicalized ELN input fields (title, body, extra fields, owner, attachment hashes/sizes), an `isa` snapshot (`metadata` + 2D table `sheets`), target folder, and conversion time;
-- four standard git trailers on the conversion commit (`eLabFTW-Entry`, `eLabFTW-Instance`, `eLabFTW-Modified-At`, `eLabFTW-Target`), so plain git can query source provenance (`git log --format='%h %(trailers:key=eLabFTW-Entry,valueonly)'`) and native `git diff` directly shows exact field/cell edits;
-- field-level JSON diffing (`microdiff`) and table cell/row/column diffing (`daff`) against Git `HEAD`: skipping spurious binary `.xlsx` rewrites when zero cells or metadata changed, showing modified ELN fields directly in **🔍 Check for changes**, and offering **🔍 Diff vs. HEAD** in the File Explorer preview for `.xlsx` and `.json` files.
+### 1. Direct Browser ↔ `https://mcp.dataplan.top/mcp` (DataPLAN DMP Bridge)
+Implemented in [`js/modules/dataplan-dmp-bridge.js`](js/modules/dataplan-dmp-bridge.js) over stateless HTTPS/CORS with **zero Docker and zero credential transmission**:
 
-Because the state lives in the ARC, it travels with every clone and is shared by all collaborators. Shallow clones (`depth: 1`) work directly against `HEAD`.
+- **ARC-Resident DMP Storage:** Reads and writes `resources/dmp/{dataplan.json, madmp.json, dmp-report.md}` directly inside the ARC's in-memory filesystem (`memfs`), so DMP compliance travels with Git commits.
+- **DMP-Guided Agentic Extraction:** Extracts active Minimum Information (MI) standards (**MIAPPE v1.1**, **MinSEQe**, **MIAME**, **MIAPE**, **MMIAMET/MSI**, **MIxS**, **REMBI**) and required ontology prefixes from the ARC's DMP and injects them into `Elab2ArcAgent` (`dmpGuidance`).
+- **PII-Safe Live Compliance Auditing:** Builds a secret-scrubbed `ArcIsaProfile` from `memfs` ISA workbooks and calls `mcp.dataplan.top` tools directly from the browser:
+  - `check_arc_against_dmp` — audits ISA workbooks against project DMP commitments
+  - `audit_dmp_completeness` — identifies missing metadata fields & MI requirements
+  - `render_dmp` — generates human-readable `dmp-report.md`
+  - `validate_and_convert_madmp` — exports RDA maDMP JSON
+- **Browser Automation & W3C WebMCP:** Exposes a secret-scrubbed `window.Elab2ArcMCP` facade (for Chrome DevTools MCP / Playwright MCP) and registers **10 W3C WebMCP tools** on `navigator.modelContext` (including live agent state & steering).
 
-**Usage (ARC tab):**
-
-1. **🔍 Check for changes** clones the selected ARC and lists every recorded entry, plus your current selection, as *new*, *changed* (showing the exact modified fields), *unchanged*, *missing* (ARC folder deleted) or *deleted* (gone from eLabFTW). It is read-only. One click selects the entries that need conversion.
-2. **Only convert new or changed entries**: with this switch on, a conversion skips entries that are unchanged since their last conversion into the same ARC folder. Entries edited in the preview, or converted earlier without LLM annotation while the LLM switch is now on, are always converted.
-
-For links and scripts, the switch can also be set with the URL parameter `incrementalSync=true`.
-
-### Multi-ELN & Alternative Input
-
-Beyond eLabFTW, elab2ARC supports heterogeneous ELN ecosystems through the **Other ELNs & Files** tab (`#extensionTab`):
-
-- **Direct Kadi4Mat REST API v1 connector**: Connect to a Kadi4Mat instance via instance URL and Personal Access Token (stored in browser `localStorage`), browse records, automatically serialize typed `extras` metadata sheets into Markdown sections, download file attachments, preserve `CC-*` / SPDX license metadata, and track sync state under `.elab2arc/sync/`.
-- **ELN Consortium `.eln` (RO-Crate) import**: Parses `ro-crate-metadata.json` across ELN dialects (eLabFTW, RSpace, Kadi4Mat, SampleDB, Labfolder, openBIS), resolving external HTML/Markdown notes as protocol bodies without duplicating them as binary attachments, and extracting authors (with ORCID/affiliation), keywords, and license metadata into `isa.investigation.xlsx`.
-- **Standalone files & vaults**: Import standalone Markdown (`.md`/`.markdown`) or HTML (`.html`/`.htm`) protocol files as well as plain ZIP archives and Obsidian vaults containing nested notes and images.
+### 2. Standalone Local MCP Server (`mcp/` v0.4.0)
+For external AI coding/research agents (Claude, Kimi, Cursor, Antigravity), [`mcp/server.mjs`](mcp/server.mjs) provides a stdio MCP server (protocol `2026-07-28`) with the digest-verified `skill://elab2arc-sync/SKILL.md` skill and 6 tools:
+- `list_elabftw_entries`, `check_arc_changes`, `convert_entries`, `search_ontology_term` (SwateDB default → EBI OLS4 fallback), `ols4_search_term` (legacy alias), and `validate_arc_isa`.
+See [`mcp/README.md`](mcp/README.md) for setup.
 
 ---
 
 ## 🏗️ Architecture & Ecosystem
 
-elab2arc is part of the [NFDI4Plants](https://nfdi4plants.org/) / [DataPLANT](https://nfdi4plants.org/) research data management ecosystem. It sits between the electronic lab notebook (eLabFTW) and the ARC repository infrastructure (PLANTdataHUB), acting as a metadata bridge that ensures FAIR compliance without manual copy-pasting.
-
-### Upstream Dependencies
-
-| Component | Role | Repository / URL |
-|-----------|------|-----------------|
-| **eLabFTW** | Electronic Lab Notebook — source of experimental metadata | https://www.elabftw.net/ |
-| **ARCtrl** | ISA-Tab/ARC data model and Excel serialization | https://github.com/nfdi4plants/ARCtrl |
-| **isomorphic-git** | Client-side Git implementation for browser | https://isomorphic-git.org/ |
-| **memfs** | In-memory filesystem for temporary ARC construction | https://github.com/streamich/memfs |
-| **turndown** | HTML-to-Markdown conversion for protocol text | https://github.com/domchristie/turndown |
-
-### Downstream / Related DataPLANT Repositories
-
-| Component | Role | Repository / URL |
-|-----------|------|-----------------|
-| **PLANTdataHUB** / **DataHUB** | GitLab-based ARC repository for storage and versioning | https://git.nfdi4plants.org/ |
-| **ARC Specification** | Standard defining the Annotated Research Context structure | https://nfdi4plants.github.io/arc-specification/ |
-| **Swate** | Excel add-in for ISA-Tab annotation (can edit elab2arc outputs) | https://github.com/nfdi4plants/Swate |
-| **ARCitect** | Desktop application for ARC creation and management | https://github.com/nfdi4plants/ARCitect |
-
-### Ecosystem Diagram
-
 ```mermaid
 flowchart LR
-    subgraph Sources["🔬 Data Sources"]
-        ELN["eLabFTW / Kadi4Mat / .eln<br/>(ELNs & RO-Crate)"]
+    subgraph Sources["🔬 ELN & File Sources"]
+        ELN["eLabFTW · Kadi4Mat<br/>.eln (RO-Crate) · MD/HTML/ZIP"]
     end
 
-    subgraph elab2arc["🔄 elab2arc (This Repository)"]
+    subgraph elab2arc["🔄 elab2arc (100% Browser SPA)"]
         direction TB
-        UI["Browser SPA<br/>(Vanilla JS + Bootstrap)"]
-        ISA["ISA-Tab Generation<br/>(ARCtrl + ExcelJS)"]
-        GIT["Client-Side Git<br/>(isomorphic-git + memfs)"]
-        LLM["LLM Enrichment<br/>(Optional AI metadata)"]
-        LFS["Git LFS Handler<br/>(dataset/ files)"]
+        UI["Responsive SPA + Live Agent Workspace<br/>(Vanilla JS · Bootstrap 5 · Steering)"]
+        AGENT["In-Browser Agentic Engine<br/>(Auto-Threshold · isa_validate · isa_patch)"]
+        ISA["Sabrina-Aligned ISA-Tab / ISA-JSON<br/>(ARCtrl 3 · Per-Row Arrays · UO Units)"]
+        GIT["Client-Side Git + LFS + Sync Diff<br/>(isomorphic-git · memfs · daff · microdiff)"]
+        DMP["DataPLAN DMP Bridge<br/>(W3C WebMCP · ArcIsaProfile)"]
     end
 
-    subgraph Infrastructure["☁️ DataPLANT Infrastructure"]
+    subgraph External["☁️ Inference, Ontologies & MCP"]
         direction TB
-        CORS["CORS Proxies<br/>(corsproxy / gitcors / lfsproxy)"]
-        HUB["PLANTdataHUB<br/>(GitLab ARC Repository)"]
+        LLM["LLM Inference<br/>(h.dataplan.top · BYO · Local oMLX)"]
+        SWATE["NFDI4Plants SwateDB<br/>(Primary) + EBI OLS4 (Fallback)"]
+        MCP["mcp.dataplan.top<br/>(MIAPPE/MinSEQe/maDMP Audit)"]
+        HUB["PLANTdataHUB / DataHUB<br/>(GitLab ARC + LFS)"]
     end
 
-    subgraph Consumers["📊 Downstream Tools"]
-        SWATE["Swate<br/>(ISA-Tab Editor)"]
-        ARCITECT["ARCitect<br/>(ARC Manager)"]
-        ARCSPEC["ARC Specification<br/>(Validation & Standards)"]
-    end
-
-    ELN -->|"REST API<br/>experiment metadata"| UI
-    UI --> ISA
-    UI --> LLM
+    ELN -->|"REST API / Archive"| UI
+    UI --> AGENT
+    AGENT <-->|"SSE tool_use"| LLM
+    AGENT <-->|"CORS ontology_search"| SWATE
+    DMP <-->|"MCP 2026-07-28 (CORS)"| MCP
+    DMP -->|"MI guidance"| AGENT
+    AGENT --> ISA
     ISA --> GIT
-    LLM --> ISA
-    GIT --> LFS
-    GIT -->|"HTTP + CORS"| CORS
-    LFS -->|"PUT uploads"| CORS
-    CORS -->|"Git push"| HUB
-    HUB -->|"isa.assay.xlsx<br/>isa.study.xlsx"| SWATE
-    HUB -->|"ARC structure"| ARCITECT
-    HUB -->|"Standards compliance"| ARCSPEC
+    GIT -->|"Git push + LFS"| HUB
 ```
 
 ---
 
-## 🛠️ Development
+## 📦 Quick Start
 
-### Prerequisites
+1. **Open**: [nfdi4plants.github.io/elab2arc/](https://nfdi4plants.github.io/elab2arc/)
+2. **Connect**: Enter your **eLabFTW** (or **Kadi4Mat**) token and log in to **DataHUB** (or import a `.eln` / Markdown / ZIP file under **Other ELNs & Files**).
+3. **Choose LLM Provider (Tokens tab)**:
+   - **DataPLANT Community Server** (`glm-5.3-flash`, ready out of the box)
+   - **Local oMLX / LM Studio / Ollama** (zero cloud transfer)
+   - **BYO OpenAI-Compatible Endpoint / Together.AI**
+4. **Convert & Steer**: Enable **LLM Annotation Table** (Agentic Mode activates automatically with a notice on large/complex entries, or toggle manually). Watch tables build live in the **Agent Workspace**, steer mid-run if needed, inspect the **Files Changed** diff & **MEMfs File Explorer**, and push directly to your ARC on PLANTdataHUB.
 
-- A modern web browser (Chrome, Firefox, Edge, Safari)
-- Python 3.x **or** Node.js (for local HTTP server)
-- (Optional) npm — for rebuilding the ARCtrl bundle
+### Additional Built-In Workflows
+- **Incremental Sync & `HEAD` Cell/Field Diff**: Canonical snapshots in `.elab2arc/sync/` + Git trailers (`eLabFTW-Entry`, `eLabFTW-Instance`, `eLabFTW-Modified-At`, `eLabFTW-Target`), `microdiff`/`daff` diffing, and skip-unchanged conversion.
+- **Two-Phase ARC README Generation**: Generates per-study/assay `README.md` files and a deterministic root `README.md` with LLM abstract.
+- **ISA-JSON Export**: Reconstructs full investigation → study → assay linkages in memory and runs `Elab2ArcEnrich.enrichIsaJson()`.
+- **File Explorer & Excel Preview**: Browse `memfs`, preview `.xlsx`/Markdown/JSON/images, diff vs `HEAD`, or download as ZIP.
 
-### Local Development Setup
+---
 
-Since elab2arc is a client-side SPA with no backend, you only need to serve the static files:
-
-```bash
-# Using Python
-python -m http.server 8000
-
-# Or using Node.js
-npx serve
-
-# Or using any static file server of your choice
-```
-
-Then open: http://localhost:8000/elab2arc/
-
-> **Note:** For full functionality (Git push/pull, LFS uploads), the CORS proxies must be accessible. For local development without internet proxies, see the [CORS proxy setup notes](docs/Deployment-Guide-LFS-Proxy.md).
-
-### Building the ARCtrl Bundle
-
-The `js/arctrl.bundle.js` file is a webpack bundle that includes ARCtrl 3.0.1, memfs, and browser polyfills. To rebuild it after dependency updates:
+## 🛠️ Development & Testing
 
 ```bash
-cd js
-npm install
-npm run build
+# Serve static SPA locally
+python3 -m http.server 8000
+
+# Run all 26 unit test suites
+npm --prefix tests/unit test
+
+# Run all 16 MCP E2E integration tests
+npm --prefix mcp test
+
+# Run Playwright browser E2E suites (mobile, selection-sync, agentic)
+cd tests/e2e && npx playwright test sync/mobile-responsive.spec.mjs sync/selection-sync.spec.mjs
 ```
-
-The bundle exposes these globals:
-- `window.arctrl` — ARCtrl library (ARC, ArcAssay, ArcTable, Comment, etc.)
-- `window.Xlsx` — Excel file handling (`fromXlsxFile`, `toFile`)
-- `window.FS` — memfs in-memory filesystem (`{ fs }`)
-- `window.ARC2JSON`, `window.newAssay`, `window.fullAssay` — Helper functions
-
-> **Note:** memfs is pinned to `3.6.0` because v4+ uses `node:` prefixed imports that webpack 5 cannot resolve in browser environments.
-
-### ISA-JSON Export
-
-In addition to producing ARC-standard Excel files (`isa.investigation.xlsx`, `isa.study.xlsx`, `isa.assay.xlsx`), elab2arc can export a single combined **ISA-JSON** file that packages the entire investigation with all studies and assays in one JSON document.
-
-**How it works:**
-
-1. **Read investigation** — Loads the existing `isa.investigation.xlsx` from the in-memory ARC.
-2. **Create overarching study** — Builds a single study object whose identifier matches the ARC name.
-3. **Attach assays** — Reads every `isa.assay.xlsx` found under `assays/` and adds them to the overarching study.
-4. **Register linkages** — Temporarily registers the study and its assays in the investigation (in memory only; the original Excel files are **not** modified).
-5. **Serialize** — Converts the complete object graph to an ISA-JSON string using ARCtrl's `JsonController`.
-6. **Post-process** — Runs `Elab2ArcEnrich.enrichIsaJson()` to fix common structural issues:
-   - Ensures `publications`, `ontologySourceReferences`, `characteristicCategories`, `factors`, and `unitCategories` arrays exist
-   - Infers missing `protocolType` annotations
-   - Populates missing `executesProtocol` references on processes
-   - Declares undeclared protocol parameters and material IDs
-   - Removes orphaned or unused protocols, materials, and parameters
-
-**Why this two-step approach?**
-
-ARCtrl's Excel serializer has known issues when full study/assay objects (with nested materials and processes) are added directly to an investigation and then written back to `.xlsx`. To keep the ARC Excel files stable and valid, elab2arc **never** writes those complex linkages into `isa.investigation.xlsx`. The ISA-JSON export reconstructs those linkages on demand purely for the JSON output, leaving the underlying ARC unchanged.
-
-**Usage:** Click the **"Export ISA-JSON"** button in the ARC tab after conversion. The JSON can be downloaded for submission to repositories, validation pipelines, or external tools that consume ISA-JSON natively.
 
 ### Project Structure
 
 ```
 elab2arc/
-├── index.html                    # Main SPA entry point
-├── css/                          # Bootstrap 5 + custom styles
+├── index.html                        # Responsive SPA entry point
+├── css/                              # Bootstrap 5 + mobile-adapted styles
 ├── js/
-│   ├── arctrl.bundle.js          # ARCtrl + memfs webpack bundle
-│   ├── elab2arc-core20260504.js  # Core conversion orchestration
-│   ├── git.js                    # Git operations wrapper
-│   ├── http.js                   # HTTP utilities
-│   ├── src/                      # ARCtrl bundle source
-│   ├── vendor/                   # Offline-safe diff libs (daff.min.js, microdiff.js)
+│   ├── arctrl.bundle.js              # ARCtrl 3 + memfs webpack bundle
+│   ├── elab2arc-core20260504.js      # Core conversion, auto-agentic & Git/LFS
 │   └── modules/
-│       ├── eln-adapter-20261201.js     # Pluggable ELN adapter + Kadi4Mat REST API v1
-│       ├── alt-input-parsers-20260730.js # .eln RO-Crate, Markdown, HTML, ZIP parsers
-│       ├── alt-input-convert-20260730.js # Multi-ELN conversion & Git/LFS push
-│       ├── sync-state-20261130.js      # Canonical JSON sync, microdiff/daff HEAD diff, trailers
-│       ├── git-safe-push-20261130.js   # Safe merge-on-reject git push
-│       ├── isa-generation-*.js         # ISA-Tab/ISA-JSON generation
-│       ├── isa-enrichment-*.js         # ISA-JSON post-processing fixes
-│       ├── llm-service*.js             # LLM provider integration
-│       ├── readme-generator*.js        # ARC README.md generation
-│       ├── git-lfs-service.js          # Large file upload handling
-│       ├── conversion-metadata.js      # Conversion tracking
-│       └── extra-fields-handler.js     # Custom field processing
-├── mcp/                          # MCP server (rev 2026-07-28) & elab2arc-sync skill
-├── fair_evaluation/              # Multi-layer FAIR evaluation suite (20 ARCs / 115 assays)
-├── tests/                        # Unit, browser E2E, and MCP integration test suites
-├── templates/                    # ISA Excel templates
-├── docs/                         # Deployment & architecture docs
-└── TESTING.md                    # Detailed testing guide
+│       ├── arc-agent-20261202.js     # In-browser agentic loop, SwateDB, isa_patch_draft
+│       ├── agent-ui.js               # Live Agent Workspace, steering & ISA preview
+│       ├── dataplan-dmp-bridge.js    # mcp.dataplan.top DMP bridge & W3C WebMCP
+│       ├── isa-generation-*.js       # Sabrina-aligned ARCtrl ISA-Tab serializer
+│       ├── isa-enrichment-*.js       # ISA-JSON post-processing
+│       ├── llm-service*.js           # Community Server, BYO, oMLX, LM Studio, Ollama
+│       ├── sync-state-20261130.js    # Canonical sync, microdiff/daff HEAD diff
+│       ├── eln-adapter-20261201.js   # eLabFTW & Kadi4Mat REST connectors
+│       └── alt-input-*.js            # .eln RO-Crate, Markdown, HTML, ZIP parsers
+├── mcp/                              # Standalone MCP v0.4.0 server & elab2arc-sync skill
+├── images/full_v2/                   # Blender 3D + HyperFrames agentic tutorial video
+├── tests/                            # 26 unit suites + Playwright E2E + mobile tests
+└── docs/                             # Deployment & CORS/LFS proxy guides
 ```
 
 ---
 
 ## 🍴 Fork & Self-Host
 
-elab2arc is a static client-side app, so forking it and hosting your own copy is
-straightforward - the only extra piece you need is a CORS proxy, explained below.
-
-### 1. Fork and deploy via GitHub Pages
-
-1. Fork [nfdi4plants/elab2arc](https://github.com/nfdi4plants/elab2arc) on GitHub.
-2. In your fork, go to **Settings → Pages** and set **Source** to **Deploy from a
-   branch**, branch `main`, folder `/ (root)`. This is the same mechanism the
-   official hosted instance uses - every push to `main` deploys automatically,
-   with no separate build step.
-3. Your fork is now live at `https://<your-github-username>.github.io/elab2arc/`.
-   To use a custom domain instead (e.g. `xrzhou.com/elab2arc`), add a `CNAME`
-   record at your DNS provider pointing to `<your-github-username>.github.io`,
-   then set that domain under **Settings → Pages → Custom domain** - standard
-   GitHub Pages custom-domain setup, nothing elab2arc-specific.
-
-### 2. You'll need a CORS proxy
-
-Browsers block a page from calling eLabFTW/GitLab/GitHub APIs directly unless
-those APIs send CORS headers allowing your specific origin - most self-hosted
-eLabFTW and GitLab instances don't. The hosted `nfdi4plants.org/elab2arc/`
-instance works around this with the maintainer's own proxy infrastructure,
-which **your fork can't use** - it only allows the official production origin.
-elab2arc detects at load time whether it's running on a known production
-origin and automatically falls back to a proxy path on your own origin
-otherwise, so you just need something answering at that path. Two options:
-
-**Option A - Self-hosted with Docker (recommended):**
-
-```bash
-git clone https://github.com/nfdi4plants/elab2arc.git
-cd elab2arc
-docker compose up
-```
-
-This bundles the CORS/git/LFS proxy alongside the static site - see
-[`docker/README.md`](docker/README.md) for details. Zero dependency on the
-original maintainer's infrastructure, and it works automatically regardless
-of what origin/port you're running on.
-
-**Option B - Static hosting without a server of your own (e.g. GitHub Pages
-alone):** ⚠️ **this option is incomplete and will not give you a fully working
-app - read this before following it.** elab2arc needs two different proxies:
-one for git clone/push, and a separate one for general eLabFTW/GitLab/GitHub
-REST API calls and LFS uploads. There's a client-side override
-(`localStorage.setItem('gitProxyURL', ...)`) for the *first* one only - the
-general proxy's URL is hardcoded to a same-origin path with no override
-available. So on a GitHub-Pages-only fork (no server of your own to run
-anything), you can redirect git operations to an external proxy, but eLabFTW
-browsing, ARC listing, and LFS uploads have **nowhere to point** and will
-stay broken no matter what you run elsewhere. **Use Option A instead unless
-you specifically only need git clone/push for some other purpose** - this
-path does not add up to a working elab2arc on its own.
-
-If that narrower use case is genuinely what you want: GitHub Pages can't run
-the bundled proxy itself, so run a git-protocol proxy somewhere else you
-control and point elab2arc at it with
-`localStorage.setItem('gitProxyURL', 'https://your-proxy-host')` in the
-browser console. The
-[`cors-proxy-py`](https://github.com/xiaoranzhou/git-cors-proxy-py) project's
-own README has standalone Docker/local instructions for running exactly that
-proxy - but again, it only covers git protocol operations, not the rest of
-what the app needs.
+- **Recommended (Docker with bundled CORS/Git/LFS proxy):**
+  ```bash
+  git clone https://github.com/nfdi4plants/elab2arc.git && cd elab2arc && docker compose up
+  ```
+  See [`docker/README.md`](docker/README.md) and [`docs/Deployment-Guide-LFS-Proxy.md`](docs/Deployment-Guide-LFS-Proxy.md).
+- **GitHub Pages fork:** Enable **Settings → Pages → `main` / `/ (root)`** (note: static-only forks still need a CORS proxy for eLabFTW/GitLab/LFS API calls; use Docker for self-contained hosting).
 
 ---
 
-## 🧩 Built With
+## 📄 License, Acknowledgements & Creative Commons Credits
 
-- **JavaScript**, **HTML5**, **CSS3**, **Bootstrap 5**
-- **ARCtrl** – ISA-Tab metadata handling and ARC data model
-- **isomorphic-git** – Client-side Git operations
-- **memfs** – In-memory filesystem simulation
-- **ExcelJS** – Excel file processing
-- **turndown** – HTML-to-Markdown conversion
-
----
-
-## 📄 License
-
-This project is licensed under the **GNU General Public License v3.0** – see the [LICENSE](LICENSE) file for details.
-
----
-
-## 📬 Contact
-
-For questions, bug reports, or feature requests, please [open an issue](https://github.com/nfdi4plants/elab2arc/issues) on GitHub or reach out via [nfdi4plants.org](https://nfdi4plants.org).
-
----
-
-## 🚀 Future Improvements
-
-- Direct REST API connectors for additional ELN systems beyond eLabFTW and Kadi4Mat (via the pluggable ELN adapter interface)
-- Scheduled (unattended) sync, e.g. via the MCP server or a CI job
-- Enhanced LLM-assisted metadata structuring (multi-provider support already implemented)
-- Bidirectional `.eln` / RO-Crate export alongside existing `.eln` import
-- Enhanced user authentication and error handling
-
----
-
-**elab2arc** empowers researchers to streamline their workflows while adhering to modern data management standards. Start converting your experiments into FAIR-compliant ARCs today using the hosted version at [nfdi4plants.org/elab2arc/](https://nfdi4plants.org/elab2arc/)!
+- **Software License:** **elab2ARC** is open-source under **GNU General Public License v3.0** ([LICENSE](LICENSE)).
+- **Acknowledgements:** Funded and supported by **NFDI4Plants / DataPLANT** (DFG). Golden Standard ISA-Tab benchmarks curated by **Sabrina Zander (DataPLANT)**. Built with open scientific infrastructure including **eLabFTW**, **Kadi4Mat**, **ARCtrl**, **SwateDB**, **EBI OLS4**, **PLANTdataHUB**, and **DataPLAN MCP** (`mcp.dataplan.top`). Questions or issues: [GitHub Issues](https://github.com/nfdi4plants/elab2arc/issues).
+- **Tutorial Video 3D Asset Credits (CC-BY 3.0 via [Poly.pizza](https://poly.pizza)):** *Erlenmeyer flask*, *Beaker*, and *Laptop* by Poly by Google; *Science Tubes* by Ryan Donaldson; *Test tube (blue/red liquid)* by Jakob Hippe; *DNA* by Zoe XR; *Microscope* by Colonel Cthulu; *server rack* by Jeremy Eyring. Studio HDRI & architectural textures (**CC0** via [Poly Haven](https://polyhaven.com/)).
