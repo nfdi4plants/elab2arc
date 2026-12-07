@@ -30,9 +30,28 @@
     return Number.isSafeInteger(n) && n > 0 ? n : null;
   }
 
+  function renderInArcBadge(status, arcSelected) {
+    if (!arcSelected && !status) {
+      return '<span class="text-muted small">choose an ARC in the ARCs tab</span>';
+    }
+    const norm = String(status || '').toLowerCase();
+    if (norm === 'unchanged' || norm === 'already converted') {
+      return '<span class="badge bg-light text-dark border">already converted</span>';
+    }
+    if (norm === 'changed') {
+      return '<span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">changed</span>';
+    }
+    if (norm === 'new') {
+      return '<span class="badge bg-success-subtle text-success border border-success-subtle">new</span>';
+    }
+    return '<span class="text-muted small">choose an ARC in the ARCs tab</span>';
+  }
+
   function renderElabTableRows(entries, typeKey, config, opts = {}) {
     if (!Array.isArray(entries) || !config) return '';
     const previewCache = opts.previewCache || null;
+    const syncStatusMap = opts.syncStatusMap || null;
+    const arcSelected = Boolean(opts.arcSelected);
     const rows = [];
 
     for (const entry of entries) {
@@ -40,14 +59,16 @@
       const numericId = safeIntId(entry.id);
       const safeIdAttr = escapeHtml(numericId !== null ? numericId : entry.id);
       const safeType = escapeHtml(typeKey);
+      const normType = String(typeKey || '').toLowerCase();
       const shortPrefix = escapeHtml(config.short || '');
       const checkboxId = `check${shortPrefix}${safeIdAttr}`;
+      const statusKey = `${normType}:${safeIdAttr}`;
+      const rowSyncStatus = syncStatusMap ? syncStatusMap[statusKey] : '';
 
       const previewBtn = config.hasPreview
-        ? `<button class="btn btn-sm " type="button"
-                    data-bs-toggle="offcanvas"
+        ? `<button class="btn btn-sm btn-outline-secondary" type="button"
+                    data-bs-toggle="modal"
                     data-bs-target="#elabPreviewCanvas"
-                    aria-controls="elabPreviewCanvas"
                     data-id="${safeIdAttr}"
                     data-type="${safeType}"
                     id="preview${shortPrefix}${safeIdAttr}"
@@ -74,16 +95,21 @@
         ? `<div class="elab-linked-slot" id="linked${safeType}${safeIdAttr}"></div>`
         : '';
 
+      const typeBadgeClass = normType === 'resource'
+        ? 'bg-info-subtle text-info-emphasis border border-info-subtle'
+        : 'bg-primary-subtle text-primary-emphasis border border-primary-subtle';
+
       rows.push(`
-          <tr class="elab-entry-row">
-            <th scope="row" class="elab-col-type" data-label="Type">${escapeHtml(config.displayName)}</th>
+          <tr class="elab-entry-row" data-entry-type="${safeType}" data-entry-id="${safeIdAttr}">
+            <th scope="row" class="elab-col-type" data-label="Type"><span class="badge ${typeBadgeClass} fw-normal">${escapeHtml(config.displayName)}</span></th>
             <td class="elab-col-id" data-label="ID">${safeIdAttr}</td>
             <td class="elab-col-name" data-label="Name"><a href="javascript:void(0)" onclick="elabPreview(this)" data-id="${safeIdAttr}" data-type="${safeType}">${escapeHtml(entry.title)}</a></td>
             <td class="elab-col-date" data-label="Date">${escapeHtml(entry.date)}</td>
             <td class="elab-col-author" data-label="Author">${escapeHtml(entry.fullname)}</td>
-            <td class="elab-col-actions" data-label="Actions">
+            <td class="elab-col-inarc" data-label="In ARC" data-inarc-key="${escapeHtml(statusKey)}">${renderInArcBadge(rowSyncStatus, arcSelected)}</td>
+            <td class="elab-col-actions" data-label="Selection/Preview">
               <div class="elab-action-bar">
-                <div class="form-check form-check-inline elab-select-check">
+                <div class="form-check form-check-inline elab-select-check mb-0">
                   <input class="form-check-input" type="checkbox"
                         data-id="${safeIdAttr}"
                         data-type="${safeType}"
@@ -255,6 +281,7 @@
   return {
     escapeHtml,
     safeIntId,
+    renderInArcBadge,
     renderElabTableRows,
     renderLinkedItemsHtml,
     renderSyncCheckHtml,

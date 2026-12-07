@@ -24,6 +24,7 @@ video {
   <link href="./css/bs5-intro-tour.css?v=20260505" rel="stylesheet" />
   <link href="./css/MEMfsGUI0929.css?v=20261205e" rel="stylesheet" />
   <link href="./css/elabGUI1305.css?v=20261205f" rel="stylesheet" />
+  <link href="./css/redesign-20261207.css?v=20261207a" rel="stylesheet" />
 
   <!-- Diff2html for version comparison -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/diff2html/bundles/css/diff2html.min.css" />
@@ -167,89 +168,301 @@ video {
 
     <div name="tab" class="justify-content-center align-items-center" id="elabftwTab">
 
-      <h2 class="text-center">Please choose your eLabFTW experiments or resources</h2>
+      <div class="d-flex flex-wrap align-items-baseline justify-content-between mb-2">
+        <div>
+          <h2 class="mb-0">Choose entries to convert</h2>
+          <p class="text-muted small mb-0">Pick entries from eLabFTW, import an exported file, or connect another ELN.</p>
+        </div>
+      </div>
 
-      <div class="justify-content-center align-items-center mt-1" >
-        <div class="col-lg-12">
-          <div class="table-search-toolbar d-flex flex-wrap align-items-center gap-2 mb-2" role="search" aria-label="Search eLabFTW entries">
-            <input class="form-control form-control-sm table-search-input" type="search" id="elabSearch" placeholder="Search eLabFTW entries by name…" aria-label="Search eLabFTW entries">
-            <div class="table-search-actions d-flex gap-2">
-              <button id="elabSearchBtn" class="btn btn-sm btn-outline-primary"
+      <!-- E1: Prominent default eLabFTW source card + two compact secondary source cards -->
+      <div class="source-cards-row mb-2" id="elabSourceCards" role="tablist" aria-label="Entry source">
+        <div class="card source-card source-card-active" id="sourceCardElabftw" role="tab" tabindex="0"
+          aria-selected="true" data-source="elabftw">
+          <div class="card-body py-2 px-3 d-flex align-items-center justify-content-between gap-2">
+            <div>
+              <div class="d-flex align-items-center gap-2">
+                <span class="source-card-title">eLabFTW</span>
+                <span class="badge bg-success-subtle text-success border border-success-subtle fw-normal">Default</span>
+              </div>
+              <div class="source-card-sub">Fetch experiments &amp; resources directly from your eLabFTW API</div>
+            </div>
+            <span class="badge bg-success rounded-pill" id="sourceCardElabBadge">Active</span>
+          </div>
+        </div>
+
+        <div class="card source-card" id="sourceCardFile" role="tab" tabindex="0"
+          aria-selected="false" data-source="file">
+          <div class="card-body py-2 px-3">
+            <div class="source-card-title">From a file</div>
+            <div class="source-card-sub">.eln export, eLabFTW zip, Markdown, HTML, PDF</div>
+          </div>
+        </div>
+
+        <div class="card source-card" id="sourceCardOtherEln" role="tab" tabindex="0"
+          aria-selected="false" data-source="other-eln">
+          <div class="card-body py-2 px-3">
+            <div class="d-flex align-items-center gap-2">
+              <span class="source-card-title">Other ELN</span>
+              <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle fw-normal">experimental</span>
+            </div>
+            <div class="source-card-sub">Kadi4Mat via REST API</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- E2: Connection status bar right under the source cards -->
+      <div class="elab-connection-bar d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3" id="elabConnectionBar">
+        <div class="d-flex flex-wrap align-items-center gap-2">
+          <span class="badge bg-secondary" id="elabConnStatusBadge">checking…</span>
+          <span id="elabConnSummary" class="text-body">eLabFTW — not configured yet</span>
+          <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle d-none" id="elabDemoBadge">demo account</span>
+        </div>
+        <a href="#token" id="elabChangeTokensLink" class="small text-decoration-none"
+          onclick="event.preventDefault(); window.history.pushState('', '', window.location.pathname + '#token'); showTab('tokenTab');">change in Tokens</a>
+      </div>
+
+      <!-- Source Panel 1: eLabFTW API table (default) -->
+      <div id="sourcePanelElabftw">
+        <!-- E3: Search + Reset + segmented type filter + select all shown -->
+        <div class="elab-toolbar-wrap d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2" role="search" aria-label="Search eLabFTW entries">
+          <div class="d-flex flex-wrap align-items-center gap-2 flex-grow-1">
+            <input class="form-control form-control-sm table-search-input" style="max-width: 320px;" type="search"
+              id="elabSearch" placeholder="Search eLabFTW entries by name…" aria-label="Search eLabFTW entries">
+            <div class="table-search-actions d-flex gap-1">
+              <button id="elabSearchBtn" class="btn btn-sm btn-outline-primary" type="button"
                 onclick="updateelabList(document.getElementById('elabSearch').value)">Search</button>
-              <button id="elabSearchResetBtn" class="btn btn-sm btn-secondary" onclick="fillElabTable()">Reset</button>
+              <button id="elabSearchResetBtn" class="btn btn-sm btn-outline-secondary" type="button"
+                onclick="document.getElementById('elabSearch').value=''; fillElabTable()">Reset</button>
+            </div>
+            <div class="btn-group btn-group-sm ms-lg-2" role="group" aria-label="Filter entry type" id="elabTypeFilterGroup">
+              <button type="button" class="btn btn-outline-secondary active" data-type-filter="all" id="elabFilterAllBtn">All</button>
+              <button type="button" class="btn btn-outline-secondary" data-type-filter="experiment" id="elabFilterExpBtn">Experiments</button>
+              <button type="button" class="btn btn-outline-secondary" data-type-filter="resource" id="elabFilterResBtn">Resources</button>
             </div>
           </div>
-          <div class="rounded border table-scroll-x selection-table-wrap">
-
-            <table class="table table-striped table-hover border-0 mb-0 mobile-card-table elab-selection-table">
-              <thead class="align-middle">
-                <tr>
-                  <th scope="col">Type</th>
-                  <th scope="col">ID</th>
-                  <th scope="col">Name</th>
-                  <th scope="col">Creation Date</th>
-                  <th scope="col">Author</th>
-                  <th scope="col">Selection/Preview</th>
-                </tr>
-              </thead>
-              <tbody id="elabTable">
-                <tr class="mobile-empty-row">
-                  <td colspan="6" class="text-muted">No eLabFTW experiments/resources available. Use <a href="#token">Token tab</a> to add an eLabFTW API key</td>
-                </tr>
-
-              </tbody>
-            </table>
+          <div class="form-check mb-0">
+            <input class="form-check-input" type="checkbox" id="elabSelectAllShown">
+            <label class="form-check-label small" for="elabSelectAllShown">select all shown</label>
           </div>
         </div>
 
+        <div class="rounded border table-scroll-x selection-table-wrap">
+          <table class="table table-striped table-hover border-0 mb-0 mobile-card-table elab-selection-table align-middle">
+            <thead class="align-middle">
+              <tr>
+                <th scope="col">Type</th>
+                <th scope="col">ID</th>
+                <th scope="col">Name</th>
+                <th scope="col">Creation Date</th>
+                <th scope="col">Author</th>
+                <th scope="col">In ARC</th>
+                <th scope="col">Selection/Preview</th>
+              </tr>
+            </thead>
+            <tbody id="elabTable">
+              <tr class="mobile-empty-row">
+                <td colspan="7" class="text-muted">No eLabFTW experiments/resources available. Use <a href="#token">Token tab</a> to add an eLabFTW API key</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- E4: Dashed drop zone directly under the eLabFTW table -->
+        <div class="elab-dropzone mt-2" id="elabQuickDropzone" role="button" tabindex="0"
+          aria-label="Drop an eLabFTW export (.eln) here or choose a file">
+          <span>No API access? Drop an eLabFTW export (<code>.eln</code>) here or
+            <a href="#" id="elabQuickChooseFileLink" class="fw-semibold">choose a file</a>.
+            Other files and ELNs:
+            <a href="#" id="elabQuickOpenFileSourceLink" class="fw-semibold">From a file</a>.
+          </span>
+          <input type="file" id="elabQuickDropInput" class="d-none" accept=".eln,.zip,.md,.markdown,.html,.htm,.pdf,.png,.jpg,.jpeg,.webp">
+        </div>
       </div>
 
-      <div class="border row text-center p-3 mt-1  convert-container rounded justify-content-center align-items-end ">
-        <div class="col-lg-3 ">
-          <label for="elabExperimentid" class="form-label">
-            <button class="border-0 bg-white text-success " type="button" data-bs-toggle="offcanvas"
-              data-bs-target="#experimentIdCanvas" aria-controls="experimentIdCanvas">
-              Selected eLabFTW Experiment ID&nbsp;ℹ️</button>
-          </label>
-          <textarea type="text" name="elabid" class="form-control " autocomplete="username" id="elabExperimentid"
-            aria-describedby="elabexpHelp" oninput="elabListSync()" onchange="elabCheckSync()"></textarea>
-          <div id="elabexpHelp" class="form-text d-none">Experiment ID can be found in the address bar of the browser.
+      <!-- Source Panel 2 (E5): From a file (with entry preview + warnings + checkboxes) -->
+      <div id="sourcePanelFile" class="d-none">
+        <div class="card mb-3">
+          <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+            <span class="fw-semibold">Import from a file (<code>.eln</code> export, eLabFTW zip, Markdown, HTML, PDF)</span>
+            <span class="badge bg-light text-secondary border fw-normal">Local parsing in browser</span>
+          </div>
+          <div class="card-body">
+            <div class="mb-3">
+              <label for="extFileInput" class="form-label small fw-semibold">Choose an archive or protocol file</label>
+              <input type="file" class="form-control form-control-sm" id="extFileInput"
+                accept=".eln,.zip,.md,.markdown,.html,.htm,.pdf,.png,.jpg,.jpeg,.webp">
+            </div>
+
+            <div id="extFormatSummary" class="mb-2"></div>
+
+            <div id="extGroupingRow" class="mb-3 d-none">
+              <label for="extGroupingSelect" class="form-label small fw-semibold">Grouping (vaults only)</label>
+              <select class="form-select form-select-sm" id="extGroupingSelect" style="max-width: 340px;">
+                <option value="whole-vault">Whole vault = one experiment</option>
+                <option value="top-folder">Top-level folder = one experiment</option>
+                <option value="per-note">Every note = one experiment</option>
+              </select>
+            </div>
+
+            <!-- E5: Detected entries preview with warnings & selection checkboxes -->
+            <div id="filePreviewPanel" class="d-none border rounded p-3 bg-light mb-3">
+              <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+                <strong class="small" id="filePreviewTitle">Detected entries</strong>
+                <div class="form-check mb-0">
+                  <input class="form-check-input" type="checkbox" id="filePreviewSelectAll" checked>
+                  <label class="form-check-label small" for="filePreviewSelectAll">Select all detected</label>
+                </div>
+              </div>
+              <div id="filePreviewWarnings" class="mb-2"></div>
+              <div class="table-responsive bg-white border rounded">
+                <table class="table table-sm table-hover align-middle mb-0">
+                  <thead class="table-light">
+                    <tr>
+                      <th style="width: 2.25rem;">Use</th>
+                      <th>Title</th>
+                      <th>Type</th>
+                      <th>Preview / Warnings</th>
+                    </tr>
+                  </thead>
+                  <tbody id="filePreviewEntriesTable"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="d-flex flex-wrap align-items-center gap-2">
+              <button type="button" class="btn btn-primary btn-sm" id="extConvertBtn" disabled>
+                Convert Selected File Entries to ARC
+              </button>
+              <span class="small text-muted">Select your target ARC in the <a href="#arc" onclick="event.preventDefault(); showTab('arcTab');">ARCs tab</a> first.</span>
+            </div>
+
+            <details class="mt-3">
+              <summary class="small text-muted" style="cursor:pointer;">File import log</summary>
+              <pre id="extLogPanel" class="border rounded p-2 mt-2 mb-0" style="height:18vh; overflow-y:auto; background:#f8f9fa; font-size:12px;"></pre>
+            </details>
           </div>
         </div>
-        <div class="col-lg-3 ">
-          <label for="elabResourceid" class="form-label">
-            <button class="border-0 bg-white text-success " type="button" data-bs-toggle="offcanvas"
-              data-bs-target="#experimentIdCanvas" aria-controls="experimentIdCanvas">
-              Selected eLabFTW Resource ID&nbsp;ℹ️</button>
-          </label>
-          <textarea type="text" name="elabid" class="form-control " autocomplete="username" id="elabResourceid"
-            aria-describedby="elabresourceHelp" oninput="elabListSync()" onchange="elabCheckSync()"></textarea>
-          <div id="elabresourceHelp" class="form-text d-none">Experiment ID can be found in the address bar of the
-            browser.
-          </div>
-        </div>
-       
-        <div class="col-lg-3 ">
-          <label for="elabsubmit" class="form-label my-3 d-none">Submit Options</label>
-          <button class="btn btn-primary my-3 w-100 d-none" type="submit" data-bs-toggle="collapse"
-            data-bs-target="#submitStatus" aria-expanded="true" aria-controls="submitStatus"> One Click Submission
-          </button>
-
-          <button class="btn btn-primary w-100" type="button" onclick="showTab('arcTab')"><span> Confirm eLabFTW
-              Selection</span></button>
-
-          <div id="toolstatus" class="col-10 m-auto">
-          </div>
-        </div>
-
       </div>
 
-      <div class="text-center mt-2">
-        <small class="text-muted">
-          Using another ELN (Kadi4Mat REST API, <code>.eln</code> RO-Crate archive from RSpace/Labfolder/openBIS/SampleDB, or standalone Markdown/HTML)?
-          <a href="#extension" id="openOtherElnsLink"
-            onclick="event.preventDefault(); window.history.pushState('', '', window.location.pathname + '#extension'); showTab('extensionTab');">Open Other ELNs &amp; File Import &rarr;</a>
-        </small>
+      <!-- Source Panel 3 (E6): Other ELN (experimental) -->
+      <div id="sourcePanelOtherEln" class="d-none">
+        <div class="card mb-3">
+          <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+            <div class="d-flex align-items-center gap-2">
+              <span class="fw-semibold">Other ELN — Kadi4Mat (REST API v1)</span>
+              <span class="badge bg-warning text-dark">experimental</span>
+            </div>
+            <span class="small text-muted">Tokens stay in browser <code>localStorage</code></span>
+          </div>
+          <div class="card-body">
+            <div class="alert alert-warning py-2 px-3 small mb-3" role="note" id="otherElnGapsNotice">
+              <strong>Experimental support — known gaps:</strong>
+              <ul class="mb-0 ps-3 mt-1">
+                <li>Currently supports <strong>Kadi4Mat REST API v1</strong> only (for RSpace, Labfolder, openBIS, or SampleDB, export a <code>.eln</code> archive and use <em>From a file</em>).</li>
+                <li>Some institutional Kadi4Mat servers block direct browser CORS requests and require a CORS proxy.</li>
+                <li>Incremental change detection and linked-record traversal are more limited than for eLabFTW.</li>
+              </ul>
+            </div>
+
+            <div class="row g-2 align-items-end">
+              <div class="col-md-5">
+                <label for="kadiInstanceUrl" class="form-label small fw-semibold">Kadi4Mat Instance URL</label>
+                <input type="url" class="form-control form-control-sm" id="kadiInstanceUrl"
+                  placeholder="https://kadi4mat.iam.kit.edu">
+              </div>
+              <div class="col-md-5">
+                <label for="kadiTokenInput" class="form-label small fw-semibold">Personal Access Token</label>
+                <input type="password" class="form-control form-control-sm" id="kadiTokenInput"
+                  autocomplete="new-password" placeholder="Kadi4Mat PAT">
+              </div>
+              <div class="col-md-2">
+                <button type="button" class="btn btn-outline-primary btn-sm w-100" id="kadiConnectBtn">
+                  Connect
+                </button>
+              </div>
+            </div>
+            <div id="kadiStatusMsg" class="small text-muted mt-2">
+              Enter your Kadi4Mat URL and PAT (stored only in browser <code>localStorage</code>).
+            </div>
+
+            <div class="row g-2 mt-2 d-none" id="kadiSearchRow">
+              <div class="col-sm-8">
+                <input type="search" class="form-control form-control-sm" id="kadiSearchInput"
+                  placeholder="Search Kadi4Mat records…">
+              </div>
+              <div class="col-sm-4">
+                <button type="button" class="btn btn-outline-secondary btn-sm w-100" id="kadiSearchBtn">
+                  Filter Records
+                </button>
+              </div>
+            </div>
+
+            <div class="table-responsive mt-3 d-none kadi-records-wrap" id="kadiRecordsContainer">
+              <table class="table table-sm table-striped align-middle mb-0 mobile-card-table kadi-selection-table">
+                <thead>
+                  <tr>
+                    <th scope="col" style="width: 2.5rem;">Select</th>
+                    <th scope="col">ID</th>
+                    <th scope="col">Title</th>
+                    <th scope="col">Identifier</th>
+                    <th scope="col">Creator</th>
+                  </tr>
+                </thead>
+                <tbody id="kadiRecordsTable"></tbody>
+              </table>
+            </div>
+
+            <button type="button" class="btn btn-primary btn-sm mt-3" id="kadiConvertBtn" disabled>
+              Convert Selected Kadi4Mat Records
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- E7: Sticky bottom selection bar -->
+      <div class="elab-sticky-bar" id="elabStickySelectionBar">
+        <div class="row g-2 align-items-center">
+          <div class="col-12 col-lg-3">
+            <div class="d-flex flex-wrap align-items-center gap-2">
+              <strong id="elabSelectionCount">0 entries selected</strong>
+              <a href="#" id="elabClearSelectionLink" class="small text-decoration-none d-none">clear selection</a>
+            </div>
+            <div class="small text-muted" id="elabSelectionSubHint">Select one or more entries above to continue</div>
+          </div>
+
+          <div class="col-6 col-lg-3">
+            <label for="elabExperimentid" class="form-label small mb-1 d-flex align-items-center gap-1">
+              <button class="border-0 bg-transparent text-success p-0 small fw-semibold" type="button"
+                data-bs-toggle="offcanvas" data-bs-target="#experimentIdCanvas" aria-controls="experimentIdCanvas">
+                Experiment IDs ℹ️</button>
+            </label>
+            <textarea type="text" name="elabid" class="form-control form-control-sm" autocomplete="username"
+              id="elabExperimentid" placeholder="e.g. 70, 71" aria-describedby="elabexpHelp"
+              oninput="elabListSync()" onchange="elabCheckSync()"></textarea>
+            <div id="elabexpHelp" class="form-text d-none">Experiment ID can be found in the address bar of the browser.</div>
+          </div>
+
+          <div class="col-6 col-lg-3">
+            <label for="elabResourceid" class="form-label small mb-1 d-flex align-items-center gap-1">
+              <button class="border-0 bg-transparent text-success p-0 small fw-semibold" type="button"
+                data-bs-toggle="offcanvas" data-bs-target="#experimentIdCanvas" aria-controls="experimentIdCanvas">
+                Resource IDs ℹ️</button>
+            </label>
+            <textarea type="text" name="elabid" class="form-control form-control-sm" autocomplete="username"
+              id="elabResourceid" placeholder="e.g. 12" aria-describedby="elabresourceHelp"
+              oninput="elabListSync()" onchange="elabCheckSync()"></textarea>
+            <div id="elabresourceHelp" class="form-text d-none">Resource ID can be found in the address bar of the browser.</div>
+          </div>
+
+          <div class="col-12 col-lg-3 text-lg-end">
+            <button class="btn btn-primary w-100 d-none" type="submit" data-bs-toggle="collapse"
+              data-bs-target="#submitStatus" aria-expanded="true" aria-controls="submitStatus">One Click Submission</button>
+            <button class="btn btn-primary w-100" type="button" id="confirmElabSelectionBtn"
+              onclick="showTab('arcTab')" disabled>Confirm eLabFTW Selection &rarr; ARCs</button>
+            <div id="toolstatus" class="small text-muted mt-1"></div>
+          </div>
+        </div>
       </div>
 
     </div>
@@ -558,129 +771,377 @@ video {
 
     <div name="tab" class="justify-content-center" id="arcTab">
 
-      <h2 class="text-center">Please choose your ARC</h2>
+      <div class="mb-3">
+        <h2 class="mb-1">Please choose your ARC</h2>
+        <p class="text-muted small mb-0">Four steps: check the entries, choose the ARC, set the options, start.</p>
+      </div>
 
-      <div class="table-search-toolbar d-flex flex-wrap align-items-center gap-2 mb-2" role="search" aria-label="Search ARCs">
-        <input class="form-control form-control-sm table-search-input" type="search" id="arcSearch" placeholder="Search ARCs by repo name…" aria-label="Search ARCs">
-        <div class="table-search-actions d-flex gap-2">
-          <button id="arcSearchBtn" class="btn btn-sm btn-outline-primary"
-            onclick="updateARCList(document.getElementById('arcSearch').value)">Search</button>
-          <button id="arcSearchResetBtn" class="btn btn-sm btn-secondary" onclick="updateARCList('')">Reset</button>
+      <!-- A1 — Step 1: Entries to convert -->
+      <div class="card arc-step-card mb-3" id="arcStep1Card">
+        <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+          <div class="d-flex align-items-center gap-2">
+            <span class="arc-step-badge">1</span>
+            <span class="fw-semibold">Entries to convert</span>
+          </div>
+          <a href="#elabftw" id="arcChangeSelectionLink" class="small text-decoration-none"
+            onclick="event.preventDefault(); window.history.pushState('', '', window.location.pathname + '#elabftw'); showTab('elabftwTab');">change selection</a>
+        </div>
+        <div class="card-body py-2 px-3">
+          <div id="arcSelectedEntriesSummary" class="mb-0 text-muted small">
+            No entries selected yet. Choose entries in the <a href="#elabftw" onclick="event.preventDefault(); showTab('elabftwTab');">eLabFTW tab</a>.
+          </div>
+          <!-- Hidden legacy mirrors preserved for full backwards compatibility -->
+          <div class="d-none" id="elabFTWInfo">
+            <div id="elabExpInfo"></div>
+            <div id="elabResInfo"></div>
+          </div>
         </div>
       </div>
 
-      <div class="rounded border table-scroll-x selection-table-wrap">
+      <!-- A2 & A3 — Step 2: Target ARC -->
+      <div class="card arc-step-card mb-3" id="arcStep2Card">
+        <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+          <div class="d-flex align-items-center gap-2">
+            <span class="arc-step-badge">2</span>
+            <span class="fw-semibold">Target ARC</span>
+          </div>
+          <div class="dropdown">
+            <button class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button" id="arcToolsDropdownBtn"
+              data-bs-toggle="dropdown" aria-expanded="false" disabled title="Select a target ARC first">
+              ARC tools
+            </button>
+            <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="arcToolsDropdownBtn" id="arcToolsDropdownMenu">
+              <li>
+                <button type="button" class="dropdown-item" id="syncCheckBtn" onclick="checkArcForChanges()">
+                  🔍 Check for changes
+                </button>
+              </li>
+              <li>
+                <button type="button" class="dropdown-item" id="dmpAuditBtn" onclick="openDmpAuditModal()">
+                  📋 DMP &amp; FAIR Audit
+                </button>
+              </li>
+              <li>
+                <button type="button" class="dropdown-item" id="arcToolsGenerateReadmesBtn"
+                  onclick="window.Elab2ArcRedesign && window.Elab2ArcRedesign.openReadmePreviewModal()">
+                  <div>📝 Generate READMEs</div>
+                  <div class="small text-muted">Preview first, push only after confirming</div>
+                </button>
+              </li>
+              <li><hr class="dropdown-divider"></li>
+              <li>
+                <button type="button" class="dropdown-item" id="arcToolsExportIsaJsonBtn" onclick="handleExportIsaJson()">
+                  📤 Export ISA-JSON
+                </button>
+              </li>
+            </ul>
+          </div>
+        </div>
 
-        <table class="table table-striped table-hover border-0 mb-0 mobile-card-table arc-selection-table">
-          <thead class="align-middle">
-            <tr>
-              <th scope="col">Number</th>
-              <th scope="col">Repo Name</th>
-              <th scope="col">Link</th>
-              <th scope="col">Select the target ARC directory</th>
-            </tr>
-          </thead>
-          <tbody id="userProjectsTable">
-            <tr class="mobile-empty-row">
-              <td colspan="4" class="text-muted">No ARC available. Use <a href="#home">home tab</a> to start a conversion</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+        <div class="card-body">
+          <!-- Search / Reset / Deselect ARC toolbar -->
+          <div class="table-search-toolbar d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2" role="search" aria-label="Search ARCs">
+            <div class="d-flex flex-wrap align-items-center gap-2 flex-grow-1">
+              <input class="form-control form-control-sm table-search-input" style="max-width: 320px;" type="search"
+                id="arcSearch" placeholder="Search ARCs by repo name…" aria-label="Search ARCs">
+              <div class="table-search-actions d-flex gap-1">
+                <button id="arcSearchBtn" class="btn btn-sm btn-outline-primary" type="button"
+                  onclick="updateARCList(document.getElementById('arcSearch').value)">Search</button>
+                <button id="arcSearchResetBtn" class="btn btn-sm btn-outline-secondary" type="button"
+                  onclick="document.getElementById('arcSearch').value=''; updateARCList('')">Reset</button>
+              </div>
+            </div>
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="deselectArcBtn" disabled>
+              Deselect ARC
+            </button>
+          </div>
 
-      <div class="">
-        <div class="col-12">
-
-          <div class="border row gy-2 text-center p-3 mt-1 convert-container rounded">
-            <div class="lead col-12 col-lg-3" id="elabFTWInfo"> eLabFTW IDs
-              <div id="elabExpInfo"></div>
-              <div id="elabResInfo"></div>
-
+          <!-- Clean ARC table + inline Create new ARC row -->
+          <div class="rounded border overflow-hidden mb-3">
+            <div class="table-scroll-x selection-table-wrap">
+              <table class="table table-striped table-hover border-0 mb-0 mobile-card-table arc-selection-table align-middle">
+                <thead class="align-middle">
+                  <tr>
+                    <th scope="col" style="width: 3rem;">Select</th>
+                    <th scope="col">Repo Name</th>
+                    <th scope="col" style="width: 5.5rem;">Link</th>
+                    <th scope="col" class="d-none">Target Directory</th>
+                  </tr>
+                </thead>
+                <tbody id="userProjectsTable">
+                  <tr class="mobile-empty-row">
+                    <td colspan="4" class="text-muted">No ARC available. Add a DataHUB token in the <a href="#token">Tokens tab</a> to list your ARCs.</td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
 
-            <div class="text-success col-12 col-lg-1 d-none d-lg-block" id=""> ====>>> </div>
-            <div class="col-12 col-lg-3">
-              <span class=" lead" id="gitlabInfo"> GitLab URL </span> <br>
-              <span class=" lead d-none" id="arcInfo"> Please select your ARC </span>
-               <label for="targetPath" class="form-label">
-                <br>
-            <span class="text-info">Target Path in ARC &#128193;</span>
-          </label>
-          <input type="text" class="form-control" id="targetPath"
-            placeholder="e.g., MyARC/assays/MyAssay or MyARC/studies/MyStudy"
-            aria-describedby="targetPathHelp">
-          <div id="targetPathHelp" class="form-text">Specify where in the ARC structure your data should be placed. Auto-filled when selecting assay/study.</div>
-  
-            </div>
-
-            <div class="lead col-12 col-lg-4 arc-convert-actions">
-              <button type="button" class="btn btn-primary btn-sm" onclick="multiConvert()"> <span class="lead"> Start
-                  Conversion</span></button>
-              <button type="button" class="btn btn-secondary btn-sm" id="statusModalBtn" data-bs-toggle="modal"
-                data-bs-target="#statusModal">
-                <span class="lead"> Check Status</span>
+            <!-- Inline Create new ARC row -->
+            <div class="arc-new-inline-row d-flex flex-wrap align-items-center gap-2" id="inlineCreateArcRow">
+              <input type="text" class="form-control form-control-sm flex-grow-1" style="max-width: 360px;"
+                id="newArcNameInput" placeholder="Name for a new ARC" aria-label="Name for a new ARC">
+              <button type="button" class="btn btn-sm btn-outline-primary" id="createNewArcBtn">
+                + Create new ARC
               </button>
-              <button type="button" class="btn btn-outline-primary btn-sm" id="syncCheckBtn" onclick="checkArcForChanges()"
-                title="Compare the selected ARC with eLabFTW: which entries are new, changed or unchanged since they were last converted">
-                <span class="lead">🔍 Check for changes</span>
-              </button>
-              <button type="button" class="btn btn-outline-success btn-sm" id="dmpAuditBtn" onclick="openDmpAuditModal()"
-                title="Audit this ARC against its DataPLAN DMP (MI standards + SwateDB/OLS4 terminology) or sync resources/dmp/ directly via DataPLAN MCP">
-                <span class="lead">📋 DMP &amp; FAIR Audit</span>
-              </button>
-
-              <div class="form-check form-switch d-inline-block">
-                <input class="form-check-input" type="checkbox" id="enableDatamapSwitch" onchange="toggleTogetherAPIKeyField()">
-                <label class="form-check-label" for="enableDatamapSwitch">
-                  Enable LLM Annotation Table
-                </label>
-              </div>
-              <div class="form-check form-switch d-inline-block ms-2">
-                <input class="form-check-input" type="checkbox" id="enableAgenticModeSwitch"
-                  onchange="toggleAgenticMode(this.checked)">
-                <label class="form-check-label" for="enableAgenticModeSwitch"
-                  title="Default: One-Shot for small entries; automatically upgrades to Agentic Mode (with notice) for large/complex entries (>=8k chars, tables, linked ELN entries, or >=3 dated runs). Toggle on to always use Agentic Mode, or toggle off to force One-Shot.">
-                  Agentic Mode (auto for large entries + SwateDB/OLS4)
-                </label>
-              </div>
-              <div class="form-check form-switch d-inline-block ms-2">
-                <input class="form-check-input" type="checkbox" id="incrementalSyncSwitch">
-                <label class="form-check-label" for="incrementalSyncSwitch"
-                  title="Skip entries whose eLabFTW content has not changed since they were last converted into this ARC (compared with the sync records stored in the ARC under .elab2arc/sync/).">
-                  Only convert new or changed entries
-                </label>
-              </div>
-              <button type="button" class="btn btn-info btn-sm d-none" id="editPromptBtn" data-bs-toggle="modal" data-bs-target="#promptEditorModal">
-                <span class="lead">✏️ Edit Prompt</span>
-              </button>
-            </div>
-            <div class="alert alert-info py-2 px-3 mt-2 mb-0 small d-none" id="agenticLocalHint" role="status">
-              <strong>Local Inference Tip (Agentic Mode):</strong> For local models on Apple Silicon, <strong>oMLX</strong> (<code>127.0.0.1:8082</code>) is strongly recommended over LM Studio or Ollama:
-              <strong>5–10× faster</strong> (~2 min vs. 10–18 min on complex multi-step protocols), native <strong>KV prefix caching</strong> across multi-turn tool-call loops, up to <strong>1M context</strong>, and <strong>100% local privacy</strong> ($0 API cost).
-              <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2 ms-2" id="switchToOmlxBtn" onclick="selectOmlxProvider()">Use oMLX</button>
             </div>
           </div>
 
-          <!-- <h4> Imported ARCs </h4>
-          <table class="table table-striped table-hover" style="table-layout:auto ; width:100%; ">
-            <thead>
-              <tr>
-                <th scope="col">ARC Name</th>
-                <th scope="col">Import Time</th>
-                <th scope="col">Actions</th>
-              </tr>
-            </thead>
-            <tbody id="importedARCTable">
-            </tbody>
-          </table> -->
-        </div>
-        <div class="col-7">
+          <!-- A3: Target path box -->
+          <div class="arc-target-box" id="arcTargetPathBox">
+            <div id="arcTargetEmptyNotice" class="text-muted small mb-0">
+              No ARC selected yet. Pick one above.
+            </div>
 
+            <div id="arcTargetConfiguredArea" class="d-none">
+              <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+                <div>
+                  <span class="small text-muted">Target:</span>
+                  <strong id="arcSelectedNameLabel" class="ms-1"></strong>
+                </div>
+                <div class="btn-group btn-group-sm" role="group" aria-label="Target path presets" id="arcTargetQuickBtns">
+                  <button type="button" class="btn btn-outline-primary active" id="targetBtnNewAssay" data-target-mode="assays">New assay per entry</button>
+                  <button type="button" class="btn btn-outline-primary" id="targetBtnNewStudy" data-target-mode="studies">New study per entry</button>
+                  <button type="button" class="btn btn-outline-secondary" id="targetBtnExistingFolder" data-target-mode="existing">Existing folder…</button>
+                </div>
+              </div>
+              <div class="row g-2 align-items-center">
+                <div class="col-12 col-md-auto">
+                  <label for="targetPath" class="col-form-label col-form-label-sm fw-semibold">Target Path</label>
+                </div>
+                <div class="col-12 col-md">
+                  <input type="text" class="form-control form-control-sm" id="targetPath"
+                    placeholder="e.g., MyARC/assays or MyARC/studies" aria-describedby="targetPathHelp">
+                </div>
+              </div>
+              <div id="targetPathHelp" class="form-text small mb-0">
+                Specify where in the ARC structure your data should be placed. Auto-filled when selecting an ARC or folder.
+              </div>
+            </div>
 
+            <!-- Legacy hidden mirrors for Elab2ArcState & core compatibility -->
+            <span class="d-none" id="gitlabInfo"></span>
+            <span class="d-none" id="arcInfo">Please select your ARC</span>
+          </div>
         </div>
       </div>
 
+      <!-- A4, A5, A6 — Step 3: Conversion options -->
+      <div class="card arc-step-card mb-3" id="arcStep3Card">
+        <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+          <div class="d-flex align-items-center gap-2">
+            <span class="arc-step-badge">3</span>
+            <span class="fw-semibold">Conversion options</span>
+          </div>
+        </div>
+        <div class="card-body">
+          <!-- A4: Prominent Enable LLM Annotation Table switch + server + live model/quota badge + AI settings toggle -->
+          <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 pb-3 border-bottom">
+            <div class="d-flex flex-wrap align-items-center gap-3">
+              <div class="form-check form-switch mb-0">
+                <input class="form-check-input" type="checkbox" id="enableDatamapSwitch" onchange="toggleTogetherAPIKeyField()">
+                <label class="form-check-label fw-semibold" for="enableDatamapSwitch">
+                  Enable LLM Annotation Table
+                </label>
+              </div>
+              <span class="small text-muted" id="llmServerSummary">Server: Community Server</span>
+              <span class="badge bg-success-subtle text-success border border-success-subtle fw-normal" id="llmModelStatusBadge">
+                glm-5.3-flash, quota OK
+              </span>
+            </div>
+            <button type="button" class="btn btn-link btn-sm text-decoration-none p-0 d-none" id="aiSettingsToggleBtn"
+              aria-expanded="false" aria-controls="aiSettingsPanel">
+              AI settings ▾
+            </button>
+          </div>
 
+          <!-- A5: AI settings (only visible when LLM toggle is ON) -->
+          <div id="aiSettingsPanel" class="ai-settings-panel mt-3 d-none">
+            <div class="mb-2">
+              <div class="small fw-semibold mb-2">Extraction mode</div>
+              <div class="row g-2" role="radiogroup" aria-label="AI extraction mode">
+                <div class="col-12 col-md-4">
+                  <label class="ai-mode-option d-block mb-0">
+                    <div class="form-check mb-0">
+                      <input class="form-check-input" type="radio" name="aiExtractionMode" id="aiModeAuto" value="auto" checked>
+                      <span class="form-check-label fw-semibold small">Automatic (recommended)</span>
+                    </div>
+                    <div class="small text-muted mt-1">Fast for short protocols; switches to thorough multi-step mode for complex or tabular entries.</div>
+                  </label>
+                </div>
+                <div class="col-12 col-md-4">
+                  <label class="ai-mode-option d-block mb-0">
+                    <div class="form-check mb-0">
+                      <input class="form-check-input" type="radio" name="aiExtractionMode" id="aiModeFast" value="fast">
+                      <span class="form-check-label fw-semibold small">Fast</span>
+                    </div>
+                    <div class="small text-muted mt-1">Single-pass extraction. Quickest turnaround for straightforward protocols.</div>
+                  </label>
+                </div>
+                <div class="col-12 col-md-4">
+                  <label class="ai-mode-option d-block mb-0">
+                    <div class="form-check mb-0">
+                      <input class="form-check-input" type="radio" name="aiExtractionMode" id="aiModeThorough" value="thorough">
+                      <span class="form-check-label fw-semibold small">Thorough</span>
+                    </div>
+                    <div class="small text-muted mt-1">Multi-step review with SwateDB &amp; OLS4 ontology lookup for maximum FAIRness.</div>
+                  </label>
+                </div>
+              </div>
+              <!-- Hidden legacy switch kept synced for core compatibility -->
+              <input class="form-check-input d-none" type="checkbox" id="enableAgenticModeSwitch"
+                onchange="toggleAgenticMode(this.checked)">
+            </div>
+
+            <div class="d-flex flex-wrap align-items-center gap-2 mt-3">
+              <button type="button" class="btn btn-outline-secondary btn-sm" id="editPromptBtn"
+                data-bs-toggle="modal" data-bs-target="#promptEditorModal">
+                ✏️ Edit Prompt
+              </button>
+              <button type="button" class="btn btn-outline-secondary btn-sm" id="changeAiServerBtn"
+                onclick="window.history.pushState('', '', window.location.pathname + '#token'); showTab('tokenTab'); setTimeout(() => { const el = document.getElementById('llmApiProvider'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 100);">
+                ⚙️ Change AI server
+              </button>
+            </div>
+
+            <div class="alert alert-light border py-2 px-3 mt-3 mb-0 small" id="agenticLocalHint" role="note">
+              <strong>Privacy tip:</strong> Working with sensitive or unpublished data? Run a local model with
+              <strong>LM Studio</strong>, <strong>Ollama</strong>, or <strong>oMLX</strong> — your protocols never leave your computer.
+              <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2 ms-2" id="switchToOmlxBtn"
+                onclick="selectOmlxProvider()">Use oMLX</button>
+            </div>
+          </div>
+
+          <!-- A6: Already converted entries box -->
+          <div class="arc-sync-box mt-3" id="alreadyConvertedBox">
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-1">
+              <span class="small fw-semibold">Already converted entries</span>
+              <span class="small text-muted" id="alreadyConvertedCheckState"></span>
+            </div>
+            <div id="alreadyConvertedStatusText" class="small text-muted mb-0">
+              Choose a target ARC to check whether any selected entries are already in it.
+            </div>
+            <div id="alreadyConvertedRadioGroup" class="mt-2 d-none">
+              <div class="form-check">
+                <input class="form-check-input" type="radio" name="unchangedHandling" id="skipUnchangedRadio" value="skip" checked>
+                <label class="form-check-label small" for="skipUnchangedRadio" id="skipUnchangedLabel">
+                  Skip the 0 unchanged entries (recommended)
+                </label>
+              </div>
+              <div class="form-check">
+                <input class="form-check-input" type="radio" name="unchangedHandling" id="reconvertAllRadio" value="all">
+                <label class="form-check-label small" for="reconvertAllRadio" id="reconvertAllLabel">
+                  Convert all 0 again
+                </label>
+              </div>
+            </div>
+            <!-- Hidden legacy switch synced with radio choice -->
+            <input class="form-check-input d-none" type="checkbox" id="incrementalSyncSwitch" checked>
+          </div>
+        </div>
+      </div>
+
+      <!-- A7 & A8 — Step 4: Start -->
+      <div class="card arc-step-card mb-3" id="arcStep4Card">
+        <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+          <div class="d-flex align-items-center gap-2">
+            <span class="arc-step-badge">4</span>
+            <span class="fw-semibold">Start</span>
+          </div>
+          <div class="d-flex align-items-center gap-2">
+            <button type="button" class="btn btn-outline-secondary btn-sm" id="toggleInlineLogBtn"
+              data-bs-toggle="collapse" data-bs-target="#arcInlineLogCollapse" aria-expanded="false"
+              aria-controls="arcInlineLogCollapse">
+              Show log
+            </button>
+            <button type="button" class="btn btn-outline-secondary btn-sm" id="statusModalBtn"
+              data-bs-toggle="modal" data-bs-target="#statusModal">
+              Detailed status
+            </button>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="d-flex flex-wrap align-items-center gap-3 mb-3">
+            <button type="button" class="btn btn-primary" id="startConversionBtn" onclick="multiConvert()" disabled>
+              Start Conversion
+            </button>
+            <span class="small text-muted" id="startConversionReason">Select entries and choose a target ARC first.</span>
+          </div>
+
+          <!-- A8: Visibility hint & live hidden-tab warning -->
+          <div class="alert alert-info py-2 px-3 small mb-2" id="tabVisibilityHint" role="note">
+            ℹ️ Keep this browser tab visible until the conversion has finished. Hidden tabs are paused by the browser.
+          </div>
+          <div class="alert alert-warning py-2 px-3 small mb-2 d-none" id="tabHiddenWarning" role="alert">
+            ⚠️ This browser tab was hidden during conversion. Keep it visible so background timers and uploads do not stall.
+          </div>
+
+          <!-- Inline progress bar -->
+          <div id="arcProgressWrap" class="mb-2 d-none">
+            <div class="d-flex justify-content-between small mb-1">
+              <span id="arcInlineProgressLabel" class="fw-semibold">Ready</span>
+              <span id="arcInlineProgressPct" class="text-muted">0%</span>
+            </div>
+            <div class="progress" style="height: 0.65rem;">
+              <div class="progress-bar progress-bar-striped progress-bar-animated" id="arcInlineProgressBar"
+                role="progressbar" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100" style="width: 0%;"></div>
+            </div>
+          </div>
+
+          <!-- Collapsible log box -->
+          <div class="collapse" id="arcInlineLogCollapse">
+            <div class="arc-inline-log-box mt-2" id="arcInlineLogContent">No conversion log entries yet.</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- A9: Post-conversion next-steps section -->
+      <div id="postConversionSection" class="d-none mb-4">
+        <div class="alert alert-success d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3"
+          id="postConversionBanner" role="status">
+          <span id="postConversionSummaryText" class="fw-semibold">Done. Conversion finished and pushed to the DataHUB.</span>
+          <a href="#elabftw" id="convertMoreEntriesLink" class="alert-link small"
+            onclick="event.preventDefault(); window.history.pushState('', '', window.location.pathname + '#elabftw'); showTab('elabftwTab');">
+            Convert more entries &rarr;
+          </a>
+        </div>
+
+        <div class="row g-3">
+          <div class="col-12 col-md-4">
+            <div class="card arc-next-step-card">
+              <div class="card-body d-flex flex-column">
+                <h6 class="card-title fw-semibold mb-1">View the ARC</h6>
+                <p class="card-text small text-muted flex-grow-1">Open your updated ARC repository on the DataHUB to inspect commits and files.</p>
+                <div>
+                  <button type="button" class="btn btn-sm btn-outline-primary" id="postConvViewArcBtn">Open</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="col-12 col-md-4">
+            <div class="card arc-next-step-card">
+              <div class="card-body d-flex flex-column">
+                <h6 class="card-title fw-semibold mb-1">Check FAIRness</h6>
+                <p class="card-text small text-muted flex-grow-1">Run a DataPLAN DMP &amp; FAIR compliance audit on your converted ARC.</p>
+                <div>
+                  <button type="button" class="btn btn-sm btn-outline-success" id="postConvCheckFairBtn" onclick="openDmpAuditModal()">Run check</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="col-12 col-md-4">
+            <div class="card arc-next-step-card">
+              <div class="card-body d-flex flex-column">
+                <h6 class="card-title fw-semibold mb-1">Update READMEs</h6>
+                <p class="card-text small text-muted flex-grow-1">Generate root and assay READMEs locally and preview them before pushing.</p>
+                <div>
+                  <button type="button" class="btn btn-sm btn-outline-secondary" id="postConvUpdateReadmesBtn"
+                    onclick="window.Elab2ArcRedesign && window.Elab2ArcRedesign.openReadmePreviewModal()">Preview READMEs</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
 
     </div>
     <div name="tab" class=" justify-content-center align-items-center m-auto" id="ftwTab">
@@ -705,101 +1166,15 @@ video {
       <div id="alertPlace"> </div>
     </div>
 
-    <!-- Multi-ELN & alternative-input plugin tab: Kadi4Mat direct API + .eln/zip/vault/file upload -> ARC conversion.
-         Reachable via Advanced dropdown, #elabftwTab link, or the #extension URL hash (see softRoute()).
-         Reuses the target ARC selected in the ARC tab (gitlabInfo) and the DataHUB token from TokenStore. -->
+    <!-- Legacy #extensionTab container: redirected seamlessly to #elabftwTab source cards by ui-redesign-controller.js -->
     <div name="tab" class="d-none justify-content-center" id="extensionTab">
-      <h2 class="text-center">Other ELNs &amp; File Import</h2>
-      <p class="text-center text-muted">
-        Convert records from a <strong>Kadi4Mat</strong> REST API instance, an <strong>ELN Consortium <code>.eln</code></strong> RO-Crate archive
-        (eLabFTW, RSpace, Kadi4Mat, Labfolder, openBIS, SampleDB), an eLabFTW native export zip, a Markdown/HTML note vault,
-        or a standalone <code>.md</code>/<code>.html</code> file. Select your target ARC in the <a href="#arc">ARC tab</a> first.
-      </p>
-
-      <div class="col-12 col-md-9 mx-auto">
-        <div class="card mb-4">
-          <div class="card-header fw-semibold">Option 1: Direct ELN API — Kadi4Mat (REST API v1)</div>
-          <div class="card-body">
-            <div class="row g-2 align-items-end">
-              <div class="col-md-5">
-                <label for="kadiInstanceUrl" class="form-label">Kadi4Mat Instance URL</label>
-                <input type="url" class="form-control form-control-sm" id="kadiInstanceUrl"
-                  placeholder="https://kadi4mat.iam.kit.edu">
-              </div>
-              <div class="col-md-5">
-                <label for="kadiTokenInput" class="form-label">Personal Access Token</label>
-                <input type="password" class="form-control form-control-sm" id="kadiTokenInput"
-                  autocomplete="new-password" placeholder="Kadi4Mat PAT">
-              </div>
-              <div class="col-md-2">
-                <button type="button" class="btn btn-outline-primary btn-sm w-100" id="kadiConnectBtn">
-                  Connect
-                </button>
-              </div>
-            </div>
-            <div id="kadiStatusMsg" class="small text-muted mt-2">
-              Enter your Kadi4Mat URL and PAT (stored only in browser <code>localStorage</code>).
-            </div>
-
-            <div class="row g-2 mt-2 d-none" id="kadiSearchRow">
-              <div class="col-sm-8">
-                <input type="search" class="form-control form-control-sm" id="kadiSearchInput"
-                  placeholder="Search Kadi4Mat records…">
-              </div>
-              <div class="col-sm-4">
-                <button type="button" class="btn btn-outline-secondary btn-sm w-100" id="kadiSearchBtn">
-                  Filter Records
-                </button>
-              </div>
-            </div>
-
-            <div class="table-responsive mt-3 d-none kadi-records-wrap" id="kadiRecordsContainer">
-              <table class="table table-sm table-striped align-middle mb-0 mobile-card-table kadi-selection-table">
-                <thead>
-                  <tr>
-                    <th scope="col" style="width: 2.5rem;">Select</th>
-                    <th scope="col">ID</th>
-                    <th scope="col">Title</th>
-                    <th scope="col">Identifier</th>
-                    <th scope="col">Creator</th>
-                  </tr>
-                </thead>
-                <tbody id="kadiRecordsTable"></tbody>
-              </table>
-            </div>
-
-            <button type="button" class="btn btn-primary btn-sm mt-3" id="kadiConvertBtn" disabled>
-              Convert Selected Kadi4Mat Records
-            </button>
-          </div>
-        </div>
-
-        <div class="card mb-4">
-          <div class="card-header fw-semibold">Option 2: ELN Archive (<code>.eln</code> / <code>.zip</code>) or Standalone File (<code>.md</code> / <code>.html</code>)</div>
-          <div class="card-body">
-            <div class="mb-3">
-              <label for="extFileInput" class="form-label">Archive or protocol file</label>
-              <input type="file" class="form-control" id="extFileInput" accept=".eln,.zip,.md,.markdown,.html,.htm,.pdf,.png,.jpg,.jpeg,.webp">
-            </div>
-
-            <div id="extFormatSummary" class="mb-3"></div>
-
-            <div id="extGroupingRow" class="mb-3 d-none">
-              <label for="extGroupingSelect" class="form-label">Grouping (vaults only)</label>
-              <select class="form-select" id="extGroupingSelect">
-                <option value="whole-vault">Whole vault = one experiment</option>
-                <option value="top-folder">Top-level folder = one experiment</option>
-                <option value="per-note">Every note = one experiment</option>
-              </select>
-            </div>
-
-            <button type="button" class="btn btn-primary btn-sm" id="extConvertBtn" disabled>
-              <span class="lead">Convert</span>
-            </button>
-          </div>
-        </div>
-
-        <pre id="extLogPanel" class="border rounded p-2" style="height:26vh; overflow-y:scroll; background:#f8f9fa;"></pre>
+      <div class="alert alert-info text-center my-4">
+        Other ELNs &amp; File Import are now directly available under the <strong>eLabFTW</strong> tab
+        (<em>From a file</em> and <em>Other ELN</em> cards).
+        <button type="button" class="btn btn-sm btn-primary ms-2"
+          onclick="showTab('elabftwTab'); window.Elab2ArcRedesign && window.Elab2ArcRedesign.setActiveSource('file');">
+          Open File Import
+        </button>
       </div>
     </div>
 
@@ -1101,71 +1476,127 @@ video {
       </div>
     </div>
 
-    <!-- eLabFTW Preview Offcanvas -->
-    <div class="offcanvas offcanvas-start w-75" tabindex="-1" id="elabPreviewCanvas"
-      aria-labelledby="elabPreviewCanvasLabel">
-      <div class="offcanvas-header">
-        <h5 class="offcanvas-title" id="elabPreviewCanvasLabel">eLabFTW Preview</h5>
-        <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
-      </div>
-      <div class="offcanvas-body">
-        <div class="container-fluid mt-3">
-          <div class="row g-4">
+    <!-- E8: eLabFTW Entry Preview Bootstrap Modal (closes cleanly on Escape) -->
+    <div class="modal fade" tabindex="-1" id="elabPreviewCanvas"
+      aria-labelledby="elabPreviewCanvasLabel" aria-hidden="true">
+      <div class="modal-dialog modal-xl modal-fullscreen-lg-down modal-dialog-scrollable">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title" id="elabPreviewCanvasLabel">eLabFTW Entry Preview</h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+          </div>
+          <div class="modal-body">
+            <div class="container-fluid">
+              <div class="row g-4">
 
-            <!-- Main Content -->
-            <div class="col-12 col-lg-9">
+                <!-- Main Content -->
+                <div class="col-12 col-lg-8">
 
-              <section class="section title bg-light rounded p-3 mb-4">
-                <h1 id="expTitle" class="text-primary-emphasis"> Empty eLabFTW Preview</h1>
+                  <section class="section title bg-light rounded p-3 mb-3">
+                    <h2 id="expTitle" class="h4 text-primary-emphasis mb-0">Empty eLabFTW Preview</h2>
+                  </section>
 
-              </section>
+                  <section class="section content bg-light rounded p-3 mb-3" id="expContent" contenteditable="true">
+                    <!-- HTML content will be injected here -->
+                    <p class="text-muted mb-0">No eLabFTW entry loaded. Click <strong>Preview</strong> on any entry in the eLabFTW tab.</p>
+                  </section>
 
-              <section class="section content bg-light rounded p-3 mb-4" id="expContent" contenteditable="true">
-                <!-- HTML content will be injected here -->
-                <h5>No eLabFTW available. Use <a href="#home" data-bs-dismiss="offcanvas" aria-label="Close">home tab</a>
-                  to start a conversion</h5>
-              </section>
-
-            </div>
-
-            <!-- Sidebar -->
-            <div class="col-12 col-lg-3 sidebar">
-              <button class="btn btn-success my-3" data-bs-dismiss="offcanvas" aria-label="Close" onclick="saveElabPreviewEdit()">Save </button>
-              <button class="btn btn-primary my-2 w-100" id="preConvertLLMBtn" onclick="runPreviewLLM()">
-                🔮 Pre-conversion with LLM
-              </button>
-
-              <!-- Conversion Section -->
-              <section class="section conversion rounded p-3 mb-4">
-                <h3>Conversion</h3>
-                <ul id="elabHeadLine"></ul>
-              </section>
-
-              <!-- Metadata Section -->
-              <section class="section metadata rounded p-3 mb-4">
-                <h3>Metadata</h3>
-                <ul id="metadataList"></ul>
-              </section>
-
-              <!-- Related Items Section -->
-              <section class="section related rounded p-3 mb-4">
-                <h3>Linked Resources and Experiments</h3>
-                <ul id="relatedItems"></ul>
-                <ul id="relatedExps"></ul>
-              </section>
-
-              <!-- Uploads / Gallery Section -->
-              <section class="section uploads rounded p-3 mb-4">
-                <h3>Attachments</h3>
-                <div class="gallery row g-2" id="uploadGallery">
-                  <!-- Gallery items will be injected as .col-sm-6 or .col-md-4 dynamically -->
                 </div>
-              </section>
 
+                <!-- Sidebar -->
+                <div class="col-12 col-lg-4 sidebar">
+                  <div class="d-flex flex-wrap gap-2 mb-3">
+                    <button class="btn btn-success btn-sm" data-bs-dismiss="modal" aria-label="Close" onclick="saveElabPreviewEdit()">Save edits</button>
+                    <button class="btn btn-primary btn-sm" id="preConvertLLMBtn" onclick="runPreviewLLM()">
+                      🔮 Pre-conversion with LLM
+                    </button>
+                  </div>
+
+                  <!-- Conversion Section -->
+                  <section class="section conversion rounded p-3 mb-3">
+                    <h3 class="h6">Conversion</h3>
+                    <ul id="elabHeadLine" class="mb-0"></ul>
+                  </section>
+
+                  <!-- Metadata Section -->
+                  <section class="section metadata rounded p-3 mb-3">
+                    <h3 class="h6">Metadata</h3>
+                    <ul id="metadataList" class="mb-0"></ul>
+                  </section>
+
+                  <!-- Related Items Section -->
+                  <section class="section related rounded p-3 mb-3">
+                    <h3 class="h6">Linked Resources and Experiments</h3>
+                    <ul id="relatedItems" class="mb-1"></ul>
+                    <ul id="relatedExps" class="mb-0"></ul>
+                  </section>
+
+                  <!-- Uploads / Gallery Section -->
+                  <section class="section uploads rounded p-3 mb-0">
+                    <h3 class="h6">Attachments</h3>
+                    <div class="gallery row g-2" id="uploadGallery">
+                      <!-- Gallery items will be injected dynamically -->
+                    </div>
+                  </section>
+
+                </div>
+              </div>
             </div>
           </div>
+          <div class="modal-footer">
+            <span class="small text-muted me-auto">Press <kbd>Esc</kbd> to close</span>
+            <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+          </div>
         </div>
+      </div>
+    </div>
 
+    <!-- Bootstrap README Preview Modal (Preview root + assay/study READMEs locally, push only after confirming) -->
+    <div class="modal fade" id="readmePreviewModal" tabindex="-1" aria-labelledby="readmePreviewModalLabel" aria-hidden="true">
+      <div class="modal-dialog modal-xl modal-fullscreen-lg-down modal-dialog-scrollable">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h1 class="modal-title fs-5" id="readmePreviewModalLabel">📝 Preview Generated READMEs</h1>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+          </div>
+          <div class="modal-body">
+            <div class="alert alert-info py-2 px-3 small mb-3" role="note">
+              <strong>Preview only:</strong> Nothing has been committed or pushed to the DataHUB yet. Review the generated root and assay/study README files below, then click <strong>Push READMEs to DataHUB</strong> to commit and push.
+            </div>
+
+            <div id="readmePreviewLoading" class="text-center py-4 d-none">
+              <div class="spinner-border text-primary" role="status">
+                <span class="visually-hidden">Generating README preview…</span>
+              </div>
+              <p class="small text-muted mt-2 mb-0">Generating root and assay/study README preview locally…</p>
+            </div>
+
+            <div id="readmePreviewError" class="alert alert-danger small d-none" role="alert"></div>
+
+            <div id="readmePreviewWorkspace" class="d-none">
+              <div class="row g-3">
+                <div class="col-12 col-md-4 col-lg-3">
+                  <div class="small fw-semibold text-muted mb-2" id="readmePreviewFileCount">Generated files</div>
+                  <div class="list-group list-group-flush border rounded" id="readmePreviewFileList" role="tablist"></div>
+                </div>
+                <div class="col-12 col-md-8 col-lg-9">
+                  <div class="d-flex align-items-center justify-content-between mb-2">
+                    <code class="small" id="readmePreviewActivePath">README.md</code>
+                    <span class="badge bg-light text-secondary border fw-normal" id="readmePreviewActiveType">Root README</span>
+                  </div>
+                  <pre class="readme-preview-code mb-0" id="readmePreviewContent"></pre>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="modal-footer flex-wrap gap-2">
+            <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+            <button type="button" class="btn btn-outline-secondary btn-sm" id="readmeRegenerateBtn">🔄 Regenerate Preview</button>
+            <button type="button" class="btn btn-success btn-sm" id="readmeConfirmPushBtn" disabled>
+              ⬆️ Push READMEs to DataHUB
+            </button>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -1659,7 +2090,7 @@ video {
   <script src="./js/modules/git-safe-push-20261130.js?v=20261130" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/isa-generation-20260422-1145.js?v=20261202c" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/isa-enrichment-20260504.js?v=20261203" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/llm-service20260504.js?v=20261205b" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/llm-service20260504.js?v=20261207a" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/extra-fields-handler.js?v=20261205a" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/git-lfs-service.js?v=20260825" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/arc-skeleton-service.js?v=20260821" type="text/javascript" charset="utf-8"></script>
@@ -1678,7 +2109,8 @@ video {
   <script src="./js/modules/selection-store.js?v=20261204" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/elabftw-client.js?v=20261204" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/app-state.js?v=20261204" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/ui-tables.js?v=20261205a" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/ui-tables.js?v=20261207a" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/ui-redesign-controller.js?v=20261207a" type="text/javascript" charset="utf-8"></script>
 
   <!-- Main application core -->
   <script src="./js/elab2arc-core20260504.js?v=20261205d" type="text/javascript" charset="utf-8"></script>

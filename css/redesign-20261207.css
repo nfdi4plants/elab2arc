@@ -1,0 +1,279 @@
+/*
+ * elab2ARC Bootstrap-native UI Redesign (Sabrina E1-E8 & A1-A9)
+ * Strictly preserves Bootstrap 5 tokens, cards, borders, buttons, badges, and modals.
+ */
+
+/* --- E1: Source cards grid --- */
+.source-cards-row {
+  display: grid;
+  grid-template-columns: 1.55fr 1fr 1fr;
+  gap: 0.75rem;
+}
+
+@media (max-width: 991.98px) {
+  .source-cards-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+.source-card {
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+  border: 1px solid #dee2e6;
+  background-color: #ffffff;
+}
+
+.source-card:hover {
+  border-color: #adb5bd;
+  box-shadow: 0 0.125rem 0.35rem rgba(0, 0, 0, 0.06);
+}
+
+.source-card.source-card-active {
+  border: 2px solid #198754;
+  background-color: #f4fbf7;
+  box-shadow: 0 0.125rem 0.5rem rgba(25, 135, 84, 0.12);
+}
+
+.source-card-title {
+  font-weight: 600;
+  font-size: 1rem;
+  color: #212529;
+}
+
+.source-card-sub {
+  font-size: 0.82rem;
+  color: #6c757d;
+  line-height: 1.35;
+}
+
+/* --- E2: Connection status bar --- */
+.elab-connection-bar {
+  background-color: #f8f9fa;
+  border: 1px solid #dee2e6;
+  border-radius: 0.375rem;
+  padding: 0.5rem 0.85rem;
+  font-size: 0.875rem;
+}
+
+/* --- E3: Toolbar & table refinements --- */
+.elab-toolbar-wrap {
+  background-color: #ffffff;
+}
+
+.elab-selection-table thead th,
+.arc-selection-table thead th {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: #495057;
+  background-color: #f8f9fa;
+  white-space: nowrap;
+}
+
+.elab-selection-table .elab-col-inarc {
+  white-space: nowrap;
+  font-size: 0.82rem;
+}
+
+.elab-selection-table .elab-col-actions {
+  white-space: nowrap;
+}
+
+.elab-action-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: nowrap;
+}
+
+/* --- E4: Dashed drop zone under eLabFTW table --- */
+.elab-dropzone {
+  border: 2px dashed #adb5bd;
+  border-radius: 0.5rem;
+  background-color: #f8f9fa;
+  padding: 1rem 1.25rem;
+  text-align: center;
+  color: #495057;
+  font-size: 0.9rem;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+  cursor: pointer;
+}
+
+.elab-dropzone:hover,
+.elab-dropzone.elab-dropzone-dragover {
+  border-color: #198754;
+  background-color: #eef8f2;
+  color: #198754;
+}
+
+/* --- E7: Sticky bottom selection bar --- */
+.elab-sticky-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 1020;
+  background-color: #ffffff;
+  border: 1px solid #dee2e6;
+  border-top: 2px solid #4fb3d9;
+  border-radius: 0.5rem;
+  box-shadow: 0 -0.25rem 0.75rem rgba(0, 0, 0, 0.08);
+  padding: 0.75rem 1rem;
+  margin-top: 1rem;
+}
+
+.elab-sticky-bar textarea.form-control-sm {
+  min-height: 2rem;
+  height: 2rem;
+  resize: none;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.82rem;
+}
+
+/* --- ARC Tab (A1-A9): Step cards --- */
+.arc-step-card {
+  border: 1px solid #dee2e6;
+  border-radius: 0.5rem;
+  background-color: #ffffff;
+}
+
+.arc-step-card > .card-header {
+  background-color: #f8f9fa;
+  border-bottom: 1px solid #dee2e6;
+  padding: 0.65rem 1rem;
+}
+
+.arc-step-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.55rem;
+  height: 1.55rem;
+  border-radius: 50%;
+  background-color: #2d3e50;
+  color: #ffffff;
+  font-size: 0.8rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+/* --- A2: Clean ARC selection table --- */
+.arc-selection-table tbody tr.arc-project-row {
+  cursor: pointer;
+}
+
+.arc-selection-table tbody tr.arc-project-row.arc-row-selected {
+  background-color: #eef8f2 !important;
+}
+
+.arc-selection-table tbody tr.arc-project-row.arc-row-selected > * {
+  background-color: #eef8f2 !important;
+}
+
+.arc-repo-subtitle {
+  font-size: 0.78rem;
+  color: #6c757d;
+}
+
+.arc-new-inline-row {
+  background-color: #f8f9fa;
+  border-top: 1px solid #dee2e6;
+  padding: 0.65rem 0.85rem;
+}
+
+/* --- A3: Target path box --- */
+.arc-target-box {
+  background-color: #f8f9fa;
+  border: 1px solid #dee2e6;
+  border-radius: 0.375rem;
+  padding: 0.75rem 1rem;
+}
+
+.arc-target-box.arc-target-active {
+  background-color: #f4fbf7;
+  border-color: #badbcc;
+}
+
+/* --- A4 / A5: LLM & AI settings --- */
+.ai-settings-panel {
+  background-color: #f8f9fa;
+  border: 1px solid #dee2e6;
+  border-radius: 0.375rem;
+  padding: 0.85rem 1rem;
+}
+
+.ai-mode-option {
+  border: 1px solid #dee2e6;
+  border-radius: 0.375rem;
+  background-color: #ffffff;
+  padding: 0.55rem 0.75rem;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.ai-mode-option:has(input:checked) {
+  border-color: #4fb3d9;
+  background-color: #f0f9fc;
+}
+
+/* --- A6: Already converted entries box --- */
+.arc-sync-box {
+  background-color: #f8f9fa;
+  border: 1px solid #dee2e6;
+  border-radius: 0.375rem;
+  padding: 0.75rem 1rem;
+}
+
+/* --- A8: Inline collapsible log box --- */
+.arc-inline-log-box {
+  max-height: 240px;
+  overflow-y: auto;
+  background-color: #f8f9fa;
+  border: 1px solid #dee2e6;
+  border-radius: 0.375rem;
+  padding: 0.75rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.8rem;
+  white-space: pre-wrap;
+}
+
+/* --- A9: Post-conversion next-steps cards --- */
+.arc-next-step-card {
+  border: 1px solid #dee2e6;
+  height: 100%;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.arc-next-step-card:hover {
+  border-color: #4fb3d9;
+  box-shadow: 0 0.125rem 0.4rem rgba(0, 0, 0, 0.06);
+}
+
+/* --- README Preview Modal --- */
+.readme-preview-code {
+  max-height: 55vh;
+  overflow-y: auto;
+  background-color: #f8f9fa;
+  border: 1px solid #dee2e6;
+  border-radius: 0.375rem;
+  padding: 1rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.82rem;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* Keep table height comfortable on desktop */
+#elabftwTab .selection-table-wrap {
+  max-height: 46vh;
+  overflow-y: auto;
+}
+
+#arcTab .selection-table-wrap {
+  max-height: 34vh;
+  overflow-y: auto;
+}
+
+/* Override legacy button:hover span rule from custom0929.css for clean Bootstrap buttons */
+.arc-step-card button:hover span,
+.elab-sticky-bar button:hover span,
+.elab-toolbar-wrap button:hover span {
+  content: normal !important;
+}

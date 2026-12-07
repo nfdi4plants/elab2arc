@@ -2284,25 +2284,69 @@
     let enrichmentNudged = false;
     let effectiveMaxTurns = maxTurns;
 
+    const draftCoverageScore = (d) => {
+      if (!d || typeof d !== 'object') return -1;
+      const pCount = Array.isArray(d.protocols) ? d.protocols.length : 0;
+      const sCount = Array.isArray(d.samples) ? d.samples.length : 0;
+      const pop = countPopulatedParams(d);
+      return pop * 10 + pCount * 5 + sCount;
+    };
+
+    const rememberBestDraft = (candidate, isValid = false) => {
+      if (!candidate || typeof candidate !== 'object') return false;
+      const hasProtocols = Array.isArray(candidate.protocols) && candidate.protocols.length > 0;
+      if (!hasProtocols && !(Array.isArray(candidate.samples) && candidate.samples.length > 0)) return false;
+      if (!lastDraft || draftCoverageScore(candidate) >= draftCoverageScore(lastDraft)) {
+        lastDraft = candidate;
+      }
+      if (isValid && hasProtocols) {
+        const prevValidPop = countPopulatedParams(lastValidDraft);
+        const nextValidPop = countPopulatedParams(candidate);
+        if (!lastValidDraft || prevValidPop < 10 || nextValidPop >= Math.floor(prevValidPop * 0.8)) {
+          lastValidDraft = candidate;
+          return true;
+        }
+        return false;
+      }
+      return true;
+    };
+
+    const getBestPreservedDraft = () => {
+      if (lastValidDraft && Array.isArray(lastValidDraft.protocols) && lastValidDraft.protocols.length > 0) {
+        return lastValidDraft;
+      }
+      if (lastDraft && Array.isArray(lastDraft.protocols) && lastDraft.protocols.length > 0) {
+        return lastDraft;
+      }
+      return null;
+    };
+
     const finalizeCachedDraftOrFallback = async (reason) => {
-      const saved = lastValidDraft || (lastDraft && Array.isArray(lastDraft.protocols) && lastDraft.protocols.length > 0 ? lastDraft : null);
+      const saved = getBestPreservedDraft();
       if (saved) {
         report.autoGroundedTerms = await groundDraftTermsWithSwateDB(saved, fetchImpl);
-        report.validationOk = Boolean(lastValidDraft);
+        report.validationOk = Boolean(lastValidDraft && saved === lastValidDraft);
         report.completedFromCachedDraft = true;
-        report.partialReason = lastValidDraft ? reason : `${reason}_unvalidated`;
+        report.partialReason = (lastValidDraft && saved === lastValidDraft) ? reason : `${reason}_unvalidated`;
         emit({ type: 'run_end', ok: true, mode: 'agentic', turns: report.turns, draft: saved });
         return { llmData: saved, report };
       }
       emit({ type: 'run_end', ok: false, mode: 'oneshot_fallback', turns: report.turns, fallbackReason: reason });
-      return fallbackToOneShot(reason);
+      const fallbackRes = await fallbackToOneShot(reason);
+      if (!fallbackRes.llmData && lastDraft) {
+        report.completedFromCachedDraft = true;
+        report.partialReason = `${reason}_last_draft_fallback`;
+        return { llmData: lastDraft, report };
+      }
+      return fallbackRes;
     };
 
     for (let turn = 1; turn <= effectiveMaxTurns; turn++) {
       if (steering?.isStopped()) {
+        const bestStopped = getBestPreservedDraft();
         report.aborted = true;
-        emit({ type: 'run_end', ok: Boolean(lastValidDraft), aborted: true, mode: 'agentic', turns: report.turns, draft: lastValidDraft });
-        return { llmData: lastValidDraft, report };
+        emit({ type: 'run_end', ok: Boolean(bestStopped), aborted: true, mode: 'agentic', turns: report.turns, draft: bestStopped });
+        return { llmData: bestStopped, report };
       }
 
       // Inject any queued user steering instructions before this turn starts
@@ -2338,9 +2382,10 @@
 
       if (resp.aborted || steering?.isStopped() || steering?.hasInterrupt()) {
         if (steering?.isStopped()) {
+          const bestStopped = getBestPreservedDraft();
           report.aborted = true;
-          emit({ type: 'run_end', ok: Boolean(lastValidDraft), aborted: true, mode: 'agentic', turns: report.turns, draft: lastValidDraft });
-          return { llmData: lastValidDraft, report };
+          emit({ type: 'run_end', ok: Boolean(bestStopped), aborted: true, mode: 'agentic', turns: report.turns, draft: bestStopped });
+          return { llmData: bestStopped, report };
         }
         if (steering?.takeInterruptFlag()) {
           const queued = steering.consumePending();
@@ -2680,25 +2725,37 @@
               }
             }
           } else if (tc.name === 'submit_extraction') {
-            if (args.useLastValidated === true && lastValidDraft) {
+            const cachedForSubmit = lastValidDraft || (lastDraft && Array.isArray(lastDraft.protocols) && lastDraft.protocols.length > 0 ? lastDraft : null);
+            if (args.useLastValidated === true && cachedForSubmit) {
               if (args.assayMetadata && typeof args.assayMetadata === 'object') {
-                lastValidDraft.assayMetadata = args.assayMetadata;
+                cachedForSubmit.assayMetadata = args.assayMetadata;
               }
-              report.autoGroundedTerms = await groundDraftTermsWithSwateDB(lastValidDraft, fetchImpl);
-              report.validationOk = true;
+              report.autoGroundedTerms = await groundDraftTermsWithSwateDB(cachedForSubmit, fetchImpl);
+              report.validationOk = Boolean(lastValidDraft && cachedForSubmit === lastValidDraft);
               report.toolCalls.push({ name: tc.name, ok: true });
               recordTrace({ type: 'tool', turn, name: tc.name, ok: true, args: 'useLastValidated', summary: 'Submitted verified ISA extraction' });
-              emit({ type: 'tool_end', turn, id: tc.id, name: tc.name, ok: true, summary: 'Submitted verified ISA extraction', draft: lastValidDraft });
-              emit({ type: 'run_end', ok: true, mode: 'agentic', turns: report.turns, draft: lastValidDraft });
-              return { llmData: lastValidDraft, report };
+              emit({ type: 'tool_end', turn, id: tc.id, name: tc.name, ok: true, summary: 'Submitted verified ISA extraction', draft: cachedForSubmit });
+              emit({ type: 'run_end', ok: true, mode: 'agentic', turns: report.turns, draft: cachedForSubmit });
+              return { llmData: cachedForSubmit, report };
             }
             const candidate = {
               samples: Array.isArray(args.samples) ? JSON.parse(JSON.stringify(args.samples)) : [],
               protocols: Array.isArray(args.protocols) ? JSON.parse(JSON.stringify(args.protocols)) : [],
               ...(args.assayMetadata && typeof args.assayMetadata === 'object' ? { assayMetadata: args.assayMetadata } : {})
             };
+            if (candidate.protocols.length === 0 && cachedForSubmit) {
+              report.autoGroundedTerms = await groundDraftTermsWithSwateDB(cachedForSubmit, fetchImpl);
+              report.validationOk = Boolean(lastValidDraft && cachedForSubmit === lastValidDraft);
+              report.completedFromCachedDraft = true;
+              report.partialReason = 'empty_submit_preserved_cached_draft';
+              report.toolCalls.push({ name: tc.name, ok: true });
+              emit({ type: 'tool_end', turn, id: tc.id, name: tc.name, ok: true, summary: 'Preserved cached valid draft over empty submission', draft: cachedForSubmit });
+              emit({ type: 'run_end', ok: true, mode: 'agentic', turns: report.turns, draft: cachedForSubmit });
+              return { llmData: cachedForSubmit, report };
+            }
             materializeAndNormalizeDraft(candidate, sourceTables);
             const check = validateLlmDataDraft(candidate, protocolText, sourceTables);
+            rememberBestDraft(candidate, check.ok);
             report.validationOk = check.ok;
             report.toolCalls.push({ name: tc.name, ok: check.ok });
             if (!check.ok && turn < effectiveMaxTurns) {
@@ -2710,10 +2767,13 @@
               });
               continue;
             }
-            report.autoGroundedTerms = await groundDraftTermsWithSwateDB(candidate, fetchImpl);
-            emit({ type: 'tool_end', turn, id: tc.id, name: tc.name, ok: check.ok, summary: 'Submitted verified ISA extraction', draft: candidate });
-            emit({ type: 'run_end', ok: check.ok, mode: 'agentic', turns: report.turns, draft: candidate });
-            return { llmData: candidate, report };
+            const finalSubmit = (!check.ok && lastValidDraft && draftCoverageScore(lastValidDraft) > draftCoverageScore(candidate))
+              ? lastValidDraft
+              : candidate;
+            report.autoGroundedTerms = await groundDraftTermsWithSwateDB(finalSubmit, fetchImpl);
+            emit({ type: 'tool_end', turn, id: tc.id, name: tc.name, ok: check.ok || finalSubmit === lastValidDraft, summary: 'Submitted verified ISA extraction', draft: finalSubmit });
+            emit({ type: 'run_end', ok: check.ok || finalSubmit === lastValidDraft, mode: 'agentic', turns: report.turns, draft: finalSubmit });
+            return { llmData: finalSubmit, report };
           } else {
             const validNames = activeTools.map(t => t.function.name);
             toolResult = {

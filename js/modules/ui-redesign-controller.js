@@ -1,0 +1,1434 @@
+/**
+ * elab2ARC Bootstrap-native UI Redesign Controller (Sabrina E1-E8 & A1-A9).
+ *
+ * Strictly disjoint from core workflow/service modules:
+ * - Preserves all existing DOM IDs and handlers.
+ * - Adapts #elabTable, #userProjectsTable, #elabPreviewCanvas, and #statusModal
+ *   progress/log into the redesigned Bootstrap layout without overwriting core JS.
+ * - Listens to `elab2arc:model-fallback` (from @harness-analyst) and wires to
+ *   @bug-fixer's file-preview & README-preview helpers with graceful fallbacks.
+ */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) {
+    module.exports = api;
+  }
+  if (root) {
+    root.Elab2ArcRedesign = api;
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this), function () {
+  'use strict';
+
+  const state = {
+    activeSource: 'elabftw',
+    typeFilter: 'all',
+    selectedArc: null, // { name, url, webUrl, owner, visibility }
+    targetMode: 'assays',
+    syncStatusMap: {}, // { 'experiment:70': 'new' | 'changed' | 'unchanged' }
+    unchangedCount: 0,
+    syncCheckedForArc: '',
+    conversionActive: false,
+    lastReadmePreview: null,
+    filePreviewData: null,
+    lastFallback: null
+  };
+
+  function esc(s) {
+    if (typeof window !== 'undefined' && window.Elab2ArcTables && window.Elab2ArcTables.escapeHtml) {
+      return window.Elab2ArcTables.escapeHtml(s);
+    }
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function parseIdList(raw) {
+    return String(raw || '')
+      .split(/[\s,;]+/)
+      .map(s => s.trim())
+      .filter(Boolean);
+  }
+
+  function getSelectedIds() {
+    const expEl = document.getElementById('elabExperimentid');
+    const resEl = document.getElementById('elabResourceid');
+    return {
+      experiments: parseIdList(expEl ? expEl.value : ''),
+      resources: parseIdList(resEl ? resEl.value : '')
+    };
+  }
+
+  function hasValidSelectedArc() {
+    if (state.selectedArc && state.selectedArc.name) return true;
+    const gitEl = document.getElementById('gitlabInfo');
+    const arcEl = document.getElementById('arcInfo');
+    const gitTxt = (gitEl ? gitEl.textContent : '').trim();
+    const arcTxt = (arcEl ? arcEl.textContent : '').trim();
+    if (gitTxt && /^https?:\/\//i.test(gitTxt)) return true;
+    if (arcTxt && !/please select/i.test(arcTxt) && arcTxt !== 'GitLab URL') return true;
+    return false;
+  }
+
+  function getSelectedArcName() {
+    if (state.selectedArc && state.selectedArc.name) return state.selectedArc.name;
+    const arcEl = document.getElementById('arcInfo');
+    const arcTxt = (arcEl ? arcEl.textContent : '').trim();
+    if (arcTxt && !/please select/i.test(arcTxt)) {
+      return arcTxt.split('/')[0];
+    }
+    const tp = (document.getElementById('targetPath')?.value || '').trim();
+    if (tp) return tp.split('/')[0];
+    return '';
+  }
+
+  // =========================================================================
+  // E1: Source Cards Switching
+  // =========================================================================
+  function setActiveSource(source) {
+    const valid = ['elabftw', 'file', 'other-eln'];
+    const next = valid.includes(source) ? source : 'elabftw';
+    state.activeSource = next;
+
+    const map = {
+      elabftw: { card: 'sourceCardElabftw', panel: 'sourcePanelElabftw' },
+      file: { card: 'sourceCardFile', panel: 'sourcePanelFile' },
+      'other-eln': { card: 'sourceCardOtherEln', panel: 'sourcePanelOtherEln' }
+    };
+
+    for (const key of valid) {
+      const card = document.getElementById(map[key].card);
+      const panel = document.getElementById(map[key].panel);
+      const isActive = key === next;
+      if (card) {
+        card.classList.toggle('source-card-active', isActive);
+        card.setAttribute('aria-selected', isActive ? 'true' : 'false');
+      }
+      if (panel) {
+        panel.classList.toggle('d-none', !isActive);
+      }
+    }
+
+    const badge = document.getElementById('sourceCardElabBadge');
+    if (badge) {
+      badge.classList.toggle('d-none', next !== 'elabftw');
+    }
+
+    const connBar = document.getElementById('elabConnectionBar');
+    if (connBar) {
+      connBar.classList.toggle('d-none', next !== 'elabftw');
+    }
+
+    const stickyBar = document.getElementById('elabStickySelectionBar');
+    if (stickyBar) {
+      stickyBar.classList.toggle('d-none', next !== 'elabftw');
+    }
+  }
+
+  // =========================================================================
+  // E2: Connection Status Bar
+  // =========================================================================
+  function updateConnectionBar(override) {
+    const badge = document.getElementById('elabConnStatusBadge');
+    const summary = document.getElementById('elabConnSummary');
+    const demoBadge = document.getElementById('elabDemoBadge');
+    if (!badge || !summary) return;
+
+    let connected = false;
+    let host = '';
+    let user = '';
+    let isDemo = false;
+
+    if (override && typeof override === 'object') {
+      connected = Boolean(override.connected);
+      host = override.host || '';
+      user = override.user || '';
+      isDemo = Boolean(override.isDemo);
+    } else {
+      const rawUrl = (typeof localStorage !== 'undefined' && (localStorage.getItem('elabURL') || localStorage.getItem('elabInstance')))
+        || (document.getElementById('elabURLInput1')?.textContent || '');
+      const match = String(rawUrl).match(/https?:\/\/([^/\s]+)/i);
+      if (match) host = match[1];
+      else if (/dataplant/i.test(rawUrl)) host = 'elab.dataplan.top';
+      else if (/hhu/i.test(rawUrl)) host = 'elabftw.hhu.de';
+
+      const token = (document.getElementById('elabToken')?.value || '')
+        || (typeof localStorage !== 'undefined' ? (localStorage.getItem('elabToken') || '') : '');
+      const checkText = (document.getElementById('elabFTWCheck')?.textContent || '').trim();
+      const hasRows = document.querySelectorAll('#elabTable tr.elab-entry-row').length > 0;
+      connected = Boolean(token && (checkText.includes('✅') || checkText.includes('✔') || hasRows));
+
+      if (window.elabUser && (window.elabUser.fullname || window.elabUser.email)) {
+        user = window.elabUser.fullname || window.elabUser.email;
+      } else if (connected) {
+        const firstAuthor = document.querySelector('#elabTable tr.elab-entry-row .elab-col-author')?.textContent?.trim();
+        user = firstAuthor || 'authenticated user';
+      }
+
+      isDemo = Boolean(
+        host === 'elab.dataplan.top' ||
+        host === 'demo.elabftw.net' ||
+        String(token).startsWith('20-b8e2485c173f8d8f')
+      );
+    }
+
+    if (connected) {
+      badge.className = 'badge bg-success';
+      badge.textContent = 'connected';
+      summary.textContent = `eLabFTW ${host || 'instance'}${user ? `, user ${user}` : ''}`;
+    } else {
+      badge.className = 'badge bg-warning text-dark';
+      badge.textContent = 'not connected';
+      summary.textContent = host
+        ? `eLabFTW ${host} — add an API key to load entries`
+        : 'eLabFTW — add an API key in Tokens to connect';
+    }
+
+    if (demoBadge) {
+      demoBadge.classList.toggle('d-none', !isDemo);
+    }
+  }
+
+  // =========================================================================
+  // E3: Segmented Type Filter & Select All Shown & In ARC column
+  // =========================================================================
+  function applyTypeFilter(filter) {
+    state.typeFilter = filter || 'all';
+    const group = document.getElementById('elabTypeFilterGroup');
+    if (group) {
+      group.querySelectorAll('button[data-type-filter]').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.typeFilter === state.typeFilter);
+      });
+    }
+
+    const rows = document.querySelectorAll('#elabTable tr.elab-entry-row');
+    rows.forEach(tr => {
+      const rowType = (tr.dataset.entryType || tr.querySelector('.elab-col-type')?.textContent || '').trim().toLowerCase();
+      const visible = state.typeFilter === 'all' || rowType.startsWith(state.typeFilter);
+      tr.classList.toggle('d-none', !visible);
+    });
+
+    syncSelectAllShownCheckbox();
+  }
+
+  function syncSelectAllShownCheckbox() {
+    const selectAll = document.getElementById('elabSelectAllShown');
+    if (!selectAll) return;
+    const visibleBoxes = Array.from(document.querySelectorAll('#elabTable tr.elab-entry-row:not(.d-none) input[type="checkbox"]'));
+    if (visibleBoxes.length === 0) {
+      selectAll.checked = false;
+      selectAll.indeterminate = false;
+      return;
+    }
+    const checkedCount = visibleBoxes.filter(cb => cb.checked).length;
+    selectAll.checked = checkedCount === visibleBoxes.length;
+    selectAll.indeterminate = checkedCount > 0 && checkedCount < visibleBoxes.length;
+  }
+
+  function toggleSelectAllShown(checked) {
+    const visibleBoxes = Array.from(document.querySelectorAll('#elabTable tr.elab-entry-row:not(.d-none) input[type="checkbox"]'));
+    visibleBoxes.forEach(cb => {
+      if (cb.checked !== checked) {
+        cb.checked = checked;
+        if (typeof window.addidToText === 'function') {
+          window.addidToText(cb);
+        } else {
+          cb.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      }
+    });
+    updateSelectionUI();
+  }
+
+  function updateTableInArcStatuses(statusMap, arcSelected) {
+    if (statusMap && typeof statusMap === 'object') {
+      state.syncStatusMap = { ...statusMap };
+    }
+    const isSelected = arcSelected != null ? Boolean(arcSelected) : hasValidSelectedArc();
+    const renderBadge = window.Elab2ArcTables && window.Elab2ArcTables.renderInArcBadge;
+    if (!renderBadge) return;
+
+    document.querySelectorAll('#elabTable td.elab-col-inarc').forEach(td => {
+      const key = (td.dataset.inarcKey || '').toLowerCase();
+      const status = state.syncStatusMap[key] || (isSelected ? 'new' : '');
+      td.innerHTML = renderBadge(status, isSelected);
+    });
+  }
+
+  // =========================================================================
+  // E4 & E5: Drop Zone & File Import Entry Preview
+  // =========================================================================
+  function renderFilePreview(previewData) {
+    state.filePreviewData = previewData || null;
+    const panel = document.getElementById('filePreviewPanel');
+    const titleEl = document.getElementById('filePreviewTitle');
+    const warningsEl = document.getElementById('filePreviewWarnings');
+    const tbody = document.getElementById('filePreviewEntriesTable');
+    const convertBtn = document.getElementById('extConvertBtn');
+    if (!panel || !tbody) return;
+
+    if (!previewData || !Array.isArray(previewData.entries) || previewData.entries.length === 0) {
+      panel.classList.add('d-none');
+      return;
+    }
+
+    panel.classList.remove('d-none');
+    const entries = previewData.entries;
+    if (titleEl) {
+      titleEl.textContent = `Detected entries (${entries.length})`;
+    }
+
+    const topWarnings = Array.isArray(previewData.warnings) ? previewData.warnings : [];
+    if (warningsEl) {
+      warningsEl.innerHTML = topWarnings.length
+        ? `<div class="alert alert-warning py-1 px-2 small mb-0">${topWarnings.map(w => `<div>⚠️ ${esc(w)}</div>`).join('')}</div>`
+        : '';
+    }
+
+    tbody.innerHTML = entries.map((entry, idx) => {
+      const idAttr = esc(entry.id != null ? entry.id : `entry-${idx + 1}`);
+      const checkedAttr = entry.selected === false ? '' : 'checked';
+      const entryWarnings = Array.isArray(entry.warnings) && entry.warnings.length
+        ? `<div class="text-warning-emphasis small mt-1">${entry.warnings.map(w => `⚠️ ${esc(w)}`).join('<br>')}</div>`
+        : '';
+      const snippet = entry.textPreview
+        ? `<div class="small text-muted text-truncate" style="max-width: 360px;">${esc(entry.textPreview)}</div>`
+        : '';
+      return `
+        <tr>
+          <td>
+            <input class="form-check-input file-preview-entry-check" type="checkbox"
+              data-entry-id="${idAttr}" ${checkedAttr} aria-label="Select ${esc(entry.title || idAttr)}">
+          </td>
+          <td class="fw-semibold small">${esc(entry.title || idAttr)}</td>
+          <td><span class="badge bg-light text-secondary border fw-normal">${esc(entry.type || 'entry')}</span></td>
+          <td>${snippet}${entryWarnings}</td>
+        </tr>
+      `;
+    }).join('');
+
+    if (convertBtn) {
+      const selectedCount = tbody.querySelectorAll('.file-preview-entry-check:checked').length;
+      convertBtn.disabled = selectedCount === 0;
+    }
+  }
+
+  async function handleFileForPreview(file) {
+    if (!file) return;
+    try {
+      let preview = null;
+      if (typeof window.previewAltInputFile === 'function') {
+        preview = await window.previewAltInputFile(file);
+      } else if (window.Elab2ArcAltInput && typeof window.Elab2ArcAltInput.previewFile === 'function') {
+        preview = await window.Elab2ArcAltInput.previewFile(file);
+      } else if (window.AltInputParsers && typeof window.AltInputParsers.previewFile === 'function') {
+        preview = await window.AltInputParsers.previewFile(file);
+      } else {
+        // Lightweight fallback preview until @bug-fixer's preview helper is invoked
+        const ext = (file.name.split('.').pop() || '').toLowerCase();
+        const isArchive = ext === 'eln' || ext === 'zip';
+        preview = {
+          entries: [{
+            id: file.name,
+            title: file.name.replace(/\.[^.]+$/, ''),
+            type: isArchive ? `${ext.toUpperCase()} archive` : `${ext.toUpperCase()} file`,
+            textPreview: `${Math.max(1, Math.round(file.size / 1024))} KB ready for import`,
+            warnings: [],
+            selected: true
+          }],
+          warnings: []
+        };
+      }
+      renderFilePreview(preview);
+    } catch (err) {
+      const warningsEl = document.getElementById('filePreviewWarnings');
+      const panel = document.getElementById('filePreviewPanel');
+      if (panel) panel.classList.remove('d-none');
+      if (warningsEl) {
+        warningsEl.innerHTML = `<div class="alert alert-danger py-1 px-2 small mb-0">Could not preview file: ${esc(err && err.message ? err.message : String(err))}</div>`;
+      }
+    }
+  }
+
+  function routeFileToFileSource(file) {
+    if (!file) return;
+    setActiveSource('file');
+    const extInput = document.getElementById('extFileInput');
+    if (extInput && typeof DataTransfer !== 'undefined') {
+      try {
+        const dt = new DataTransfer();
+        dt.items.add(file);
+        extInput.files = dt.files;
+        extInput.dispatchEvent(new Event('change', { bubbles: true }));
+        return;
+      } catch (_) {
+        // fallback below
+      }
+    }
+    handleFileForPreview(file);
+  }
+
+  // =========================================================================
+  // E7 & A1: Sticky Selection Bar & Step 1 Summary
+  // =========================================================================
+  function getEntryTitleFromTable(type, id) {
+    const tr = document.querySelector(`#elabTable tr.elab-entry-row[data-entry-id="${CSS.escape ? CSS.escape(String(id)) : String(id)}"]`);
+    if (tr) {
+      const nameLink = tr.querySelector('.elab-col-name a');
+      if (nameLink && nameLink.textContent.trim()) return nameLink.textContent.trim();
+    }
+    return `#${id}`;
+  }
+
+  function updateSelectionUI() {
+    const { experiments, resources } = getSelectedIds();
+    const total = experiments.length + resources.length;
+
+    // E7: Sticky bottom bar
+    const countEl = document.getElementById('elabSelectionCount');
+    const clearLink = document.getElementById('elabClearSelectionLink');
+    const subHint = document.getElementById('elabSelectionSubHint');
+    const confirmBtn = document.getElementById('confirmElabSelectionBtn');
+
+    if (countEl) {
+      countEl.textContent = `${total} ${total === 1 ? 'entry' : 'entries'} selected`;
+    }
+    if (clearLink) {
+      clearLink.classList.toggle('d-none', total === 0);
+    }
+    if (subHint) {
+      if (total === 0) {
+        subHint.textContent = 'Select one or more entries above to continue';
+      } else {
+        const parts = [];
+        if (experiments.length) parts.push(`${experiments.length} ${experiments.length === 1 ? 'experiment' : 'experiments'}`);
+        if (resources.length) parts.push(`${resources.length} ${resources.length === 1 ? 'resource' : 'resources'}`);
+        subHint.textContent = parts.join(', ');
+      }
+    }
+    if (confirmBtn) {
+      confirmBtn.disabled = total === 0;
+    }
+
+    syncSelectAllShownCheckbox();
+
+    // A1: Step 1 summary line in ARC tab
+    const summaryEl = document.getElementById('arcSelectedEntriesSummary');
+    if (summaryEl) {
+      if (total === 0) {
+        summaryEl.className = 'mb-0 text-muted small';
+        summaryEl.innerHTML = 'No entries selected yet. Choose entries in the <a href="#elabftw" onclick="event.preventDefault(); showTab(\'elabftwTab\');">eLabFTW tab</a>.';
+      } else {
+        const parts = [];
+        if (experiments.length) parts.push(`${experiments.length} ${experiments.length === 1 ? 'experiment' : 'experiments'}`);
+        if (resources.length) parts.push(`${resources.length} ${resources.length === 1 ? 'resource' : 'resources'}`);
+
+        const titles = [
+          ...experiments.map(id => getEntryTitleFromTable('experiment', id)),
+          ...resources.map(id => getEntryTitleFromTable('resource', id))
+        ];
+        const previewTitles = titles.slice(0, 4).join(', ');
+        const overflow = titles.length > 4 ? ` (+${titles.length - 4} more)` : '';
+
+        summaryEl.className = 'mb-0 small text-body';
+        summaryEl.innerHTML = `<strong>${esc(parts.join(', '))}:</strong> ${esc(previewTitles)}${esc(overflow)}`;
+      }
+    }
+
+    updateAlreadyConvertedUI();
+    updateStartConversionState();
+  }
+
+  function clearSelection() {
+    const expEl = document.getElementById('elabExperimentid');
+    const resEl = document.getElementById('elabResourceid');
+    if (expEl) expEl.value = '';
+    if (resEl) resEl.value = '';
+
+    document.querySelectorAll('#elabTable input[type="checkbox"]').forEach(cb => {
+      cb.checked = false;
+    });
+    if (typeof window.elabListSync === 'function') {
+      try { window.elabListSync(); } catch (_) {}
+    }
+    updateSelectionUI();
+  }
+
+  // =========================================================================
+  // A2 & A3: ARC Table Enhancement, Selection, Deselect, Target Path Box
+  // =========================================================================
+  function findProjectMeta(name, url) {
+    const list = Array.isArray(window.userProjects) ? window.userProjects : [];
+    return list.find(p => p && (p.http_url_to_repo === url || p.name === name)) || null;
+  }
+
+  function enhanceArcTableRows() {
+    const tbody = document.getElementById('userProjectsTable');
+    if (!tbody) return;
+
+    // Hide legacy in-table new-ARC row so our clean inline bottom row is the single Create UI
+    tbody.querySelectorAll('tr.arc-new-row').forEach(tr => {
+      tr.classList.add('d-none');
+    });
+
+    const rows = tbody.querySelectorAll('tr.arc-project-row');
+    const currentArcName = getSelectedArcName();
+
+    rows.forEach((tr, idx) => {
+      if (tr.dataset.redesignEnhanced === 'true') return;
+      tr.dataset.redesignEnhanced = 'true';
+
+      const assayBtn = tr.querySelector('[data-action="select-assay"]');
+      const name = assayBtn ? assayBtn.dataset.name : (tr.querySelector('.arc-col-name')?.textContent?.trim() || '');
+      const url = assayBtn ? assayBtn.dataset.url : '';
+      const linkEl = tr.querySelector('.arc-col-link a');
+      const webUrl = linkEl ? linkEl.getAttribute('href') : '';
+      const meta = findProjectMeta(name, url);
+      const owner = (meta && ((meta.namespace && (meta.namespace.full_path || meta.namespace.name)) || (meta.owner && meta.owner.username))) || '';
+      const visibility = (meta && meta.visibility) || '';
+
+      tr.dataset.arcName = name;
+      tr.dataset.arcUrl = url;
+      tr.dataset.arcWebUrl = webUrl;
+
+      // Replace number cell with clean radio input
+      const numCell = tr.querySelector('.arc-col-num');
+      if (numCell) {
+        const radioId = `arcRadio_${idx}`;
+        const isChecked = currentArcName && currentArcName === name;
+        numCell.innerHTML = `<input class="form-check-input arc-select-radio" type="radio" name="selectedArcRadio" id="${radioId}" value="${esc(name)}" ${isChecked ? 'checked' : ''} aria-label="Select ARC ${esc(name)}">`;
+      }
+
+      // Add owner/visibility subtitle under Repo Name
+      const nameCell = tr.querySelector('.arc-col-name');
+      if (nameCell) {
+        const subParts = [];
+        if (owner) subParts.push(owner);
+        if (visibility) subParts.push(visibility);
+        const subtitleHtml = subParts.length
+          ? `<div class="arc-repo-subtitle">${esc(subParts.join(' · '))}</div>`
+          : '';
+        nameCell.innerHTML = `<div class="fw-semibold">${esc(name)}</div>${subtitleHtml}`;
+      }
+
+      // Hide legacy action buttons cell visually (kept in DOM for compatibility)
+      const actionsCell = tr.querySelector('.arc-col-actions');
+      if (actionsCell) {
+        actionsCell.classList.add('d-none');
+      }
+
+      if (currentArcName && currentArcName === name) {
+        tr.classList.add('arc-row-selected');
+      }
+    });
+  }
+
+  function selectArcFromRow(tr) {
+    if (!tr) return;
+    const name = tr.dataset.arcName || '';
+    const url = tr.dataset.arcUrl || '';
+    const webUrl = tr.dataset.arcWebUrl || '';
+    if (!name) return;
+
+    state.selectedArc = { name, url, webUrl };
+    state.targetMode = 'assays';
+
+    // Update row highlight & radio
+    document.querySelectorAll('#userProjectsTable tr.arc-project-row').forEach(r => {
+      const match = r === tr;
+      r.classList.toggle('arc-row-selected', match);
+      const radio = r.querySelector('.arc-select-radio');
+      if (radio) radio.checked = match;
+    });
+
+    // Apply via existing assay button or state mirror
+    const target = `${name}/assays`;
+    const targetInput = document.getElementById('targetPath');
+    if (targetInput) targetInput.value = target;
+
+    if (window.Elab2ArcState && window.Elab2ArcState.defaultState) {
+      window.Elab2ArcState.defaultState.setArcTarget({ gitUrl: url, arcInfo: name, targetPath: target });
+    } else {
+      const gitEl = document.getElementById('gitlabInfo');
+      const arcEl = document.getElementById('arcInfo');
+      if (gitEl) gitEl.textContent = url;
+      if (arcEl) arcEl.textContent = name;
+    }
+
+    updateArcSelectionUI();
+    updateTableInArcStatuses(null, true);
+  }
+
+  function deselectArc() {
+    state.selectedArc = null;
+    state.syncCheckedForArc = '';
+    state.unchangedCount = 0;
+
+    document.querySelectorAll('#userProjectsTable tr.arc-project-row').forEach(r => {
+      r.classList.remove('arc-row-selected');
+      const radio = r.querySelector('.arc-select-radio');
+      if (radio) radio.checked = false;
+    });
+
+    const targetInput = document.getElementById('targetPath');
+    if (targetInput) targetInput.value = '';
+
+    if (window.Elab2ArcState && window.Elab2ArcState.defaultState) {
+      window.Elab2ArcState.defaultState.setArcTarget({ gitUrl: '', arcInfo: 'Please select your ARC', targetPath: '' });
+    } else {
+      const gitEl = document.getElementById('gitlabInfo');
+      const arcEl = document.getElementById('arcInfo');
+      if (gitEl) gitEl.textContent = '';
+      if (arcEl) arcEl.textContent = 'Please select your ARC';
+    }
+
+    updateArcSelectionUI();
+    updateTableInArcStatuses({}, false);
+  }
+
+  function updateArcSelectionUI() {
+    const selected = hasValidSelectedArc();
+    const arcName = getSelectedArcName();
+
+    const toolsBtn = document.getElementById('arcToolsDropdownBtn');
+    const deselectBtn = document.getElementById('deselectArcBtn');
+    const emptyNotice = document.getElementById('arcTargetEmptyNotice');
+    const configArea = document.getElementById('arcTargetConfiguredArea');
+    const targetBox = document.getElementById('arcTargetPathBox');
+    const nameLabel = document.getElementById('arcSelectedNameLabel');
+
+    if (toolsBtn) {
+      toolsBtn.disabled = !selected;
+      toolsBtn.title = selected ? 'Tools for the selected ARC' : 'Select a target ARC first';
+    }
+    if (deselectBtn) {
+      deselectBtn.disabled = !selected;
+    }
+    if (emptyNotice) emptyNotice.classList.toggle('d-none', selected);
+    if (configArea) configArea.classList.toggle('d-none', !selected);
+    if (targetBox) targetBox.classList.toggle('arc-target-active', selected);
+    if (nameLabel) nameLabel.textContent = arcName || '';
+
+    // Highlight active quick target button
+    const btnAssay = document.getElementById('targetBtnNewAssay');
+    const btnStudy = document.getElementById('targetBtnNewStudy');
+    const btnExisting = document.getElementById('targetBtnExistingFolder');
+    if (btnAssay) btnAssay.classList.toggle('active', state.targetMode === 'assays');
+    if (btnStudy) btnStudy.classList.toggle('active', state.targetMode === 'studies');
+    if (btnExisting) btnExisting.classList.toggle('active', state.targetMode === 'existing');
+
+    updateAlreadyConvertedUI();
+    updateStartConversionState();
+  }
+
+  function setTargetQuickMode(mode) {
+    if (!hasValidSelectedArc()) return;
+    const arcName = getSelectedArcName();
+    const gitUrl = (state.selectedArc && state.selectedArc.url) || (document.getElementById('gitlabInfo')?.textContent || '').trim();
+    state.targetMode = mode;
+
+    if (mode === 'assays' || mode === 'studies') {
+      const target = `${arcName}/${mode}`;
+      const arcLabel = mode === 'assays' ? arcName : `${arcName}/studies`;
+      const targetInput = document.getElementById('targetPath');
+      if (targetInput) targetInput.value = target;
+      if (window.Elab2ArcState && window.Elab2ArcState.defaultState) {
+        window.Elab2ArcState.defaultState.setArcTarget({ gitUrl, arcInfo: arcLabel, targetPath: target });
+      }
+    } else if (mode === 'existing') {
+      if (typeof window.cloneARCWithLoading === 'function' && gitUrl && arcName) {
+        window.cloneARCWithLoading(gitUrl, arcName);
+      } else {
+        const modalEl = document.getElementById('folderModal');
+        if (modalEl && typeof bootstrap !== 'undefined') {
+          bootstrap.Modal.getOrCreateInstance(modalEl).show();
+        }
+      }
+    }
+    updateArcSelectionUI();
+  }
+
+  // =========================================================================
+  // A4 & A5: LLM Server Summary, Model/Quota Badge, Fallback Event, AI Settings
+  // =========================================================================
+  function getProviderDisplayInfo() {
+    const sel = document.getElementById('llmApiProvider');
+    const val = sel ? sel.value : (typeof localStorage !== 'undefined' ? (localStorage.getItem('llmApiProvider') || 'dataplan') : 'dataplan');
+    const labels = {
+      dataplan: { server: 'Community Server', model: 'glm-5.3-flash' },
+      'dataplan-gemma': { server: 'Community Server (Gemma)', model: 'gemma' },
+      omlx: { server: 'oMLX (Local)', model: (document.getElementById('omlxModel')?.value || 'local model') },
+      lmstudio: { server: 'LM Studio (Local)', model: (document.getElementById('lmstudioModel')?.value || 'local model') },
+      ollama: { server: 'Ollama (Local)', model: 'local model' },
+      together: { server: 'Together.AI', model: (document.getElementById('togetherAIModel')?.value || 'Qwen3-235B') },
+      custom: { server: 'Custom API', model: (document.getElementById('llmCustomModel')?.value || 'custom model') }
+    };
+    return labels[val] || { server: val || 'Community Server', model: 'glm-5.3-flash' };
+  }
+
+  function updateLlmStatusUI() {
+    const llmSwitch = document.getElementById('enableDatamapSwitch');
+    const serverEl = document.getElementById('llmServerSummary');
+    const badgeEl = document.getElementById('llmModelStatusBadge');
+    const toggleBtn = document.getElementById('aiSettingsToggleBtn');
+    const panel = document.getElementById('aiSettingsPanel');
+
+    const isEnabled = Boolean(llmSwitch && llmSwitch.checked);
+    const info = getProviderDisplayInfo();
+
+    if (serverEl) {
+      serverEl.textContent = `Server: ${info.server}`;
+    }
+
+    if (badgeEl && !state.lastFallback) {
+      badgeEl.className = 'badge bg-success-subtle text-success border border-success-subtle fw-normal';
+      badgeEl.textContent = `${info.model}, quota OK`;
+      badgeEl.title = `Active LLM model on ${info.server}`;
+    }
+
+    if (toggleBtn) {
+      toggleBtn.classList.toggle('d-none', !isEnabled);
+    }
+    const editPromptBtn = document.getElementById('editPromptBtn');
+    const localHint = document.getElementById('agenticLocalHint');
+    if (isEnabled) {
+      if (editPromptBtn) editPromptBtn.classList.remove('d-none');
+      if (localHint) localHint.classList.remove('d-none');
+    }
+    if (panel && !isEnabled) {
+      panel.classList.add('d-none');
+      if (toggleBtn) {
+        toggleBtn.setAttribute('aria-expanded', 'false');
+        toggleBtn.textContent = 'AI settings ▾';
+      }
+    }
+  }
+
+  function handleModelFallbackEvent(detail) {
+    if (!detail || typeof detail !== 'object') return;
+    state.lastFallback = detail;
+
+    const badgeEl = document.getElementById('llmModelStatusBadge');
+    const reasonLabels = {
+      rate_limit_429: 'quota/rate limit',
+      server_error_5xx: 'server error',
+      stream_timeout: 'stream timeout',
+      network_error: 'network error'
+    };
+    const reasonText = reasonLabels[detail.reason] || detail.reason || 'fallback';
+    const fromM = detail.fromModel || 'primary';
+    const toM = detail.toModel || 'fallback';
+
+    if (badgeEl) {
+      badgeEl.className = 'badge bg-warning text-dark border border-warning fw-normal';
+      badgeEl.textContent = `Switched: ${fromM} → ${toM} (${reasonText})`;
+      badgeEl.title = detail.message || `Model switched from ${fromM} to ${toM} due to ${reasonText}`;
+    }
+
+    appendInlineLog(`[Model fallback] ${fromM} → ${toM} (${reasonText})${detail.message ? `: ${detail.message}` : ''}`);
+  }
+
+  function applyAiModeRadio(mode) {
+    const legacySwitch = document.getElementById('enableAgenticModeSwitch');
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('elab2arc_ai_mode', mode);
+      }
+    } catch (_) {}
+
+    if (legacySwitch) {
+      // 'thorough' forces agentic mode ON; 'fast' forces OFF; 'auto' leaves default auto-upgrade behavior
+      const shouldForceAgentic = mode === 'thorough';
+      legacySwitch.checked = shouldForceAgentic;
+      if (typeof window.toggleAgenticMode === 'function') {
+        try { window.toggleAgenticMode(shouldForceAgentic); } catch (_) {}
+      }
+    }
+  }
+
+  // =========================================================================
+  // A6: Already Converted Entries Box
+  // =========================================================================
+  function updateAlreadyConvertedUI(opts) {
+    if (opts && typeof opts === 'object') {
+      if (typeof opts.unchangedCount === 'number') state.unchangedCount = opts.unchangedCount;
+      if (typeof opts.arcName === 'string') state.syncCheckedForArc = opts.arcName;
+    }
+
+    const statusText = document.getElementById('alreadyConvertedStatusText');
+    const radioGroup = document.getElementById('alreadyConvertedRadioGroup');
+    const skipLabel = document.getElementById('skipUnchangedLabel');
+    const allLabel = document.getElementById('reconvertAllLabel');
+    const incSwitch = document.getElementById('incrementalSyncSwitch');
+
+    if (!statusText || !radioGroup) return;
+
+    const arcSelected = hasValidSelectedArc();
+    const { experiments, resources } = getSelectedIds();
+    const total = experiments.length + resources.length;
+
+    if (!arcSelected) {
+      statusText.textContent = 'Choose a target ARC to check whether any selected entries are already in it.';
+      radioGroup.classList.add('d-none');
+      return;
+    }
+
+    if (state.unchangedCount > 0) {
+      const n = state.unchangedCount;
+      statusText.textContent = `${n} of the selected ${total === 1 ? 'entry is' : 'entries are'} already in this ARC and unchanged since the last conversion:`;
+      radioGroup.classList.remove('d-none');
+      if (skipLabel) skipLabel.textContent = `Skip the ${n} unchanged ${n === 1 ? 'entry' : 'entries'} (recommended)`;
+      if (allLabel) allLabel.textContent = `Convert all ${Math.max(total, n)} again`;
+      if (incSwitch) {
+        const skipRadio = document.getElementById('skipUnchangedRadio');
+        incSwitch.checked = skipRadio ? skipRadio.checked : true;
+      }
+    } else {
+      statusText.textContent = 'None of the selected entries is in this ARC yet.';
+      radioGroup.classList.add('d-none');
+    }
+  }
+
+  // =========================================================================
+  // A7 & A8: Start Conversion State, Visibility Warning, Progress & Inline Log
+  // =========================================================================
+  function updateStartConversionState() {
+    const startBtn = document.getElementById('startConversionBtn');
+    const reasonEl = document.getElementById('startConversionReason');
+    if (!startBtn || !reasonEl) return;
+
+    const { experiments, resources } = getSelectedIds();
+    const hasEntries = (experiments.length + resources.length) > 0;
+    const hasArc = hasValidSelectedArc();
+
+    if (!hasEntries && !hasArc) {
+      startBtn.disabled = true;
+      reasonEl.textContent = 'Select entries and choose a target ARC first.';
+      reasonEl.className = 'small text-muted';
+    } else if (!hasEntries) {
+      startBtn.disabled = true;
+      reasonEl.textContent = 'Select entries first.';
+      reasonEl.className = 'small text-muted';
+    } else if (!hasArc) {
+      startBtn.disabled = true;
+      reasonEl.textContent = 'Choose a target ARC first.';
+      reasonEl.className = 'small text-muted';
+    } else {
+      startBtn.disabled = false;
+      reasonEl.textContent = 'Ready to convert into the selected ARC.';
+      reasonEl.className = 'small text-success';
+    }
+  }
+
+  function appendInlineLog(line) {
+    const box = document.getElementById('arcInlineLogContent');
+    if (!box) return;
+    if (box.textContent === 'No conversion log entries yet.') {
+      box.textContent = '';
+    }
+    const ts = new Date().toLocaleTimeString();
+    box.textContent += (box.textContent ? '\n' : '') + `[${ts}] ${line}`;
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function syncProgressFromModal() {
+    const modalBar = document.getElementById('pbarModal');
+    const modalLabel = document.getElementById('pbarLabel');
+    const wrap = document.getElementById('arcProgressWrap');
+    const bar = document.getElementById('arcInlineProgressBar');
+    const label = document.getElementById('arcInlineProgressLabel');
+    const pctEl = document.getElementById('arcInlineProgressPct');
+    if (!modalBar || !wrap || !bar) return;
+
+    const rawWidth = modalBar.style.width || `${modalBar.getAttribute('aria-valuenow') || 0}%`;
+    const pct = Math.max(0, Math.min(100, parseInt(rawWidth, 10) || 0));
+    if (pct > 1) {
+      wrap.classList.remove('d-none');
+      state.conversionActive = pct < 100;
+    }
+    bar.style.width = `${pct}%`;
+    bar.setAttribute('aria-valuenow', String(pct));
+    if (pct >= 100) {
+      bar.classList.remove('progress-bar-animated');
+      bar.classList.add('bg-success');
+    } else {
+      bar.classList.add('progress-bar-animated');
+      bar.classList.remove('bg-success');
+    }
+    if (pctEl) pctEl.textContent = `${pct}%`;
+    if (label && modalLabel) label.textContent = modalLabel.textContent.trim() || 'Converting…';
+  }
+
+  // =========================================================================
+  // A9: Post-Conversion Next-Steps & README Preview Modal
+  // =========================================================================
+  function showPostConversionSummary({ converted = 0, skipped = 0, arcWebUrl = '', message = '' } = {}) {
+    state.conversionActive = false;
+    const section = document.getElementById('postConversionSection');
+    const summaryEl = document.getElementById('postConversionSummaryText');
+    const viewBtn = document.getElementById('postConvViewArcBtn');
+    if (!section || !summaryEl) return;
+
+    const text = message || `Done. ${converted} converted, ${skipped} unchanged skipped. Pushed to the DataHUB.`;
+    summaryEl.textContent = text;
+    section.classList.remove('d-none');
+
+    const url = arcWebUrl
+      || (state.selectedArc && state.selectedArc.webUrl)
+      || (document.getElementById('viewArcBtn')?.dataset?.url)
+      || '';
+    if (viewBtn) {
+      viewBtn.disabled = !url;
+      viewBtn.onclick = () => { if (url) window.open(url, '_blank', 'noopener,noreferrer'); };
+    }
+  }
+
+  function renderReadmePreviewFiles(preview) {
+    state.lastReadmePreview = preview;
+    const loading = document.getElementById('readmePreviewLoading');
+    const errorEl = document.getElementById('readmePreviewError');
+    const workspace = document.getElementById('readmePreviewWorkspace');
+    const listEl = document.getElementById('readmePreviewFileList');
+    const countEl = document.getElementById('readmePreviewFileCount');
+    const pathEl = document.getElementById('readmePreviewActivePath');
+    const typeEl = document.getElementById('readmePreviewActiveType');
+    const contentEl = document.getElementById('readmePreviewContent');
+    const confirmBtn = document.getElementById('readmeConfirmPushBtn');
+
+    if (loading) loading.classList.add('d-none');
+    if (errorEl) errorEl.classList.add('d-none');
+
+    const files = [];
+    if (preview && typeof preview.rootReadme === 'string') {
+      files.push({ path: 'README.md', name: 'README.md', type: 'Root README', content: preview.rootReadme });
+    }
+    if (preview && Array.isArray(preview.studyReadmes)) {
+      preview.studyReadmes.forEach(r => files.push({
+        path: r.path || `studies/${r.name || 'study'}/README.md`,
+        name: r.name || r.path || 'Study README',
+        type: 'Study README',
+        content: r.content || ''
+      }));
+    }
+    if (preview && Array.isArray(preview.assayReadmes)) {
+      preview.assayReadmes.forEach(r => files.push({
+        path: r.path || `assays/${r.name || 'assay'}/README.md`,
+        name: r.name || r.path || 'Assay README',
+        type: 'Assay README',
+        content: r.content || ''
+      }));
+    }
+
+    if (files.length === 0) {
+      if (workspace) workspace.classList.add('d-none');
+      if (errorEl) {
+        errorEl.textContent = 'No README files were generated for this ARC yet.';
+        errorEl.classList.remove('d-none');
+      }
+      if (confirmBtn) confirmBtn.disabled = true;
+      return;
+    }
+
+    if (workspace) workspace.classList.remove('d-none');
+    if (countEl) countEl.textContent = `Generated files (${files.length})`;
+    if (confirmBtn) confirmBtn.disabled = false;
+
+    const selectFile = (idx) => {
+      const f = files[idx];
+      if (!f) return;
+      listEl.querySelectorAll('.list-group-item').forEach((item, i) => {
+        item.classList.toggle('active', i === idx);
+      });
+      if (pathEl) pathEl.textContent = f.path;
+      if (typeEl) typeEl.textContent = f.type;
+      if (contentEl) contentEl.textContent = f.content;
+    };
+
+    listEl.innerHTML = files.map((f, idx) => `
+      <button type="button" class="list-group-item list-group-item-action py-2 px-2 small text-start${idx === 0 ? ' active' : ''}" data-readme-idx="${idx}">
+        <div class="fw-semibold text-truncate">${esc(f.name)}</div>
+        <div class="text-muted text-truncate" style="font-size: 0.72rem;">${esc(f.path)}</div>
+      </button>
+    `).join('');
+
+    listEl.querySelectorAll('[data-readme-idx]').forEach(btn => {
+      btn.addEventListener('click', () => selectFile(Number(btn.dataset.readmeIdx)));
+    });
+
+    selectFile(0);
+  }
+
+  async function openReadmePreviewModal() {
+    const modalEl = document.getElementById('readmePreviewModal');
+    const loading = document.getElementById('readmePreviewLoading');
+    const errorEl = document.getElementById('readmePreviewError');
+    const workspace = document.getElementById('readmePreviewWorkspace');
+    const confirmBtn = document.getElementById('readmeConfirmPushBtn');
+    if (!modalEl) return;
+
+    if (typeof bootstrap !== 'undefined' && bootstrap.Modal) {
+      bootstrap.Modal.getOrCreateInstance(modalEl).show();
+    }
+
+    if (loading) loading.classList.remove('d-none');
+    if (errorEl) errorEl.classList.add('d-none');
+    if (workspace) workspace.classList.add('d-none');
+    if (confirmBtn) confirmBtn.disabled = true;
+
+    try {
+      let preview = null;
+      if (typeof window.previewARCReadmes === 'function') {
+        preview = await window.previewARCReadmes();
+      } else if (typeof window.generateARCReadmesPreview === 'function') {
+        preview = await window.generateARCReadmesPreview();
+      } else if (window.ReadmeGenerator && typeof window.ReadmeGenerator.generatePreview === 'function') {
+        preview = await window.ReadmeGenerator.generatePreview();
+      } else {
+        throw new Error('Clone or select an ARC first so README files can be previewed locally.');
+      }
+      renderReadmePreviewFiles(preview);
+    } catch (err) {
+      if (loading) loading.classList.add('d-none');
+      if (errorEl) {
+        errorEl.textContent = (err && err.message) ? err.message : String(err);
+        errorEl.classList.remove('d-none');
+      }
+    }
+  }
+
+  async function confirmPushReadmes() {
+    const btn = document.getElementById('readmeConfirmPushBtn');
+    const errorEl = document.getElementById('readmePreviewError');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Pushing READMEs…';
+    }
+    try {
+      if (typeof window.commitPushARCReadmes === 'function') {
+        await window.commitPushARCReadmes(state.lastReadmePreview);
+      } else if (typeof window.commitPushReadmesFromModal === 'function') {
+        await window.commitPushReadmesFromModal();
+      }
+      const modalEl = document.getElementById('readmePreviewModal');
+      if (modalEl && typeof bootstrap !== 'undefined' && bootstrap.Modal) {
+        bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+      }
+    } catch (err) {
+      if (errorEl) {
+        errorEl.textContent = `Push failed: ${(err && err.message) ? err.message : String(err)}`;
+        errorEl.classList.remove('d-none');
+      }
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = '⬆️ Push READMEs to DataHUB';
+      }
+    }
+  }
+
+  // =========================================================================
+  // E8: Entry Preview as Proper Bootstrap Modal (Escape closes cleanly)
+  // =========================================================================
+  function wrapCoreGlobals() {
+    // Wrap window.elabPreview so #elabPreviewCanvas opens as a Bootstrap Modal (E8)
+    if (typeof window.elabPreview === 'function' && !window.elabPreview.__redesignWrapped) {
+      const origElabPreview = window.elabPreview;
+      window.elabPreview = async function (element) {
+        const modalEl = document.getElementById('elabPreviewCanvas');
+        if (modalEl && typeof bootstrap !== 'undefined' && bootstrap.Modal) {
+          bootstrap.Modal.getOrCreateInstance(modalEl).show();
+        }
+        if (typeof window.loading !== 'undefined' && window.loading && typeof window.loading.show === 'function') {
+          window.loading.show();
+        }
+        try {
+          if (typeof window.getParameters === 'function' && typeof window.loadExperiment === 'function') {
+            const { elabtoken, datahubtoken, instance } = await window.getParameters();
+            const elabid = element && element.dataset ? element.dataset.id : '';
+            const elabType = element && element.dataset ? element.dataset.type : 'Experiment';
+            if (typeof window.saveTokens === 'function') {
+              window.saveTokens(elabtoken, datahubtoken, instance);
+            }
+            await window.loadExperiment(instance, elabid, elabtoken, elabType);
+          } else {
+            await origElabPreview(element);
+          }
+        } finally {
+          if (typeof window.loading !== 'undefined' && window.loading && typeof window.loading.hide === 'function') {
+            window.loading.hide();
+          }
+        }
+      };
+      window.elabPreview.__redesignWrapped = true;
+    }
+
+    // Wrap window.showTab so extensionTab redirects cleanly into #elabftwTab source cards
+    if (typeof window.showTab === 'function' && !window.showTab.__redesignWrapped) {
+      const origShowTab = window.showTab;
+      window.showTab = function (name) {
+        if (name === 'extensionTab') {
+          origShowTab('elabftwTab');
+          setActiveSource('file');
+          return;
+        }
+        origShowTab(name);
+        if (name === 'arcTab') {
+          updateSelectionUI();
+          updateArcSelectionUI();
+          updateLlmStatusUI();
+        } else if (name === 'elabftwTab') {
+          updateConnectionBar();
+          updateSelectionUI();
+        }
+      };
+      window.showTab.__redesignWrapped = true;
+    }
+  }
+
+  // =========================================================================
+  // Initialization & Event Binding
+  // =========================================================================
+  function bindEvents() {
+    // E1: Source cards click & keyboard
+    ['sourceCardElabftw', 'sourceCardFile', 'sourceCardOtherEln'].forEach(id => {
+      const card = document.getElementById(id);
+      if (!card) return;
+      const activate = () => setActiveSource(card.dataset.source);
+      card.addEventListener('click', activate);
+      card.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          activate();
+        }
+      });
+    });
+
+    // E3: Segmented type filter & select all shown
+    const filterGroup = document.getElementById('elabTypeFilterGroup');
+    if (filterGroup) {
+      filterGroup.addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-type-filter]');
+        if (btn) applyTypeFilter(btn.dataset.typeFilter);
+      });
+    }
+    const selectAllShown = document.getElementById('elabSelectAllShown');
+    if (selectAllShown) {
+      selectAllShown.addEventListener('change', () => toggleSelectAllShown(selectAllShown.checked));
+    }
+
+    // E4: Quick dropzone under eLabFTW table
+    const dropzone = document.getElementById('elabQuickDropzone');
+    const dropInput = document.getElementById('elabQuickDropInput');
+    const chooseFileLink = document.getElementById('elabQuickChooseFileLink');
+    const openFileSourceLink = document.getElementById('elabQuickOpenFileSourceLink');
+
+    if (chooseFileLink && dropInput) {
+      chooseFileLink.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        dropInput.click();
+      });
+    }
+    if (openFileSourceLink) {
+      openFileSourceLink.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setActiveSource('file');
+      });
+    }
+    if (dropzone && dropInput) {
+      dropzone.addEventListener('click', () => dropInput.click());
+      dropzone.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        dropzone.classList.add('elab-dropzone-dragover');
+      });
+      dropzone.addEventListener('dragleave', () => {
+        dropzone.classList.remove('elab-dropzone-dragover');
+      });
+      dropzone.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dropzone.classList.remove('elab-dropzone-dragover');
+        const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (file) routeFileToFileSource(file);
+      });
+      dropInput.addEventListener('change', () => {
+        const file = dropInput.files && dropInput.files[0];
+        if (file) routeFileToFileSource(file);
+      });
+    }
+
+    // E5: File import input & preview select-all
+    const extFileInput = document.getElementById('extFileInput');
+    if (extFileInput) {
+      extFileInput.addEventListener('change', () => {
+        const file = extFileInput.files && extFileInput.files[0];
+        if (file) handleFileForPreview(file);
+      });
+    }
+    const filePreviewSelectAll = document.getElementById('filePreviewSelectAll');
+    if (filePreviewSelectAll) {
+      filePreviewSelectAll.addEventListener('change', () => {
+        document.querySelectorAll('#filePreviewEntriesTable .file-preview-entry-check').forEach(cb => {
+          cb.checked = filePreviewSelectAll.checked;
+        });
+        const convertBtn = document.getElementById('extConvertBtn');
+        if (convertBtn) convertBtn.disabled = !filePreviewSelectAll.checked;
+      });
+    }
+    const filePreviewTbody = document.getElementById('filePreviewEntriesTable');
+    if (filePreviewTbody) {
+      filePreviewTbody.addEventListener('change', () => {
+        const checks = Array.from(filePreviewTbody.querySelectorAll('.file-preview-entry-check'));
+        const checked = checks.filter(c => c.checked).length;
+        if (filePreviewSelectAll) filePreviewSelectAll.checked = checked === checks.length && checks.length > 0;
+        const convertBtn = document.getElementById('extConvertBtn');
+        if (convertBtn) convertBtn.disabled = checked === 0;
+      });
+    }
+
+    // E7: Selection sync listeners
+    const clearLink = document.getElementById('elabClearSelectionLink');
+    if (clearLink) {
+      clearLink.addEventListener('click', (e) => {
+        e.preventDefault();
+        clearSelection();
+      });
+    }
+    ['elabExperimentid', 'elabResourceid'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) {
+        el.addEventListener('input', updateSelectionUI);
+        el.addEventListener('change', updateSelectionUI);
+      }
+    });
+    const elabTable = document.getElementById('elabTable');
+    if (elabTable) {
+      elabTable.addEventListener('change', () => updateSelectionUI());
+    }
+
+    // A2: ARC table row/radio click, Deselect ARC, inline Create new ARC
+    const userProjectsTable = document.getElementById('userProjectsTable');
+    if (userProjectsTable) {
+      userProjectsTable.addEventListener('click', (e) => {
+        // Ignore clicks on external View link
+        if (e.target.closest('a')) return;
+        const tr = e.target.closest('tr.arc-project-row');
+        if (tr) selectArcFromRow(tr);
+      });
+    }
+    const deselectBtn = document.getElementById('deselectArcBtn');
+    if (deselectBtn) {
+      deselectBtn.addEventListener('click', deselectArc);
+    }
+    const createNewArcBtn = document.getElementById('createNewArcBtn');
+    if (createNewArcBtn) {
+      createNewArcBtn.addEventListener('click', () => {
+        const inlineInput = document.getElementById('newArcNameInput');
+        const name = (inlineInput ? inlineInput.value : '').trim();
+        let legacyInput = document.getElementById('projectnameInput');
+        if (!legacyInput) {
+          legacyInput = document.createElement('input');
+          legacyInput.type = 'hidden';
+          legacyInput.id = 'projectnameInput';
+          document.body.appendChild(legacyInput);
+        }
+        legacyInput.value = name;
+        let descInput = document.getElementById('descriptionInput');
+        if (!descInput) {
+          descInput = document.createElement('input');
+          descInput.type = 'hidden';
+          descInput.id = 'descriptionInput';
+          descInput.value = 'An ARC created by elab2arc tool';
+          document.body.appendChild(descInput);
+        }
+        if (typeof window.createNewArc === 'function') {
+          window.createNewArc();
+        }
+      });
+    }
+
+    // A3: Target quick buttons
+    const targetQuickBtns = document.getElementById('arcTargetQuickBtns');
+    if (targetQuickBtns) {
+      targetQuickBtns.addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-target-mode]');
+        if (btn) setTargetQuickMode(btn.dataset.targetMode);
+      });
+    }
+
+    // A4 & A5: LLM toggle, AI settings toggle, AI mode radios
+    const llmSwitch = document.getElementById('enableDatamapSwitch');
+    if (llmSwitch) {
+      llmSwitch.addEventListener('change', () => {
+        setTimeout(updateLlmStatusUI, 0);
+      });
+    }
+    const aiSettingsToggleBtn = document.getElementById('aiSettingsToggleBtn');
+    if (aiSettingsToggleBtn) {
+      aiSettingsToggleBtn.addEventListener('click', () => {
+        const panel = document.getElementById('aiSettingsPanel');
+        if (!panel) return;
+        const willShow = panel.classList.contains('d-none');
+        panel.classList.toggle('d-none', !willShow);
+        aiSettingsToggleBtn.setAttribute('aria-expanded', willShow ? 'true' : 'false');
+        aiSettingsToggleBtn.textContent = willShow ? 'AI settings ▴' : 'AI settings ▾';
+      });
+    }
+    document.querySelectorAll('input[name="aiExtractionMode"]').forEach(radio => {
+      radio.addEventListener('change', () => {
+        if (radio.checked) applyAiModeRadio(radio.value);
+      });
+    });
+    const providerSelect = document.getElementById('llmApiProvider');
+    if (providerSelect) {
+      providerSelect.addEventListener('change', () => {
+        state.lastFallback = null;
+        updateLlmStatusUI();
+      });
+    }
+
+    // A6: Already converted entries radio -> incrementalSyncSwitch
+    document.querySelectorAll('input[name="unchangedHandling"]').forEach(radio => {
+      radio.addEventListener('change', () => {
+        const incSwitch = document.getElementById('incrementalSyncSwitch');
+        if (incSwitch) incSwitch.checked = radio.value === 'skip';
+      });
+    });
+
+    // A7/A8: Collapsible log button label
+    const logCollapse = document.getElementById('arcInlineLogCollapse');
+    const logToggleBtn = document.getElementById('toggleInlineLogBtn');
+    if (logCollapse && logToggleBtn) {
+      logCollapse.addEventListener('show.bs.collapse', () => { logToggleBtn.textContent = 'Hide log'; });
+      logCollapse.addEventListener('hide.bs.collapse', () => { logToggleBtn.textContent = 'Show log'; });
+    }
+
+    // A8: Live visibilitychange warning
+    document.addEventListener('visibilitychange', () => {
+      const warn = document.getElementById('tabHiddenWarning');
+      if (document.visibilityState === 'hidden' && state.conversionActive && warn) {
+        warn.classList.remove('d-none');
+        appendInlineLog('Warning: browser tab was hidden during active conversion.');
+      }
+    });
+    window.addEventListener('elab2arc:visibility-warning', () => {
+      const warn = document.getElementById('tabHiddenWarning');
+      if (warn) warn.classList.remove('d-none');
+    });
+
+    // A4: Listen to @harness-analyst's model-fallback event
+    window.addEventListener('elab2arc:model-fallback', (e) => {
+      handleModelFallbackEvent(e && e.detail ? e.detail : null);
+    });
+    if (window.Elab2ArcLLM && typeof window.Elab2ArcLLM.onModelFallback === 'function') {
+      window.Elab2ArcLLM.onModelFallback(handleModelFallbackEvent);
+    }
+
+    // A9: Conversion complete custom event
+    window.addEventListener('elab2arc:conversion-complete', (e) => {
+      showPostConversionSummary(e && e.detail ? e.detail : {});
+    });
+
+    // README Preview Modal buttons
+    const regenBtn = document.getElementById('readmeRegenerateBtn');
+    if (regenBtn) regenBtn.addEventListener('click', openReadmePreviewModal);
+    const pushBtn = document.getElementById('readmeConfirmPushBtn');
+    if (pushBtn) pushBtn.addEventListener('click', confirmPushReadmes);
+
+    // E8: Guarantee Escape always closes the Entry Preview modal cleanly
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      const previewEl = document.getElementById('elabPreviewCanvas');
+      if (previewEl && previewEl.classList.contains('show') && typeof bootstrap !== 'undefined' && bootstrap.Modal) {
+        bootstrap.Modal.getOrCreateInstance(previewEl).hide();
+      }
+    });
+  }
+
+  function bindObservers() {
+    if (typeof MutationObserver === 'undefined') return;
+
+    const elabTable = document.getElementById('elabTable');
+    if (elabTable) {
+      new MutationObserver(() => {
+        applyTypeFilter(state.typeFilter);
+        updateConnectionBar();
+        updateSelectionUI();
+      }).observe(elabTable, { childList: true });
+    }
+
+    const userProjectsTable = document.getElementById('userProjectsTable');
+    if (userProjectsTable) {
+      new MutationObserver(() => {
+        enhanceArcTableRows();
+        updateArcSelectionUI();
+      }).observe(userProjectsTable, { childList: true });
+    }
+
+    const pbarModal = document.getElementById('pbarModal');
+    if (pbarModal) {
+      new MutationObserver(() => syncProgressFromModal()).observe(pbarModal, {
+        attributes: true,
+        attributeFilter: ['style', 'aria-valuenow']
+      });
+    }
+
+    const detailedStatus = document.getElementById('detailedStatus');
+    if (detailedStatus) {
+      new MutationObserver(() => {
+        const box = document.getElementById('arcInlineLogContent');
+        if (box && detailedStatus.textContent.trim()) {
+          box.textContent = detailedStatus.textContent.trim();
+          box.scrollTop = box.scrollHeight;
+        }
+      }).observe(detailedStatus, { childList: true, subtree: true, characterData: true });
+    }
+  }
+
+  function init() {
+    if (typeof document === 'undefined') return;
+    bindEvents();
+    bindObservers();
+    enhanceArcTableRows();
+    updateConnectionBar();
+    updateSelectionUI();
+    updateArcSelectionUI();
+    updateLlmStatusUI();
+    // Defer wrapping core globals until after elab2arc-core20260504.js executes
+    setTimeout(wrapCoreGlobals, 0);
+  }
+
+  if (typeof document !== 'undefined') {
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', init);
+    } else {
+      init();
+    }
+  }
+
+  return {
+    state,
+    setActiveSource,
+    updateConnectionBar,
+    applyTypeFilter,
+    updateTableInArcStatuses,
+    renderFilePreview,
+    updateSelectionUI,
+    clearSelection,
+    enhanceArcTableRows,
+    selectArcFromRow,
+    deselectArc,
+    updateArcSelectionUI,
+    setTargetQuickMode,
+    updateLlmStatusUI,
+    handleModelFallbackEvent,
+    updateAlreadyConvertedUI,
+    updateStartConversionState,
+    showPostConversionSummary,
+    openReadmePreviewModal,
+    renderReadmePreviewFiles,
+    confirmPushReadmes
+  };
+});

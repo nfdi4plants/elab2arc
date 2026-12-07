@@ -69,10 +69,96 @@
       if (!fs || !fs.existsSync(dirPath)) return [];
       const stat = fs.statSync(dirPath);
       if (!stat.isDirectory()) return [];
-      return fs.readdirSync(dirPath).filter(e => e !== '.' && e !== '..' && e !== '.git');
+      return fs.readdirSync(dirPath).filter(e => e !== '.' && e !== '..' && !String(e).startsWith('.'));
     } catch (e) {
       return [];
     }
+  }
+
+  function encodeRelativeMarkdownPath(relPath) {
+    return String(relPath || '')
+      .replace(/^\/+/, '')
+      .split('/')
+      .filter(Boolean)
+      .map(seg => encodeURIComponent(seg).replace(/\(/g, '%28').replace(/\)/g, '%29'))
+      .join('/');
+  }
+
+  function escapeMarkdownLinkText(text) {
+    return String(text || '').replace(/\[/g, '\\[').replace(/\]/g, '\\]');
+  }
+
+  function normalizeLookupKey(name) {
+    return String(name || '')
+      .trim()
+      .replace(/^(\.\/)?(assays|studies)\//i, '')
+      .replace(/\/README\.md$/i, '')
+      .replace(/\/+$/, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '');
+  }
+
+  function reconcileChildReadmeMap(expectedNames, llmMap) {
+    const out = {};
+    const matchedLlmKeys = new Set();
+    const rawMap = (llmMap && typeof llmMap === 'object') ? llmMap : {};
+    const llmKeys = Object.keys(rawMap);
+
+    for (const expected of expectedNames) {
+      if (typeof rawMap[expected] === 'string' && rawMap[expected].trim()) {
+        out[expected] = rawMap[expected];
+        matchedLlmKeys.add(expected);
+        continue;
+      }
+      const normExpected = normalizeLookupKey(expected);
+      const foundKey = llmKeys.find(k => !matchedLlmKeys.has(k) && normalizeLookupKey(k) === normExpected);
+      if (foundKey && typeof rawMap[foundKey] === 'string' && rawMap[foundKey].trim()) {
+        out[expected] = rawMap[foundKey];
+        matchedLlmKeys.add(foundKey);
+      }
+    }
+    return out;
+  }
+
+  function buildFallbackEntryReadme(kind, name, entryData) {
+    const label = kind === 'study' ? 'Study' : 'Assay';
+    const dataFolder = kind === 'study' ? 'resources' : 'dataset';
+    const dataBucket = kind === 'study' ? entryData?.resources : entryData?.dataset;
+    let md = `# ${name}\n\n`;
+    md += `${label} folder in this ARC repository.\n\n`;
+
+    const protoFiles = [
+      ...((entryData?.protocols?.textFiles || []).map(f => f.name)),
+      ...((entryData?.protocols?.otherFiles || []).map(f => f.name))
+    ];
+    if (protoFiles.length > 0) {
+      md += `## Protocols\n\n`;
+      for (const fname of protoFiles) {
+        md += `- [${escapeMarkdownLinkText(fname)}](./${encodeRelativeMarkdownPath(`protocols/${fname}`)})\n`;
+      }
+      md += `\n`;
+    }
+
+    const dataFiles = [
+      ...((dataBucket?.textFiles || []).map(f => f.name)),
+      ...((dataBucket?.otherFiles || []).map(f => f.name))
+    ];
+    if (dataFiles.length > 0) {
+      md += `## ${kind === 'study' ? 'Resources' : 'Dataset'}\n\n`;
+      for (const fname of dataFiles) {
+        md += `- [${escapeMarkdownLinkText(fname)}](./${encodeRelativeMarkdownPath(`${dataFolder}/${fname}`)})\n`;
+      }
+      md += `\n`;
+    }
+
+    const imgs = entryData?.allImages || [];
+    if (imgs.length > 0) {
+      md += `## Images\n\n`;
+      for (const img of imgs) {
+        md += `![${escapeMarkdownLinkText(img.name)}](./${encodeRelativeMarkdownPath(img.relPath)})\n\n`;
+      }
+    }
+    return md;
   }
 
   /**
@@ -98,10 +184,11 @@
           } else if (stat.isFile() && isImageFile(entry)) {
             // Compute relative path from gitRoot
             let relPath = entryPath;
-            const base = gitRoot.endsWith('/') ? gitRoot.slice(0, -1) : gitRoot;
+            const base = memfsPathJoin(gitRoot);
             if (entryPath.startsWith(base + '/')) {
               relPath = entryPath.slice(base.length + 1);
             }
+            relPath = relPath.replace(/^\/+/, '');
             images.push({ name: entry, path: entryPath, relPath });
           }
         } catch (e) {
@@ -509,8 +596,9 @@ Return ONLY a valid JSON object (no markdown code fences, no explanation):
       md += `### Studies\n\n`;
       for (const name of studyNames) {
         const content = childReadmes.studies[name];
-        const title = extractTitle(content) || name;
-        md += `#### [${title}](./studies/${name}/README.md)\n\n`;
+        const title = escapeMarkdownLinkText(extractTitle(content) || name);
+        const studyLink = `./${encodeRelativeMarkdownPath(`studies/${name}/README.md`)}`;
+        md += `#### [${title}](${studyLink})\n\n`;
 
         // Bullet point summary of steps
         const steps = extractSteps(content);
@@ -524,7 +612,7 @@ Return ONLY a valid JSON object (no markdown code fences, no explanation):
         // Flowchart / images directly under this study
         const entryImages = findImagesForEntry(allImages, 'studies', name);
         for (const img of entryImages) {
-          md += `![${img.name}](./${img.relPath})\n\n`;
+          md += `![${escapeMarkdownLinkText(img.name)}](./${encodeRelativeMarkdownPath(img.relPath)})\n\n`;
         }
       }
     }
@@ -533,8 +621,9 @@ Return ONLY a valid JSON object (no markdown code fences, no explanation):
       md += `### Assays\n\n`;
       for (const name of assayNames) {
         const content = childReadmes.assays[name];
-        const title = extractTitle(content) || name;
-        md += `#### [${title}](./assays/${name}/README.md)\n\n`;
+        const title = escapeMarkdownLinkText(extractTitle(content) || name);
+        const assayLink = `./${encodeRelativeMarkdownPath(`assays/${name}/README.md`)}`;
+        md += `#### [${title}](${assayLink})\n\n`;
 
         // Bullet point summary of steps
         const steps = extractSteps(content);
@@ -548,7 +637,7 @@ Return ONLY a valid JSON object (no markdown code fences, no explanation):
         // Flowchart / images directly under this assay
         const entryImages = findImagesForEntry(allImages, 'assays', name);
         for (const img of entryImages) {
-          md += `![${img.name}](./${img.relPath})\n\n`;
+          md += `![${escapeMarkdownLinkText(img.name)}](./${encodeRelativeMarkdownPath(img.relPath)})\n\n`;
         }
       }
     }
@@ -705,9 +794,14 @@ Return ONLY a valid JSON object (no markdown code fences, no explanation):
   // PUBLIC API
   // ===========================================================================
 
-  async function generateARCReadmes(gitRoot, options = {}) {
+  /**
+   * Generate a LOCAL PREVIEW of root, study, and assay READMEs in memory.
+   * Does NOT write files to memfs and does NOT commit or push.
+   * Every discovered study and assay folder is guaranteed to receive a README
+   * (LLM-generated when matched, deterministic fallback otherwise).
+   */
+  async function generateARCReadmesPreview(gitRoot, options = {}) {
     const opts = Object.assign({
-      stageGit: true,
       onProgress: null
     }, options);
 
@@ -715,76 +809,87 @@ Return ONLY a valid JSON object (no markdown code fences, no explanation):
       throw new Error('gitRoot is required');
     }
 
-    console.log('[ReadmeGen] v' + MODULE_VERSION + ' starting README generation for:', gitRoot);
+    const warnings = [];
+    console.log('[ReadmeGen] v' + MODULE_VERSION + ' building local README preview for:', gitRoot);
 
-    // ================================================================
-    // PHASE 1: Collect repo data and generate study/assay READMEs
-    // ================================================================
     if (opts.onProgress) opts.onProgress('Collecting repository data...');
     const repoData = await collectRepoData(gitRoot);
-    console.log('[ReadmeGen] Collected data:', {
-      rootFiles: repoData.root.textFiles.length,
-      rootImages: repoData.root.allImages.length,
-      studies: Object.keys(repoData.studies).length,
-      assays: Object.keys(repoData.assays).length
-    });
+    const expectedStudies = Object.keys(repoData.studies);
+    const expectedAssays = Object.keys(repoData.assays);
 
-    if (opts.onProgress) opts.onProgress('Building LLM prompt for studies/assays...');
-    const promptText = buildPrompt(repoData);
-    console.log('[ReadmeGen] Prompt built, length:', promptText.length);
+    let llmReadmeData = { studies: {}, assays: {} };
+    if (expectedStudies.length > 0 || expectedAssays.length > 0) {
+      if (opts.onProgress) opts.onProgress('Building LLM prompt for studies/assays...');
+      const promptText = buildPrompt(repoData);
 
-    if (opts.onProgress) opts.onProgress('Generating study/assay READMEs with AI...');
-    const llmResponse = await callLLMForReadmes(promptText);
-
-    if (!llmResponse) {
-      throw new Error('LLM returned no response');
-    }
-
-    if (opts.onProgress) opts.onProgress('Parsing LLM response...');
-    const readmeData = extractJSONFromResponse(llmResponse);
-    if (!readmeData) {
-      console.error('[ReadmeGen] Could not parse LLM response. Raw:', llmResponse);
-      throw new Error('Could not parse LLM response into README data');
-    }
-
-    // Write study/assay READMEs first
-    if (opts.onProgress) opts.onProgress('Writing study/assay README.md files...');
-    const childWritten = await writeReadmeFiles(gitRoot, readmeData);
-    console.log('[ReadmeGen] Wrote child READMEs:', childWritten.length);
-
-    // ================================================================
-    // PHASE 2: Read child READMEs back and build root README
-    // ================================================================
-    if (opts.onProgress) opts.onProgress('Reading generated child READMEs...');
-    const childReadmes = readChildReadmes(gitRoot, repoData.studies, repoData.assays);
-    console.log('[ReadmeGen] Read back child READMEs:', {
-      studies: Object.keys(childReadmes.studies).length,
-      assays: Object.keys(childReadmes.assays).length
-    });
-
-    // Generate abstract from child READMEs via LLM
-    let abstract = '';
-    let dataOverview = '';
-    const hasChildren = Object.keys(childReadmes.studies).length > 0 || Object.keys(childReadmes.assays).length > 0;
-
-    if (hasChildren) {
-      if (opts.onProgress) opts.onProgress('Generating project abstract from child READMEs...');
-      const abstractPrompt = buildAbstractPrompt(childReadmes);
-      const abstractResponse = await callLLMForAbstract(abstractPrompt);
-      const abstractData = extractJSONFromResponse(abstractResponse);
-      if (abstractData) {
-        abstract = abstractData.abstract || '';
-        dataOverview = abstractData.dataOverview || '';
-        console.log('[ReadmeGen] Abstract generated:', abstract.slice(0, 100) + '...');
-      } else {
-        console.warn('[ReadmeGen] Could not parse abstract response, using fallback');
+      if (opts.onProgress) opts.onProgress('Generating study/assay READMEs with AI...');
+      try {
+        const llmResponse = await callLLMForReadmes(promptText);
+        if (llmResponse) {
+          if (opts.onProgress) opts.onProgress('Parsing LLM response...');
+          const parsed = extractJSONFromResponse(llmResponse);
+          if (parsed && typeof parsed === 'object') {
+            llmReadmeData = parsed;
+          } else {
+            warnings.push('AI response could not be parsed as JSON; generated deterministic READMEs for all folders.');
+          }
+        } else {
+          warnings.push('AI returned an empty response; generated deterministic READMEs for all folders.');
+        }
+      } catch (llmErr) {
+        warnings.push(`AI README generation failed (${llmErr.message || llmErr}); generated deterministic READMEs.`);
       }
     }
 
-    // Build root README deterministically
+    // Reconcile LLM keys to exact folder names and guarantee every discovered study/assay gets a README
+    const matchedStudies = reconcileChildReadmeMap(expectedStudies, llmReadmeData.studies);
+    const matchedAssays = reconcileChildReadmeMap(expectedAssays, llmReadmeData.assays);
+
+    const childReadmes = { studies: {}, assays: {} };
+    const studyReadmes = [];
+    for (const name of expectedStudies) {
+      let content = matchedStudies[name];
+      if (!content) {
+        content = buildFallbackEntryReadme('study', name, repoData.studies[name]);
+        warnings.push(`Study "${name}" was omitted by AI; filled with deterministic README.`);
+      }
+      childReadmes.studies[name] = content;
+      studyReadmes.push({ path: `studies/${name}/README.md`, name, content });
+    }
+
+    const assayReadmes = [];
+    for (const name of expectedAssays) {
+      let content = matchedAssays[name];
+      if (!content) {
+        content = buildFallbackEntryReadme('assay', name, repoData.assays[name]);
+        warnings.push(`Assay "${name}" was omitted by AI; filled with deterministic README.`);
+      }
+      childReadmes.assays[name] = content;
+      assayReadmes.push({ path: `assays/${name}/README.md`, name, content });
+    }
+
+    // Generate abstract from child READMEs via LLM (best-effort)
+    let abstract = '';
+    let dataOverview = '';
+    const hasChildren = studyReadmes.length > 0 || assayReadmes.length > 0;
+    if (hasChildren) {
+      if (opts.onProgress) opts.onProgress('Generating project abstract from child READMEs...');
+      try {
+        const abstractPrompt = buildAbstractPrompt(childReadmes);
+        const abstractResponse = await callLLMForAbstract(abstractPrompt);
+        const abstractData = extractJSONFromResponse(abstractResponse);
+        if (abstractData) {
+          abstract = abstractData.abstract || '';
+          dataOverview = abstractData.dataOverview || '';
+        }
+      } catch (absErr) {
+        warnings.push(`Abstract generation skipped (${absErr.message || absErr}).`);
+      }
+    }
+
     if (opts.onProgress) opts.onProgress('Building root README...');
     const arcName = gitRoot.replace(/\/$/, '').split('/').pop() || 'ARC Project';
-    const rootMarkdown = buildRootReadmeMarkdown(
+    const rootReadme = buildRootReadmeMarkdown(
       arcName,
       abstract,
       dataOverview,
@@ -792,43 +897,85 @@ Return ONLY a valid JSON object (no markdown code fences, no explanation):
       repoData.root.allImages
     );
 
-    // Write root README
-    const rootPath = memfsPathJoin(gitRoot, 'README.md');
-    const fs = window.FS && window.FS.fs;
-    if (fs) {
-      await fs.promises.writeFile(rootPath, rootMarkdown);
-      const verifyRoot = fs.readFileSync(rootPath, 'utf8');
-      console.log('[ReadmeGen] Wrote root README:', rootPath, '| chars:', verifyRoot.length);
+    return {
+      gitRoot,
+      arcName,
+      rootReadme,
+      assayReadmes,
+      studyReadmes,
+      abstract,
+      dataOverview,
+      warnings
+    };
+  }
+
+  /**
+   * Persist a previously generated (and optionally user-edited) preview into memfs
+   * and stage it in git when requested.
+   */
+  async function applyARCReadmesPreview(gitRoot, preview, options = {}) {
+    const opts = Object.assign({ stageGit: true, onProgress: null }, options);
+    const targetRoot = gitRoot || preview?.gitRoot;
+    if (!targetRoot) throw new Error('gitRoot is required');
+    if (!preview) throw new Error('preview is required');
+
+    const readmeData = {
+      root: preview.rootReadme || '',
+      studies: {},
+      assays: {}
+    };
+    for (const s of (preview.studyReadmes || [])) {
+      if (s && s.name && s.content) readmeData.studies[s.name] = s.content;
+    }
+    for (const a of (preview.assayReadmes || [])) {
+      if (a && a.name && a.content) readmeData.assays[a.name] = a.content;
     }
 
-    const allWritten = [...childWritten, rootPath];
+    if (opts.onProgress) opts.onProgress('Writing README.md files...');
+    const allWritten = await writeReadmeFiles(targetRoot, readmeData);
 
-    // Stage in git
     if (opts.stageGit && allWritten.length > 0) {
-      if (opts.onProgress) opts.onProgress('Staging files in git...');
-      await stageReadmeFiles(gitRoot, allWritten);
+      if (opts.onProgress) opts.onProgress('Staging README files in git...');
+      await stageReadmeFiles(targetRoot, allWritten);
     }
 
-    const summary = {
-      root: true,
-      rootMarkdown: rootMarkdown,
-      abstract: abstract,
-      dataOverview: dataOverview,
-      studies: Object.keys(readmeData.studies || {}),
-      assays: Object.keys(readmeData.assays || {}),
+    return {
+      root: Boolean(readmeData.root),
+      rootMarkdown: readmeData.root,
+      abstract: preview.abstract || '',
+      dataOverview: preview.dataOverview || '',
+      studies: Object.keys(readmeData.studies),
+      assays: Object.keys(readmeData.assays),
       writtenPaths: allWritten
     };
+  }
 
-    console.log('[ReadmeGen] Complete:', summary);
+  async function generateARCReadmes(gitRoot, options = {}) {
+    const opts = Object.assign({
+      stageGit: true,
+      dryRun: false,
+      onProgress: null
+    }, options);
+
+    const preview = await generateARCReadmesPreview(gitRoot, opts);
+    if (opts.dryRun) {
+      return preview;
+    }
+    const summary = await applyARCReadmesPreview(gitRoot, preview, opts);
+    summary.preview = preview;
     return summary;
   }
 
   // Export public API
   window.Elab2ArcReadmeGen = {
     generateARCReadmes: generateARCReadmes,
+    generateARCReadmesPreview: generateARCReadmesPreview,
+    applyARCReadmesPreview: applyARCReadmesPreview,
     buildRootReadme: buildRootReadmeMarkdown,
     collectRepoData: collectRepoData,
-    buildPrompt: buildPrompt
+    buildPrompt: buildPrompt,
+    encodeRelativeMarkdownPath: encodeRelativeMarkdownPath,
+    reconcileChildReadmeMap: reconcileChildReadmeMap
   };
 
 })(window);

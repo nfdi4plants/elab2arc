@@ -1124,6 +1124,152 @@
   }
 
   // ---------------------------------------------------------------------------
+  // 4b. Strict Ontology Suggestion Filter (prevents noisy/unrelated FAIR fixes)
+  // ---------------------------------------------------------------------------
+  const SUGGESTION_STOPWORDS = new Set([
+    'a', 'an', 'the', 'of', 'in', 'on', 'at', 'to', 'for', 'with', 'by', 'from',
+    'and', 'or', 'as', 'is', 'be', 'per', 'unit', 'value', 'type', 'data', 'item'
+  ]);
+  const VALID_CURIE_RE = /^[A-Za-z][A-Za-z0-9_.-]{1,15}:[A-Za-z0-9_.-]+$/;
+  const VALID_IRI_RE = /^https?:\/\/\S+$/i;
+
+  function isValidOntologyAccession(tan) {
+    const s = String(tan || '').trim();
+    if (!s || /^(n\/a|none|null|undefined|tbd|unknown)$/i.test(s)) return false;
+    return VALID_CURIE_RE.test(s) || VALID_IRI_RE.test(s);
+  }
+
+  function isNonTermLiteral(val) {
+    const s = String(val || '').trim();
+    if (s.length < 2) return true;
+    if (/^[+-]?\d+(?:[.,]\d+)?(?:\s*[%a-zA-Zµμ/²³]+)?$/.test(s)) return true; // pure number / measurement
+    if (/^\d{4}-\d{2}-\d{2}/.test(s)) return true; // ISO date
+    if (/^https?:\/\//i.test(s) || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)) return true; // URL or email
+    if (/\.(?:csv|tsv|xlsx|xls|pdf|png|jpg|jpeg|tif|tiff|fastq|fq|bam|zip|eln|md|html|txt|json)$/i.test(s)) return true;
+    return false;
+  }
+
+  function tokenizeTerm(str) {
+    return String(str || '')
+      .toLowerCase()
+      .replace(/[_/\\\-–—(),;:]+/g, ' ')
+      .replace(/[^a-z0-9\s]/g, '')
+      .split(/\s+/)
+      .filter(t => t.length >= 2 && !SUGGESTION_STOPWORDS.has(t));
+  }
+
+  function diceBigramSimilarity(a, b) {
+    const s1 = String(a || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    const s2 = String(b || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    if (!s1 || !s2) return 0;
+    if (s1 === s2) return 1;
+    if (s1.length < 2 || s2.length < 2) return 0;
+    const bigrams = new Map();
+    for (let i = 0; i < s1.length - 1; i++) {
+      const bg = s1.slice(i, i + 2);
+      bigrams.set(bg, (bigrams.get(bg) || 0) + 1);
+    }
+    let overlap = 0;
+    for (let i = 0; i < s2.length - 1; i++) {
+      const bg = s2.slice(i, i + 2);
+      const cnt = bigrams.get(bg) || 0;
+      if (cnt > 0) {
+        overlap++;
+        bigrams.set(bg, cnt - 1);
+      }
+    }
+    return (2 * overlap) / (s1.length - 1 + s2.length - 1);
+  }
+
+  function scoreOntologySuggestionRelevance(currentValue, suggestedValue) {
+    const curNorm = String(currentValue || '').toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const sugNorm = String(suggestedValue || '').toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!curNorm || !sugNorm) return 0;
+    if (curNorm === sugNorm) return 1.0;
+
+    const curTokens = tokenizeTerm(curNorm);
+    const sugTokens = tokenizeTerm(sugNorm);
+    if (curTokens.length === 0 || sugTokens.length === 0) return 0;
+
+    const sugSet = new Set(sugTokens);
+    let exactTokenHits = 0;
+    let stemHits = 0;
+    for (const ct of curTokens) {
+      if (sugSet.has(ct)) {
+        exactTokenHits++;
+        stemHits++;
+      } else if (ct.length >= 4 && sugTokens.some(st => st.length >= 4 && (st.startsWith(ct) || ct.startsWith(st)))) {
+        stemHits += 0.85;
+      }
+    }
+
+    const queryCoverage = stemHits / curTokens.length;
+    const unionSize = new Set([...curTokens, ...sugTokens]).size;
+    const jaccard = unionSize > 0 ? stemHits / unionSize : 0;
+    const dice = diceBigramSimilarity(curNorm, sugNorm);
+
+    // Substring containment only counts when lengths are reasonably close (avoids "LB" matching "bulb")
+    const isCleanSubstring =
+      (sugNorm.includes(curNorm) || curNorm.includes(sugNorm)) &&
+      (Math.min(curNorm.length, sugNorm.length) / Math.max(curNorm.length, sugNorm.length) >= 0.45) &&
+      Math.min(curNorm.length, sugNorm.length) >= 3;
+
+    if (exactTokenHits === 0 && stemHits === 0) {
+      // No shared domain token at all -> reject noisy phonetic/unrelated matches
+      return 0;
+    }
+    if (isCleanSubstring && queryCoverage >= 0.5) {
+      return Math.max(0.75, 0.5 * queryCoverage + 0.5 * dice);
+    }
+    if (queryCoverage >= 0.5 && jaccard >= 0.34) {
+      return 0.45 * queryCoverage + 0.35 * jaccard + 0.2 * dice;
+    }
+    if (dice >= 0.55 && queryCoverage >= 0.5) {
+      return 0.5 * dice + 0.5 * queryCoverage;
+    }
+    return 0;
+  }
+
+  /**
+   * Filter DMP & FAIR ontology suggested_fixes to keep only high-confidence,
+   * domain-relevant suggestions with valid non-obsolete accessions.
+   */
+  function filterOntologySuggestions(suggestedFixes, options = {}) {
+    const minScore = typeof options.minScore === 'number' ? options.minScore : 0.45;
+    if (!Array.isArray(suggestedFixes)) return { kept: [], filteredOut: 0 };
+
+    const seen = new Set();
+    const scored = [];
+    let filteredOut = 0;
+
+    for (const fix of suggestedFixes) {
+      if (!fix || typeof fix !== 'object') { filteredOut++; continue; }
+      const curVal = String(fix.current?.value ?? fix.current_value ?? '').trim();
+      const sugVal = String(fix.suggested?.value ?? fix.suggested_value ?? fix.suggested?.label ?? '').trim();
+      const sugTan = String(fix.suggested?.tan ?? fix.suggested?.accession ?? fix.suggested?.iri ?? '').trim();
+
+      if (isNonTermLiteral(curVal)) { filteredOut++; continue; }
+      if (!sugVal || /^obsolete\b/i.test(sugVal) || fix.suggested?.is_obsolete === true) { filteredOut++; continue; }
+      if (!isValidOntologyAccession(sugTan)) { filteredOut++; continue; }
+
+      const relevance = scoreOntologySuggestionRelevance(curVal, sugVal);
+      if (relevance < minScore) { filteredOut++; continue; }
+
+      const dedupKey = `${fix.location || ''}|${curVal.toLowerCase()}|${sugTan.toLowerCase()}`;
+      if (seen.has(dedupKey)) { filteredOut++; continue; }
+      seen.add(dedupKey);
+
+      scored.push({
+        ...fix,
+        relevance_score: Number(relevance.toFixed(3))
+      });
+    }
+
+    scored.sort((a, b) => b.relevance_score - a.relevance_score);
+    return { kept: scored, filteredOut };
+  }
+
+  // ---------------------------------------------------------------------------
   // 5. High-Level Audit & DMP Sync Workflows (Browser -> https://mcp.dataplan.top/mcp)
   // ---------------------------------------------------------------------------
   async function auditArcInMemfsAgainstDmp(opts = {}) {
@@ -1153,6 +1299,11 @@
 
     try {
       const report = await callDataplanMcpTool('check_arc_against_dmp', args, opts);
+      if (report && report.terminology && Array.isArray(report.terminology.suggested_fixes)) {
+        const { kept, filteredOut } = filterOntologySuggestions(report.terminology.suggested_fixes);
+        report.terminology.suggested_fixes = kept;
+        report.terminology.filtered_low_confidence_count = filteredOut;
+      }
       return scrub({
         ok: true,
         mcp_url: validateMcpUrl(opts.mcpUrl),
@@ -1946,6 +2097,9 @@
     inferDataplanFromProfile,
     mergeProfileIntoDataplan,
     auditArcInMemfsAgainstDmp,
+    filterOntologySuggestions,
+    scoreOntologySuggestionRelevance,
+    isValidOntologyAccession,
     syncDmpInMemfs,
     encodeDmpHashPayload,
     decodeDmpHashPayload,

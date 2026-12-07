@@ -259,12 +259,21 @@ var conversionStartTime = null; // Track when conversion starts
       };
 
       // Step 1: Try direct fetch (no proxy) - if enabled
+      const method = String(options.method || 'GET').toUpperCase();
+      const isMutating = method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE';
       if (proxyConfig.corsProxy.tryDirectFirst) {
         try {
           console.log('[fetchWithProxyFallback] Trying direct access:', url);
           const response = await fetch(url, options);
           if (response.ok) {
             console.log('[fetchWithProxyFallback] Direct access succeeded');
+            return response;
+          }
+          // A real HTTP 4xx/5xx from a mutating request (e.g. POST /projects) means the
+          // server WAS reached (no CORS block). Never replay it through the proxy, or a
+          // partially-processed/non-idempotent POST can fail with HTTP 400 on the replay.
+          if (isMutating && response.status >= 400) {
+            console.log('[fetchWithProxyFallback] Direct mutating request returned HTTP', response.status, '- returning directly without replay');
             return response;
           }
           // If direct fetch got a response but not OK (e.g., 401, 404), proceed to proxy
@@ -1709,10 +1718,17 @@ CC BY 4.0
         // paint we actually need once positions are known. 15s fallback in
         // case stabilization somehow never fires (e.g. a vis-network
         // internals change).
-        if (network && typeof network.once === 'function') {
-          network.once('stabilizationIterationsDone', () => capture('stabilized'));
+        if (typeof document !== 'undefined' && document.hidden) {
+          // Hidden tabs throttle timers/rAF; capture immediately via non-RAF yield so conversion never stalls.
+          const yieldFn = window.Elab2ArcBackgroundGuard?.yieldAsync || (() => Promise.resolve());
+          yieldFn().then(() => capture('hidden-tab-immediate'));
+          setTimeout(() => capture('hidden-tab-fallback'), 2000);
+        } else {
+          if (network && typeof network.once === 'function') {
+            network.once('stabilizationIterationsDone', () => capture('stabilized'));
+          }
+          setTimeout(() => capture('fallback-timeout'), 15000);
         }
-        setTimeout(() => capture('fallback-timeout'), 15000);
       });
     }
 
@@ -2298,12 +2314,38 @@ CC BY 4.0
       }
     };
 
+    function sanitizeArcProjectSlug(rawName) {
+      let slug = String(rawName || '')
+        .trim()
+        .replace(/[^a-zA-Z0-9_\-.]+/g, '-')
+        .replace(/-{2,}/g, '-')
+        .replace(/^[\-._]+|[\-._]+$/g, '')
+        .replace(/\.(git|atom)$/i, '')
+        .replace(/^[\-._]+|[\-._]+$/g, '');
+      return slug;
+    }
+
+    function sanitizeGitLabDescription(rawDesc, projectName) {
+      const cleaned = String(rawDesc || '')
+        .replace(/^#+\s*/gm, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (!cleaned || cleaned.includes('[Your Project Title]')) {
+        return `ARC repository "${projectName}" created with elab2ARC.`;
+      }
+      return cleaned.slice(0, 250);
+    }
+
     const createNewArc = async () => {
       try {
         loading.show();
-        // const projectDescription = document.getElementById("descriptionInput").value;
-        const projectDescription = arcReadmeText;
-        const projectName = document.getElementById("projectnameInput").value.replace(/[^a-zA-Z0-9_\-]/g, "-");
+        const rawInput = document.getElementById("projectnameInput")?.value || '';
+        const projectName = sanitizeArcProjectSlug(rawInput);
+        if (!projectName) {
+          showWarningToast('Please enter a valid ARC name (letters, numbers, hyphens, or underscores).');
+          return;
+        }
+        const projectDescription = sanitizeGitLabDescription(arcReadmeText, projectName);
         const username = window.userId.username;
 
         const accessToken = document.getElementById("datahubToken").value;
@@ -2312,7 +2354,26 @@ CC BY 4.0
         // on GitHub the git-clone host (github.com) differs from the API host
         // (api.github.com), so a manually built URL from getDatahubURL() is wrong there.
         const url = createdRepo?.http_url_to_repo || `${getDatahubURL()}/${username}/${projectName}.git`;
-        await cloneARC(url, projectName);
+
+        // GitLab initializes `initialize_with_readme: true` asynchronously on Gitaly;
+        // cloning milliseconds after HTTP 201 can fail with a transient 400/404/empty ref
+        // on the very first attempt. Retry briefly before giving up.
+        const cloneBackoffsMs = [400, 800, 1500, 2500];
+        let lastCloneErr = null;
+        for (let attempt = 0; attempt <= cloneBackoffsMs.length; attempt++) {
+          try {
+            await cloneARC(url, projectName);
+            lastCloneErr = null;
+            break;
+          } catch (cloneErr) {
+            lastCloneErr = cloneErr;
+            if (attempt < cloneBackoffsMs.length) {
+              console.warn(`[createNewArc] Initial clone attempt ${attempt + 1} failed (${cloneErr.message || cloneErr}); retrying after ${cloneBackoffsMs[attempt]}ms...`);
+              await new Promise(r => setTimeout(r, cloneBackoffsMs[attempt]));
+            }
+          }
+        }
+        if (lastCloneErr) throw lastCloneErr;
         const name = window.userId.name;
 
         // Create investigation first, then build ARC from it
@@ -2383,15 +2444,21 @@ CC BY 4.0
         // (no initialize_with_readme/default_branch/lfs_enabled - auto_init is the
         // closest equivalent); GitLab uses POST /projects.
         const targetUrl = getDatahubAPIURL() + (isGitHub ? '/user/repos' : '/projects');
+        const slug = sanitizeArcProjectSlug(projectName);
+        if (!slug) {
+          throw new Error('ARC name must contain at least one letter or digit.');
+        }
+        const safeDescription = sanitizeGitLabDescription(projectDescription, slug);
         const body = isGitHub
-          ? { name: projectName, description: projectDescription, private: true, auto_init: true }
+          ? { name: slug, description: safeDescription, private: true, auto_init: true }
           : {
-              name: projectName,
-              description: projectDescription,
+              name: slug,
+              path: slug,
+              description: safeDescription,
               visibility: 'private',
-              initialize_with_readme: 'true',
+              initialize_with_readme: true,
               default_branch: 'main',
-              lfs_enabled: 'true',
+              lfs_enabled: true,
             };
 
         // Prepare request configuration
@@ -2406,11 +2473,24 @@ CC BY 4.0
 
         // Handle non-success responses [[3]]
         if (response.status >= 400) {
-          const errorDetails = await response.json();
+          let detailMsg = '';
+          try {
+            const rawErr = await response.text();
+            try {
+              const parsed = JSON.parse(rawErr);
+              detailMsg = typeof parsed.message === 'string'
+                ? parsed.message
+                : JSON.stringify(parsed.message || parsed.error || parsed);
+            } catch (_) {
+              detailMsg = rawErr;
+            }
+          } catch (_) {
+            detailMsg = response.statusText || '';
+          }
           // A 401/403 here is a token-scope problem, not a naming problem - surface
           // that distinction rather than the generic "name isn't unique" guess below.
           const permissionMessage = describeTokenPermissionError(response.status, 'create a new ARC');
-          const err = new Error(permissionMessage || `Error ${response.status}: ${errorDetails.message}`);
+          const err = new Error(permissionMessage || `Error ${response.status}: ${detailMsg}`);
           err.isPermissionError = !!permissionMessage;
           throw err;
         }
@@ -3272,36 +3352,66 @@ CC BY 4.0
       return safePush.pushWithoutForce({ git, fs, http, dir, ref, corsProxy, onAuth, author });
     }
 
-    async function commitPush(datahubtoken, datahubURL, fullname, email, dir, gitRoot, elabid, experimentTitle, assayId, isStudy, fileCount, targetPath, protocolFilename, teamName, sourceInstance, completedEntries, totalEntries, entryType, specificFileUrl = null, syncRecord = null) {
-      // Create structured commit message following Git best practices
-      const timestamp = new Date().toISOString();
-      let commitMessage;
+    function buildSourceAwareCommitMessage({
+      elabid, experimentTitle, assayId, isStudy, fileCount, targetPath,
+      protocolFilename, fullname, teamName, sourceInstance, entryType,
+      versionStr, timestamp, convertedBy
+    }) {
+      const commitType = isStudy ? 'study' : 'assay';
+      const title = String(experimentTitle || assayId || 'Untitled').trim();
+      const src = String(sourceInstance || '').trim();
+      const et = String(entryType || '').toLowerCase();
 
-      // Check if this is an initial ARC setup, README update, or experiment conversion
-      if (experimentTitle === "Initial ARC setup") {
-        // Simple commit message for ARC initialization
-        commitMessage = `chore: Initialize ARC structure
+      if (title === 'Initial ARC setup') {
+        return `chore: Initialize ARC structure
 
 Created investigation file: ${protocolFilename}
-Conversion tool: elab2ARC v${version}
+Conversion tool: elab2ARC v${versionStr}
 Date: ${timestamp}`;
-      } else if (elabid === "N/A" && (experimentTitle || '').toLowerCase().includes('readme')) {
-        // README update commit message
-        commitMessage = `docs: ${experimentTitle}
+      }
+      if (elabid === 'N/A' && title.toLowerCase().includes('readme')) {
+        return `docs: ${title}
 
 Updated README files for the ARC repository.
-Conversion tool: elab2ARC v${version}
+Conversion tool: elab2ARC v${versionStr}
 Date: ${timestamp}`;
-      } else {
-        // Detailed commit message for experiment conversion
-        const commitType = isStudy ? "study" : "assay";
-        const entryLabel = entryType === 'resource' ? 'resource' : 'experiment';
-        const elabUrlPath = entryType === 'resource' ? 'database.php' : 'experiments.php';
-        const elabEntryUrl = `${sourceInstance}${elabUrlPath}?mode=view&id=${elabid}`;
+      }
 
-        commitMessage = `feat: Convert eLabFTW ${entryLabel} #${elabid} to ARC ${commitType}
+      const isEln = et === 'eln' || /^alt-input:eln:/i.test(src) || /\.eln\b/i.test(src);
+      const isKadi = et === 'kadi4mat' || /^alt-input:kadi4mat:/i.test(src) || /kadi4mat|kadi\./i.test(src);
+      const isLocalFile = !isEln && !isKadi && (et === 'local-file' || et === 'vault' || et === 'single-file' || et === 'elabftw-zip' || /^alt-input:/i.test(src));
 
-Experiment: ${experimentTitle}
+      if (isEln || isKadi || isLocalFile) {
+        const subject = isEln
+          ? `feat: Import .eln archive: ${title}`
+          : isKadi
+            ? `feat: Import Kadi4Mat record: ${title}`
+            : `feat: Import local file: ${title}`;
+        const cleanSource = src.replace(/^alt-input:(?:eln|kadi4mat|single-file|vault|elabftw-zip):/i, '').replace(/^alt-input:/i, '') || (isEln ? '.eln archive' : isKadi ? 'Kadi4Mat' : 'local file');
+        return `${subject}
+
+Entry: ${title}
+Target: ${assayId}
+Type: ${isStudy ? 'Study' : 'Assay'}
+Path: ${targetPath}
+Files: ${fileCount} uploaded file${fileCount !== 1 ? 's' : ''}
+Protocol: ${protocolFilename}
+
+Source: ${cleanSource}
+Author: ${fullname || 'unknown'}${teamName ? ' (' + teamName + ')' : ''}
+Imported by: ${convertedBy || 'unknown'}
+Conversion tool: elab2ARC v${versionStr}
+Date: ${timestamp}`;
+      }
+
+      // Detailed commit message for eLabFTW API conversion
+      const entryLabel = et === 'resource' ? 'resource' : 'experiment';
+      const elabUrlPath = et === 'resource' ? 'database.php' : 'experiments.php';
+      const elabEntryUrl = `${src}${elabUrlPath}?mode=view&id=${elabid}`;
+
+      return `feat: Convert eLabFTW ${entryLabel} #${elabid} to ARC ${commitType}
+
+Experiment: ${title}
 Target: ${assayId}
 Type: ${isStudy ? 'Study' : 'Assay'}
 Path: ${targetPath}
@@ -3311,14 +3421,36 @@ Protocol: ${protocolFilename}
 Converted from eLabFTW ${entryLabel} #${elabid}
 Source URL: ${elabEntryUrl}
 eLabFTW Author: ${fullname}${teamName ? ' (' + teamName + ')' : ''}
-Converted by: ${window.userId?.name || window.userId?.username || 'unknown'}
-Conversion tool: elab2ARC v${version}
+Converted by: ${convertedBy || 'unknown'}
+Conversion tool: elab2ARC v${versionStr}
 Date: ${timestamp}`;
-        // Machine-readable sync facts as git trailers (eLabFTW-Entry, eLabFTW-Instance, ...):
-        // `git log --format='%(trailers)'` shows which source state each commit converted.
-        if (syncRecord && window.Elab2ArcSync) {
+    }
+
+    async function commitPush(datahubtoken, datahubURL, fullname, email, dir, gitRoot, elabid, experimentTitle, assayId, isStudy, fileCount, targetPath, protocolFilename, teamName, sourceInstance, completedEntries, totalEntries, entryType, specificFileUrl = null, syncRecord = null) {
+      // Create structured commit message following Git best practices
+      const timestamp = new Date().toISOString();
+      let commitMessage = buildSourceAwareCommitMessage({
+        elabid,
+        experimentTitle,
+        assayId,
+        isStudy,
+        fileCount,
+        targetPath,
+        protocolFilename,
+        fullname,
+        teamName,
+        sourceInstance,
+        entryType,
+        versionStr: version,
+        timestamp,
+        convertedBy: window.userId?.name || window.userId?.username || 'unknown'
+      });
+      // Machine-readable sync facts as git trailers (eLabFTW-Entry, eLabFTW-Instance, ...):
+      // `git log --format='%(trailers)'` shows which source state each commit converted.
+      if (syncRecord && window.Elab2ArcSync && typeof Elab2ArcSync.appendTrailers === 'function') {
+        try {
           commitMessage = Elab2ArcSync.appendTrailers(commitMessage, syncRecord);
-        }
+        } catch (_) {}
       }
 
       // Stage all changes including deletions before committing.
@@ -4740,8 +4872,8 @@ Date: ${timestamp}`;
           const syncCheck = await checkIncrementalSync(gitRoot, arcName, params.instance, 'experiment', res, users);
           if (syncCheck && !syncCheck.needsConversion) {
             skippedUnchanged.push(`experiment ${expId}`);
-            updateInfo(`⏭️ Skipped experiment <b>${expId}</b> (${res.title}): unchanged in eLabFTW since its last conversion into this ARC`, (completedEntries / totalEntries) * 90);
             completedEntries++;
+            updateInfo(`⏭️ Skipped experiment <b>${expId}</b> (${res.title}): unchanged in eLabFTW since its last conversion into this ARC`, (completedEntries / totalEntries) * 90);
             continue;
           }
           // Process the experiment with progress tracking - pass investigation object
@@ -4802,8 +4934,8 @@ Date: ${timestamp}`;
           const syncCheck = await checkIncrementalSync(gitRoot, arcName, params.instance, 'resource', res, users);
           if (syncCheck && !syncCheck.needsConversion) {
             skippedUnchanged.push(`resource ${expId}`);
-            updateInfo(`⏭️ Skipped resource <b>${expId}</b> (${res.title}): unchanged in eLabFTW since its last conversion into this ARC`, (completedEntries / totalEntries) * 90);
             completedEntries++;
+            updateInfo(`⏭️ Skipped resource <b>${expId}</b> (${res.title}): unchanged in eLabFTW since its last conversion into this ARC`, (completedEntries / totalEntries) * 90);
             continue;
           }
           // Process the resource with progress tracking - pass investigation object
@@ -4943,12 +5075,27 @@ Generated by elab2ARC`
           }, statusFeedbackEl).catch(() => {});
         }
 
-        const skippedNote = skippedUnchanged.length
-          ? ` (${skippedUnchanged.length} unchanged ${skippedUnchanged.length === 1 ? 'entry' : 'entries'} skipped: ${skippedUnchanged.join(', ')})`
-          : '';
-        updateInfo(`✓ All ${totalEntries} entries processed successfully!${skippedNote}`, 100, successLinks);
+        const completionMessage = formatConversionCompletionMessage({
+          convertedCount: convertedEntries.length,
+          skippedCount: skippedUnchanged.length,
+          failedCount: window._lastConversionResult.failed.length,
+          totalEntries
+        });
+        window._lastConversionResult.message = completionMessage;
+        updateInfo(`✓ ${completionMessage}`, 100, successLinks);
         const pbarLabel = document.getElementById("pbarLabel");
-        pbarLabel.innerHTML = '<strong style="color: #28a745; font-size: 1.1em;">✓ All conversions complete! You can close this window.</strong>';
+        if (pbarLabel) {
+          pbarLabel.innerHTML = `<strong style="color: #28a745; font-size: 1.1em;">✓ ${escapeSyncHtml(completionMessage)}</strong>`;
+        }
+        try {
+          window.dispatchEvent(new CustomEvent('elab2arc:conversion-complete', {
+            detail: {
+              ...window._lastConversionResult,
+              arcWebUrl,
+              finalFileUrl
+            }
+          }));
+        } catch (_) {}
 
         // Enable "View ARC" button with specific file URL
         setViewArcBtnState(true, finalFileUrl);
@@ -4978,9 +5125,14 @@ Generated by elab2ARC`
 
         // Show success notification after a brief delay to ensure modal is visible
         setTimeout(() => {
-          showSuccessToast(skippedUnchanged.length
-            ? `Success! ${totalEntries - skippedUnchanged.length} of ${totalEntries} eLabFTW entries converted and pushed to ${getShortHostLabel()}; ${skippedUnchanged.length} unchanged ${skippedUnchanged.length === 1 ? 'entry was' : 'entries were'} skipped.`
-            : `Success! All ${totalEntries} eLabFTW entries have been converted to ARC format and pushed to ${getShortHostLabel()}.`, 10000);
+          showSuccessToast(
+            convertedEntries.length === 0 && skippedUnchanged.length > 0
+              ? completionMessage
+              : (skippedUnchanged.length
+                ? `Success! ${convertedEntries.length} of ${totalEntries} eLabFTW entries converted and pushed to ${getShortHostLabel()}; ${skippedUnchanged.length} unchanged ${skippedUnchanged.length === 1 ? 'entry was' : 'entries were'} skipped.`
+                : `Success! All ${totalEntries} eLabFTW entries have been converted to ARC format and pushed to ${getShortHostLabel()}.`),
+            10000
+          );
         }, 500);
 
         console.log(users);
@@ -5197,6 +5349,213 @@ Generated by elab2ARC`
       window.arcClonedViaFolderSelector = false;
     }
 
+    function formatConversionCompletionMessage({ convertedCount = 0, skippedCount = 0, failedCount = 0, totalEntries = 0 } = {}) {
+      const entryWord = (n) => (n === 1 ? 'entry' : 'entries');
+      if (convertedCount === 0 && skippedCount > 0 && failedCount === 0) {
+        return `Done. 0 entries converted, ${skippedCount} unchanged ${entryWord(skippedCount)} skipped.`;
+      }
+      if (convertedCount > 0 && skippedCount > 0 && failedCount === 0) {
+        return `Done. ${convertedCount} ${entryWord(convertedCount)} converted, ${skippedCount} unchanged ${entryWord(skippedCount)} skipped.`;
+      }
+      if (failedCount > 0) {
+        return `Done with warnings. ${convertedCount} converted, ${skippedCount} unchanged skipped, ${failedCount} failed.`;
+      }
+      if (totalEntries === 0) {
+        return 'Done. 0 entries converted.';
+      }
+      return `Done. ${convertedCount} ${entryWord(convertedCount)} converted.`;
+    }
+
+    // Background-tab execution guard:
+    //  - Uses MessageChannel (non-RAF, non-throttled macrotask) for cooperative yields.
+    //  - Acquires a Web Lock (navigator.locks) while active so Chromium/WebKit do not freeze the tab.
+    //  - Emits `elab2arc:visibility-warning` + status log notice when the tab is hidden mid-conversion.
+    window.Elab2ArcBackgroundGuard = {
+      yieldAsync() {
+        if (typeof MessageChannel === 'function') {
+          return new Promise((resolve) => {
+            const ch = new MessageChannel();
+            ch.port1.onmessage = () => {
+              try { ch.port1.close(); ch.port2.close(); } catch (_) {}
+              resolve();
+            };
+            ch.port2.postMessage(null);
+          });
+        }
+        return Promise.resolve();
+      },
+      async runWithBackgroundGuard(taskName, fn, options = {}) {
+        const name = String(taskName || 'conversion');
+        const logFn = typeof options.onVisibilityChange === 'function' ? options.onVisibilityChange : null;
+        let lastHidden = null;
+
+        const notifyVisibility = () => {
+          if (typeof document === 'undefined') return;
+          const hidden = Boolean(document.hidden || document.visibilityState === 'hidden');
+          if (hidden === lastHidden) return;
+          lastHidden = hidden;
+          const detail = { hidden, taskName: name, timestamp: Date.now() };
+          try {
+            window.dispatchEvent(new CustomEvent('elab2arc:visibility-warning', { detail }));
+          } catch (_) {}
+          if (logFn) {
+            try { logFn(hidden, detail); } catch (_) {}
+          }
+        };
+
+        if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+          document.addEventListener('visibilitychange', notifyVisibility);
+          if (document.hidden || document.visibilityState === 'hidden') {
+            notifyVisibility();
+          }
+        }
+
+        const runBody = async () => {
+          try {
+            return await fn();
+          } finally {
+            if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+              document.removeEventListener('visibilitychange', notifyVisibility);
+            }
+            if (lastHidden) {
+              try {
+                window.dispatchEvent(new CustomEvent('elab2arc:visibility-warning', {
+                  detail: { hidden: false, taskName: name, ended: true, timestamp: Date.now() }
+                }));
+              } catch (_) {}
+            }
+          }
+        };
+
+        if (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function') {
+          return navigator.locks.request(`elab2arc-${name}`, { mode: 'exclusive' }, () => runBody());
+        }
+        return runBody();
+      }
+    };
+
+    // =============================================================================
+    // MODEL FALLBACK VISIBILITY & CORE HELPERS (Sabrina Bug #5)
+    // Wires @harness-analyst's `elab2arc:model-fallback` event into the conversion
+    // log and active-model status helper so @ui-redesign can display it prominently.
+    // =============================================================================
+    (function initModelFallbackStatus() {
+      const listeners = new Set();
+      const reasonLabels = {
+        rate_limit_429: 'rate limit / quota (HTTP 429)',
+        server_error_5xx: 'server error (5xx)',
+        stream_timeout: 'stream timeout',
+        network_error: 'network error'
+      };
+
+      const state = {
+        activeModel: (window.Elab2ArcLLM && typeof window.Elab2ArcLLM.getActiveModel === 'function')
+          ? window.Elab2ArcLLM.getActiveModel()
+          : (typeof window.localStorage !== 'undefined' ? (window.localStorage.getItem('llmModel') || 'glm-5.3-flash') : 'glm-5.3-flash'),
+        fallbackActive: false,
+        fromModel: null,
+        toModel: null,
+        provider: null,
+        reason: null,
+        status: null,
+        message: '',
+        timestamp: null
+      };
+
+      function getActiveModelStatus() {
+        const reasonText = state.reason ? (reasonLabels[state.reason] || state.reason) : '';
+        return {
+          ...state,
+          badgeText: state.fallbackActive && state.toModel
+            ? `${state.toModel} (fallback from ${state.fromModel || 'primary'})`
+            : `${state.activeModel || 'glm-5.3-flash'}, quota OK`,
+          badgeClass: state.fallbackActive ? 'bg-warning text-dark' : 'bg-success-subtle text-success-emphasis',
+          reasonText
+        };
+      }
+
+      function syncDomBadges() {
+        if (typeof document === 'undefined') return;
+        const snapshot = getActiveModelStatus();
+        const badges = document.querySelectorAll('#llmActiveModelBadge, [data-llm-model-badge]');
+        badges.forEach((el) => {
+          el.textContent = snapshot.badgeText;
+          el.classList.remove('bg-warning', 'text-dark', 'bg-success-subtle', 'text-success-emphasis', 'bg-success');
+          snapshot.badgeClass.split(' ').forEach(c => { if (c) el.classList.add(c); });
+          if (snapshot.fallbackActive && snapshot.message) {
+            el.setAttribute('title', snapshot.message);
+          }
+        });
+      }
+
+      function handleModelFallback(detail) {
+        if (!detail || typeof detail !== 'object') return;
+        state.fallbackActive = true;
+        state.fromModel = detail.fromModel || state.activeModel || null;
+        state.toModel = detail.toModel || detail.model || null;
+        if (state.toModel) state.activeModel = state.toModel;
+        state.provider = detail.provider || null;
+        state.reason = detail.reason || 'fallback';
+        state.status = detail.status ?? null;
+        state.message = detail.message || `Switched from ${state.fromModel} to ${state.toModel}`;
+        state.timestamp = detail.timestamp || Date.now();
+
+        const snapshot = getActiveModelStatus();
+        syncDomBadges();
+
+        const logMsg = `⚠️ Model fallback: switched from ${snapshot.fromModel || 'primary'} to ${snapshot.toModel || 'fallback'} (${snapshot.reasonText || snapshot.reason})`;
+        if (typeof updateInfo === 'function' && (window._conversionRunning || (typeof document !== 'undefined' && document.getElementById('detailedStatus')))) {
+          try {
+            const pbar = typeof document !== 'undefined' ? document.getElementById('pbarModal') : null;
+            const currentPct = pbar ? Number(pbar.getAttribute('aria-valuenow') || 0) : 0;
+            updateInfo(logMsg, currentPct);
+          } catch (_) {}
+        }
+        if (typeof showWarningToast === 'function') {
+          try { showWarningToast(logMsg, 8000); } catch (_) {}
+        }
+        listeners.forEach(cb => {
+          try { cb(snapshot); } catch (_) {}
+        });
+      }
+
+      function resetFallbackStatus(activeModel) {
+        if (activeModel) state.activeModel = activeModel;
+        state.fallbackActive = false;
+        state.fromModel = null;
+        state.toModel = null;
+        state.reason = null;
+        state.status = null;
+        state.message = '';
+        state.timestamp = null;
+        syncDomBadges();
+      }
+
+      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('elab2arc:model-fallback', (ev) => {
+          handleModelFallback(ev && ev.detail ? ev.detail : ev);
+        });
+      }
+
+      window.Elab2ArcModelStatus = {
+        getActiveModelStatus,
+        handleModelFallback,
+        resetFallbackStatus,
+        onStatusChange(cb) {
+          if (typeof cb !== 'function') return () => {};
+          listeners.add(cb);
+          return () => listeners.delete(cb);
+        }
+      };
+    })();
+
+    window.Elab2ArcCoreHelpers = {
+      formatConversionCompletionMessage,
+      sanitizeArcProjectSlug,
+      sanitizeGitLabDescription,
+      buildSourceAwareCommitMessage
+    };
+
     // A conversion and a "Check for changes" both replace the in-memory ARC, so only one of
     // them may run at a time.
     multiConvert = async () => {
@@ -5207,7 +5566,19 @@ Generated by elab2ARC`
       window._conversionRunning = true;
       window._conversionAttempts = (window._conversionAttempts || 0) + 1; // lets scripts see a run that ended early
       try {
-        return await multiConvertUnlocked();
+        return await window.Elab2ArcBackgroundGuard.runWithBackgroundGuard(
+          'elabftw-convert',
+          () => multiConvertUnlocked(),
+          {
+            onVisibilityChange(hidden) {
+              if (hidden) {
+                const pbar = document.getElementById('pbarModal');
+                const currentPct = pbar ? Number(pbar.getAttribute('aria-valuenow') || 0) : 0;
+                updateInfo('⚠️ Browser tab is hidden — browsers may throttle background tabs. Keep this tab visible for fastest conversion.', currentPct);
+              }
+            }
+          }
+        );
       } finally {
         window._conversionRunning = false;
       }
@@ -5514,11 +5885,18 @@ Generated by elab2ARC`
         container.appendChild(ul);
       }
 
-      // Terminology summary + suggested fixes
+      // Terminology summary + suggested fixes (filtered for lexical relevance & valid accession)
       const term = r.terminology || {};
+      const rawFixes = Array.isArray(term.suggested_fixes) ? term.suggested_fixes : [];
+      const filteredRes = (window.Elab2ArcDmpBridge && typeof window.Elab2ArcDmpBridge.filterOntologySuggestions === 'function')
+        ? window.Elab2ArcDmpBridge.filterOntologySuggestions(rawFixes)
+        : { kept: rawFixes, filteredOut: 0 };
+      const keptFixes = filteredRes.kept;
+      const totalFilteredOut = (Number(term.filtered_low_confidence_count) || 0) + (filteredRes.filteredOut || 0);
+
       container.appendChild(dmpEl('h6', 'mt-2 mb-1',
         `Ontology Terminology (${term.verified_count ?? 0}/${term.total_unique_terms ?? 0} verified · ${term.ungrounded_count ?? 0} ungrounded · ${term.invalid_count ?? 0} invalid · ${term.obsolete_count ?? 0} obsolete)`));
-      if (Array.isArray(term.suggested_fixes) && term.suggested_fixes.length > 0) {
+      if (keptFixes.length > 0) {
         const wrap = dmpEl('div', 'table-responsive');
         const tbl = dmpEl('table', 'table table-sm table-bordered small mb-2 mobile-card-table dmp-fixes-table');
         const thead = document.createElement('thead');
@@ -5529,7 +5907,7 @@ Generated by elab2ARC`
         thead.appendChild(htr);
         tbl.appendChild(thead);
         const tbody = document.createElement('tbody');
-        for (const fix of term.suggested_fixes.slice(0, 12)) {
+        for (const fix of keptFixes.slice(0, 12)) {
           const tr = document.createElement('tr');
           const locTd = dmpEl('td', 'font-monospace dmp-col-loc', fix.location || '');
           locTd.setAttribute('data-label', 'Location');
@@ -5545,6 +5923,9 @@ Generated by elab2ARC`
         tbl.appendChild(tbody);
         wrap.appendChild(tbl);
         container.appendChild(wrap);
+      } else if (totalFilteredOut > 0) {
+        container.appendChild(dmpEl('p', 'small text-muted mb-2',
+          `No high-confidence ontology suggestions (${totalFilteredOut} low-relevance suggestion${totalFilteredOut === 1 ? '' : 's'} filtered out).`));
       }
     }
 
@@ -5817,99 +6198,151 @@ Generated by elab2ARC`
     };
 
     // =============================================================================
-    // README GENERATOR UI
     // =============================================================================
+    // README GENERATOR UI (Local Preview First -> Explicit Confirm to Commit & Push)
+    // =============================================================================
+
+    window._pendingReadmePreview = null;
+
+    function presentReadmePreview(preview) {
+      window._pendingReadmePreview = preview;
+      try {
+        window.dispatchEvent(new CustomEvent('elab2arc:readme-preview-ready', { detail: preview }));
+      } catch (_) {}
+
+      if (typeof window.openReadmePreviewModal === 'function') {
+        window.openReadmePreviewModal(preview);
+        return;
+      }
+
+      // Fallback modal hydration if #readmePreviewModal exists in DOM without a custom handler
+      const modalEl = document.getElementById('readmePreviewModal');
+      if (modalEl && window.bootstrap && window.bootstrap.Modal) {
+        const rootEl = modalEl.querySelector('#readmePreviewRootContent, [data-readme-root]');
+        if (rootEl) {
+          if (rootEl.tagName === 'TEXTAREA') rootEl.value = preview.rootReadme || '';
+          else rootEl.textContent = preview.rootReadme || '';
+        }
+        window.bootstrap.Modal.getOrCreateInstance(modalEl).show();
+      }
+    }
+
+    /**
+     * Explicit confirmation handler: writes the previewed READMEs to memfs,
+     * stages, commits, and pushes to the DataHUB. Never runs automatically.
+     */
+    window.confirmAndPushReadmePreview = async function(previewOverride) {
+      const preview = previewOverride || window._pendingReadmePreview;
+      if (!preview || !preview.gitRoot) {
+        showWarningToast('No README preview available to push.');
+        return { pushed: false, error: 'No README preview available' };
+      }
+      if (!window.Elab2ArcReadmeGen || typeof window.Elab2ArcReadmeGen.applyARCReadmesPreview !== 'function') {
+        showErrorToast('README generator module not loaded.');
+        return { pushed: false, error: 'README generator module not loaded' };
+      }
+
+      const gitRoot = preview.gitRoot;
+      const summary = await window.Elab2ArcReadmeGen.applyARCReadmesPreview(gitRoot, preview, {
+        stageGit: true,
+        onProgress: (msg) => updateInfo(msg, 85)
+      });
+
+      refreshTree(gitRoot);
+
+      if (summary.writtenPaths.length > 0) {
+        updateInfo('⬆️ Committing and pushing README files...', 95);
+        const gitlabURL = document.getElementById('gitlabInfo')?.textContent || '';
+        const datahubtoken = document.getElementById('datahubToken')?.value || '';
+        if (gitlabURL && datahubtoken && gitlabURL !== 'GitLab URL' && !gitlabURL.includes('Please select')) {
+          await commitPush(
+            datahubtoken,
+            gitlabURL.endsWith('.git') ? gitlabURL : gitlabURL + '.git',
+            window.userId?.name || 'elab2arc',
+            window.userId?.commit_email || '',
+            gitRoot,
+            gitRoot + '/',
+            'N/A',
+            'README Generation',
+            'N/A',
+            gitRoot,
+            false,
+            summary.writtenPaths.length,
+            '',
+            'README.md',
+            '',
+            '',
+            0,
+            1,
+            null,
+            buildRepoFileUrl(gitlabURL, mainOrMaster, 'README.md')
+          );
+          updateInfo('✓ README files committed and pushed!', 100);
+          showToast(`Committed and pushed ${summary.writtenPaths.length} README.md file(s)`, 'success', 5000);
+
+          if (summary.abstract) {
+            try {
+              const projectPath = gitlabURL.replace(/^https?:\/\//, '').replace(/\.git$/, '').replace(/^.*?\//, '');
+              await updateGitLabProjectDescription(projectPath, summary.abstract, datahubtoken);
+            } catch (descError) {
+              console.warn('[ReadmeGen] Could not update GitLab description:', descError);
+            }
+          }
+          window._pendingReadmePreview = null;
+          try {
+            window.dispatchEvent(new CustomEvent('elab2arc:readme-pushed', { detail: summary }));
+          } catch (_) {}
+          return { pushed: true, summary };
+        }
+        showWarningToast('READMEs written locally but not pushed: ARC URL or token missing.');
+        return { pushed: false, summary };
+      }
+      return { pushed: false, summary };
+    };
+
+    async function runReadmePreviewFlow(gitRoot) {
+      if (!window.Elab2ArcReadmeGen || typeof window.Elab2ArcReadmeGen.generateARCReadmesPreview !== 'function') {
+        showErrorToast("README generator module not loaded. Please refresh the page.");
+        return null;
+      }
+
+      updateInfo('📝 Generating local README preview (will not push until you confirm)...', 10);
+      const preview = await window.Elab2ArcReadmeGen.generateARCReadmesPreview(gitRoot, {
+        onProgress: (msg) => updateInfo(msg, 50)
+      });
+
+      const studyList = preview.studyReadmes.length > 0 ? preview.studyReadmes.map(s => s.name).join(', ') : 'none';
+      const assayList = preview.assayReadmes.length > 0 ? preview.assayReadmes.map(a => a.name).join(', ') : 'none';
+      const totalFiles = 1 + preview.studyReadmes.length + preview.assayReadmes.length;
+      updateInfo(`✓ Local README preview ready (${totalFiles} files: Root + Studies: ${studyList} | Assays: ${assayList}). Review and confirm before pushing.`, 100);
+      showToast(`Preview ready for ${totalFiles} README.md file(s). Nothing pushed yet.`, 'info', 5000);
+
+      presentReadmePreview(preview);
+      return preview;
+    }
 
     window.generateARCReadmesUI = async function() {
       try {
-        // Determine gitRoot from arcInfo
-        const arcInfo = document.getElementById("arcInfo").textContent;
-        let gitRoot;
-        if (arcInfo && !arcInfo.includes("Please select")) {
-          const pathParts = arcInfo.split('/').filter(p => p);
-          gitRoot = pathParts.length > 0 ? pathParts[0] : '';
-        }
-
+        const gitRoot = resolveGitRootFromArcInfo();
         if (!gitRoot || gitRoot.includes("Please select")) {
           showWarningToast("Please select or clone an ARC first.");
-          return;
+          return null;
         }
-
-        // Check if ARC exists in MEMfs
         if (!fs || !fs.existsSync(`./${gitRoot}`)) {
           showWarningToast("ARC not found in workspace. Please clone it first.");
-          return;
+          return null;
         }
 
-        if (!window.Elab2ArcReadmeGen) {
-          showErrorToast("README generator module not loaded. Please refresh the page.");
-          return;
+        const statusModalEl = document.getElementById('statusModal');
+        if (statusModalEl && window.bootstrap?.Modal) {
+          bootstrap.Modal.getOrCreateInstance(statusModalEl).show();
         }
-
-        // Show status modal for progress
-        const statusModal = bootstrap.Modal.getOrCreateInstance(document.getElementById('statusModal'));
-        statusModal.show();
-        updateInfo('📝 Starting README generation with AI...', 1);
-
-        const summary = await window.Elab2ArcReadmeGen.generateARCReadmes(gitRoot, {
-          stageGit: true,
-          onProgress: (msg) => updateInfo(msg, 50)
-        });
-
-        const studyList = summary.studies.length > 0 ? summary.studies.join(', ') : 'none';
-        const assayList = summary.assays.length > 0 ? summary.assays.join(', ') : 'none';
-        updateInfo(`✓ README generation complete!<br>Root: ${summary.root ? 'Yes' : 'No'} | Studies: ${studyList} | Assays: ${assayList}`, 100);
-
-        showToast(`Generated ${summary.writtenPaths.length} README.md file(s)`, 'success', 5000);
-        refreshTree(gitRoot);
-
-        // Auto-commit and push generated README files
-        if (summary.writtenPaths.length > 0) {
-          updateInfo('⬆️ Committing and pushing README files...', 95);
-          const gitlabURL = document.getElementById('gitlabInfo').textContent;
-          const datahubtoken = document.getElementById('datahubToken').value;
-          if (gitlabURL && datahubtoken && gitlabURL !== 'GitLab URL') {
-            await commitPush(
-              datahubtoken,
-              gitlabURL.endsWith('.git') ? gitlabURL : gitlabURL + '.git',
-              window.userId?.name || 'elab2arc',
-              window.userId?.commit_email || '',
-              gitRoot,
-              gitRoot + '/',
-              'N/A',
-              'README Generation',
-              'N/A',
-              gitRoot,
-              false,
-              summary.writtenPaths.length,
-              '',
-              'README.md',
-              '',
-              '',
-              0,
-              1,
-              null,
-              buildRepoFileUrl(gitlabURL, mainOrMaster, 'README.md')
-            );
-            updateInfo('✓ README files committed and pushed!', 100);
-
-            // Update GitLab project description with generated abstract
-            if (summary.abstract) {
-              try {
-                const projectPath = gitlabURL.replace(/^https?:\/\//, '').replace(/\.git$/, '').replace(/^.*?\//, '');
-                await updateGitLabProjectDescription(projectPath, summary.abstract, datahubtoken);
-              } catch (descError) {
-                console.warn('[ReadmeGen] Could not update GitLab description:', descError);
-              }
-            }
-          } else {
-            showWarningToast('READMEs generated but not pushed: ARC URL or token missing.');
-          }
-        }
+        return await runReadmePreviewFlow(gitRoot);
       } catch (error) {
         console.error('[ReadmeGen UI] Error:', error);
-        showErrorToast('README generation failed: ' + (error.message || error));
-        updateInfo('❌ README generation failed: ' + (error.message || error), 0);
+        showErrorToast('README preview failed: ' + (error.message || error));
+        updateInfo('❌ README preview failed: ' + (error.message || error), 0);
+        return null;
       }
     };
 
@@ -5918,7 +6351,7 @@ Generated by elab2ARC`
       if (window.Elab2ArcState && window.Elab2ArcState.defaultState) {
         return window.Elab2ArcState.defaultState.getGitRoot();
       }
-      const arcInfo = document.getElementById("arcInfo").textContent;
+      const arcInfo = document.getElementById("arcInfo")?.textContent || '';
       let gitRoot;
       if (arcInfo && !arcInfo.includes("Please select")) {
         const pathParts = arcInfo.split('/').filter(p => p);
@@ -5927,92 +6360,53 @@ Generated by elab2ARC`
       return gitRoot;
     }
 
+    // Aliases for UI Redesign controller (A2/A9 README Preview Modal)
+    window.previewARCReadmes = async function(gitRootOverride) {
+      const gitRoot = gitRootOverride || resolveGitRootFromArcInfo();
+      if (!gitRoot || gitRoot.includes('Please select')) {
+        throw new Error('Please select or clone an ARC first.');
+      }
+      if (!window.Elab2ArcReadmeGen || typeof window.Elab2ArcReadmeGen.generateARCReadmesPreview !== 'function') {
+        throw new Error('README generator module not loaded.');
+      }
+      const preview = await window.Elab2ArcReadmeGen.generateARCReadmesPreview(gitRoot);
+      window._pendingReadmePreview = preview;
+      try {
+        window.dispatchEvent(new CustomEvent('elab2arc:readme-preview-ready', { detail: preview }));
+      } catch (_) {}
+      return preview;
+    };
+
+    window.commitPushARCReadmes = async function(previewOverride) {
+      return window.confirmAndPushReadmePreview(previewOverride);
+    };
+
     window.generateARCReadmesFromModal = async function() {
       try {
         const gitRoot = resolveGitRootFromArcInfo();
         if (!gitRoot || gitRoot.includes("Please select")) {
           showWarningToast("Please select or clone an ARC first.");
-          return;
+          return null;
         }
         if (!fs || !fs.existsSync(`./${gitRoot}`)) {
           showWarningToast("ARC not found in workspace. Please clone it first.");
-          return;
-        }
-        if (!window.Elab2ArcReadmeGen) {
-          showErrorToast("README generator module not loaded.");
-          return;
+          return null;
         }
 
-        // Close folder modal, open status modal
-        const folderModal = bootstrap.Modal.getInstance(document.getElementById('folderModal'));
+        const folderModalEl = document.getElementById('folderModal');
+        const folderModal = folderModalEl && window.bootstrap?.Modal ? bootstrap.Modal.getInstance(folderModalEl) : null;
         if (folderModal) folderModal.hide();
-        const statusModal = bootstrap.Modal.getOrCreateInstance(document.getElementById('statusModal'));
-        statusModal.show();
 
         statusInfo = "";
         const detailedInfo = document.getElementById("detailedStatus");
         if (detailedInfo) detailedInfo.innerHTML = "";
-        updateInfo('📝 Starting README generation with AI...', 1);
 
-        const summary = await window.Elab2ArcReadmeGen.generateARCReadmes(gitRoot, {
-          stageGit: true,
-          onProgress: (msg) => updateInfo(msg, 50)
-        });
-
-        const studyList = summary.studies.length > 0 ? summary.studies.join(', ') : 'none';
-        const assayList = summary.assays.length > 0 ? summary.assays.join(', ') : 'none';
-        updateInfo(`✓ README generation complete!<br>Root: ${summary.root ? 'Yes' : 'No'} | Studies: ${studyList} | Assays: ${assayList}`, 100);
-
-        showToast(`Generated ${summary.writtenPaths.length} README.md file(s)`, 'success', 5000);
-        refreshTree(gitRoot);
-
-        // Auto-commit and push generated README files
-        if (summary.writtenPaths.length > 0) {
-          updateInfo('⬆️ Committing and pushing README files...', 95);
-          const gitlabURL = document.getElementById('gitlabInfo').textContent;
-          const datahubtoken = document.getElementById('datahubToken').value;
-          if (gitlabURL && datahubtoken && gitlabURL !== 'GitLab URL') {
-            await commitPush(
-              datahubtoken,
-              gitlabURL.endsWith('.git') ? gitlabURL : gitlabURL + '.git',
-              window.userId?.name || 'elab2arc',
-              window.userId?.commit_email || '',
-              gitRoot,
-              gitRoot + '/',
-              'N/A',
-              'README Generation',
-              'N/A',
-              gitRoot,
-              false,
-              summary.writtenPaths.length,
-              '',
-              'README.md',
-              '',
-              '',
-              0,
-              1,
-              null,
-              buildRepoFileUrl(gitlabURL, mainOrMaster, 'README.md')
-            );
-            updateInfo('✓ README files committed and pushed!', 100);
-
-            // Update GitLab project description with generated abstract
-            if (summary.abstract) {
-              try {
-                const projectPath = gitlabURL.replace(/^https?:\/\//, '').replace(/\.git$/, '').replace(/^.*?\//, '');
-                await updateGitLabProjectDescription(projectPath, summary.abstract, datahubtoken);
-              } catch (descError) {
-                console.warn('[ReadmeGen] Could not update GitLab description:', descError);
-              }
-            }
-          } else {
-            showWarningToast('READMEs generated but not pushed: ARC URL or token missing.');
-          }
-        }
+        return await runReadmePreviewFlow(gitRoot);
       } catch (error) {
         console.error('[ReadmeGen Modal] Error:', error);
-        showErrorToast('README generation failed: ' + (error.message || error));
-        updateInfo('❌ README generation failed: ' + (error.message || error), 0);
+        showErrorToast('README preview failed: ' + (error.message || error));
+        updateInfo('❌ README preview failed: ' + (error.message || error), 0);
+        return null;
       }
     };
 
@@ -9634,9 +10028,9 @@ ${res.uploads && res.uploads.length > 0 ?
               updateInfo(`Adding files... (${processedFiles}/${fileCount}, ${processedSizeMB} MB / ${totalSizeMB} MB)`, progress);
             }
 
-            // Small delay to keep UI responsive
+            // Small yield to keep UI responsive without throttled setTimeout in hidden tabs
             if (processedFiles % 100 === 0) {
-              await new Promise(resolve => setTimeout(resolve, 0));
+              await (window.Elab2ArcBackgroundGuard ? window.Elab2ArcBackgroundGuard.yieldAsync() : Promise.resolve());
             }
           } catch (e) {
             console.warn(`[downloadARCAsZip] Error processing ${file.path}:`, e.message);
@@ -9708,10 +10102,12 @@ ${res.uploads && res.uploads.length > 0 ?
     }
 
     function updateLabel(phrase) {
-      document.getElementById("pbarLabel").innerHTML = phrase;
+      const el = document.getElementById("pbarLabel");
+      if (el) el.innerHTML = phrase;
     }
     function updateProgressBar(progress) {
       const pbar = document.getElementById("pbarModal");
+      if (!pbar) return;
       // Ensure progress is capped at 100
       const cappedProgress = Math.min(100, Math.max(0, progress));
       pbar.setAttribute("style", 'width:' + cappedProgress + '%;')
@@ -9725,8 +10121,8 @@ ${res.uploads && res.uploads.length > 0 ?
       }
     }
     function updateIndeterminateProgressBar(progress) {
-
       const pbar = document.getElementById("pbarModal");
+      if (!pbar) return;
       pbar.setAttribute("style", 'width:' + progress + '%;')
       pbar.setAttribute("aria-valuenow", progress)
     }

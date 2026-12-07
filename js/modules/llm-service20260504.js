@@ -247,8 +247,9 @@
       return [];
     }
     if (provider === 'dataplan' || provider === 'dataplan-gemma') {
-      // Verified reachable on h.dataplan.top independently of the primary model.
-      return ['glm-5.3', 'kimi-k3.1-pro', 'deepseek-ai/DeepSeek-V4.1-Flash'];
+      // Verified reachable on h.dataplan.top independently of the primary model
+      // (Ark -> MiniMax M Plan -> Together multi-provider fallback chain).
+      return ['glm-5.3', 'kimi-k3.1-pro', 'MiniMax-M3.1-Flash', 'MiniMax-M4', 'deepseek-ai/DeepSeek-V4.1-Flash'];
     }
     return [
       'Qwen/Qwen3-235B-A22B-Instruct-2507-tput',
@@ -546,6 +547,47 @@
     }
   }
 
+  // Model fallback event state & listeners (for UI visibility — Sabrina Bug #5)
+  let lastModelFallback = null;
+  const modelFallbackListeners = new Set();
+
+  function emitModelFallback({ fromModel, toModel, provider, reason, status = null, message = '' }) {
+    const detail = {
+      fromModel: String(fromModel || ''),
+      toModel: String(toModel || ''),
+      provider: String(provider || getSelectedProvider()),
+      reason: String(reason || 'fallback'),
+      status: status !== undefined ? status : null,
+      message: String(message || ''),
+      timestamp: Date.now()
+    };
+    lastModelFallback = detail;
+    try {
+      const CustomEventCtor = (typeof window !== 'undefined' && typeof window.CustomEvent === 'function')
+        ? window.CustomEvent
+        : (typeof CustomEvent === 'function' ? CustomEvent : null);
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && CustomEventCtor) {
+        window.dispatchEvent(new CustomEventCtor('elab2arc:model-fallback', { detail }));
+      }
+    } catch (e) {
+      console.warn('[Datamap LLM] Failed to dispatch elab2arc:model-fallback event:', e);
+    }
+    for (const cb of modelFallbackListeners) {
+      try { cb(detail); } catch (_) {}
+    }
+    return detail;
+  }
+
+  function getLastModelFallback() {
+    return lastModelFallback ? { ...lastModelFallback } : null;
+  }
+
+  function onModelFallback(cb) {
+    if (typeof cb !== 'function') return () => {};
+    modelFallbackListeners.add(cb);
+    return () => modelFallbackListeners.delete(cb);
+  }
+
   /**
    * Helper: Retry a fetch request with exponential backoff and model fallback
    * Handles 429 (rate limit) by switching models, 503 (service unavailable), and network errors
@@ -559,6 +601,7 @@
     let lastError;
     let lastResponse;
     let currentModel = initialModel;
+    const provider = getSelectedProvider();
     // Filter out the initial model from fallback list to avoid retrying with same model
     const allFallbacks = getFallbackModels();
     const fallbackModels = allFallbacks.filter(model => model !== initialModel);
@@ -590,9 +633,18 @@
 
           // Switch to next fallback model if available
           if (fallbackIndex < fallbackModels.length) {
+            const prevModel = currentModel;
             currentModel = fallbackModels[fallbackIndex];
             fallbackIndex++;
             console.warn(`[Datamap LLM] Switching to fallback model: ${currentModel}`);
+            emitModelFallback({
+              fromModel: prevModel,
+              toModel: currentModel,
+              provider,
+              reason: 'rate_limit_429',
+              status: 429,
+              message: errorData?.error?.message || 'Rate limit (429)'
+            });
             continue; // Retry immediately with new model
           } else {
             // No more fallback models, use delay
@@ -603,8 +655,23 @@
           }
         }
 
-        // Server error (5xx) - retry with exponential backoff
+        // Server error (5xx) - retry with exponential backoff, switching to fallback on repeated 5xx
         if (response.status >= 500 && attempt < maxRetries) {
+          if (attempt >= 1 && fallbackIndex < fallbackModels.length) {
+            const prevModel = currentModel;
+            currentModel = fallbackModels[fallbackIndex];
+            fallbackIndex++;
+            console.warn(`[Datamap LLM] Repeated server error ${response.status} on ${prevModel}, switching to fallback model: ${currentModel}`);
+            emitModelFallback({
+              fromModel: prevModel,
+              toModel: currentModel,
+              provider,
+              reason: 'server_error_5xx',
+              status: response.status,
+              message: `Server error HTTP ${response.status}`
+            });
+            continue;
+          }
           const delay = initialDelay * Math.pow(2, attempt);
           console.warn(`[Datamap LLM] Server error ${response.status}, retrying in ${delay}ms (attempt ${attempt + 1}/${maxRetries})...`);
           await new Promise(resolve => setTimeout(resolve, delay));
@@ -619,7 +686,26 @@
         return { response, model: currentModel };
       } catch (error) {
         lastError = error;
+        if (error?.isUserAbort) {
+          throw error;
+        }
         if (attempt < maxRetries) {
+          if (attempt >= 1 && fallbackIndex < fallbackModels.length) {
+            const prevModel = currentModel;
+            currentModel = fallbackModels[fallbackIndex];
+            fallbackIndex++;
+            const isTimeout = /timed? ?out/i.test(String(error?.message || ''));
+            console.warn(`[Datamap LLM] Switching to fallback model ${currentModel} after error on ${prevModel}:`, error.message);
+            emitModelFallback({
+              fromModel: prevModel,
+              toModel: currentModel,
+              provider,
+              reason: isTimeout ? 'stream_timeout' : 'network_error',
+              status: null,
+              message: String(error?.message || error)
+            });
+            continue;
+          }
           const delay = initialDelay * Math.pow(2, attempt);
           console.warn(`[Datamap LLM] Network error, retrying in ${delay}ms (attempt ${attempt + 1}/${maxRetries})...`, error.message);
           await new Promise(resolve => setTimeout(resolve, delay));
@@ -635,23 +721,29 @@
   }
 
   /**
-   * Strip inline reasoning/thinking blocks emitted inside `content` by local models
+   * Strip inline reasoning/thinking blocks emitted inside `content` by local or reasoning models
    * when the server does not separate them into `reasoning_content`
-   * (e.g., `<think>...</think>` or Inkling `<|content_thinking|>...<|end_message|>`).
+   * (e.g., `<think>...</think>`, unclosed `<think>...`, `<thinking>...</thinking>`,
+   * or Inkling `<|content_thinking|>...<|end_message|>`).
    * @param {string} raw
    * @returns {string}
    */
   function stripThinkingBlocks(raw) {
     let str = String(raw || '');
-    // Inkling-2 / Harmony-style thinking blocks
+    // Inkling-2 / Harmony-style thinking blocks (closed and unclosed)
     str = str.replace(/(?:<\|message_model\|>)?<\|content_thinking\|>[\s\S]*?<\|end_message\|>/gi, '');
     const contentTextIdx = str.lastIndexOf('<|content_text|>');
     if (contentTextIdx !== -1) {
       str = str.slice(contentTextIdx + '<|content_text|>'.length);
     }
+    str = str.replace(/(?:<\|message_model\|>)?<\|content_thinking\|>[\s\S]*$/gi, '');
     str = str.replace(/<\|(?:message_model|end_message|content_model_end_sampling)\|>/gi, '');
-    // Standard <think>...</think> blocks
-    str = str.replace(/<think>[\s\S]*?<\/think>/gi, '');
+    // Standard closed <think>...</think>, <thinking>...</thinking>, <reasoning>...</reasoning> blocks
+    str = str.replace(/<(think|thinking|reasoning)>[\s\S]*?<\/\1>/gi, '');
+    // Unclosed <think> / <thinking> / <reasoning> block (e.g. truncated at max_tokens)
+    str = str.replace(/<(think|thinking|reasoning)>[\s\S]*$/gi, '');
+    // Stray closing tags if opening tag was omitted
+    str = str.replace(/<\/(?:think|thinking|reasoning)>/gi, '');
     return str.trim();
   }
 
@@ -750,8 +842,126 @@
   }
 
   /**
+   * Recover a truncated JSON object (e.g. from finish_reason === 'length' or stream timeout)
+   * by closing unclosed strings and open `{`/`[` delimiters, trimming dangling commas/colons/keys,
+   * and backtracking to the last safe delimiter boundary if needed.
+   * @param {string} raw
+   * @returns {string|null} - Valid JSON string or null if unrecoverable
+   */
+  function recoverTruncatedJson(raw) {
+    const cleaned = stripThinkingBlocks(raw)
+      .replace(/^```(?:json)?\s*\n?/i, '')
+      .replace(/\n?```\s*$/i, '')
+      .trim();
+    const start = cleaned.indexOf('{');
+    if (start === -1) return null;
+    const base = cleaned.slice(start);
+
+    const tryCloseFragment = (fragment) => {
+      const stack = [];
+      let inString = false;
+      let escaped = false;
+      for (let i = 0; i < fragment.length; i++) {
+        const ch = fragment[i];
+        if (inString) {
+          if (escaped) escaped = false;
+          else if (ch === '\\') escaped = true;
+          else if (ch === '"') inString = false;
+          continue;
+        }
+        if (ch === '"') inString = true;
+        else if (ch === '{' || ch === '[') stack.push(ch);
+        else if (ch === '}' && stack[stack.length - 1] === '{') stack.pop();
+        else if (ch === ']' && stack[stack.length - 1] === '[') stack.pop();
+      }
+      let s = fragment;
+      if (inString) {
+        if (escaped) s = s.slice(0, -1);
+        s += '"';
+      }
+      // Trim trailing whitespace, dangling commas, or dangling colons
+      s = s.replace(/[\s,]+$/, '');
+      if (s.endsWith(':')) {
+        // Drop incomplete "key": at tail
+        s = s.replace(/,?\s*"(?:\\.|[^"\\])*"\s*:\s*$/, '');
+      }
+      // If inside an object and the tail is a lone string key without a colon (e.g. `,"foo"`), drop it
+      if (stack[stack.length - 1] === '{') {
+        s = s.replace(/(?:,\s*|\{\s*)"(?:\\.|[^"\\])*"\s*$/, (m) => (m.trimStart().startsWith('{') ? '{' : ''));
+      }
+      s = s.replace(/[\s,]+$/, '');
+
+      // Recompute stack on the trimmed fragment so closing delimiters match accurately
+      const closeStack = [];
+      inString = false;
+      escaped = false;
+      for (let i = 0; i < s.length; i++) {
+        const ch = s[i];
+        if (inString) {
+          if (escaped) escaped = false;
+          else if (ch === '\\') escaped = true;
+          else if (ch === '"') inString = false;
+          continue;
+        }
+        if (ch === '"') inString = true;
+        else if (ch === '{' || ch === '[') closeStack.push(ch);
+        else if (ch === '}' && closeStack[closeStack.length - 1] === '{') closeStack.pop();
+        else if (ch === ']' && closeStack[closeStack.length - 1] === '[') closeStack.pop();
+      }
+      if (inString) {
+        if (escaped) s = s.slice(0, -1);
+        s += '"';
+      }
+      s = s.replace(/,(\s*[}\]])/g, '$1');
+      let suffix = '';
+      for (let i = closeStack.length - 1; i >= 0; i--) {
+        suffix += closeStack[i] === '{' ? '}' : ']';
+      }
+      const candidate = s + suffix;
+      try {
+        const parsed = JSON.parse(candidate);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          return candidate;
+        }
+      } catch (_) {}
+      return null;
+    };
+
+    // First try closing the full fragment directly
+    const direct = tryCloseFragment(base);
+    if (direct) return direct;
+
+    // Collect safe cut points (commas / closing braces / brackets outside strings) and backtrack
+    const cutPoints = [];
+    let inString = false;
+    let escaped = false;
+    for (let i = 0; i < base.length; i++) {
+      const ch = base[i];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === '\\') escaped = true;
+        else if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') inString = true;
+      else if (ch === ',' || ch === '}' || ch === ']') {
+        cutPoints.push(ch === ',' ? i : i + 1);
+      }
+    }
+
+    const maxAttempts = Math.min(cutPoints.length, 24);
+    for (let k = 0; k < maxAttempts; k++) {
+      const cutIdx = cutPoints[cutPoints.length - 1 - k];
+      if (cutIdx <= 1) break;
+      const recovered = tryCloseFragment(base.slice(0, cutIdx));
+      if (recovered) return recovered;
+    }
+    return null;
+  }
+
+  /**
    * Attempt to repair malformed JSON strings
-   * Handles common issues like missing commas, trailing commas, unescaped quotes
+   * Handles common issues like missing commas, trailing commas, unescaped quotes, and truncation
    * @param {string} jsonString - Potentially malformed JSON string
    * @returns {string|null} - Repaired JSON string or null if repair failed
    */
@@ -798,6 +1008,12 @@
       JSON.parse(repaired);
       return repaired;
     } catch (error) {
+      // Fall back to truncated JSON recovery (handles finish_reason === 'length' or mid-stream cutoff)
+      const truncatedRecovered = recoverTruncatedJson(jsonString);
+      if (truncatedRecovered) {
+        console.log(`[JSON Repair] Recovered truncated JSON (length: ${truncatedRecovered.length})`);
+        return truncatedRecovered;
+      }
       console.error(`[JSON Repair] Repair attempt failed:`, error.message);
       return null;
     }
@@ -808,15 +1024,21 @@
       .replace(/^```(?:json)?\s*\n?/i, '')
       .replace(/\n?```\s*$/i, '')
       .trim();
-    const jsonString = extractBalancedJsonObject(cleaned) || (cleaned.match(/\{[\s\S]*\}/) || [])[0];
+    const balancedObj = extractBalancedJsonObject(cleaned);
+    const firstBrace = cleaned.indexOf('{');
+    // When balancedObj is null (root `{` was never closed, e.g. truncated at max_tokens),
+    // use the full tail from firstBrace instead of `/\{[\s\S]*\}/` which would prematurely
+    // cut off at the last inner `}` and drop trailing protocols/parameters!
+    const jsonString = balancedObj || (firstBrace !== -1 ? cleaned.slice(firstBrace) : null);
     if (!jsonString) {
-      return { parsed: null, errorMessage: 'No JSON object found in response' };
+      return { parsed: null, recovered: false, errorMessage: 'No JSON object found in response' };
     }
+    const wasTruncatedCandidate = !balancedObj;
     console.log(`[Datamap LLM] Extracted JSON string (length: ${jsonString.length}):`, jsonString);
     try {
       const parsed = JSON.parse(jsonString);
       console.log(`[Datamap LLM] Extracted data${chunkLabel}:`, parsed);
-      return { parsed, errorMessage: null };
+      return { parsed, recovered: false, errorMessage: null };
     } catch (parseError) {
       console.error(`[Datamap LLM] JSON parse error${chunkLabel}:`, parseError);
       console.error(`[Datamap LLM] Error position: ${parseError.message}`);
@@ -827,14 +1049,14 @@
           const parsed = JSON.parse(repairedJSON);
           console.log(`[Datamap LLM] ✓ Successfully repaired and parsed JSON`);
           console.log(`[Datamap LLM] Extracted data${chunkLabel}:`, parsed);
-          return { parsed, errorMessage: null };
+          return { parsed, recovered: true, truncated: wasTruncatedCandidate, errorMessage: null };
         } catch (repairError) {
           console.error(`[Datamap LLM] ✗ Failed to parse repaired JSON:`, repairError);
-          return { parsed: null, errorMessage: repairError.message || parseError.message };
+          return { parsed: null, recovered: false, errorMessage: repairError.message || parseError.message };
         }
       }
       console.error(`[Datamap LLM] ✗ Could not repair JSON`);
-      return { parsed: null, errorMessage: parseError.message };
+      return { parsed: null, recovered: false, errorMessage: parseError.message };
     }
   }
 
@@ -1222,6 +1444,18 @@ Return ONLY valid JSON, no additional text.`;
         let content = '';
         let reasoningChars = 0;
         let lastFinishReason = null;
+        let bestRecoveredDraft = null;
+        const scoreDraftRichness = (d) => {
+          if (!d || typeof d !== 'object') return 0;
+          const pLen = Array.isArray(d.protocols) ? d.protocols.length : 0;
+          const sLen = Array.isArray(d.samples) ? d.samples.length : 0;
+          const paramLen = Array.isArray(d.protocols)
+            ? d.protocols.reduce((acc, p) => acc + (Array.isArray(p?.parameters) ? p.parameters.length : 0), 0)
+            : 0;
+          return pLen * 100 + paramLen * 10 + sLen;
+        };
+        const STREAM_IDLE_TIMEOUT_MS = options.streamIdleTimeoutMs || (isLocalOrCustom ? 300000 : 90000);
+        const MAX_STREAM_WALL_MS = options.maxStreamWallMs || (isLocalOrCustom ? 600000 : 240000);
 
         for (let attempt = 1; attempt <= MAX_DEGENERATE_ATTEMPTS; attempt++) {
           content = '';
@@ -1229,6 +1463,8 @@ Return ONLY valid JSON, no additional text.`;
           let sawReasoningHeader = false;
           let sawContentHeader = false;
           lastFinishReason = null;
+          let streamTimedOut = false;
+          let streamTimeoutError = null;
 
           // Use retry with exponential backoff and model fallback for resilience
           const { response, model: usedModel } = await retryWithBackoff(async (model) => {
@@ -1335,13 +1571,48 @@ Return ONLY valid JSON, no additional text.`;
           // Display stream header
           appendToLLMStream(`\n${'='.repeat(80)}\n[Chunk ${i + 1}/${chunks.length}] Model: ${usedModel} (Streaming)\n${'='.repeat(80)}\n`);
 
-          // Read streaming response
+          // Read streaming response with per-chunk inactivity timeout + per-attempt wall-clock cap
           const reader = response.body.getReader();
           const decoder = new TextDecoder('utf-8');
+          const streamStartMs = Date.now();
           let buffer = '';
 
           while (true) {
-            const { done, value } = await reader.read();
+            const remainingWallMs = MAX_STREAM_WALL_MS - (Date.now() - streamStartMs);
+            if (remainingWallMs <= 0) {
+              try { reader.cancel(); } catch (_) {}
+              streamTimedOut = true;
+              streamTimeoutError = `Stream wall-clock limit (${Math.round(MAX_STREAM_WALL_MS / 1000)}s) exceeded`;
+              lastFinishReason = lastFinishReason || 'timeout';
+              console.warn(`[Datamap LLM] ${streamTimeoutError}`);
+              appendToLLMStream(`\n\n[warning] ${streamTimeoutError}\n`);
+              break;
+            }
+            const stepTimeoutMs = Math.min(STREAM_IDLE_TIMEOUT_MS, remainingWallMs);
+            let idleTimer = null;
+            let readResult;
+            try {
+              readResult = await Promise.race([
+                reader.read(),
+                new Promise((_, reject) => {
+                  idleTimer = setTimeout(() => {
+                    try { reader.cancel(); } catch (_) {}
+                    reject(new Error(`Stream inactivity timeout after ${Math.round(stepTimeoutMs / 1000)}s`));
+                  }, stepTimeoutMs);
+                })
+              ]);
+            } catch (streamErr) {
+              if (idleTimer) clearTimeout(idleTimer);
+              streamTimedOut = true;
+              streamTimeoutError = String(streamErr?.message || streamErr);
+              lastFinishReason = lastFinishReason || 'timeout';
+              console.warn(`[Datamap LLM] ${streamTimeoutError}`);
+              appendToLLMStream(`\n\n[warning] ${streamTimeoutError}\n`);
+              break;
+            }
+            if (idleTimer) clearTimeout(idleTimer);
+
+            const { done, value } = readResult;
             if (done) break;
 
             buffer += decoder.decode(value, { stream: true });
@@ -1396,12 +1667,13 @@ Return ONLY valid JSON, no additional text.`;
           console.log(`[Datamap LLM] Raw response${chunkInfo} (full):`, content);
           console.log(`[Datamap LLM] Reasoning chars: ${reasoningChars}, finish_reason: ${lastFinishReason}`);
 
-          // Empty content + finish_reason "length" is the degenerate-repetition
-          // signature (see MAX_DEGENERATE_ATTEMPTS above) - retry the whole
-          // request rather than accepting failure immediately.
-          const isDegenerateFailure = !content.trim() && lastFinishReason === 'length';
+          // Empty content + finish_reason "length" or timeout (including unclosed <think> only)
+          const strippedContent = stripThinkingBlocks(content);
+          const isDegenerateFailure = !strippedContent && (lastFinishReason === 'length' || streamTimedOut);
           if (isDegenerateFailure && attempt < MAX_DEGENERATE_ATTEMPTS) {
-            const retryMsg = `Model produced no content after ~${reasoningChars} reasoning chars (likely a repetition loop) - retrying (attempt ${attempt + 1}/${MAX_DEGENERATE_ATTEMPTS})...`;
+            const retryMsg = streamTimedOut
+              ? `Stream timed out with no parseable content (${streamTimeoutError}) - retrying (attempt ${attempt + 1}/${MAX_DEGENERATE_ATTEMPTS})...`
+              : `Model produced no content after ~${reasoningChars} reasoning chars (likely a repetition loop) - retrying (attempt ${attempt + 1}/${MAX_DEGENERATE_ATTEMPTS})...`;
             console.warn(`[Datamap LLM] ${retryMsg}`);
             appendToLLMStream(`\n\n[retry] ${retryMsg}\n`);
             continue;
@@ -1412,7 +1684,9 @@ Return ONLY valid JSON, no additional text.`;
           // token-budget problem, not a parse bug, so surface it as one instead
           // of falling through to the generic "no parseable data" message.
           if (isDegenerateFailure) {
-            const budgetError = `Model exhausted its token budget on reasoning without producing output after ${MAX_DEGENERATE_ATTEMPTS} attempts (chunk ${i + 1}/${chunks.length}, ~${reasoningChars} reasoning chars on last attempt). Try a shorter protocol or increase max_tokens.`;
+            const budgetError = streamTimedOut
+              ? `${streamTimeoutError} after ${MAX_DEGENERATE_ATTEMPTS} attempts (chunk ${i + 1}/${chunks.length}).`
+              : `Model exhausted its token budget on reasoning without producing output after ${MAX_DEGENERATE_ATTEMPTS} attempts (chunk ${i + 1}/${chunks.length}, ~${reasoningChars} reasoning chars on last attempt). Try a shorter protocol or increase max_tokens.`;
             console.warn(`[Datamap LLM] ${budgetError}`);
             appendToLLMStream(`\n\n[warning] ${budgetError}\n`);
             lastLLMError = budgetError;
@@ -1425,15 +1699,31 @@ Return ONLY valid JSON, no additional text.`;
             break;
           }
 
-          const { parsed, errorMessage } = tryParseJsonResponse(content, chunkInfo);
+          const { parsed, recovered, truncated, errorMessage } = tryParseJsonResponse(content, chunkInfo);
           if (parsed) {
-            parseRetryHint = '';
-            chunkResults.push(parsed);
-            break;
+            const isPartialRecovery = Boolean(streamTimedOut || lastFinishReason === 'length' || truncated);
+            if (!isPartialRecovery) {
+              parseRetryHint = '';
+              chunkResults.push(parsed);
+              bestRecoveredDraft = null;
+              break;
+            }
+            // Truncated or timed-out stream still yielded a recoverable JSON object!
+            // Preserve the richest recovered draft; if it already has protocols, accept it
+            // directly instead of burning another full max_tokens / wall-clock budget.
+            if (scoreDraftRichness(parsed) >= scoreDraftRichness(bestRecoveredDraft)) {
+              bestRecoveredDraft = parsed;
+            }
+            if (Array.isArray(parsed.protocols) && parsed.protocols.length > 0) {
+              console.warn(`[Datamap LLM] Accepted recovered partial JSON (${parsed.protocols.length} protocol(s)) after ${streamTimedOut ? 'stream timeout' : 'truncation'}`);
+              chunkResults.push(parsed);
+              bestRecoveredDraft = null;
+              break;
+            }
           }
 
           if (attempt < MAX_DEGENERATE_ATTEMPTS) {
-            const errSummary = String(errorMessage || 'invalid JSON').slice(0, 160);
+            const errSummary = String(streamTimeoutError || errorMessage || 'invalid JSON').slice(0, 160);
             parseRetryHint = `IMPORTANT: Your previous response could not be parsed as valid JSON (${errSummary}). Return ONLY one complete, strictly valid RFC 8259 JSON object. NEVER use ellipsis (...) to abbreviate arrays/objects, comments, or markdown code fences.`;
             const retryMsg = `Response was not valid JSON (${errSummary}) - retrying with strict JSON reminder (attempt ${attempt + 1}/${MAX_DEGENERATE_ATTEMPTS})...`;
             console.warn(`[Datamap LLM] ${retryMsg}`);
@@ -1441,6 +1731,11 @@ Return ONLY valid JSON, no additional text.`;
             continue;
           }
         } // end for (attempt...)
+
+        if (bestRecoveredDraft && chunkResults.length <= i) {
+          console.warn('[Datamap LLM] Using best recovered partial draft after exhausting retries');
+          chunkResults.push(bestRecoveredDraft);
+        }
       }
 
       // Merge results if multiple chunks
@@ -1941,12 +2236,17 @@ Return ONLY valid JSON, no additional text.`;
     }
 
     // Standard SSE stream (with per-chunk idle timeout + per-turn wall-clock cap so runaway loops cannot hang forever)
-    const STREAM_IDLE_TIMEOUT_MS = isLocalOrCustom ? 300000 : 120000;
-    const MAX_TURN_WALL_MS = isLocalOrCustom ? 420000 : 300000;
+    const STREAM_IDLE_TIMEOUT_MS = params.streamIdleTimeoutMs || (isLocalOrCustom ? 300000 : 120000);
+    const MAX_TURN_WALL_MS = params.maxTurnWallMs || (isLocalOrCustom ? 420000 : 300000);
     const streamStartMs = Date.now();
     const reader = response.body.getReader();
     const decoder = new TextDecoder('utf-8');
     let buffer = '';
+    const collectPartialToolCalls = () => finalizeToolCalls(
+      Array.from(toolCallMap.entries())
+        .sort((a, b) => a[0] - b[0])
+        .map(([, v]) => v)
+    );
     while (true) {
       const remainingWallMs = MAX_TURN_WALL_MS - (Date.now() - streamStartMs);
       if (remainingWallMs <= 0) {
@@ -1955,7 +2255,7 @@ Return ONLY valid JSON, no additional text.`;
         return {
           content,
           reasoningChars,
-          toolCalls: [],
+          toolCalls: collectPartialToolCalls(),
           finishReason: finishReason || 'timeout',
           model: usedModel,
           toolsUnsupported: false,
@@ -2009,7 +2309,7 @@ Return ONLY valid JSON, no additional text.`;
         return {
           content,
           reasoningChars,
-          toolCalls: [],
+          toolCalls: isAbort ? [] : collectPartialToolCalls(),
           finishReason: isAbort ? 'aborted' : (finishReason || 'timeout'),
           model: usedModel,
           toolsUnsupported: false,
@@ -2136,7 +2436,11 @@ Return ONLY valid JSON, no additional text.`;
     chatCompletion: chatCompletion,
     tryParseJsonResponse: tryParseJsonResponse,
     repairJSON: repairJSON,
+    recoverTruncatedJson: recoverTruncatedJson,
+    stripThinkingBlocks: stripThinkingBlocks,
     getLastLLMError: () => lastLLMError,
+    getLastModelFallback: getLastModelFallback,
+    onModelFallback: onModelFallback,
     generateDatamapFromLLM: generateDatamapFromLLM,
     parseProtocolToDatamap: parseProtocolToDatamap,
     appendToLLMStream: appendToLLMStream,

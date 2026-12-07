@@ -20,6 +20,8 @@
     singleFileText: null,
     fileName: null,
     parseResult: null,
+    previewModel: null,
+    selectedEntryIds: new Set(),
     kadiUrl: '',
     kadiToken: '',
     kadiRecords: [],
@@ -85,6 +87,182 @@
       .substring(0, maxLen || 40) || 'untitled';
   }
 
+  function looksLikeHashOrUuid(str) {
+    const s = String(str || '').trim();
+    if (!s) return false;
+    if (/^urn:uuid:/i.test(s)) return true;
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s)) return true;
+    if (/^\d{8}[-_][0-9a-f]{16,}$/i.test(s)) return true;
+    if (/^[0-9a-f]{16,}$/i.test(s)) return true;
+    return false;
+  }
+
+  function shortHashSuffix(seed) {
+    let h = 2166136261;
+    const s = String(seed || '');
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return (h >>> 0).toString(16).padStart(8, '0').slice(0, 6);
+  }
+
+  /**
+   * Build a clean, human-readable assay folder name from an imported entry.
+   * Prefers sanitized title/filename over hash/UUID @ids; appends a short hash
+   * suffix ONLY on collision.
+   */
+  function buildAssayFolderName(exp, index, usedNames, fs, gitRoot) {
+    const rawTitle = String(exp?.title || '').trim();
+    const rawFile = String(exp?.sourceFile || '').replace(/\.[^.]+$/, '').trim();
+    let baseCandidate = '';
+    if (rawTitle && !looksLikeHashOrUuid(rawTitle)) {
+      baseCandidate = sanitizeSegment(rawTitle, 52);
+    } else if (rawFile && !looksLikeHashOrUuid(rawFile)) {
+      baseCandidate = sanitizeSegment(rawFile, 52);
+    } else if (exp?.elabid && /^\d+$/.test(String(exp.elabid).trim())) {
+      baseCandidate = `experiment_${String(exp.elabid).trim()}`;
+    } else {
+      baseCandidate = `experiment_${(index || 0) + 1}`;
+    }
+    if (!baseCandidate || baseCandidate === 'untitled') {
+      baseCandidate = `experiment_${(index || 0) + 1}`;
+    }
+
+    const existsInArc = (name) => {
+      if (usedNames && usedNames.has(name.toLowerCase())) return true;
+      if (fs && gitRoot) {
+        try {
+          return fs.existsSync(memfsJoin(gitRoot, 'assays', name));
+        } catch (_) {
+          return false;
+        }
+      }
+      return false;
+    };
+
+    let finalName = baseCandidate;
+    if (existsInArc(finalName)) {
+      const suffix = shortHashSuffix(`${exp?.elabid || ''}|${exp?.title || ''}|${index}`);
+      finalName = `${baseCandidate.slice(0, 44)}_${suffix}`;
+      let counter = 2;
+      while (existsInArc(finalName)) {
+        finalName = `${baseCandidate.slice(0, 42)}_${suffix}_${counter++}`;
+      }
+    }
+    if (usedNames) usedNames.add(finalName.toLowerCase());
+    return finalName;
+  }
+
+  function stripHtmlToPlainText(raw) {
+    return String(raw || '')
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/(p|div|li|tr|h[1-6])>/gi, '\n')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&amp;/gi, '&')
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;/gi, "'")
+      .replace(/[ \t]+\n/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
+
+  function htmlToCleanMarkdown(raw, isHtmlHint) {
+    const text = String(raw || '');
+    const hasHtmlTags = /<(?:p|div|br|table|tr|td|th|ul|ol|li|h[1-6]|span|strong|em|b|i|a|img)\b[^>]*>/i.test(text);
+    if (isHtmlHint || hasHtmlTags) {
+      if (window.turndownService && typeof window.turndownService.turndown === 'function') {
+        try {
+          return window.turndownService.turndown(text);
+        } catch (_) {
+          // fall through to plain text strip
+        }
+      }
+      return stripHtmlToPlainText(text);
+    }
+    return text;
+  }
+
+  function buildFilePreview(parseResult, fileName) {
+    if (!parseResult || !Array.isArray(parseResult.experiments)) {
+      return {
+        format: parseResult?.format || null,
+        fileName: fileName || state.fileName || '',
+        entries: [],
+        warnings: parseResult?.warnings ? [...parseResult.warnings] : (parseResult?.error ? [parseResult.error] : [])
+      };
+    }
+
+    const entries = parseResult.experiments.map((exp, idx) => {
+      const id = String(exp.elabid || exp.numericId || `entry-${idx + 1}`);
+      const entryWarnings = [];
+      const firstProto = Array.isArray(exp.protocolEntries) && exp.protocolEntries[0] ? exp.protocolEntries[0] : null;
+      const rawBody = firstProto ? String(firstProto.markdownOrHtml || '') : '';
+      const cleanPreview = stripHtmlToPlainText(rawBody).replace(/\s+/g, ' ').trim().slice(0, 320);
+
+      if (!cleanPreview) {
+        entryWarnings.push('No protocol text detected (attachments/metadata only).');
+      } else if (cleanPreview.length < 40) {
+        entryWarnings.push('Very short protocol text (< 40 chars); AI annotation may be limited.');
+      }
+      if (!exp.title || looksLikeHashOrUuid(exp.title)) {
+        entryWarnings.push('Entry title is missing or hash-like; a clean folder name will be generated.');
+      }
+
+      const attCount = (Array.isArray(exp.protocolEntries)
+        ? exp.protocolEntries.reduce((sum, p) => sum + ((p.attachments && p.attachments.length) || 0), 0)
+        : 0) + ((exp.datasetFiles && exp.datasetFiles.length) || 0);
+
+      return {
+        id,
+        index: idx,
+        title: String(exp.title || `Untitled entry ${idx + 1}`).trim(),
+        type: String(exp.genre || exp.sourceFormat || 'experiment').trim(),
+        sourceEln: String(exp.sourceEln || '').trim(),
+        attachmentCount: attCount,
+        warnings: entryWarnings,
+        textPreview: cleanPreview,
+        selected: true
+      };
+    });
+
+    return {
+      format: parseResult.format || null,
+      fileName: fileName || state.fileName || '',
+      entries,
+      warnings: Array.isArray(parseResult.warnings) ? [...parseResult.warnings] : []
+    };
+  }
+
+  function setEntrySelected(id, selected) {
+    const key = String(id);
+    if (selected) state.selectedEntryIds.add(key);
+    else state.selectedEntryIds.delete(key);
+    if (state.previewModel && Array.isArray(state.previewModel.entries)) {
+      for (const e of state.previewModel.entries) {
+        if (String(e.id) === key) e.selected = Boolean(selected);
+      }
+    }
+    const convertBtn = document.getElementById('extConvertBtn');
+    if (convertBtn) convertBtn.disabled = state.selectedEntryIds.size === 0;
+  }
+
+  function getSelectedExperiments() {
+    if (!state.parseResult || !Array.isArray(state.parseResult.experiments)) return [];
+    if (!state.previewModel || !Array.isArray(state.previewModel.entries)) {
+      return state.parseResult.experiments;
+    }
+    return state.parseResult.experiments.filter((exp, idx) => {
+      const entry = state.previewModel.entries[idx];
+      return entry ? state.selectedEntryIds.has(String(entry.id)) : true;
+    });
+  }
+
   function memfsJoin(...segments) {
     return segments
       .filter(Boolean)
@@ -114,6 +292,14 @@
     const summary = document.getElementById('extFormatSummary');
     const groupingRow = document.getElementById('extGroupingRow');
     const convertBtn = document.getElementById('extConvertBtn');
+
+    state.previewModel = buildFilePreview(result, state.fileName);
+    state.selectedEntryIds = new Set(state.previewModel.entries.filter(e => e.selected).map(e => String(e.id)));
+
+    try {
+      window.dispatchEvent(new CustomEvent('elab2arc:alt-input-preview', { detail: state.previewModel }));
+    } catch (_) {}
+
     if (!summary || !convertBtn) return;
 
     if (!result || !result.format) {
@@ -139,7 +325,7 @@
       ? `<ul class="text-warning mb-0">${result.warnings.map(w => `<li>${escapeHtml(w)}</li>`).join('')}</ul>`
       : '';
     summary.innerHTML = `<strong>${escapeHtml(formatLabel)}</strong>${sourceBadge} — ${result.experiments.length} entry(s) detected.${warningsHtml}`;
-    convertBtn.disabled = result.experiments.length === 0;
+    convertBtn.disabled = state.selectedEntryIds.size === 0;
   }
 
   async function handleFileSelected(file) {
@@ -218,10 +404,7 @@
   // ---------------------------------------------------------------------
 
   async function writeProtocolEntry(fs, protocolsPath, entry, index) {
-    let markdown = entry.markdownOrHtml || '';
-    if (entry.isHtml && window.turndownService) {
-      markdown = window.turndownService.turndown(markdown);
-    }
+    const markdown = htmlToCleanMarkdown(entry.markdownOrHtml || '', Boolean(entry.isHtml));
     const baseName = sanitizeSegment(entry.title, 60) + `_${index + 1}`;
     const filename = `${baseName}.altinput.md`;
     ensureDir(fs, protocolsPath);
@@ -247,11 +430,7 @@
   }
 
   async function buildSyncRecordForExperiment(fs, ctx, exp, baseAssayPath) {
-    if (!window.Elab2ArcSync || typeof exp.toSyncEntry !== 'function') return null;
-    const idStr = String(exp.numericId ?? exp.elabid ?? '').trim();
-    if (!/^[1-9]\d*$/.test(idStr)) return null;
-    const instance = exp.sourceInstance || ctx.sourceLabel;
-    const syncEntry = exp.toSyncEntry();
+    const instance = exp.sourceInstance || ctx.sourceLabel || `alt-input:${exp.sourceFormat || 'file'}`;
     const target = baseAssayPath.replace(ctx.gitRoot, '').replace(/^\/+/, '');
     let isaSnapshot = null;
     try {
@@ -264,23 +443,100 @@
     } catch (_) {
       isaSnapshot = null;
     }
-    const record = window.Elab2ArcSync.buildRecord({
-      instance,
-      entryType: 'experiment',
-      entry: syncEntry,
-      targetPath: target,
-      isa: isaSnapshot,
-      tool: `elab2ARC (${exp.sourceFormat})`,
-      llm: ctx.llmEnabled,
-      llmRequested: ctx.llmEnabled
-    });
-    await window.Elab2ArcSync.writeRecord(fs, ctx.gitRoot, record);
+
+    const idStr = String(exp.numericId ?? exp.elabid ?? '').trim();
+    const isNumericId = /^[1-9]\d*$/.test(idStr);
+    let record = null;
+
+    if (window.Elab2ArcSync && typeof exp.toSyncEntry === 'function' && isNumericId) {
+      record = window.Elab2ArcSync.buildRecord({
+        instance,
+        entryType: 'experiment',
+        entry: exp.toSyncEntry(),
+        targetPath: target,
+        isa: isaSnapshot,
+        tool: `elab2ARC (${exp.sourceFormat})`,
+        llm: ctx.llmEnabled,
+        llmRequested: ctx.llmEnabled
+      });
+    } else {
+      // Canonical sync record for .eln / local-file / non-numeric ID imports
+      const safeId = sanitizeSegment(idStr || exp.title || 'entry', 48);
+      record = {
+        schema: 'elab2arc-sync/2',
+        source: {
+          instance,
+          type: exp.sourceFormat || 'eln',
+          id: idStr || safeId,
+          title: exp.title || '',
+          sourceEln: exp.sourceEln || ''
+        },
+        target,
+        entry: {
+          id: idStr || safeId,
+          title: exp.title || '',
+          dateModified: exp.dateModified || null,
+          tags: Array.isArray(exp.tags) ? exp.tags : []
+        },
+        isa: isaSnapshot,
+        tool: `elab2ARC (${exp.sourceFormat || 'alt-input'})`,
+        llm: Boolean(ctx.llmEnabled),
+        llmRequested: Boolean(ctx.llmEnabled),
+        syncedAt: new Date().toISOString()
+      };
+    }
+
+    // Store sync record exclusively inside assays/<name>/elab2arc-metadata/sync.json
+    // (do not create top-level .elab2arc/sync/<source>/<id>.json for .eln / alt-input imports)
+    const metaSyncDir = memfsJoin(baseAssayPath, 'elab2arc-metadata');
+    ensureDir(fs, metaSyncDir);
+    await fs.promises.writeFile(
+      memfsJoin(metaSyncDir, 'sync.json'),
+      JSON.stringify(record, null, 2) + '\n'
+    );
     return record;
+  }
+
+  async function saveAltInputConversionMetadata(fs, baseAssayPath, exp, assayName, ctx, llmData, llmStatus) {
+    const metaDir = memfsJoin(baseAssayPath, 'elab2arc-metadata');
+    ensureDir(fs, metaDir);
+    if (window.Elab2ArcMetadata && typeof window.Elab2ArcMetadata.createConversionMetadata === 'function' &&
+        typeof window.Elab2ArcMetadata.saveMetadataToARC === 'function') {
+      const meta = window.Elab2ArcMetadata.createConversionMetadata({
+        elabid: exp.elabid || assayName,
+        experimentTitle: exp.title || assayName,
+        assayId: assayName,
+        sourceInstance: exp.sourceInstance || ctx.sourceLabel || exp.sourceFormat || 'alt-input',
+        entryType: exp.sourceFormat || 'eln',
+        llmEnabled: Boolean(ctx.llmEnabled),
+        llmStatus: llmStatus || (llmData ? 'success' : 'disabled'),
+        protocolCount: llmData && Array.isArray(llmData.protocols) ? llmData.protocols.length : 0,
+        sampleCount: llmData && Array.isArray(llmData.samples) ? llmData.samples.length : 0
+      });
+      await window.Elab2ArcMetadata.saveMetadataToARC(meta, baseAssayPath);
+      return meta;
+    }
+    const fallbackMeta = {
+      schema: 'elab2arc-metadata/1',
+      convertedAt: new Date().toISOString(),
+      sourceFormat: exp.sourceFormat || 'eln',
+      sourceEln: exp.sourceEln || ctx.sourceLabel || '',
+      entryId: String(exp.elabid || ''),
+      title: exp.title || assayName,
+      assayId: assayName,
+      llmEnabled: Boolean(ctx.llmEnabled),
+      llmStatus: llmStatus || (llmData ? 'success' : 'disabled'),
+      protocolCount: llmData && Array.isArray(llmData.protocols) ? llmData.protocols.length : 0
+    };
+    const json = JSON.stringify(fallbackMeta, null, 2) + '\n';
+    await fs.promises.writeFile(memfsJoin(metaDir, 'latest.json'), json);
+    await fs.promises.writeFile(memfsJoin(metaDir, `conversion-${Date.now()}.json`), json);
+    return fallbackMeta;
   }
 
   async function convertExperiment(exp, index, ctx) {
     const fs = window.FS.fs;
-    const assayName = sanitizeSegment(`${exp.elabid}-${exp.title}`, 60) || `experiment-${index + 1}`;
+    const assayName = buildAssayFolderName(exp, index, ctx.usedAssayNames, fs, ctx.gitRoot);
     const baseAssayPath = memfsJoin(ctx.gitRoot, 'assays', assayName);
     const protocolsPath = memfsJoin(baseAssayPath, 'protocols');
     const datasetPath = memfsJoin(baseAssayPath, 'dataset');
@@ -290,6 +546,16 @@
     const seenNames = new Set();
     let protocolFilename = null;
     const llmResults = [];
+    let llmStatus = ctx.llmEnabled ? 'skipped_empty' : 'disabled';
+
+    // Read DMP guidance if available (matches core processExperiment pipeline)
+    let dmpGuidance = null;
+    try {
+      if (window.Elab2ArcDmpBridge && typeof window.Elab2ArcDmpBridge.readArcDmpFromMemfs === 'function') {
+        const dmpInfo = window.Elab2ArcDmpBridge.readArcDmpFromMemfs({ fsImpl: fs, repoRoot: ctx.gitRoot });
+        if (dmpInfo && dmpInfo.found && dmpInfo.guidance) dmpGuidance = dmpInfo.guidance;
+      }
+    } catch (_) {}
 
     for (let i = 0; i < exp.protocolEntries.length; i++) {
       const entry = exp.protocolEntries[i];
@@ -313,12 +579,27 @@
         log(`Edge PDF/OCR skipped for "${entry.title}": ${ocrErr.message}`);
       }
       const mdTrimmed = textForLlm.trim();
-      const useAgentic = Boolean(
-        window.Elab2ArcAgent &&
-        typeof window.Elab2ArcAgent.runExtractionAgent === 'function' &&
-        (ctx.llmMode === 'agentic' || ctx.llmMode === 'auto' ||
-          document.getElementById('enableAgenticModeSwitch')?.checked)
+
+      // Unify agentic & ontology grounding policy with core processExperiment()
+      const agentAvailable = Boolean(
+        window.Elab2ArcAgent && typeof window.Elab2ArcAgent.runExtractionAgent === 'function'
       );
+      const savedAgentPref = storageGet('llmAgenticMode');
+      const explicitAgentOn = Boolean(
+        ctx.llmMode === 'agentic' || ctx.llmMode === 'thorough' ||
+        document.getElementById('enableAgenticModeSwitch')?.checked
+      );
+      const explicitFastOff = (ctx.llmMode === 'fast' || ctx.llmMode === 'oneshot' || savedAgentPref === 'oneshot') && !explicitAgentOn;
+      let autoAgentRecommended = false;
+      if (agentAvailable && !explicitAgentOn && !explicitFastOff && typeof window.Elab2ArcAgent.shouldAutoUseAgentic === 'function') {
+        try {
+          const check = window.Elab2ArcAgent.shouldAutoUseAgentic(textForLlm);
+          autoAgentRecommended = Boolean(check && check.recommended);
+        } catch (_) {}
+      }
+      // For .eln files with rich text (>= 40 chars), default to agentic SwateDB/OLS4 grounding unless explicitly disabled
+      const useAgentic = Boolean(agentAvailable && (explicitAgentOn || autoAgentRecommended || (!explicitFastOff && exp.sourceFormat === 'eln')));
+
       if (ctx.llmEnabled && window.Elab2ArcLLM && mdTrimmed.length >= 40) {
         try {
           const llmMeta = {
@@ -330,14 +611,28 @@
           if (useAgentic) {
             const agentRes = await window.Elab2ArcAgent.runExtractionAgent({
               protocolText: textForLlm,
-              metadata: llmMeta
+              metadata: llmMeta,
+              dmpGuidance
             });
             llmData = agentRes && agentRes.llmData ? agentRes.llmData : null;
           } else {
             llmData = await window.Elab2ArcLLM.callTogetherAI(textForLlm, false, llmMeta);
           }
-          if (llmData) llmResults.push(llmData);
+          // Ensure ontology enrichment pass runs if available
+          if (llmData && window.Elab2ArcEnrichment && typeof window.Elab2ArcEnrichment.enrichLlmData === 'function') {
+            try {
+              const enriched = await window.Elab2ArcEnrichment.enrichLlmData(llmData, { protocolText: textForLlm });
+              if (enriched) llmData = enriched;
+            } catch (_) {}
+          }
+          if (llmData) {
+            llmStatus = 'success';
+            llmResults.push(llmData);
+          } else {
+            llmStatus = 'failed';
+          }
         } catch (llmError) {
+          llmStatus = 'failed';
           log(`LLM annotation failed for "${entry.title}": ${llmError.message}`);
         }
       }
@@ -349,6 +644,14 @@
     const protocolInfo = window.Elab2ArcISA.extractProtocolInfo(protocolsPath);
     const datasetInfo = window.Elab2ArcISA.extractDatasetInfo(datasetPath);
     const llmData = mergeLlmData(llmResults);
+
+    // Save extracted LLM JSON alongside protocol markdown (matching core pipeline)
+    if (llmData && protocolFilename) {
+      try {
+        const jsonFilename = protocolFilename.replace(/\.md$/i, '.json');
+        await fs.promises.writeFile(memfsJoin(protocolsPath, jsonFilename), JSON.stringify(llmData, null, 2));
+      } catch (_) {}
+    }
 
     const metadata = {
       firstName: exp.firstname || '',
@@ -371,12 +674,23 @@
     );
     await window.Elab2ArcISA.registerAssayToInvestigation(ctx.investigation, baseAssayPath, assayName, null);
 
+    // Always write elab2arc-metadata/ (conversion-*.json + latest.json) AND sync record
+    try {
+      await saveAltInputConversionMetadata(fs, baseAssayPath, exp, assayName, ctx, llmData, llmStatus);
+    } catch (metaErr) {
+      log(`Metadata write skipped for "${exp.title}": ${metaErr.message}`);
+    }
+
     let syncRecord = null;
     try {
       syncRecord = await buildSyncRecordForExperiment(fs, ctx, exp, baseAssayPath);
     } catch (syncErr) {
       log(`Sync record skipped for "${exp.title}": ${syncErr.message}`);
     }
+
+    const commitEntryType = exp.sourceFormat === 'eln'
+      ? 'eln'
+      : (exp.sourceFormat === 'kadi4mat' ? 'kadi4mat' : 'local-file');
 
     await window.commitPush(
       ctx.datahubtoken,
@@ -396,7 +710,7 @@
       exp.sourceInstance || ctx.sourceLabel,
       index,
       ctx.total,
-      'experiment',
+      commitEntryType,
       null,
       syncRecord
     );
@@ -517,16 +831,29 @@
       datahubtoken,
       gitRoot,
       llmEnabled,
+      llmMode: storageGet('llmAgenticMode') || 'auto',
+      usedAssayNames: new Set(),
       investigation,
       total: experiments.length,
       sourceLabel: sourcePrefix || sourceLabel
     };
 
-    for (let i = 0; i < experiments.length; i++) {
-      await convertExperiment(experiments[i], i, ctx);
-    }
+    const runLoop = async () => {
+      for (let i = 0; i < experiments.length; i++) {
+        await convertExperiment(experiments[i], i, ctx);
+      }
+      await commitAndPushInvestigation(fs, gitRoot, investigation, datahubtoken);
+    };
 
-    await commitAndPushInvestigation(fs, gitRoot, investigation, datahubtoken);
+    if (window.Elab2ArcBackgroundGuard && typeof window.Elab2ArcBackgroundGuard.runWithBackgroundGuard === 'function') {
+      await window.Elab2ArcBackgroundGuard.runWithBackgroundGuard('alt-input-convert', runLoop, {
+        onVisibilityChange(hidden) {
+          if (hidden) log('⚠️ Browser tab hidden during import — keep tab visible for fastest conversion.');
+        }
+      });
+    } else {
+      await runLoop();
+    }
     notify(`Converted ${experiments.length} entry(s) into ${arcName}.`, 'success');
     return true;
   }
@@ -534,20 +861,22 @@
   async function runConversion() {
     const convertBtn = document.getElementById('extConvertBtn');
     const result = state.parseResult;
-    if (!result || !result.experiments.length) return;
+    const selected = getSelectedExperiments();
+    if (!result || !selected.length) return;
 
-    convertBtn.disabled = true;
+    if (convertBtn) convertBtn.disabled = true;
     try {
+      const formatTag = result.format === 'eln' ? 'eln' : (result.format || 'local-file');
       await runExperimentsToArc(
-        result.experiments,
+        selected,
         state.fileName || result.format,
-        `alt-input:${state.fileName || result.format}`
+        `alt-input:${formatTag}:${state.fileName || result.format}`
       );
     } catch (error) {
       console.error('[AltInput] Conversion failed:', error);
       notify('Conversion failed: ' + error.message, 'danger');
     } finally {
-      convertBtn.disabled = false;
+      if (convertBtn) convertBtn.disabled = state.selectedEntryIds.size === 0;
     }
   }
 
@@ -671,7 +1000,7 @@
         const fetched = await kadi.fetchRecord(kadiFetch, state.kadiUrl, state.kadiToken, id);
         experiments.push(fetched.experiment);
       }
-      await runExperimentsToArc(experiments, `Kadi4Mat (${state.kadiUrl})`, state.kadiUrl);
+      await runExperimentsToArc(experiments, `Kadi4Mat (${state.kadiUrl})`, `alt-input:kadi4mat:${state.kadiUrl}`);
     } catch (error) {
       console.error('[Kadi4Mat] Conversion failed:', error);
       notify('Kadi4Mat conversion failed: ' + error.message, 'danger');
@@ -719,11 +1048,34 @@
     if (kadiConvertBtn) kadiConvertBtn.addEventListener('click', convertSelectedKadiRecords);
   });
 
+  async function previewFile(file) {
+    await handleFileSelected(file);
+    return state.previewModel;
+  }
+
   window.Elab2ArcAltInputConvert = {
     runConversion,
+    previewFile,
+    buildFilePreview,
+    getPreviewModel: () => state.previewModel,
+    setEntrySelected,
+    getSelectedEntries: () => (state.previewModel ? state.previewModel.entries.filter(e => state.selectedEntryIds.has(String(e.id))) : []),
+    buildAssayFolderName,
     connectKadi4Mat,
     convertSelectedKadiRecords,
-    _internal: { escapeHtml, getDatahubTokenSafe }
+    _internal: {
+      escapeHtml,
+      getDatahubTokenSafe,
+      looksLikeHashOrUuid,
+      shortHashSuffix,
+      htmlToCleanMarkdown,
+      stripHtmlToPlainText,
+      buildSyncRecordForExperiment,
+      saveAltInputConversionMetadata,
+      convertExperiment
+    }
   };
+  window.Elab2ArcAltInput = window.Elab2ArcAltInputConvert;
+  window.previewAltInputFile = previewFile;
 
 })(window);
