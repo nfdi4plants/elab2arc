@@ -190,7 +190,7 @@ async function waitForConversionDone(page, timeoutMs = 10 * 60 * 1000) {
       result: window._lastConversionResult || null,
       pbar: document.getElementById('pbarLabel')?.innerText || '',
     }));
-    if (state.result && state.pbar.includes('All conversions complete')) return state;
+    if (state.result && /\bDone\b|All conversions complete/.test(state.pbar)) return state;
     await page.waitForTimeout(1000);
   }
   throw new Error('Timed out waiting for conversion');

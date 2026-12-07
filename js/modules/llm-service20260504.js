@@ -248,8 +248,8 @@
     }
     if (provider === 'dataplan' || provider === 'dataplan-gemma') {
       // Verified reachable on h.dataplan.top independently of the primary model
-      // (Ark -> MiniMax M Plan -> Together multi-provider fallback chain).
-      return ['glm-5.3', 'kimi-k3.1-pro', 'MiniMax-M3.1-Flash', 'MiniMax-M4', 'deepseek-ai/DeepSeek-V4.1-Flash'];
+      // (Ark glm-5.3 -> MiniMax-M3.1-Flash [2nd fallback] -> Ark kimi -> MiniMax-M4 -> Together).
+      return ['glm-5.3', 'MiniMax-M3.1-Flash', 'kimi-k3.1-pro', 'MiniMax-M4', 'deepseek-ai/DeepSeek-V4.1-Flash'];
     }
     return [
       'Qwen/Qwen3-235B-A22B-Instruct-2507-tput',

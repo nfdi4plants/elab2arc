@@ -9738,8 +9738,13 @@ ${res.uploads && res.uploads.length > 0 ?
 
       // 4b. "Only convert new or changed entries" switch (incremental sync)
       if (config.incrementalSync !== undefined) {
+        const useIncremental = config.incrementalSync === 'true' || config.incrementalSync === true;
         const syncSwitch = document.getElementById('incrementalSyncSwitch');
-        if (syncSwitch) syncSwitch.checked = config.incrementalSync === 'true' || config.incrementalSync === true;
+        if (syncSwitch) syncSwitch.checked = useIncremental;
+        const skipRadio = document.getElementById('skipUnchangedRadio');
+        const reconvertRadio = document.getElementById('reconvertAllRadio');
+        if (skipRadio) skipRadio.checked = useIncremental;
+        if (reconvertRadio) reconvertRadio.checked = !useIncremental;
       }
 
       // 5. Trigger conversion

@@ -21,6 +21,7 @@ function buildConversionUrl({ elabId, elabToken, datahubToken, targetPath, arcUR
     `datahubtoken=${datahubToken}`,
     `targetPath=${encodeURIComponent(targetPath)}`,
     `arcURL=${encodeURIComponent(arcURL)}`,
+    `incrementalSync=false`,
     `autoConvert=true`,
   ];
   if (llmMode) parts.push(`llmDatamap=true`);
@@ -72,7 +73,7 @@ test('elab2arc conversion smoke test (URL-driven, no UI interaction)', async ({ 
 
   // Real success signal from the app's own progress UI, not a fixed sleep.
   await page.waitForFunction(
-    () => document.getElementById('pbarLabel')?.textContent?.includes('All conversions complete'),
+    () => /\bDone\b|All conversions complete/.test(document.getElementById('pbarLabel')?.textContent || ''),
     null,
     { timeout: 4 * 60 * 1000 }
   );

@@ -461,7 +461,7 @@ async function waitForConversionDone(page, timeoutMs = 15 * 60 * 1000) {
       pbar: (document.getElementById('pbarLabel')?.textContent || '').trim(),
       detailed: (document.getElementById('detailedStatus')?.innerText || '').trim(),
     })).catch(() => ({ pbar: '', detailed: '' }));
-    if (/All conversions complete|An unexpected error/.test(state.pbar)) {
+    if (/\bDone\b|All conversions complete|An unexpected error/.test(state.pbar)) {
       return state;
     }
     if (Date.now() - startedAt > timeoutMs) {
@@ -673,7 +673,7 @@ test('oMLX local LLM E2E: convert all available eLabFTW entries, verify Git/sync
       console.log(`[oMLX E2E] Starting full conversion (${allEntries.length} entries) with model=${modelId} -> ${repoName}`);
       await page.goto(url);
       const run1 = await waitForConversionDone(page);
-      expect(run1.pbar).toContain('All conversions complete');
+      expect(run1.pbar).toMatch(/\bDone\b|All conversions complete/);
       const run1Result = await page.evaluate(() => window._lastConversionResult);
       console.log('[oMLX E2E] Run 1 result:', JSON.stringify(run1Result));
 
@@ -778,7 +778,7 @@ test('oMLX local LLM E2E: convert all available eLabFTW entries, verify Git/sync
       await page.goto('about:blank');
       await page.goto(url);
       const run2 = await waitForConversionDone(page);
-      expect(run2.pbar).toContain('All conversions complete');
+      expect(run2.pbar).toMatch(/\bDone\b|All conversions complete/);
       expect(sh('git', ['-C', bare, 'rev-parse', 'main'])).toBe(headBeforeRerun);
       expect(llmCalls.length).toBe(llmCountBeforeRerun);
       const lastRes = await page.evaluate(() => window._lastConversionResult);
@@ -849,7 +849,7 @@ test('LM Studio local provider path E2E (routed to local oMLX model)', async ({ 
   await page.goto('about:blank');
   await page.goto(url);
   const done = await waitForConversionDone(page, 4 * 60 * 1000);
-  expect(done.pbar).toContain('All conversions complete');
+  expect(done.pbar).toMatch(/\bDone\b|All conversions complete/);
   expect(forbiddenRequests).toEqual([]);
 
   const lmCalls = llmCalls.filter((c) => c.url === 'http://localhost:1234/v1/chat/completions');
@@ -910,7 +910,7 @@ test('Change tracing E2E: Check for changes, incremental re-sync, ISA Excel cell
     });
     await page.goto(batchUrl);
     const run1 = await waitForConversionDone(page);
-    expect(run1.pbar).toContain('All conversions complete');
+    expect(run1.pbar).toMatch(/\bDone\b|All conversions complete/);
     const res1 = await page.evaluate(() => window._lastConversionResult);
     expect(res1.converted).toEqual(['experiment 41', 'experiment 42', 'experiment 43']);
 
@@ -959,7 +959,7 @@ test('Change tracing E2E: Check for changes, incremental re-sync, ISA Excel cell
     await page.goto('about:blank');
     await page.goto(batchUrl);
     const run2 = await waitForConversionDone(page);
-    expect(run2.pbar).toContain('All conversions complete');
+    expect(run2.pbar).toMatch(/\bDone\b|All conversions complete/);
     const res2 = await page.evaluate(() => window._lastConversionResult);
     expect(res2.converted).toEqual(['experiment 43']);
     expect(res2.skippedUnchanged).toEqual(['experiment 41', 'experiment 42']);

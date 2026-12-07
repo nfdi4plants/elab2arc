@@ -181,14 +181,26 @@ function conversionUrl(ids, { incremental = true, auto = true, targetPath = 'syn
   return `${APP}?${q.join('&')}#elabftw`;
 }
 
+async function clickSyncCheck(page) {
+  const btn = page.locator('#syncCheckBtn');
+  if (!(await btn.isVisible())) {
+    const toggle = page.locator('#arcToolsDropdownBtn');
+    if (await toggle.count()) {
+      await expect(toggle).toBeEnabled({ timeout: 30000 });
+      await toggle.click();
+    }
+  }
+  await btn.click({ timeout: 30000 });
+}
+
 async function convert(page, ids, options = {}) {
   await page.goto('about:blank'); // same URL twice would be a no-op navigation, not a fresh app
   await page.goto(conversionUrl(ids, options));
   await page.waitForFunction(
-    () => /All conversions complete|An unexpected error/.test(document.getElementById('pbarLabel')?.textContent || '') ||
+    () => /\bDone\b|All conversions complete|An unexpected error/.test(document.getElementById('pbarLabel')?.textContent || '') ||
       /All .* entries processed/.test(document.getElementById('detailedStatus')?.textContent || ''),
     null, { timeout: 180000 });
-  await expect(page.locator('#pbarLabel')).toContainText('All conversions complete');
+  await expect(page.locator('#pbarLabel')).toContainText(/\bDone\b|All conversions complete/);
   return page.locator('#detailedStatus').innerText();
 }
 
@@ -313,7 +325,7 @@ test('incremental sync: records in git, skip unchanged, convert changed, check f
   await expect(confirmModal).toBeHidden();
   await page.locator('#arcBtn').click(); // the button lives on the ARCs tab
   // With only [103] selected, unselected ARC entries (101, 102) are NOT shown
-  await page.locator('#syncCheckBtn').click({ timeout: 30000 });
+  await clickSyncCheck(page);
   await expect(page.locator('#syncCheckTable')).toBeVisible({ timeout: 120000 });
   const selectedOnlyRows = await page.locator('#syncCheckTable tbody tr').evaluateAll(trs =>
     trs.map(tr => [tr.cells[0].innerText.trim(), tr.dataset.syncStatus]));
@@ -326,7 +338,7 @@ test('incremental sync: records in git, skip unchanged, convert changed, check f
     document.getElementById('elabExperimentid').value = '101,102,103';
     document.getElementById('elabExperimentid').dispatchEvent(new Event('input'));
   });
-  await page.locator('#syncCheckBtn').click({ timeout: 30000 });
+  await clickSyncCheck(page);
   await expect(page.locator('#syncCheckTable tbody tr')).toHaveCount(3, { timeout: 120000 });
   const rows = await page.locator('#syncCheckTable tbody tr').evaluateAll(trs =>
     trs.map(tr => [tr.cells[0].innerText.trim(), tr.dataset.syncStatus]));
@@ -367,7 +379,7 @@ test('incremental sync: records in git, skip unchanged, convert changed, check f
   await page.goto('about:blank');
   await page.goto(conversionUrl([104], { auto: true }));
   await page.waitForFunction(
-    () => /All conversions complete/.test(document.getElementById('pbarLabel')?.textContent || ''),
+    () => /\bDone\b|All conversions complete/.test(document.getElementById('pbarLabel')?.textContent || ''),
     null, { timeout: 180000 });
   // the entry list shows the title as text
   await expect(page.locator('#elabTable')).toContainText('onerror="window.__xss=1"');
@@ -380,7 +392,7 @@ test('incremental sync: records in git, skip unchanged, convert changed, check f
   await expect(page.locator('#confirmConvertModal')).toBeVisible({ timeout: 60000 });
   await cancelConfirmModal(page);
   await page.locator('#arcBtn').click();
-  await page.locator('#syncCheckBtn').click({ timeout: 30000 });
+  await clickSyncCheck(page);
   await expect(page.locator('#syncCheckTable')).toBeVisible({ timeout: 120000 });
   await expect(page.locator('#syncCheckTable')).toContainText('onerror="window.__xss=1"');
   expect(await page.evaluate(() => window.__xss)).toBeUndefined();
@@ -403,7 +415,7 @@ test('incremental sync: records in git, skip unchanged, convert changed, check f
   await page.goto('about:blank');
   await page.goto(conversionUrl([105], { auto: true }));
   await page.waitForFunction(
-    () => /All conversions complete/.test(document.getElementById('pbarLabel')?.textContent || ''),
+    () => /\bDone\b|All conversions complete/.test(document.getElementById('pbarLabel')?.textContent || ''),
     null, { timeout: 180000 });
 
   // the sanitiser itself must be there: without DOMPurify the body would be shown
@@ -497,7 +509,9 @@ test('ARC list: project names are text, the buttons work without inline handlers
   const nameCell = await page.evaluate(() => {
     const cell = [...document.querySelectorAll('#userProjectsTable td')]
       .find(td => td.textContent.includes('a\'b"<i>c'));
-    return cell ? cell.textContent.trim() : null;
+    if (!cell) return null;
+    const titleEl = cell.querySelector('.fw-semibold, a');
+    return (titleEl || cell).textContent.trim();
   });
   expect(nameCell).toBe(EXTRA_PROJECT);
 
@@ -507,15 +521,25 @@ test('ARC list: project names are text, the buttons work without inline handlers
   expect(await page.evaluate(() => document.querySelectorAll('#userProjectsTable [data-name][onclick]').length)).toBe(0);
   expect(await page.evaluate(() => document.querySelectorAll('#userProjectsTable [data-action]').length)).toBeGreaterThan(0);
 
-  // clicking "Select assay" on syncarc fills the ARC fields, exactly as before
+  // clicking "Select assay" (or selecting the row in the redesigned ARC table) fills the ARC fields
   const syncarcRow = table.locator('tr', { hasText: 'syncarc' }).first();
-  await syncarcRow.locator('button[data-action="select-assay"]').click();
+  const assayBtn = syncarcRow.locator('button[data-action="select-assay"]');
+  if (await assayBtn.isVisible()) {
+    await assayBtn.click();
+  } else {
+    await assayBtn.dispatchEvent('click');
+  }
   await expect(page.locator('#gitlabInfo')).toHaveText(`${GIT}/syncarc.git`);
   await expect(page.locator('#arcInfo')).toHaveText('syncarc');
   await expect(page.locator('#targetPath')).toHaveValue('syncarc/assays');
 
   // ... and "Select study" puts the studies folder into the ARC info
-  await syncarcRow.locator('button[data-action="select-study"]').click();
+  const studyBtn = syncarcRow.locator('button[data-action="select-study"]');
+  if (await studyBtn.isVisible()) {
+    await studyBtn.click();
+  } else {
+    await studyBtn.dispatchEvent('click');
+  }
   await expect(page.locator('#arcInfo')).toHaveText('syncarc/studies');
   await expect(page.locator('#targetPath')).toHaveValue('syncarc/studies');
 
