@@ -3718,11 +3718,22 @@ Date: ${timestamp}`;
     }
 
     function redirect() {
-      const instance = document.getElementById("elabURLInput1").value;
-      window.localStorage.setItem("instance", instance);
-      location.href = location.href.split('#')[0] + '#home'
-      location.reload();
-
+      const instanceEl = document.getElementById("elabURLInput1");
+      if (instanceEl) {
+        window.localStorage.setItem("instance", instanceEl.value);
+      }
+      // Stay on the current tab (do not jump to #home or reload the page, which
+      // would disrupt the user's workflow and reset in-memory selections).
+      try {
+        if (window.Elab2ArcRedesign && typeof window.Elab2ArcRedesign.refreshAll === 'function') {
+          window.Elab2ArcRedesign.refreshAll();
+        }
+      } catch (_) {}
+      if (typeof showSuccessToast === 'function') {
+        showSuccessToast('Tokens and settings saved.');
+      } else if (typeof showToast === 'function') {
+        showToast('Tokens and settings saved.', 'success');
+      }
     }
 
     // =============================================================================
@@ -3977,9 +3988,12 @@ Date: ${timestamp}`;
             const accepted = await window.requestCloudLlmConsent(activeProvider);
             if (!accepted) {
               enableSwitch.checked = false;
+              try { window.localStorage.setItem('elab2arc_enable_llm_table', 'false'); } catch (_) {}
               return;
             }
           }
+
+          try { window.localStorage.setItem('elab2arc_enable_llm_table', 'true'); } catch (_) {}
 
           // Show Edit Prompt button when LLM is enabled
           if (editPromptBtn) {
@@ -4009,7 +4023,8 @@ Date: ${timestamp}`;
             if (!isValid) {
               showWarningToast("Together.AI API Key Invalid!<br><br>The API key you provided is not valid or has expired.<br><br>Please update your API key in the field below, or switch to DataPlan (free, no API key).<br><br>Get a free key at: https://api.together.xyz/");
               if (confirm("Would you like to go to the Token page now to update your API key?")) {
-                window.location.hash = '#home';
+                if (typeof showTab === 'function') showTab('tokenTab');
+                else window.location.hash = '#token';
               }
             } else {
               console.log('✅ Together.AI API key validated successfully');
@@ -4025,6 +4040,7 @@ Date: ${timestamp}`;
             console.log('[LLM] Using DataPlan (free, no API key required)');
           }
         } else {
+          try { window.localStorage.setItem('elab2arc_enable_llm_table', 'false'); } catch (_) {}
           apiKeyContainer.classList.add('d-none');
           customContainer?.classList.add('d-none');
 
@@ -4165,17 +4181,9 @@ Date: ${timestamp}`;
         }
       }
 
-      // Initialize Edit Prompt button visibility based on LLM checkbox state
-      const enableDatamapSwitch = document.getElementById('enableDatamapSwitch');
-      const editPromptBtn = document.getElementById('editPromptBtn');
-
-      if (enableDatamapSwitch && editPromptBtn) {
-        // Set button visibility based on checkbox state
-        if (enableDatamapSwitch.checked) {
-          editPromptBtn.classList.remove('d-none');
-        } else {
-          editPromptBtn.classList.add('d-none');
-        }
+      // Load saved API provider settings first so consent check knows the active provider
+      if (window.loadApiProvider) {
+        window.loadApiProvider();
       }
 
       // Consent status row: one reactive render path, subscribed to the store
@@ -4185,9 +4193,26 @@ Date: ${timestamp}`;
       window.Elab2ArcConsentStore.subscribe(renderConsentStatusUI);
       renderConsentStatusUI();
 
-      // Load saved API provider settings
-      if (window.loadApiProvider) {
-        window.loadApiProvider();
+      // Restore LLM Annotation Table switch from localStorage (only if provider is local or already consented)
+      const enableDatamapSwitch = document.getElementById('enableDatamapSwitch');
+      const editPromptBtn = document.getElementById('editPromptBtn');
+
+      if (enableDatamapSwitch) {
+        const savedLlmEnabled = window.localStorage.getItem('elab2arc_enable_llm_table') === 'true';
+        const activeProvider = window.Elab2ArcConsentStore?.getState?.()?.provider || window.localStorage.getItem('llmApiProvider') || 'dataplan';
+        if (savedLlmEnabled && providerConsentGiven(activeProvider)) {
+          enableDatamapSwitch.checked = true;
+        }
+        if (editPromptBtn) {
+          if (enableDatamapSwitch.checked) {
+            editPromptBtn.classList.remove('d-none');
+          } else {
+            editPromptBtn.classList.add('d-none');
+          }
+        }
+        if (window.Elab2ArcRedesign && typeof window.Elab2ArcRedesign.refreshAll === 'function') {
+          window.Elab2ArcRedesign.refreshAll();
+        }
       }
 
       // Restore Agentic Mode switch & local inference tip
