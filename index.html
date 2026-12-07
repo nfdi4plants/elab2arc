@@ -948,13 +948,24 @@ video {
               </div>
               <span class="small text-muted" id="llmServerSummary">Server: Community Server</span>
               <span class="badge bg-success-subtle text-success border border-success-subtle fw-normal" id="llmModelStatusBadge">
-                glm-5.3-flash, quota OK
+                glm-5.3-flash · shared daily pool
               </span>
             </div>
             <button type="button" class="btn btn-link btn-sm text-decoration-none p-0 d-none" id="aiSettingsToggleBtn"
               aria-expanded="false" aria-controls="aiSettingsPanel">
               AI settings ▾
             </button>
+          </div>
+          <!-- Shared Community Daily Token Pool indicator (populated from h.dataplan.top /v1/quota & reply headers) -->
+          <div id="llmCommunityQuotaBanner" class="small mt-2 pt-2 d-none" role="status" aria-live="polite">
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+              <span id="llmCommunityQuotaText" class="text-muted">
+                Shared DataPLANT community pool (daily token limit, resets at 00:00 UTC).
+              </span>
+              <div class="progress flex-shrink-0" style="width: 110px; height: 6px;" aria-hidden="true">
+                <div id="llmCommunityQuotaBar" class="progress-bar bg-success" style="width: 100%"></div>
+              </div>
+            </div>
           </div>
 
           <!-- A5: AI settings (only visible when LLM toggle is ON) -->
@@ -2093,7 +2104,7 @@ video {
   <script src="./js/modules/git-safe-push-20261130.js?v=20261130" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/isa-generation-20260422-1145.js?v=20261202c" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/isa-enrichment-20260504.js?v=20261203" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/llm-service20260504.js?v=20261207b" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/llm-service20260504.js?v=20261207d" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/extra-fields-handler.js?v=20261205a" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/git-lfs-service.js?v=20260825" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/arc-skeleton-service.js?v=20260821" type="text/javascript" charset="utf-8"></script>
@@ -2113,7 +2124,7 @@ video {
   <script src="./js/modules/elabftw-client.js?v=20261204" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/app-state.js?v=20261204" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/ui-tables.js?v=20261207a" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/ui-redesign-controller.js?v=20261207a" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/ui-redesign-controller.js?v=20261207d" type="text/javascript" charset="utf-8"></script>
 
   <!-- Main application core -->
   <script src="./js/elab2arc-core20260504.js?v=20261207b" type="text/javascript" charset="utf-8"></script>

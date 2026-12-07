@@ -323,7 +323,143 @@ function loadLlmWindow(storageInit = {}) {
     assert.equal(JSON.parse(thinkRepaired).samples[0].name, 'S2');
   }
 
-  console.log('llm-local-provider: 12/12 assertions passed');
+  // 13. Shared Community Daily Token Pool: headers, SSE `: community-pool` trailer, and 429 exhaustion fast-fail
+  {
+    const w = loadLlmWindow({ llmApiProvider: 'dataplan' });
+    const events = [];
+    w.Elab2ArcLLM.onCommunityQuota((q) => events.push(q));
+
+    const validPayload = JSON.stringify({
+      samples: [{ name: 'PoolS1', organism: 'E. coli', characteristics: [] }],
+      protocols: [{ name: 'PoolP1', description: 'D', inputs: ['PoolS1'], parameters: [], outputs: ['PoolOut'], dataFiles: [''] }],
+    });
+    const sseTrailer = JSON.stringify({
+      pool: 'community-daily',
+      date_utc: '2026-12-07',
+      limit_tokens: 10000000,
+      used_tokens: 8500000,
+      remaining_tokens: 1500000,
+      percent_remaining: 15.0,
+      status: 'low',
+      reset_at: '2026-12-08T00:00:00Z',
+      reset_in_seconds: 18000,
+      request_tokens: 1200,
+    });
+    w.fetch = async () => {
+      const hdrMap = new Map([
+        ['x-community-pool-limit', '10000000'],
+        ['x-community-pool-used', '8498800'],
+        ['x-community-pool-remaining', '1501200'],
+        ['x-community-pool-percent', '15.0'],
+        ['x-community-pool-reset', '2026-12-08T00:00:00Z'],
+        ['x-community-pool-reset-seconds', '18000'],
+        ['x-community-pool-status', 'low'],
+      ]);
+      const chunks = [
+        'data: ' + JSON.stringify({ choices: [{ delta: { content: validPayload }, finish_reason: null }] }) + '\n',
+        'data: ' + JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] }) + '\n',
+        'data: [DONE]\n',
+        `: community-pool ${sseTrailer}\n\n`,
+      ];
+      let i = 0;
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: (k) => hdrMap.get(String(k).toLowerCase()) ?? null },
+        body: { getReader: () => ({ read: async () => (i < chunks.length ? { done: false, value: new TextEncoder().encode(chunks[i++]) } : { done: true }) }) },
+        text: async () => '',
+      };
+    };
+
+    const res = await w.Elab2ArcLLM.callTogetherAI('Grow E. coli in LB.', false, { assayId: 'pool_test' });
+    assert.equal(res.samples[0].name, 'PoolS1');
+    assert.ok(events.length >= 2, 'should emit from response headers AND SSE trailer');
+    const latest = w.Elab2ArcLLM.getCommunityQuota();
+    assert.equal(latest.usedTokens, 8500000);
+    assert.equal(latest.remainingTokens, 1500000);
+    assert.equal(latest.status, 'low');
+    const summaryLow = w.Elab2ArcLLM.formatCommunityQuotaSummary(latest);
+    assert.equal(summaryLow.status, 'low');
+    assert.ok(summaryLow.badgeText.includes('15%'));
+
+    // When daily community pool is exhausted (429 community_pool_exhausted), do NOT retry fallback models
+    let exhaustedCalls = 0;
+    const exhaustedErr = {
+      error: {
+        type: 'community_pool_exhausted',
+        code: 'community_pool_exhausted',
+        message: 'Today\'s shared community token pool is used up until 00:00 UTC.',
+        limit_tokens: 10000000,
+        used_tokens: 10000000,
+        remaining_tokens: 0,
+        reset_at: '2026-12-08T00:00:00Z',
+        reset_in_seconds: 14400,
+      },
+    };
+    w.fetch = async () => {
+      exhaustedCalls++;
+      const hdrMap = new Map([
+        ['x-community-pool-limit', '10000000'],
+        ['x-community-pool-used', '10000000'],
+        ['x-community-pool-remaining', '0'],
+        ['x-community-pool-percent', '0.0'],
+        ['x-community-pool-reset', '2026-12-08T00:00:00Z'],
+        ['x-community-pool-reset-seconds', '14400'],
+        ['x-community-pool-status', 'exhausted'],
+      ]);
+      const respObj = {
+        ok: false,
+        status: 429,
+        headers: { get: (k) => hdrMap.get(String(k).toLowerCase()) ?? null },
+        clone: () => ({ json: async () => exhaustedErr }),
+        json: async () => exhaustedErr,
+        text: async () => JSON.stringify(exhaustedErr),
+      };
+      return respObj;
+    };
+    const resExhausted = await w.Elab2ArcLLM.callTogetherAI('Grow E. coli in LB.', false, { assayId: 'pool_exhausted' });
+    assert.equal(exhaustedCalls, 1, 'should stop immediately on exhausted shared daily pool without retrying fallbacks');
+    assert.equal(resExhausted, null);
+    const exhaustedState = w.Elab2ArcLLM.getCommunityQuota();
+    assert.equal(exhaustedState.status, 'exhausted');
+    assert.equal(exhaustedState.remainingTokens, 0);
+    const summaryExhausted = w.Elab2ArcLLM.formatCommunityQuotaSummary(exhaustedState);
+    assert.equal(summaryExhausted.status, 'exhausted');
+    assert.ok(summaryExhausted.noticeText.includes('00:00 UTC'));
+
+    // Subsequent call while known exhausted fails fast without hitting fetch at all
+    const resFailFast = await w.Elab2ArcLLM.callTogetherAI('Another protocol.', false, { assayId: 'pool_failfast' });
+    assert.equal(exhaustedCalls, 1, 'should fail fast locally while pool is known exhausted');
+    assert.equal(resFailFast, null);
+
+    // Regression (Claude HIGH): missing/null quota headers MUST NOT turn into 0 / false "exhausted"!
+    const partialHeaders = new Map([['x-community-pool-limit', '10000000']]);
+    assert.equal(
+      w.Elab2ArcLLM.parseCommunityQuotaHeaders({ get: (k) => partialHeaders.get(String(k).toLowerCase()) ?? null }),
+      null,
+      'limit-only header without usage/remaining must return null, never false exhausted'
+    );
+
+    // Regression (Claude MEDIUM): out-of-order older snapshot for same UTC day must not overwrite newer usage
+    const w2 = loadLlmWindow({ llmApiProvider: 'dataplan' });
+    const todayUtc = new Date().toISOString().slice(0, 10);
+    w2.Elab2ArcLLM.parseCommunityQuotaSseComment(
+      `: community-pool ${JSON.stringify({ date_utc: todayUtc, limit_tokens: 10000000, used_tokens: 5000000, remaining_tokens: 5000000, status: 'ok', reset_in_seconds: 10000 })}`
+    );
+    w2.Elab2ArcLLM.parseCommunityQuotaSseComment(
+      `: community-pool ${JSON.stringify({ date_utc: todayUtc, limit_tokens: 10000000, used_tokens: 2000000, remaining_tokens: 8000000, status: 'ok', reset_in_seconds: 10000 })}`
+    );
+    assert.equal(w2.Elab2ArcLLM.getCommunityQuota().usedTokens, 5000000);
+
+    // Regression (Claude LOW): non-community provider cannot spoof community quota state
+    const w3 = loadLlmWindow({ llmApiProvider: 'custom', llmCustomEndpoint: 'http://127.0.0.1:8082/v1/chat/completions', llmCustomModel: 'test' });
+    w3.Elab2ArcLLM.parseCommunityQuotaSseComment(
+      `: community-pool ${JSON.stringify({ date_utc: todayUtc, limit_tokens: 10000000, used_tokens: 10000000, remaining_tokens: 0, status: 'exhausted', reset_in_seconds: 10000 })}`
+    );
+    assert.equal(w3.Elab2ArcLLM.getCommunityQuota(), null);
+  }
+
+  console.log('llm-local-provider: 13/13 test suites passed');
 })().catch((err) => {
   console.error(err);
   process.exit(1);

@@ -64,6 +64,7 @@
     dataplan: {
       name: 'DataPlan (Default)',
       endpoint: 'https://h.dataplan.top/v1/chat/completions',
+      quotaEndpoint: 'https://h.dataplan.top/v1/quota',
       requiresApiKey: false,
       headers: {
         'Host': 'h.dataplan.top',
@@ -73,6 +74,7 @@
     'dataplan-gemma': {
       name: 'DataPlan Gemma',
       endpoint: 'https://h.dataplan.top/v1/chat/completions',
+      quotaEndpoint: 'https://h.dataplan.top/v1/quota',
       requiresApiKey: false,
       headers: {
         'Host': 'h.dataplan.top',
@@ -588,6 +590,319 @@
     return () => modelFallbackListeners.delete(cb);
   }
 
+  // Shared Community Daily Token Pool state & listeners (populated from
+  // X-Community-Pool-* response headers, SSE `: community-pool {...}` comments,
+  // and GET https://h.dataplan.top/v1/quota).
+  let lastCommunityQuota = null;
+  let lastCommunityQuotaFetchAt = 0;
+  let communityQuotaFailureCount = 0;
+  let pendingCommunityQuotaFetch = null;
+  const communityQuotaListeners = new Set();
+
+  function toFiniteNumber(v) {
+    if (v === null || v === undefined || v === '' || typeof v === 'boolean') return NaN;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : NaN;
+  }
+
+  function currentUtcDateString() {
+    try {
+      return new Date().toISOString().slice(0, 10);
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function computeEffectiveResetSeconds(q) {
+    if (!q) return 0;
+    if (q.resetAt) {
+      const targetMs = Date.parse(q.resetAt);
+      if (Number.isFinite(targetMs)) {
+        return Math.max(0, Math.floor((targetMs - Date.now()) / 1000));
+      }
+    }
+    if (Number.isFinite(q.resetInSeconds) && q.resetInSeconds > 0) {
+      const elapsed = q.updatedAt ? Math.max(0, Math.floor((Date.now() - q.updatedAt) / 1000)) : 0;
+      return Math.max(0, q.resetInSeconds - elapsed);
+    }
+    return 0;
+  }
+
+  function isQuotaStaleOrExpired(q) {
+    if (!q) return true;
+    const today = currentUtcDateString();
+    if (q.dateUtc && today && q.dateUtc < today) return true;
+    if (q.resetAt) {
+      const targetMs = Date.parse(q.resetAt);
+      if (Number.isFinite(targetMs) && Date.now() >= targetMs) return true;
+    }
+    return false;
+  }
+
+  function formatResetCountdown(seconds) {
+    const secs = Math.max(0, Number(seconds) || 0);
+    const hours = Math.floor(secs / 3600);
+    const mins = Math.floor((secs % 3600) / 60);
+    if (hours > 0 && mins > 0) return `${hours}h ${mins}m`;
+    if (hours > 0) return `${hours}h`;
+    return `${Math.max(1, mins)}m`;
+  }
+
+  function formatCompactTokens(n) {
+    const val = Math.max(0, Number(n) || 0);
+    if (val >= 999_500) return `${(val / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+    if (val >= 1_000) return `${Math.round(val / 1_000)}K`;
+    return String(Math.round(val));
+  }
+
+  function normalizeCommunityQuota(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const limitTokens = toFiniteNumber(raw.limit_tokens ?? raw.limitTokens);
+    if (!Number.isFinite(limitTokens) || limitTokens <= 0) return null;
+
+    const usedRaw = toFiniteNumber(raw.used_tokens ?? raw.usedTokens);
+    const remRaw = toFiniteNumber(raw.remaining_tokens ?? raw.remainingTokens);
+    const pctRaw = toFiniteNumber(raw.percent_remaining ?? raw.percentRemaining);
+    const rawStatus = String(raw.status || '').toLowerCase();
+    const hasValidStatus = rawStatus === 'ok' || rawStatus === 'low' || rawStatus === 'exhausted';
+
+    // Require at least one real usage/remaining signal (prevents missing/null headers from
+    // turning into 0 and falsely triggering "exhausted"!)
+    if (!Number.isFinite(usedRaw) && !Number.isFinite(remRaw) && !Number.isFinite(pctRaw) && !hasValidStatus) {
+      return null;
+    }
+
+    let safeUsed;
+    let safeRem;
+    if (Number.isFinite(usedRaw) && Number.isFinite(remRaw)) {
+      safeUsed = Math.max(0, usedRaw);
+      safeRem = Math.max(0, remRaw);
+    } else if (Number.isFinite(remRaw)) {
+      safeRem = Math.max(0, remRaw);
+      safeUsed = Math.max(0, limitTokens - safeRem);
+    } else if (Number.isFinite(usedRaw)) {
+      safeUsed = Math.max(0, usedRaw);
+      safeRem = Math.max(0, limitTokens - safeUsed);
+    } else if (Number.isFinite(pctRaw)) {
+      const clampedPct = Math.max(0, Math.min(100, pctRaw));
+      safeRem = Math.round((clampedPct / 100) * limitTokens);
+      safeUsed = Math.max(0, limitTokens - safeRem);
+    } else {
+      // Only explicit status present
+      safeRem = rawStatus === 'exhausted' ? 0 : limitTokens;
+      safeUsed = Math.max(0, limitTokens - safeRem);
+    }
+
+    const percentRemaining = Number.isFinite(pctRaw)
+      ? Math.max(0, Math.min(100, Math.round(pctRaw * 10) / 10))
+      : Math.max(0, Math.min(100, Math.round((safeRem / limitTokens) * 1000) / 10));
+
+    const resetAt = String(raw.reset_at ?? raw.resetAt ?? '');
+    const resetInRaw = toFiniteNumber(raw.reset_in_seconds ?? raw.resetInSeconds);
+    const resetInSeconds = Number.isFinite(resetInRaw) ? Math.max(0, resetInRaw) : 0;
+
+    // Derive status consistently from actual numbers (or explicit exhausted)
+    const status = (safeRem <= 0 || rawStatus === 'exhausted')
+      ? 'exhausted'
+      : (percentRemaining < 20 || rawStatus === 'low' ? 'low' : 'ok');
+
+    const reqTokRaw = toFiniteNumber(raw.request_tokens ?? raw.requestTokens);
+    const requestTokens = Number.isFinite(reqTokRaw) ? Math.max(0, reqTokRaw) : null;
+
+    return {
+      pool: String(raw.pool || 'community-daily'),
+      dateUtc: String(raw.date_utc ?? raw.dateUtc ?? (resetAt ? '' : currentUtcDateString())),
+      limitTokens,
+      usedTokens: safeUsed,
+      remainingTokens: safeRem,
+      percentRemaining,
+      status,
+      resetAt,
+      resetInSeconds,
+      requestTokens,
+      updatedAt: Number.isFinite(toFiniteNumber(raw.updatedAt)) ? Number(raw.updatedAt) : Date.now()
+    };
+  }
+
+  function emitCommunityQuota(rawQuota) {
+    const detail = normalizeCommunityQuota(rawQuota);
+    if (!detail) return null;
+
+    // Monotonicity guard: within the same UTC day, ignore out-of-order older snapshots
+    // (e.g., a slow GET /v1/quota resolving after a fresher SSE trailer already landed).
+    if (lastCommunityQuota && !isQuotaStaleOrExpired(lastCommunityQuota)) {
+      const sameDay = !detail.dateUtc || !lastCommunityQuota.dateUtc || detail.dateUtc === lastCommunityQuota.dateUtc;
+      if (sameDay && detail.usedTokens < lastCommunityQuota.usedTokens && detail.limitTokens === lastCommunityQuota.limitTokens) {
+        return getCommunityQuota();
+      }
+    }
+
+    lastCommunityQuota = detail;
+    try {
+      const CustomEventCtor = (typeof window !== 'undefined' && typeof window.CustomEvent === 'function')
+        ? window.CustomEvent
+        : (typeof CustomEvent === 'function' ? CustomEvent : null);
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && CustomEventCtor) {
+        window.dispatchEvent(new CustomEventCtor('elab2arc:community-quota', { detail }));
+      }
+    } catch (_) {}
+    for (const cb of communityQuotaListeners) {
+      try { cb(detail); } catch (_) {}
+    }
+    return detail;
+  }
+
+  function parseCommunityQuotaHeaders(headers) {
+    if (!headers || typeof headers.get !== 'function') return null;
+    const limit = headers.get('x-community-pool-limit');
+    if (limit == null || limit === '') return null;
+    return normalizeCommunityQuota({
+      limit_tokens: limit,
+      used_tokens: headers.get('x-community-pool-used'),
+      remaining_tokens: headers.get('x-community-pool-remaining'),
+      percent_remaining: headers.get('x-community-pool-percent'),
+      reset_at: headers.get('x-community-pool-reset') || '',
+      reset_in_seconds: headers.get('x-community-pool-reset-seconds'),
+      status: headers.get('x-community-pool-status') || ''
+    });
+  }
+
+  function isCommunityProvider(provider = getSelectedProvider()) {
+    return provider === 'dataplan' || provider === 'dataplan-gemma';
+  }
+
+  function updateCommunityQuotaFromResponse(response, provider = getSelectedProvider()) {
+    if (!isCommunityProvider(provider)) return null;
+    try {
+      const parsed = parseCommunityQuotaHeaders(response?.headers);
+      if (parsed) return emitCommunityQuota(parsed);
+    } catch (_) {}
+    return null;
+  }
+
+  function parseCommunityQuotaSseComment(line, provider = getSelectedProvider()) {
+    if (!isCommunityProvider(provider)) return null;
+    if (typeof line !== 'string') return null;
+    const match = line.match(/^:\s*community-pool\s+(\{.*\})\s*$/);
+    if (!match) return null;
+    try {
+      return emitCommunityQuota(JSON.parse(match[1]));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function getCommunityQuota() {
+    if (!lastCommunityQuota || isQuotaStaleOrExpired(lastCommunityQuota)) return null;
+    return { ...lastCommunityQuota };
+  }
+
+  function onCommunityQuota(cb) {
+    if (typeof cb !== 'function') return () => {};
+    communityQuotaListeners.add(cb);
+    return () => communityQuotaListeners.delete(cb);
+  }
+
+  async function fetchCommunityQuota({ force = false } = {}) {
+    const provider = getSelectedProvider();
+    if (!isCommunityProvider(provider)) return null;
+    const now = Date.now();
+    // Exponential backoff on repeated failures (30s -> 60s -> 120s) even when lastCommunityQuota is null
+    const minIntervalMs = communityQuotaFailureCount > 0
+      ? Math.min(120000, 30000 * Math.pow(2, communityQuotaFailureCount - 1))
+      : 30000;
+    if (!force && lastCommunityQuotaFetchAt > 0 && (now - lastCommunityQuotaFetchAt) < minIntervalMs) {
+      return getCommunityQuota();
+    }
+    // Keep offline/loopback Playwright tests pure (no unexpected external traffic on http://127.0.0.1)
+    if (!force && typeof window !== 'undefined' && window.location && window.location.protocol !== 'https:') {
+      return getCommunityQuota();
+    }
+    if (pendingCommunityQuotaFetch) return pendingCommunityQuotaFetch;
+    if (typeof fetch !== 'function') return getCommunityQuota();
+
+    const providerCfg = API_PROVIDERS[provider] || API_PROVIDERS.dataplan;
+    const quotaUrl = providerCfg.quotaEndpoint || API_PROVIDERS.dataplan.quotaEndpoint;
+    lastCommunityQuotaFetchAt = now;
+
+    const p = (async () => {
+      try {
+        const controller = typeof AbortController === 'function' ? new AbortController() : null;
+        const timer = controller ? setTimeout(() => controller.abort(), 5000) : null;
+        try {
+          const resp = await fetch(quotaUrl, {
+            method: 'GET',
+            headers: { 'Accept': 'application/json' },
+            signal: controller ? controller.signal : undefined
+          });
+          if (resp.ok) {
+            const json = await resp.json().catch(() => null);
+            const emitted = emitCommunityQuota(json) || updateCommunityQuotaFromResponse(resp, provider);
+            if (emitted) {
+              communityQuotaFailureCount = 0;
+              return emitted;
+            }
+          } else {
+            const fromHeaders = updateCommunityQuotaFromResponse(resp, provider);
+            if (fromHeaders) {
+              communityQuotaFailureCount = 0;
+              return fromHeaders;
+            }
+          }
+          communityQuotaFailureCount = Math.min(communityQuotaFailureCount + 1, 4);
+          return getCommunityQuota();
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+      } catch (_) {
+        communityQuotaFailureCount = Math.min(communityQuotaFailureCount + 1, 4);
+        return getCommunityQuota();
+      }
+    })();
+
+    pendingCommunityQuotaFetch = p;
+    p.finally(() => {
+      if (pendingCommunityQuotaFetch === p) pendingCommunityQuotaFetch = null;
+    });
+    return p;
+  }
+
+  function formatCommunityQuotaSummary(quota = lastCommunityQuota) {
+    const q = normalizeCommunityQuota(quota);
+    if (!q || isQuotaStaleOrExpired(q)) return null;
+    const remStr = formatCompactTokens(q.remainingTokens);
+    const limStr = formatCompactTokens(q.limitTokens);
+    const secsLeft = computeEffectiveResetSeconds(q);
+    const hasCountdown = secsLeft > 0;
+    const resetWait = hasCountdown ? formatResetCountdown(secsLeft) : '';
+    const resetPhrase = hasCountdown ? `in ${resetWait} (00:00 UTC)` : 'at the next 00:00 UTC reset';
+
+    if (q.status === 'exhausted' || q.remainingTokens <= 0) {
+      return {
+        status: 'exhausted',
+        badgeText: hasCountdown
+          ? `Daily shared pool used up · resets in ${resetWait} (00:00 UTC)`
+          : 'Daily shared pool used up · resets at 00:00 UTC',
+        noticeText: `Today's shared DataPLANT community token pool (${limStr}/day) is exhausted. Please wait until it resets ${resetPhrase}, or switch to your own API key or local LLM in AI settings.`,
+        tooltip: `Shared daily pool: 0 / ${limStr} tokens remaining. Resets at ${q.resetAt || '00:00 UTC'}.`
+      };
+    }
+    if (q.status === 'low') {
+      return {
+        status: 'low',
+        badgeText: `Shared pool low: ${q.percentRemaining}% left (${remStr}/${limStr})`,
+        noticeText: `Shared community daily pool is running low (${remStr} of ${limStr} tokens left today; resets ${resetPhrase}).`,
+        tooltip: `Shared daily pool: ${remStr} / ${limStr} tokens remaining (${q.percentRemaining}%). Resets at ${q.resetAt || '00:00 UTC'}.`
+      };
+    }
+    return {
+      status: 'ok',
+      badgeText: `Shared pool ${q.percentRemaining}% left (${remStr}/${limStr} today)`,
+      noticeText: `Shared daily community pool: ${remStr} of ${limStr} tokens left today (resets ${resetPhrase}).`,
+      tooltip: `Shared daily pool: ${remStr} / ${limStr} tokens remaining (${q.percentRemaining}%). Resets at ${q.resetAt || '00:00 UTC'}.`
+    };
+  }
+
   /**
    * Helper: Retry a fetch request with exponential backoff and model fallback
    * Handles 429 (rate limit) by switching models, 503 (service unavailable), and network errors
@@ -611,15 +926,15 @@
       try {
         const response = await fetchFn(currentModel);
         lastResponse = response;
+        updateCommunityQuotaFromResponse(response, provider);
 
         // If successful, return immediately with the model used
         if (response.ok) {
           return { response, model: currentModel };
         }
 
-        // 429 Rate Limit - switch to fallback model if available
-        if (response.status === 429 && attempt < maxRetries) {
-          // Try to parse error message to confirm it's a model rate limit
+        // 429 Rate Limit - check shared community daily pool or IP daily quota exhaustion first
+        if (response.status === 429) {
           let errorData;
           try {
             errorData = await response.clone().json();
@@ -631,28 +946,60 @@
             // Ignore JSON parse errors
           }
 
-          // Switch to next fallback model if available
-          if (fallbackIndex < fallbackModels.length) {
-            const prevModel = currentModel;
-            currentModel = fallbackModels[fallbackIndex];
-            fallbackIndex++;
-            console.warn(`[Datamap LLM] Switching to fallback model: ${currentModel}`);
-            emitModelFallback({
-              fromModel: prevModel,
-              toModel: currentModel,
-              provider,
-              reason: 'rate_limit_429',
-              status: 429,
-              message: errorData?.error?.message || 'Rate limit (429)'
-            });
-            continue; // Retry immediately with new model
-          } else {
-            // No more fallback models, use delay
-            const delay = 5000;
-            console.warn(`[Datamap LLM] No more fallback models, retrying with delay ${delay/1000}s (attempt ${attempt + 1}/${maxRetries})...`);
-            await new Promise(resolve => setTimeout(resolve, delay));
-            continue;
+          const errCode = errorData?.error?.code || errorData?.error?.type || '';
+          const isPoolExhausted =
+            isCommunityProvider(provider) && (
+              errCode === 'community_pool_exhausted' ||
+              String(response.headers?.get?.('x-community-pool-status') || '').toLowerCase() === 'exhausted'
+            );
+          const isIpDailyExhausted = isCommunityProvider(provider) && errCode === 'ip_daily_quota_exceeded';
+
+          if (isPoolExhausted) {
+            if (errorData?.error) {
+              const lim = toFiniteNumber(errorData.error.limit_tokens) || lastCommunityQuota?.limitTokens || 10_000_000;
+              emitCommunityQuota({
+                limit_tokens: lim,
+                used_tokens: lim,
+                remaining_tokens: 0,
+                percent_remaining: 0,
+                status: 'exhausted',
+                reset_at: errorData.error.reset_at || lastCommunityQuota?.resetAt || '',
+                reset_in_seconds: toFiniteNumber(errorData.error.reset_in_seconds) || 0
+              });
+            }
+            // All models on the community server share this daily pool — stop retrying immediately.
+            return { response, model: currentModel };
           }
+          if (isIpDailyExhausted) {
+            // Per-IP daily fair-use share reached across all community models — stop retrying immediately.
+            return { response, model: currentModel };
+          }
+
+          if (attempt < maxRetries) {
+            // Switch to next fallback model if available
+            if (fallbackIndex < fallbackModels.length) {
+              const prevModel = currentModel;
+              currentModel = fallbackModels[fallbackIndex];
+              fallbackIndex++;
+              console.warn(`[Datamap LLM] Switching to fallback model: ${currentModel}`);
+              emitModelFallback({
+                fromModel: prevModel,
+                toModel: currentModel,
+                provider,
+                reason: 'rate_limit_429',
+                status: 429,
+                message: errorData?.error?.message || 'Rate limit (429)'
+              });
+              continue; // Retry immediately with new model
+            } else {
+              // No more fallback models, use delay
+              const delay = 5000;
+              console.warn(`[Datamap LLM] No more fallback models, retrying with delay ${delay/1000}s (attempt ${attempt + 1}/${maxRetries})...`);
+              await new Promise(resolve => setTimeout(resolve, delay));
+              continue;
+            }
+          }
+          return { response, model: currentModel };
         }
 
         // Server error (5xx) - retry with exponential backoff, switching to fallback on repeated 5xx
@@ -1458,6 +1805,16 @@ Return ONLY valid JSON, no additional text.`;
         const MAX_STREAM_WALL_MS = options.maxStreamWallMs || (isLocalOrCustom ? 600000 : 240000);
 
         for (let attempt = 1; attempt <= MAX_DEGENERATE_ATTEMPTS; attempt++) {
+          // Fail fast before sending further chunks/attempts if the shared daily pool is already known exhausted
+          if (isCommunityProvider(provider)) {
+            const curQuota = getCommunityQuota();
+            if (curQuota && curQuota.status === 'exhausted') {
+              const summary = formatCommunityQuotaSummary(curQuota);
+              lastLLMError = summary ? summary.noticeText : 'Today\'s shared community token pool is exhausted until 00:00 UTC.';
+              throw new Error(lastLLMError);
+            }
+          }
+
           content = '';
           reasoningChars = 0;
           let sawReasoningHeader = false;
@@ -1620,14 +1977,18 @@ Return ONLY valid JSON, no additional text.`;
             buffer = lines.pop() || ''; // Keep incomplete line
 
             for (const line of lines) {
-              if (!line.trim() || !line.startsWith('data: ')) continue;
-
-              // Check for stream end marker
-              if (line.includes('[DONE]')) continue;
+              const trimmedLine = line.trim();
+              if (!trimmedLine) continue;
+              if (trimmedLine.startsWith(':')) {
+                parseCommunityQuotaSseComment(trimmedLine, provider);
+                continue;
+              }
+              if (!trimmedLine.startsWith('data:')) continue;
+              const dataPayload = trimmedLine.slice(5).trim();
+              if (!dataPayload || dataPayload === '[DONE]') continue;
 
               try {
-                // Remove 'data: ' prefix and parse
-                const data = JSON.parse(line.slice(6));
+                const data = JSON.parse(dataPayload);
                 const choice = data.choices?.[0];
                 const delta = choice?.delta || {};
                 if (choice?.finish_reason) {
@@ -1662,6 +2023,9 @@ Return ONLY valid JSON, no additional text.`;
                 console.error('[Datamap LLM] Streaming parse error:', err, 'Line:', line);
               }
             }
+          }
+          if (buffer && buffer.trim().startsWith(':')) {
+            parseCommunityQuotaSseComment(buffer.trim(), provider);
           }
 
           console.log(`[Datamap LLM] Raw response${chunkInfo} (full):`, content);
@@ -2339,10 +2703,16 @@ Return ONLY valid JSON, no additional text.`;
       buffer = lines.pop() || '';
       for (const line of lines) {
         const trimmed = line.trim();
-        if (!trimmed || !trimmed.startsWith('data: ')) continue;
-        if (trimmed.includes('[DONE]')) continue;
+        if (!trimmed) continue;
+        if (trimmed.startsWith(':')) {
+          parseCommunityQuotaSseComment(trimmed, provider);
+          continue;
+        }
+        if (!trimmed.startsWith('data:')) continue;
+        const dataPayload = trimmed.slice(5).trim();
+        if (!dataPayload || dataPayload === '[DONE]') continue;
         try {
-          const data = JSON.parse(trimmed.slice(6));
+          const data = JSON.parse(dataPayload);
           const choice = data.choices?.[0];
           const delta = choice?.delta || choice?.message || {};
           if (choice?.finish_reason) finishReason = choice.finish_reason;
@@ -2376,6 +2746,9 @@ Return ONLY valid JSON, no additional text.`;
           console.error('[Datamap LLM] Agent stream parse error:', err);
         }
       }
+    }
+    if (buffer && buffer.trim().startsWith(':')) {
+      parseCommunityQuotaSseComment(buffer.trim(), provider);
     }
 
     const orderedCalls = Array.from(toolCallMap.entries())
@@ -2441,6 +2814,13 @@ Return ONLY valid JSON, no additional text.`;
     getLastLLMError: () => lastLLMError,
     getLastModelFallback: getLastModelFallback,
     onModelFallback: onModelFallback,
+    // Shared Community Daily Token Pool API
+    getCommunityQuota: getCommunityQuota,
+    onCommunityQuota: onCommunityQuota,
+    fetchCommunityQuota: fetchCommunityQuota,
+    parseCommunityQuotaHeaders: parseCommunityQuotaHeaders,
+    parseCommunityQuotaSseComment: parseCommunityQuotaSseComment,
+    formatCommunityQuotaSummary: formatCommunityQuotaSummary,
     generateDatamapFromLLM: generateDatamapFromLLM,
     parseProtocolToDatamap: parseProtocolToDatamap,
     appendToLLMStream: appendToLLMStream,

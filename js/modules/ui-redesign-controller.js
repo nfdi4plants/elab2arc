@@ -30,7 +30,9 @@
     conversionActive: false,
     lastReadmePreview: null,
     filePreviewData: null,
-    lastFallback: null
+    lastFallback: null,
+    communityQuota: null,
+    badgeShowsExhausted: false
   };
 
   function esc(s) {
@@ -657,21 +659,117 @@
     const sel = document.getElementById('llmApiProvider');
     const val = sel ? sel.value : (typeof localStorage !== 'undefined' ? (localStorage.getItem('llmApiProvider') || 'dataplan') : 'dataplan');
     const labels = {
-      dataplan: { server: 'Community Server', model: 'glm-5.3-flash' },
-      'dataplan-gemma': { server: 'Community Server (Gemma)', model: 'gemma' },
-      omlx: { server: 'oMLX (Local)', model: (document.getElementById('omlxModel')?.value || 'local model') },
-      lmstudio: { server: 'LM Studio (Local)', model: (document.getElementById('lmstudioModel')?.value || 'local model') },
-      ollama: { server: 'Ollama (Local)', model: 'local model' },
-      together: { server: 'Together.AI', model: (document.getElementById('togetherAIModel')?.value || 'Qwen3-235B') },
-      custom: { server: 'Custom API', model: (document.getElementById('llmCustomModel')?.value || 'custom model') }
+      dataplan: { provider: 'dataplan', isCommunity: true, server: 'Community Server', model: 'glm-5.3-flash' },
+      'dataplan-gemma': { provider: 'dataplan-gemma', isCommunity: true, server: 'Community Server (Gemma)', model: 'gemma' },
+      omlx: { provider: 'omlx', isCommunity: false, server: 'oMLX (Local)', model: (document.getElementById('omlxModel')?.value || 'local model') },
+      lmstudio: { provider: 'lmstudio', isCommunity: false, server: 'LM Studio (Local)', model: (document.getElementById('lmstudioModel')?.value || 'local model') },
+      ollama: { provider: 'ollama', isCommunity: false, server: 'Ollama (Local)', model: 'local model' },
+      together: { provider: 'together', isCommunity: false, server: 'Together.AI', model: (document.getElementById('togetherAIModel')?.value || 'Qwen3-235B') },
+      custom: { provider: 'custom', isCommunity: false, server: 'Custom API', model: (document.getElementById('llmCustomModel')?.value || 'custom model') }
     };
-    return labels[val] || { server: val || 'Community Server', model: 'glm-5.3-flash' };
+    return labels[val] || { provider: val || 'dataplan', isCommunity: !val || val === 'dataplan' || val === 'dataplan-gemma', server: val || 'Community Server', model: 'glm-5.3-flash' };
+  }
+
+  function renderCommunityQuotaUI(info, isEnabled) {
+    const badgeEl = document.getElementById('llmModelStatusBadge');
+    const bannerEl = document.getElementById('llmCommunityQuotaBanner');
+    const textEl = document.getElementById('llmCommunityQuotaText');
+    const barEl = document.getElementById('llmCommunityQuotaBar');
+
+    const quota = state.communityQuota || (window.Elab2ArcLLM && typeof window.Elab2ArcLLM.getCommunityQuota === 'function'
+      ? window.Elab2ArcLLM.getCommunityQuota()
+      : null);
+
+    if (!info.isCommunity) {
+      if (bannerEl) bannerEl.classList.add('d-none');
+      if (badgeEl && (!state.lastFallback || state.badgeShowsExhausted)) {
+        state.badgeShowsExhausted = false;
+        badgeEl.className = 'badge bg-success-subtle text-success border border-success-subtle fw-normal';
+        const nextText = `${info.model}, ready`;
+        if (badgeEl.textContent !== nextText) badgeEl.textContent = nextText;
+        badgeEl.title = `Active LLM model on ${info.server}`;
+      }
+      return;
+    }
+
+    const summary = quota && window.Elab2ArcLLM && typeof window.Elab2ArcLLM.formatCommunityQuotaSummary === 'function'
+      ? window.Elab2ArcLLM.formatCommunityQuotaSummary(quota)
+      : null;
+
+    if (bannerEl) {
+      const showBanner = isEnabled || (summary && summary.status !== 'ok');
+      bannerEl.classList.toggle('d-none', !showBanner);
+    }
+
+    if (summary && quota) {
+      const pct = Math.max(0, Math.min(100, Number(quota.percentRemaining) || 0));
+      if (barEl) {
+        barEl.style.width = `${pct}%`;
+        barEl.className = summary.status === 'exhausted'
+          ? 'progress-bar bg-danger'
+          : (summary.status === 'low' ? 'progress-bar bg-warning' : 'progress-bar bg-success');
+      }
+      if (textEl) {
+        if (textEl.textContent !== summary.noticeText) textEl.textContent = summary.noticeText;
+        textEl.className = summary.status === 'exhausted'
+          ? 'text-danger fw-semibold'
+          : (summary.status === 'low' ? 'text-warning-emphasis fw-semibold' : 'text-muted');
+      }
+      if (badgeEl && (!state.lastFallback || summary.status === 'exhausted' || state.badgeShowsExhausted)) {
+        if (summary.status === 'exhausted') {
+          state.badgeShowsExhausted = true;
+          badgeEl.className = 'badge bg-danger text-white border border-danger fw-normal';
+          if (badgeEl.textContent !== summary.badgeText) badgeEl.textContent = summary.badgeText;
+        } else if (summary.status === 'low') {
+          state.badgeShowsExhausted = false;
+          badgeEl.className = 'badge bg-warning-subtle text-warning-emphasis border border-warning fw-normal';
+          const nextText = `${info.model} · ${summary.badgeText}`;
+          if (badgeEl.textContent !== nextText) badgeEl.textContent = nextText;
+        } else {
+          state.badgeShowsExhausted = false;
+          badgeEl.className = 'badge bg-success-subtle text-success border border-success-subtle fw-normal';
+          const nextText = `${info.model} · ${summary.badgeText}`;
+          if (badgeEl.textContent !== nextText) badgeEl.textContent = nextText;
+        }
+        badgeEl.title = summary.tooltip;
+      }
+    } else {
+      const fallbackNotice = 'Shared DataPLANT community pool (finite daily token budget, resets at 00:00 UTC). For heavy runs, use your own API key or local LLM in AI settings.';
+      if (textEl) {
+        if (textEl.textContent !== fallbackNotice) textEl.textContent = fallbackNotice;
+        textEl.className = 'text-muted';
+      }
+      if (barEl) {
+        barEl.style.width = '100%';
+        barEl.className = 'progress-bar bg-success';
+      }
+      if (badgeEl && (!state.lastFallback || state.badgeShowsExhausted)) {
+        state.badgeShowsExhausted = false;
+        badgeEl.className = 'badge bg-success-subtle text-success border border-success-subtle fw-normal';
+        const nextText = `${info.model} · shared daily pool`;
+        if (badgeEl.textContent !== nextText) badgeEl.textContent = nextText;
+        badgeEl.title = `Active LLM model on ${info.server} (shared daily token pool, resets at 00:00 UTC)`;
+      }
+    }
+  }
+
+  function handleCommunityQuotaEvent(detail) {
+    if (!detail || typeof detail !== 'object') return;
+    const prevStatus = state.communityQuota ? state.communityQuota.status : null;
+    state.communityQuota = detail;
+    const llmSwitch = document.getElementById('enableDatamapSwitch');
+    renderCommunityQuotaUI(getProviderDisplayInfo(), Boolean(llmSwitch && llmSwitch.checked));
+    if (detail.status === 'exhausted' && prevStatus !== 'exhausted') {
+      const summary = window.Elab2ArcLLM && typeof window.Elab2ArcLLM.formatCommunityQuotaSummary === 'function'
+        ? window.Elab2ArcLLM.formatCommunityQuotaSummary(detail)
+        : null;
+      appendInlineLog(`[Community pool] ${summary ? summary.noticeText : 'Shared daily community token pool is exhausted until 00:00 UTC.'}`);
+    }
   }
 
   function updateLlmStatusUI() {
     const llmSwitch = document.getElementById('enableDatamapSwitch');
     const serverEl = document.getElementById('llmServerSummary');
-    const badgeEl = document.getElementById('llmModelStatusBadge');
     const toggleBtn = document.getElementById('aiSettingsToggleBtn');
     const panel = document.getElementById('aiSettingsPanel');
 
@@ -682,10 +780,11 @@
       serverEl.textContent = `Server: ${info.server}`;
     }
 
-    if (badgeEl && !state.lastFallback) {
-      badgeEl.className = 'badge bg-success-subtle text-success border border-success-subtle fw-normal';
-      badgeEl.textContent = `${info.model}, quota OK`;
-      badgeEl.title = `Active LLM model on ${info.server}`;
+    renderCommunityQuotaUI(info, isEnabled);
+
+    // Fetch live pool snapshot (single notification via elab2arc:community-quota listener; no duplicate .then dispatch)
+    if (isEnabled && info.isCommunity && window.Elab2ArcLLM && typeof window.Elab2ArcLLM.fetchCommunityQuota === 'function') {
+      window.Elab2ArcLLM.fetchCommunityQuota().catch(() => {});
     }
 
     if (toggleBtn) {
@@ -1324,6 +1423,15 @@
     });
     if (window.Elab2ArcLLM && typeof window.Elab2ArcLLM.onModelFallback === 'function') {
       window.Elab2ArcLLM.onModelFallback(handleModelFallbackEvent);
+    }
+
+    // A4: Listen to live Community Daily Token Pool updates (single channel to avoid redundant renders)
+    if (window.Elab2ArcLLM && typeof window.Elab2ArcLLM.onCommunityQuota === 'function') {
+      window.Elab2ArcLLM.onCommunityQuota(handleCommunityQuotaEvent);
+    } else {
+      window.addEventListener('elab2arc:community-quota', (e) => {
+        handleCommunityQuotaEvent(e && e.detail ? e.detail : null);
+      });
     }
 
     // A9: Conversion complete custom event
