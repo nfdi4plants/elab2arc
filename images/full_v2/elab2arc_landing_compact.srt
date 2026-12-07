@@ -1,0 +1,99 @@
+1
+00:00:00,600 --> 00:00:04,653
+Meet elab2ARC — a private workspace right in your browser.
+
+2
+00:00:05,500 --> 00:00:11,324
+Smooth data flow from everyday lab notebooks into reusable FAIR assets.
+
+3
+00:00:15,400 --> 00:00:16,488
+In the lab...
+
+4
+00:00:17,100 --> 00:00:18,017
+Flask · 37°C LB,
+
+5
+00:00:18,600 --> 00:00:19,923
+M9 Beaker,
+
+6
+00:00:20,000 --> 00:00:21,067
+Wash Tubes,
+
+7
+00:00:21,400 --> 00:00:23,064
+and CCCP Plate...
+
+8
+00:00:24,800 --> 00:00:27,424
+...all drop straight into a handwritten lab notebook.
+
+9
+00:00:30,400 --> 00:00:32,448
+On Day 2, the notes no longer match (≠):
+
+10
+00:00:32,600 --> 00:00:33,773
+ORDER SHIFTED,
+
+11
+00:00:36,300 --> 00:00:37,431
+NAMES SWAPPED,
+
+12
+00:00:40,100 --> 00:00:43,044
+and MISSING UNITS — leaving other labs guessing.
+
+13
+00:00:45,400 --> 00:00:49,069
+elab2ARC pulls every COMMON NAME into one column.
+
+14
+00:00:50,000 --> 00:00:54,843
+Helper robots query live SwateDB + EBI OLS4 databases,
+
+15
+00:00:54,800 --> 00:00:57,893
+dropping official ONTOLOGY TERMS into Column 2.
+
+16
+00:01:00,500 --> 00:01:04,489
+Both days merge into one unified Input-to-Output table.
+
+17
+00:01:05,200 --> 00:01:10,341
+Rebuilding every flask, beaker, tube, and plate in exact order,
+
+18
+00:01:10,500 --> 00:01:13,252
+reproducible for both humans and lab robots.
+
+19
+00:01:15,400 --> 00:01:18,387
+Unpublished notes stay private inside your browser workspace.
+
+20
+00:01:19,500 --> 00:01:24,684
+Push via Git + LFS to PLANTdataHUB (GitLab),
+
+21
+00:01:24,800 --> 00:01:27,893
+GitHub, or any Git-based platform.
+
+22
+00:01:30,400 --> 00:01:37,035
+Open MCP standards (mcp.dataplan.top) validate MIAPPE & Data Management Plans.
+
+23
+00:01:37,500 --> 00:01:44,497
+Benchmarked against a scientific expert: 20/20 live runs passed (cloud & $0 local).
+
+24
+00:01:45,500 --> 00:01:48,871
+From messy lab notebooks to reproducible FAIR digital twins.
+
+25
+00:01:50,200 --> 00:01:58,285
+Try elab2ARC now at e2a.dataplan.top or scan the QR code — demo tokens included!
