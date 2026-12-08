@@ -88,7 +88,7 @@ function loadLlmWindow(storageInit = {}) {
   {
     const w = loadLlmWindow({ llmApiProvider: 'dataplan' });
     assert.equal(w.Elab2ArcLLM.getSelectedModel(), 'MiniMax-M3.1-Flash');
-    assert.deepEqual([...w.Elab2ArcLLM.getFallbackModels()], ['glm-5.3-flash', 'glm-5.3', 'kimi-k3.1-pro', 'MiniMax-M4', 'deepseek-ai/DeepSeek-V4.1-Flash']);
+    assert.deepEqual([...w.Elab2ArcLLM.getFallbackModels()], ['MiniMax-M4', 'glm-5.3-flash', 'glm-5.3', 'kimi-k3.1-pro', 'deepseek-ai/DeepSeek-V4.1-Flash']);
   }
 
   // 6. Together.AI validates against VALID_MODELS and preserves Together fallbacks

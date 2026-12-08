@@ -1,4 +1,4 @@
-// The default LLM request of the app (provider "dataplan"): model MiniMax-M3.1-Flash, reasoning_effort='low', reasoning_split=true, 24576 token cap.
+// The default LLM request of the app (provider "dataplan"): model MiniMax-M3.1-Flash, reasoning_effort='low', reasoning_split=true, half-context max_tokens (65536).
 // Regression guard: the default model changed several times (gpt-oss-20b, DeepSeek-V4-Flash-0731, DeepSeek-V4.1-Flash, GLM-5.3-Flash, MiniMax-M3.1-Flash); a change must be a deliberate edit of this test too.
 // The module is loaded under jsdom with a fake fetch that records the request and answers with a minimal valid stream; nothing leaves the machine.
 const fs = require('fs');
@@ -27,7 +27,7 @@ const check = (name, ok, info = '') => { console.log((ok ? 'PASS  ' : 'FAIL  ') 
   const b = (requests[0] || {}).body || {};
   check('model is MiniMax-M3.1-Flash', b.model === 'MiniMax-M3.1-Flash', b.model);
   check('MiniMax Flash thinking budget is bounded (reasoning_effort=low, reasoning_split=true)', b.reasoning_effort === 'low' && b.reasoning_split === true, JSON.stringify({ reasoning_effort: b.reasoning_effort, reasoning_split: b.reasoning_split }));
-  check('answer budget is capped at 24576 tokens for MiniMax-M3.1-Flash', b.max_tokens === 24576, b.max_tokens);
+  check('answer budget uses half of context window (65536 tokens) for MiniMax-M3.1-Flash', b.max_tokens === 65536, b.max_tokens);
   check('streaming request and the protocol text is in the prompt', b.stream === true && /LB at 37 C/.test(JSON.stringify(b.messages)));
   check('a valid streamed answer is parsed into protocols', result && Array.isArray(result.protocols) && result.protocols.length === 1);
   check('control: the previous default model would be detected', b.model !== 'glm-5.3-flash');

@@ -275,8 +275,9 @@
       return [];
     }
     if (provider === 'dataplan' || provider === 'dataplan-gemma') {
-      // Verified reachable on h.dataplan.top independently of the primary MiniMax-M3.1-Flash model
-      return ['glm-5.3-flash', 'glm-5.3', 'kimi-k3.1-pro', 'MiniMax-M4', 'deepseek-ai/DeepSeek-V4.1-Flash'];
+      // Verified reachable on h.dataplan.top independently of the primary MiniMax-M3.1-Flash model.
+      // Put healthy MiniMax-M4 first ahead of Volcengine Ark models (glm-5.3* / kimi) which can hit monthly quota 429s.
+      return ['MiniMax-M4', 'glm-5.3-flash', 'glm-5.3', 'kimi-k3.1-pro', 'deepseek-ai/DeepSeek-V4.1-Flash'];
     }
     return [
       'Qwen/Qwen3-235B-A22B-Instruct-2507-tput',
@@ -311,13 +312,6 @@
    * @returns {number} - Default max_tokens (floor(contextWindow / 2))
    */
   function getDefaultMaxTokens(model) {
-    const m = String(model || '').toLowerCase();
-    // Lightweight MiniMax flash reasoning models can burn 65k+ tokens in <think>
-    // when given an unbounded ceiling; 24576 leaves ample room for complete ISA JSON
-    // while preventing 600s+ runaway generations.
-    if (m.includes('minimax') && m.includes('flash')) {
-      return Math.min(Math.floor(getModelContextWindow(model || '') / 2), 24576);
-    }
     return Math.floor(getModelContextWindow(model || '') / 2);
   }
 
@@ -1348,8 +1342,101 @@
   }
 
   /**
+   * String-aware repair for common single-line LLM JSON corruption patterns
+   * (e.g. MiniMax-M3.1-Flash dropping `{"` between array objects `},name":"...`
+   * or omitting commas between adjacent JSON values/keys on a single minified line).
+   * Never mutates characters inside quoted string literals.
+   * @param {string} raw
+   * @returns {string}
+   */
+  function repairMalformedJsonOutsideStrings(raw) {
+    const str = String(raw || '');
+    const out = [];
+    let inString = false;
+    let escaped = false;
+    let i = 0;
+
+    while (i < str.length) {
+      const ch = str[i];
+      if (inString) {
+        out.push(ch);
+        if (escaped) {
+          escaped = false;
+        } else if (ch === '\\') {
+          escaped = true;
+        } else if (ch === '"') {
+          inString = false;
+        }
+        i++;
+        continue;
+      }
+
+      if (ch === '"') {
+        // Check if previous non-whitespace token ended a value without a comma (single-line missing comma)
+        let prevIdx = out.length - 1;
+        while (prevIdx >= 0 && /^\s*$/.test(out[prevIdx])) prevIdx--;
+        const prevTok = prevIdx >= 0 ? out[prevIdx] : '';
+        const prevCh = prevTok ? prevTok[prevTok.length - 1] : '';
+        const isPrevBoolOrNull = prevTok === 'true' || prevTok === 'false' || prevTok === 'null';
+        if (prevCh === '"' || prevCh === '}' || prevCh === ']' || /[0-9]/.test(prevCh) || isPrevBoolOrNull) {
+          // Only after `:` is a quote a property value (`prevCh` would be `:`); after any value, a following `"` needs a comma.
+          out.splice(prevIdx + 1, 0, ',');
+        }
+        inString = true;
+        out.push(ch);
+        i++;
+        continue;
+      }
+
+      // Detect dropped opening `{"` or `"` before a key name: e.g. `},name":"...` or `,unit":"...`
+      if (/[A-Za-z_]/.test(ch)) {
+        const rest = str.slice(i);
+        // Skip valid JSON literals true/false/null
+        const litMatch = rest.match(/^(?:true|false|null)(?=$|[\s,}\]])/);
+        if (litMatch) {
+          out.push(litMatch[0]);
+          i += litMatch[0].length;
+          continue;
+        }
+        const keyMatch = rest.match(/^([A-Za-z_][A-Za-z0-9_-]*)"\s*:/);
+        if (keyMatch) {
+          let prevIdx = out.length - 1;
+          while (prevIdx >= 0 && /^\s*$/.test(out[prevIdx])) prevIdx--;
+          const prevTok = prevIdx >= 0 ? out[prevIdx] : '';
+          const prevCh = prevTok ? prevTok[prevTok.length - 1] : '';
+          let prev2Idx = prevIdx - 1;
+          while (prev2Idx >= 0 && /^\s*$/.test(out[prev2Idx])) prev2Idx--;
+          const prev2Tok = prev2Idx >= 0 ? out[prev2Idx] : '';
+          const prev2Ch = prev2Tok ? prev2Tok[prev2Tok.length - 1] : '';
+
+          if (prevCh === ',' && prev2Ch === '}') {
+            // `},name":` -> `},{"name":` (dropped `{"` between array of objects)
+            out.push('{"' + keyMatch[1] + '":');
+            i += keyMatch[0].length;
+            continue;
+          } else if (prevCh === '[') {
+            // `[name":` -> `[{"name":`
+            out.push('{"' + keyMatch[1] + '":');
+            i += keyMatch[0].length;
+            continue;
+          } else if (prevCh === '{' || prevCh === ',') {
+            // `{name":` or `,unit":` -> missing opening quote on key
+            out.push('"' + keyMatch[1] + '":');
+            i += keyMatch[0].length;
+            continue;
+          }
+        }
+      }
+
+      out.push(ch);
+      i++;
+    }
+    return out.join('');
+  }
+
+  /**
    * Attempt to repair malformed JSON strings
-   * Handles common issues like missing commas, trailing commas, unescaped quotes, and truncation
+   * Handles common issues like missing commas, trailing commas, dropped `{"`, unescaped quotes, and truncation
    * @param {string} jsonString - Potentially malformed JSON string
    * @returns {string|null} - Repaired JSON string or null if repair failed
    */
@@ -1362,6 +1449,10 @@
 
       // Strip comment-only lines (e.g., // ...)
       repaired = repaired.replace(/^\s*\/\/.*$/gm, '');
+
+      // Fix dropped `{"` / unquoted keys and single-line missing commas BEFORE delimiter balancing
+      // (so a dropped `{` in `},name":` doesn't cause balanceJsonDelimiters to mis-close the root object!)
+      repaired = repairMalformedJsonOutsideStrings(repaired);
 
       // Balance delimiters and stop after the first root object before comma fixes
       const balanced = balanceJsonDelimiters(repaired);
@@ -1397,7 +1488,8 @@
       return repaired;
     } catch (error) {
       // Fall back to truncated JSON recovery (handles finish_reason === 'length' or mid-stream cutoff)
-      const truncatedRecovered = recoverTruncatedJson(jsonString);
+      const preFixed = repairMalformedJsonOutsideStrings(stripThinkingBlocks(jsonString));
+      const truncatedRecovered = recoverTruncatedJson(preFixed) || recoverTruncatedJson(jsonString);
       if (truncatedRecovered) {
         console.log(`[JSON Repair] Recovered truncated JSON (length: ${truncatedRecovered.length})`);
         return truncatedRecovered;
@@ -1407,7 +1499,8 @@
     }
   }
 
-  function tryParseJsonResponse(rawContent, chunkLabel) {
+  function tryParseJsonResponse(rawContent, chunkLabel = '') {
+    const label = chunkLabel || '';
     const cleaned = stripThinkingBlocks(rawContent)
       .replace(/^```(?:json)?\s*\n?/i, '')
       .replace(/\n?```\s*$/i, '')
@@ -1425,18 +1518,19 @@
     console.log(`[Datamap LLM] Extracted JSON string (length: ${jsonString.length}):`, jsonString);
     try {
       const parsed = JSON.parse(jsonString);
-      console.log(`[Datamap LLM] Extracted data${chunkLabel}:`, parsed);
+      console.log(`[Datamap LLM] Extracted data${label}:`, parsed);
       return { parsed, recovered: false, errorMessage: null };
     } catch (parseError) {
-      console.error(`[Datamap LLM] JSON parse error${chunkLabel}:`, parseError);
+      console.error(`[Datamap LLM] JSON parse error${label}:`, parseError);
       console.error(`[Datamap LLM] Error position: ${parseError.message}`);
       console.log(`[Datamap LLM] Attempting to repair JSON...`);
+      // Try repairing full `cleaned` first when `jsonString` was cut short by a dropped `{`
       const repairedJSON = repairJSON(jsonString) || (cleaned !== jsonString ? repairJSON(cleaned) : null);
       if (repairedJSON) {
         try {
           const parsed = JSON.parse(repairedJSON);
           console.log(`[Datamap LLM] ✓ Successfully repaired and parsed JSON`);
-          console.log(`[Datamap LLM] Extracted data${chunkLabel}:`, parsed);
+          console.log(`[Datamap LLM] Extracted data${label}:`, parsed);
           return { parsed, recovered: true, truncated: wasTruncatedCandidate, errorMessage: null };
         } catch (repairError) {
           console.error(`[Datamap LLM] ✗ Failed to parse repaired JSON:`, repairError);
@@ -2122,6 +2216,16 @@ Return ONLY valid JSON, no additional text.`;
                   }
                   reasoningChars += delta.reasoning_content.length;
                   appendToLLMStream(delta.reasoning_content);
+                } else if (Array.isArray(delta.reasoning_details) && delta.reasoning_details.length) {
+                  const rdTxt = delta.reasoning_details.map(d => String(d?.text || '')).join('');
+                  if (rdTxt) {
+                    if (!sawReasoningHeader) {
+                      appendToLLMStream('[thinking...]\n');
+                      sawReasoningHeader = true;
+                    }
+                    reasoningChars += rdTxt.length;
+                    appendToLLMStream(rdTxt);
+                  }
                 }
 
                 if (delta.content) {
@@ -2470,7 +2574,12 @@ Return ONLY valid JSON, no additional text.`;
       // Kimi instant mode (thinking: disabled) requires temperature=0.6
       return { temperature: 0.6, top_p: 0.95 };
     }
-    if (m.includes('minimax') || m.includes('glm')) {
+    if (m.includes('minimax')) {
+      // MiniMax model-card optimal sampling: temperature=1.0, top_p=0.95
+      // (lower temperatures like 0.2 caused JSON corruption & lower recall in live benchmarks)
+      return { temperature: 1.0, top_p: 0.95 };
+    }
+    if (m.includes('glm')) {
       return { temperature: 0.4, top_p: 0.95 };
     }
     if (m.includes('inkling') || m.includes('qwen3') || m.includes('qwen-3') || m.includes('gemma-4') || m.includes('gpt-oss')) {
@@ -2512,20 +2621,20 @@ Return ONLY valid JSON, no additional text.`;
     }
     if (m.includes('minimax')) {
       // MiniMax ignores enable_thinking:false and emits <think> inside content unless
-      // reasoning_split:true separates reasoning into reasoning_details.
+      // reasoning_split:true separates reasoning into reasoning_content/reasoning_details.
+      // Use MiniMax recommended sampling (temperature=1.0, top_p=0.95) and bound thinking
+      // via reasoning_effort='low' across all MiniMax M3/M4 models (MiniMax-M3.1 aliases to
+      // M3.1-Flash and exhausts max_tokens without reasoning_effort; MiniMax-M4 times out at
+      // 120s without reasoning_effort vs 37s with valid JSON when set to 'low').
       requestBody.reasoning_split = true;
-      requestBody.temperature = 0.2;
-      if (m.includes('flash')) {
-        // Gate reasoning_effort specifically to MiniMax Flash (probed live on h.dataplan.top:
-        // 'low' cuts reasoning tokens ~5x; 'minimal' cuts to 0). Do NOT force on MiniMax-M4.
-        const cap = providerReasoningEffortCaps.get(getReasoningEffortCapKey(provider, model));
-        if (cap !== 'none') {
-          const requested = opts && opts.reasoningEffort ? String(opts.reasoningEffort).toLowerCase() : 'low';
-          requestBody.reasoning_effort = (requested === 'minimal' && cap !== 'low') ? 'minimal' : 'low';
-        }
-        if (!requestBody.max_tokens || requestBody.max_tokens > 24576) {
-          requestBody.max_tokens = 24576;
-        }
+      requestBody.temperature = (opts && opts.temperature !== undefined) ? opts.temperature : 1.0;
+      if (requestBody.top_p === undefined) {
+        requestBody.top_p = 0.95;
+      }
+      const cap = providerReasoningEffortCaps.get(getReasoningEffortCapKey(provider, model));
+      if (cap !== 'none') {
+        const requested = opts && opts.reasoningEffort ? String(opts.reasoningEffort).toLowerCase() : 'low';
+        requestBody.reasoning_effort = (requested === 'minimal' && cap !== 'low') ? 'minimal' : 'low';
       }
       return requestBody;
     }
@@ -2598,12 +2707,9 @@ Return ONLY valid JSON, no additional text.`;
           throw err;
         }
         const sampling = getAgenticSamplingParams(model);
-        // Cap per-turn max_tokens in agentic mode to 16384 so local reasoning models
-        // (e.g. Inkling-2 with 131k context -> 65k default) cannot burn 60+ minutes in a single turn.
-        const defaultAgentMax = Math.min(getDefaultMaxTokens(model), 16384);
         const requestBody = {
           model: model,
-          max_tokens: maxTokens || defaultAgentMax,
+          max_tokens: maxTokens || getDefaultMaxTokens(model),
           temperature: temperature !== undefined ? temperature : sampling.temperature,
           stream: true,
           stream_options: { include_usage: true },
@@ -2613,7 +2719,7 @@ Return ONLY valid JSON, no additional text.`;
           if (sampling.top_p !== undefined) requestBody.top_p = sampling.top_p;
           if (sampling.repetition_penalty !== undefined) requestBody.repetition_penalty = sampling.repetition_penalty;
         }
-        applyModelThinkingParams(requestBody, model, provider, mode, { reasoningEffort });
+        applyModelThinkingParams(requestBody, model, provider, mode, { reasoningEffort, temperature });
         if (Array.isArray(tools) && tools.length > 0) {
           requestBody.tools = tools;
           requestBody.tool_choice = toolChoice || 'auto';

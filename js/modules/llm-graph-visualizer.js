@@ -347,10 +347,20 @@
       if (root.Elab2ArcLLM?.clearLLMStream) root.Elab2ArcLLM.clearLLMStream('llmGraphStream');
       graphModal.show();
 
-      if (!root.Elab2ArcLLM?.callTogetherAI) throw new Error('LLM service not available');
-      let llmData = await root.Elab2ArcLLM.callTogetherAI(markdown, false, metadata, { streamContainerId: 'llmGraphStream' });
-      if (llmData && root.Elab2ArcAgent?.verifyAndGroundDraftOntologies) {
-        try { await root.Elab2ArcAgent.verifyAndGroundDraftOntologies(llmData); } catch (_) {}
+      let llmData = null;
+      if (root.Elab2ArcAgent?.runExtractionAgent) {
+        const agentRes = await root.Elab2ArcAgent.runExtractionAgent({
+          protocolText: markdown,
+          metadata,
+          streamContainerId: 'llmGraphStream'
+        });
+        llmData = agentRes?.llmData || null;
+      } else {
+        if (!root.Elab2ArcLLM?.callTogetherAI) throw new Error('LLM service not available');
+        llmData = await root.Elab2ArcLLM.callTogetherAI(markdown, false, metadata, { streamContainerId: 'llmGraphStream' });
+        if (llmData && root.Elab2ArcAgent?.verifyAndGroundDraftOntologies) {
+          try { await root.Elab2ArcAgent.verifyAndGroundDraftOntologies(llmData); } catch (_) {}
+        }
       }
       if (!llmData) throw new Error('LLM extraction returned no data');
 
