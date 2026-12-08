@@ -3042,16 +3042,6 @@
       }
     };
 
-    const fallbackToOneShot = async (reason) => {
-      report.mode = 'oneshot_fallback';
-      report.fallbackReason = reason;
-      if (typeof llm.callTogetherAI === 'function') {
-        const llmData = await llm.callTogetherAI(protocolText, false, metadata, { streamContainerId: opts.streamContainerId });
-        return { llmData, report };
-      }
-      return { llmData: null, report };
-    };
-
     const cleanedProtocolText = cleanProtocolTextForExtraction(protocolText);
     if (!cleanedProtocolText) {
       return { llmData: null, report: { ...report, fallbackReason: 'empty_protocol' } };
@@ -3063,7 +3053,23 @@
     const branches = segmentProtocolBranches(cleanedProtocolText, sourceTables);
     const runDates = detectRunDates(cleanedProtocolText);
     const treatmentSeries = detectTreatmentSeries(cleanedProtocolText);
-    const sessionVerifiedMap = new Map(); // obo_id -> { label, synonyms, query }
+    const sessionVerifiedMap = new Map(); // obo_id -> { label, synonyms }
+
+    const fallbackToOneShot = async (reason) => {
+      report.mode = 'oneshot_fallback';
+      report.fallbackReason = reason;
+      if (typeof llm.callTogetherAI === 'function') {
+        const llmData = await llm.callTogetherAI(cleanedProtocolText, false, metadata, { streamContainerId: opts.streamContainerId });
+        if (llmData && Array.isArray(llmData.protocols) && llmData.protocols.length > 0) {
+          materializeAndNormalizeDraft(llmData, sourceTables);
+          const ontStats = await verifyAndGroundDraftOntologies(llmData, fetchImpl, sessionVerifiedMap);
+          report.autoGroundedTerms = ontStats.grounded;
+          report.ontologyStats = ontStats;
+        }
+        return { llmData, report };
+      }
+      return { llmData: null, report };
+    };
 
     const registerVerifiedTerms = (terms) => {
       for (const t of (Array.isArray(terms) ? terms : [])) {
@@ -3124,10 +3130,15 @@
       outlineLines.length ? outlineLines.join('\n') : ''
     ].filter(Boolean).join('\n');
 
-    // Helper to parse JSON content from chatCompletion cleanly (with llm.tryParseJsonResponse fallback)
+    // Helper to parse JSON content from chatCompletion cleanly (stripping Inkling/Harmony/<think> blocks first)
     const parseJsonDraft = (rawText) => {
-      const cleaned = String(rawText || '')
-        .replace(/<think>[\s\S]*?<\/think>/gi, '')
+      const stripped = typeof llm.stripThinkingBlocks === 'function'
+        ? llm.stripThinkingBlocks(rawText)
+        : String(rawText || '')
+            .replace(/(?:<\|message_model\|>)?<\|content_thinking\|>[\s\S]*?<\|end_message\|>/gi, '')
+            .replace(/<\|(?:message_model|content_text|end_message|content_model_end_sampling)\|>/gi, '')
+            .replace(/<(?:think|thinking|reasoning)>[\s\S]*?<\/(?:think|thinking|reasoning)>/gi, '');
+      const cleaned = stripped
         .replace(/^```(?:json)?\s*/i, '')
         .replace(/\s*```\s*$/, '')
         .trim();
@@ -3219,7 +3230,10 @@
               ...uncoveredTables.map(w => `TABLE [${w.code}]: ${w.message}`)
             ].slice(0, 8).join('\n');
             const repairPreview = buildCompactIsaPreview(draft, 1200);
-            fastMessages.push({ role: 'assistant', content: resp1?.content || JSON.stringify(draft) });
+            const cleanTurn1Assistant = typeof llm.stripThinkingBlocks === 'function'
+              ? (llm.stripThinkingBlocks(resp1?.content || '') || JSON.stringify(draft))
+              : (resp1?.content || JSON.stringify(draft));
+            fastMessages.push({ role: 'assistant', content: cleanTurn1Assistant });
             fastMessages.push({
               role: 'user',
               content: `Fix ONLY the issues below by returning a compact surgical JSON patch with keys from {patchSamples, addSamples, patchProtocols, addProtocols, removeProtocols, assayMetadata}. Do NOT re-emit unchanged steps.\n\nCurrent ISA summary:\n${repairPreview}\n\nIssues to fix:\n${repairIssues}`
@@ -3503,10 +3517,14 @@
           messages,
           tools: activeTools,
           toolChoice: 'auto',
+          reasoningEffort: opts.reasoningEffort,
           signal: turnSignal,
           streamContainerId: opts.streamContainerId,
           onStreamDelta: (d) => emit({ type: 'stream_delta', turn, kind: d.kind, delta: d.delta })
         });
+        if (resp?.usage) {
+          report.usage = [...(report.usage || []), resp.usage];
+        }
       } finally {
         if (steering) steering.endTurn();
       }

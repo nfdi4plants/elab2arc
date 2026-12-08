@@ -617,6 +617,11 @@
             llmData = agentRes && agentRes.llmData ? agentRes.llmData : null;
           } else {
             llmData = await window.Elab2ArcLLM.callTogetherAI(textForLlm, false, llmMeta);
+            if (llmData && window.Elab2ArcAgent && typeof window.Elab2ArcAgent.verifyAndGroundDraftOntologies === 'function') {
+              try {
+                await window.Elab2ArcAgent.verifyAndGroundDraftOntologies(llmData);
+              } catch (_) {}
+            }
           }
           // Ensure ontology enrichment pass runs if available
           if (llmData && window.Elab2ArcEnrichment && typeof window.Elab2ArcEnrichment.enrichLlmData === 'function') {

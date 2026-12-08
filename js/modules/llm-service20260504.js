@@ -2442,9 +2442,9 @@ Return ONLY valid JSON, no additional text.`;
     }
     if (isLocalOrCustom || provider === 'dataplan' || provider === 'dataplan-gemma') {
       if (m.includes('inkling')) {
-        requestBody.reasoning_effort = mode === 'agentic' ? 'medium' : 'low';
+        requestBody.reasoning_effort = opts.reasoningEffort || (mode === 'agentic' ? 'medium' : 'low');
       } else if (m.includes('gpt-oss')) {
-        requestBody.reasoning_effort = 'low';
+        requestBody.reasoning_effort = opts.reasoningEffort || 'low';
       } else {
         requestBody.enable_thinking = false;
         if (isLocalOrCustom) {

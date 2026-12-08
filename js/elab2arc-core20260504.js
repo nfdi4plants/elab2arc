@@ -1796,6 +1796,11 @@ CC BY 4.0
         let llmData = null;
         if (window.Elab2ArcLLM && window.Elab2ArcLLM.callTogetherAI) {
           llmData = await window.Elab2ArcLLM.callTogetherAI(markdown, false, protocolMetadata, { streamContainerId: 'llmGraphStream' });
+          if (llmData && window.Elab2ArcAgent && typeof window.Elab2ArcAgent.verifyAndGroundDraftOntologies === 'function') {
+            try {
+              await window.Elab2ArcAgent.verifyAndGroundDraftOntologies(llmData);
+            } catch (_) {}
+          }
         } else {
           throw new Error('LLM service not available');
         }
