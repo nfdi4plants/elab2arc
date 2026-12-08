@@ -4358,18 +4358,146 @@ Date: ${timestamp}`;
       }
     }
 
+    function createUserAbortError(message = 'Conversion stopped by user') {
+      const err = new Error(message);
+      err.name = 'AbortError';
+      err.isUserAbort = true;
+      return err;
+    }
+
+    function setBatchRunningControls(running) {
+      const stopArcBtn = document.getElementById('stopConversionBtn');
+      const stopModalBtn = document.getElementById('statusModalStopBtn');
+      const startBtn = document.getElementById('startConversionBtn');
+      [stopArcBtn, stopModalBtn].forEach(btn => {
+        if (!btn) return;
+        btn.classList.toggle('d-none', !running);
+        btn.disabled = !running;
+        btn.textContent = '⏹ Stop Conversion';
+      });
+      if (startBtn && running) startBtn.disabled = true;
+      if (!running && window.Elab2ArcRedesign?.updateStartConversionState) {
+        window.Elab2ArcRedesign.updateStartConversionState();
+      }
+    }
+
+    function hideConversionInterruptedUI() {
+      ['conversionInterruptedBanner', 'statusInterruptedBanner'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.classList.add('d-none');
+      });
+      ['pbarModal', 'arcInlineProgressBar'].forEach(id => {
+        const bar = document.getElementById(id);
+        if (bar) {
+          bar.classList.remove('bg-warning');
+          bar.classList.add('progress-bar-animated');
+        }
+      });
+    }
+
+    function showConversionInterruptedUI({ completedCount = 0, totalEntries = 0, currentEntryLabel = '', reason = '' } = {}) {
+      const title = '⏹ Conversion stopped immediately';
+      const detailParts = [];
+      if (currentEntryLabel) detailParts.push(`Interrupted during ${currentEntryLabel}.`);
+      detailParts.push(`${completedCount} of ${totalEntries || '?'} entry(ies) completed before stopping.`);
+      if (reason && !/stopped/i.test(reason)) detailParts.push(`Reason: ${reason}.`);
+      const details = detailParts.join(' ');
+
+      [
+        ['conversionInterruptedBanner', 'conversionInterruptedTitle', 'conversionInterruptedDetails'],
+        ['statusInterruptedBanner', 'statusInterruptedTitle', 'statusInterruptedDetails']
+      ].forEach(([bannerId, titleId, detailId]) => {
+        const banner = document.getElementById(bannerId);
+        const tEl = document.getElementById(titleId);
+        const dEl = document.getElementById(detailId);
+        if (tEl) tEl.textContent = title;
+        if (dEl) dEl.textContent = details;
+        if (banner) banner.classList.remove('d-none');
+      });
+
+      const pbarLabel = document.getElementById('pbarLabel');
+      if (pbarLabel) {
+        pbarLabel.innerHTML = `<strong style="color: #b45309;">${escapeSyncHtml(title)} — click "Restart Current Batch" to resume</strong>`;
+      }
+      const pbarModal = document.getElementById('pbarModal');
+      if (pbarModal) {
+        pbarModal.classList.remove('progress-bar-animated', 'bg-success');
+        pbarModal.classList.add('bg-warning');
+      }
+      const inlineBar = document.getElementById('arcInlineProgressBar');
+      if (inlineBar) {
+        inlineBar.classList.remove('progress-bar-animated', 'bg-success');
+        inlineBar.classList.add('bg-warning');
+      }
+      const inlineLbl = document.getElementById('arcInlineProgressLabel');
+      if (inlineLbl) inlineLbl.textContent = 'Stopped by user — ready to restart batch';
+    }
+
+    window.abortActiveConversion = function (reason = 'Stopped by user') {
+      const ctx = window._activeBatchContext;
+      if (ctx) {
+        ctx.aborted = true;
+        ctx.abortReason = reason;
+      }
+      ['stopConversionBtn', 'statusModalStopBtn'].forEach(id => {
+        const btn = document.getElementById(id);
+        if (btn) {
+          btn.disabled = true;
+          btn.textContent = '⏹ Stopping…';
+        }
+      });
+      if (window._elab2arcActiveSteering && typeof window._elab2arcActiveSteering.stop === 'function') {
+        try { window._elab2arcActiveSteering.stop(); } catch (_) {}
+      }
+      if (window._activeBatchAbortController && !window._activeBatchAbortController.signal.aborted) {
+        try { window._activeBatchAbortController.abort(); } catch (_) {}
+      }
+      updateInfo(`⏹ Stopping conversion immediately (${escapeSyncHtml(reason)})…`);
+    };
+
+    window.restartCurrentBatch = function () {
+      if (window._conversionRunning) {
+        showWarningToast('Wait a moment for the previous run to finish stopping, then click Restart Current Batch again.');
+        return;
+      }
+      hideConversionInterruptedUI();
+      if (typeof multiConvert === 'function') {
+        multiConvert();
+      }
+    };
+
     async function processElabEntries(params, users, gitlabURL, arcName) {
       const skippedUnchanged = [];
       const convertedEntries = [];
       window._lastConversionResult = null; // set again when this run finishes
       window._lastAgentReports = [];
-      try {
-        // Calculate total number of entries to process
-        const totalExperiments = (params.elabidList.elabExperimentid || []).filter(id => id).length;
-        const totalResources = (params.elabidList.elabResourceid || []).filter(id => id).length;
-        const totalEntries = totalExperiments + totalResources;
-        let completedEntries = 0;
 
+      const batchAbortController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const batchSignal = batchAbortController ? batchAbortController.signal : null;
+      const totalExperiments = (params.elabidList.elabExperimentid || []).filter(id => id).length;
+      const totalResources = (params.elabidList.elabResourceid || []).filter(id => id).length;
+      const totalEntries = totalExperiments + totalResources;
+      let completedEntries = 0;
+
+      window._activeBatchAbortController = batchAbortController;
+      window._activeBatchContext = {
+        totalEntries,
+        completedEntries: 0,
+        currentEntryLabel: '',
+        arcName,
+        aborted: false,
+        abortReason: ''
+      };
+      hideConversionInterruptedUI();
+      setBatchRunningControls(true);
+
+      const assertNotAborted = () => {
+        if (batchSignal?.aborted || window._activeBatchContext?.aborted) {
+          throw createUserAbortError(window._activeBatchContext?.abortReason || 'Stopped by user');
+        }
+      };
+
+      try {
         updateInfo(`Starting conversion of ${totalEntries} entries (${totalExperiments} experiments, ${totalResources} resources)`, 0);
 
         // ========== 1. INITIALIZE INVESTIGATION FIRST ==========
@@ -4428,6 +4556,10 @@ Date: ${timestamp}`;
         // Process experiments
         for (const [expIndex, expId] of Object.entries(params.elabidList.elabExperimentid)) {
           if (!expId) continue;
+          assertNotAborted();
+          if (window._activeBatchContext) {
+            window._activeBatchContext.currentEntryLabel = `experiment #${expId} (${completedEntries + 1}/${totalEntries})`;
+          }
 
           let res = await fetchElabJSON(params.elabtoken, `experiments/${expId}`, params.instance);
 
@@ -4479,17 +4611,24 @@ Date: ${timestamp}`;
           // Process the experiment with progress tracking - pass investigation object
           try {
             await processExperiment(completedEntries, totalEntries, expId, params, res, users, datahubURL, dir, params.instance, 'experiment', investigation);
+            assertNotAborted();
             convertedEntries.push(`experiment ${expId}`);
           } catch (entryError) {
+            if (entryError?.isUserAbort || batchSignal?.aborted) throw entryError;
             console.error(`Failed to process experiment ${expId}:`, entryError);
             showErrorToast(`Skipped eLabFTW experiment ${expId}: ${entryError.message || entryError}`);
           }
           completedEntries++;
+          if (window._activeBatchContext) window._activeBatchContext.completedEntries = completedEntries;
         }
 
         // Process resources
         for (const [expIndex, expId] of Object.entries(params.elabidList.elabResourceid)) {
           if (!expId) continue;
+          assertNotAborted();
+          if (window._activeBatchContext) {
+            window._activeBatchContext.currentEntryLabel = `resource #${expId} (${completedEntries + 1}/${totalEntries})`;
+          }
 
           let res = await fetchElabJSON(params.elabtoken, `items/${expId}`, params.instance);
 
@@ -4541,13 +4680,17 @@ Date: ${timestamp}`;
           // Process the resource with progress tracking - pass investigation object
           try {
             await processExperiment(completedEntries, totalEntries, expId, params, res, users, datahubURL, dir, params.instance, 'resource', investigation);
+            assertNotAborted();
             convertedEntries.push(`resource ${expId}`);
           } catch (entryError) {
+            if (entryError?.isUserAbort || batchSignal?.aborted) throw entryError;
             console.error(`Failed to process resource ${expId}:`, entryError);
             showErrorToast(`Skipped eLabFTW resource ${expId}: ${entryError.message || entryError}`);
           }
           completedEntries++;
+          if (window._activeBatchContext) window._activeBatchContext.completedEntries = completedEntries;
         }
+        assertNotAborted();
 
         // ========== 3. SAVE AND COMMIT INVESTIGATION ==========
         // The investigation object was created at the start and has all studies/assays registered.
@@ -4737,6 +4880,28 @@ Generated by elab2ARC`
 
         console.log(users);
       } catch (error) {
+        if (error?.isUserAbort || batchSignal?.aborted || window._activeBatchContext?.aborted) {
+          const ctx = window._activeBatchContext || {};
+          console.info('[Conversion] Batch stopped immediately by user:', ctx);
+          window._lastConversionResult = {
+            finishedAt: new Date().toISOString(),
+            arcName,
+            aborted: true,
+            converted: [...convertedEntries],
+            skippedUnchanged: [...skippedUnchanged],
+            failed: []
+          };
+          showConversionInterruptedUI({
+            completedCount: convertedEntries.length + skippedUnchanged.length,
+            totalEntries,
+            currentEntryLabel: ctx.currentEntryLabel || '',
+            reason: ctx.abortReason || error?.message || 'Stopped by user'
+          });
+          updateInfo(`⏹ Conversion stopped immediately (${convertedEntries.length} converted, ${skippedUnchanged.length} skipped of ${totalEntries}). Click "Restart Current Batch" to resume.`);
+          showWarningToast('⏹ Conversion stopped immediately. Your selection is preserved — click "Restart Current Batch" to resume.', 8000);
+          return;
+        }
+
         console.error("Error processing eLab entries:", error);
         window._lastConversionResult = {
           finishedAt: new Date().toISOString(), arcName, error: error.message || String(error),
@@ -4772,6 +4937,10 @@ Generated by elab2ARC`
         renderConversionHistory();
 
         showErrorToast("An unexpected error occurred while processing eLabFTW entries.");
+      } finally {
+        window._activeBatchAbortController = null;
+        window._activeBatchContext = null;
+        setBatchRunningControls(false);
       }
     }
     
@@ -5051,7 +5220,7 @@ Generated by elab2ARC`
       const state = {
         activeModel: (window.Elab2ArcLLM && typeof window.Elab2ArcLLM.getActiveModel === 'function')
           ? window.Elab2ArcLLM.getActiveModel()
-          : (typeof window.localStorage !== 'undefined' ? (window.localStorage.getItem('llmModel') || 'glm-5.3-flash') : 'glm-5.3-flash'),
+          : (typeof window.localStorage !== 'undefined' ? (window.localStorage.getItem('llmModel') || 'MiniMax-M3.1-Flash') : 'MiniMax-M3.1-Flash'),
         fallbackActive: false,
         fromModel: null,
         toModel: null,
@@ -5068,7 +5237,7 @@ Generated by elab2ARC`
           ...state,
           badgeText: state.fallbackActive && state.toModel
             ? `${state.toModel} (fallback from ${state.fromModel || 'primary'})`
-            : `${state.activeModel || 'glm-5.3-flash'}, quota OK`,
+            : `${state.activeModel || 'MiniMax-M3.1-Flash'}, quota OK`,
           badgeClass: state.fallbackActive ? 'bg-warning text-dark' : 'bg-success-subtle text-success-emphasis',
           reasonText
         };
@@ -7788,6 +7957,12 @@ ${res.uploads && res.uploads.length > 0 ?
                   window.bootstrap.Collapse.getOrCreateInstance(agentCollapseEl, { toggle: false }).show();
                 }
               }
+              const activeBatchSignal = window._activeBatchAbortController ? window._activeBatchAbortController.signal : null;
+              if (activeBatchSignal?.aborted) throw createUserAbortError();
+              const onBatchAbortStopSteering = () => { try { steering?.stop(); } catch (_) {} };
+              if (activeBatchSignal && steering) {
+                activeBatchSignal.addEventListener('abort', onBatchAbortStopSteering, { once: true });
+              }
               let agentRes;
               try {
                 agentRes = await window.Elab2ArcAgent.runExtractionAgent({
@@ -7795,6 +7970,7 @@ ${res.uploads && res.uploads.length > 0 ?
                   metadata: protocolMetadata,
                   dmpGuidance,
                   steering,
+                  signal: activeBatchSignal,
                   onEvent: (ev) => {
                     if (agentUiCtrl) agentUiCtrl.handleEvent(ev);
                     if (window.Elab2ArcDmpBridge && typeof window.Elab2ArcDmpBridge.recordLiveAgentEvent === 'function') {
@@ -7811,7 +7987,13 @@ ${res.uploads && res.uploads.length > 0 ?
                   extraSecrets: [params.elabtoken, params.datahubtoken]
                 });
               } finally {
+                if (activeBatchSignal && steering) {
+                  activeBatchSignal.removeEventListener('abort', onBatchAbortStopSteering);
+                }
                 window._elab2arcActiveSteering = null;
+              }
+              if (activeBatchSignal?.aborted || agentRes?.report?.aborted) {
+                throw createUserAbortError('Stopped by user');
               }
               llmData = agentRes.llmData;
               if (agentRes?.report?.completedFromCachedDraft && llmData) {
@@ -7827,7 +8009,10 @@ ${res.uploads && res.uploads.length > 0 ?
               if (!Array.isArray(window._lastAgentReports)) window._lastAgentReports = [];
               window._lastAgentReports.push({ entry: `${entryType} ${elabid}`, ...agentRes.report });
             } else {
-              llmData = await window.Elab2ArcLLM.callTogetherAI(protocolTextForLlm, false, protocolMetadata);  // Now returns multi-protocol structure
+              const activeBatchSignal = window._activeBatchAbortController ? window._activeBatchAbortController.signal : null;
+              if (activeBatchSignal?.aborted) throw createUserAbortError();
+              llmData = await window.Elab2ArcLLM.callTogetherAI(protocolTextForLlm, false, protocolMetadata, { signal: activeBatchSignal });
+              if (activeBatchSignal?.aborted) throw createUserAbortError();
               if (llmData && window.Elab2ArcAgent && typeof window.Elab2ArcAgent.verifyAndGroundDraftOntologies === 'function') {
                 try {
                   await window.Elab2ArcAgent.verifyAndGroundDraftOntologies(llmData);
@@ -7835,6 +8020,7 @@ ${res.uploads && res.uploads.length > 0 ?
                   console.warn('[ISA Gen] Post-oneshot ontology grounding skipped:', groundErr?.message || groundErr);
                 }
               }
+              if (activeBatchSignal?.aborted) throw createUserAbortError();
             }
 
             // After LLM finishes, collapse stream and re-expand status

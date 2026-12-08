@@ -169,7 +169,7 @@ test('retryWithBackoff dispatches elab2arc:model-fallback CustomEvent and notifi
       return {
         ok: false,
         status: 429,
-        json: async () => ({ error: { message: 'Quota exceeded for glm-5.3-flash' } }),
+        json: async () => ({ error: { message: 'Quota exceeded for MiniMax-M3.1-Flash' } }),
         text: async () => 'Rate limit',
         clone() { return this; }
       };
@@ -190,16 +190,47 @@ test('retryWithBackoff dispatches elab2arc:model-fallback CustomEvent and notifi
   unsub();
 
   assert.ok(res && res.protocols.length === 1);
-  assert.deepEqual(requestedModels, ['glm-5.3-flash', 'glm-5.3']);
+  assert.deepEqual(requestedModels, ['MiniMax-M3.1-Flash', 'glm-5.3-flash']);
   assert.equal(domEvents.length, 1);
   assert.equal(cbEvents.length, 1);
-  assert.equal(domEvents[0].fromModel, 'glm-5.3-flash');
-  assert.equal(domEvents[0].toModel, 'glm-5.3');
+  assert.equal(domEvents[0].fromModel, 'MiniMax-M3.1-Flash');
+  assert.equal(domEvents[0].toModel, 'glm-5.3-flash');
   assert.equal(domEvents[0].provider, 'dataplan');
   assert.equal(domEvents[0].reason, 'rate_limit_429');
   assert.equal(domEvents[0].status, 429);
   assert.match(domEvents[0].message, /Quota exceeded|Rate limit \(429\)/);
-  assert.deepEqual(w.Elab2ArcLLM.getLastModelFallback().toModel, 'glm-5.3');
+  assert.deepEqual(w.Elab2ArcLLM.getLastModelFallback().toModel, 'glm-5.3-flash');
+});
+
+test('callTogetherAI stops immediately on user AbortController.signal without retrying or falling back', async () => {
+  let fetchCalls = 0;
+  const controller = new AbortController();
+  const w = createLlmWindow(async (_url, opts) => {
+    fetchCalls++;
+    return new Promise((_resolve, reject) => {
+      if (opts.signal?.aborted) {
+        const err = new Error('Aborted');
+        err.name = 'AbortError';
+        reject(err);
+        return;
+      }
+      opts.signal?.addEventListener('abort', () => {
+        const err = new Error('Aborted');
+        err.name = 'AbortError';
+        reject(err);
+      }, { once: true });
+    });
+  });
+
+  setTimeout(() => controller.abort(), 25);
+  let caught = null;
+  try {
+    await w.Elab2ArcLLM.callTogetherAI('Grow E. coli at 37 C.', false, { assayId: 'abort_test' }, { signal: controller.signal });
+  } catch (err) {
+    caught = err;
+  }
+  assert.ok(caught && caught.isUserAbort === true, 'Expected user AbortError to be rethrown immediately');
+  assert.equal(fetchCalls, 1, 'Must NOT retry or switch fallback models after user abort');
 });
 
 test('chatCompletion repairs truncated tool_calls arguments on stream timeout', async () => {

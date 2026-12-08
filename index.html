@@ -835,7 +835,7 @@ video {
           <div class="alert alert-info py-2 px-3 mt-2 mb-0 small" id="communityServerInfoBox" role="note">
             <div class="fw-semibold mb-1">ℹ️ DataPLANT Community Server — Predefined Model &amp; Daily Limits</div>
             <ul class="mb-0 ps-3">
-              <li><strong>Model selection is predefined</strong> (managed server-side on <code>h.dataplan.top</code>, currently <code>glm-5.3-flash</code>).</li>
+              <li><strong>Model selection is predefined</strong> (managed server-side on <code>h.dataplan.top</code>, currently <code>MiniMax-M3.1-Flash</code>).</li>
               <li><strong>500k total daily community token limit</strong> shared across all community users.</li>
               <li><strong>150k single-IP daily limit</strong> per user/IP (limits reset daily at <strong>00:00 UTC</strong>).</li>
             </ul>
@@ -1177,7 +1177,7 @@ video {
               </div>
               <span class="small text-muted" id="llmServerSummary">Server: Community Server</span>
               <span class="badge bg-success-subtle text-success border border-success-subtle fw-normal" id="llmModelStatusBadge">
-                glm-5.3-flash · shared daily pool
+                MiniMax-M3.1-Flash · shared daily pool
               </span>
             </div>
             <button type="button" class="btn btn-link btn-sm text-decoration-none p-0 d-none" id="aiSettingsToggleBtn"
@@ -1322,11 +1322,34 @@ video {
           </div>
         </div>
         <div class="card-body">
-          <div class="d-flex flex-wrap align-items-center gap-3 mb-3">
+          <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
             <button type="button" class="btn btn-primary" id="startConversionBtn" onclick="multiConvert()" disabled>
               Start Conversion
             </button>
+            <button type="button" class="btn btn-danger d-none" id="stopConversionBtn"
+              onclick="window.abortActiveConversion && window.abortActiveConversion('Stopped from ARCs tab')"
+              title="Stop the active model call and halt this batch immediately">
+              ⏹ Stop Conversion
+            </button>
             <span class="small text-muted" id="startConversionReason">Select entries and choose a target ARC first.</span>
+          </div>
+
+          <!-- Clear Interrupt & Restart Batch Guidance Banner -->
+          <div class="alert alert-warning py-2 px-3 small mb-2 d-none" id="conversionInterruptedBanner" role="alert">
+            <div class="d-flex flex-wrap align-items-start justify-content-between gap-2">
+              <div>
+                <div class="fw-semibold" id="conversionInterruptedTitle">⏹ Conversion stopped immediately</div>
+                <div id="conversionInterruptedDetails" class="mt-1"></div>
+                <div class="text-muted mt-1">
+                  <strong>How to restart this batch:</strong> Your selected entries and target ARC are preserved.
+                  Click <strong>↻ Restart Current Batch</strong> (or <strong>Start Conversion</strong>) to resume — any already-pushed unchanged entries will be skipped automatically when incremental sync is enabled.
+                </div>
+              </div>
+              <button type="button" class="btn btn-sm btn-primary flex-shrink-0" id="restartCurrentBatchBtn"
+                onclick="window.restartCurrentBatch && window.restartCurrentBatch()">
+                ↻ Restart Current Batch
+              </button>
+            </div>
           </div>
 
           <!-- A8: Visibility hint & live hidden-tab warning -->
@@ -1952,6 +1975,11 @@ video {
         <div class="modal-content">
           <div class="modal-header">
             <h1 class="modal-title fs-5" id="statusModalLabel">Conversion Status</h1>
+            <button type="button" class="btn btn-danger btn-sm ms-auto me-2 d-none" id="statusModalStopBtn"
+              onclick="window.abortActiveConversion && window.abortActiveConversion('Stopped from Conversion Status')"
+              title="Immediately stop the running model call and halt this conversion batch">
+              ⏹ Stop Conversion
+            </button>
             <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
           </div>
           <div class="modal-body">
@@ -1987,6 +2015,21 @@ video {
                     style="width: 1%">
                   </div>
                 </div>
+                <div class="alert alert-warning py-2 px-3 small mt-2 mb-2 d-none" id="statusInterruptedBanner" role="alert">
+                  <div class="d-flex flex-wrap align-items-start justify-content-between gap-2">
+                    <div>
+                      <div class="fw-semibold" id="statusInterruptedTitle">⏹ Conversion stopped immediately</div>
+                      <div id="statusInterruptedDetails" class="mt-1"></div>
+                      <div class="text-muted mt-1">
+                        <strong>To restart this batch:</strong> Your selected entries and target ARC are still set. Click <strong>↻ Restart Current Batch</strong> to resume (already-pushed unchanged entries are skipped automatically).
+                      </div>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-primary flex-shrink-0" id="statusRestartBatchBtn"
+                      onclick="window.restartCurrentBatch && window.restartCurrentBatch()">
+                      ↻ Restart Current Batch
+                    </button>
+                  </div>
+                </div>
                 <div class="accordion" id="accordionUI">
                   <div class="accordion-item">
                     <h2 class="accordion-header" id="statusHeading">
@@ -2016,7 +2059,7 @@ video {
                       <div class="accordion-body bg-light p-2" id="agentActivityPanel">
                         <div class="d-flex flex-wrap justify-content-between align-items-center gap-1 mb-2 px-1">
                           <small class="fw-semibold text-truncate" id="agentRunTitle">Waiting for agent run…</small>
-                          <small class="text-muted d-none d-sm-inline">Enter = queue · Ctrl/Cmd+Enter = interrupt</small>
+                          <small class="text-muted d-none d-sm-inline">Enter = queue next turn · Ctrl/Cmd+Enter = interrupt &amp; redirect · Stop Run = halt batch</small>
                         </div>
                         <div id="agentTimelineFeed" class="mb-2" style="max-height: 220px; overflow-y: auto;"></div>
                         <details class="mb-2">
@@ -2033,12 +2076,12 @@ video {
                               Send
                             </button>
                             <button class="btn btn-warning btn-sm" type="button" id="agentSteerInterruptBtn" disabled
-                              title="Abort the current turn immediately and steer the agent with your instruction">
-                              ⚡ Interrupt &amp; Steer
+                              title="Interrupt the current model turn and immediately apply your instruction above">
+                              ⚡ Interrupt &amp; Redirect
                             </button>
-                            <button class="btn btn-outline-danger btn-sm" type="button" id="agentStopBtn" disabled
-                              title="Stop the agent run cleanly">
-                              ⏹ Stop
+                            <button class="btn btn-danger btn-sm" type="button" id="agentStopBtn" disabled
+                              title="Immediately stop the running model call and halt this conversion batch">
+                              ⏹ Stop Run
                             </button>
                           </div>
                         </div>
@@ -2446,7 +2489,7 @@ video {
   <script src="./js/modules/git-safe-push-20261130.js?v=20261130" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/isa-generation-20260422-1145.js?v=20261208h" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/isa-enrichment-20260504.js?v=20261208c" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/llm-service20260504.js?v=20261208e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/llm-service20260504.js?v=20261208k" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/extra-fields-handler.js?v=20261205a" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/git-lfs-service.js?v=20260825" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/arc-skeleton-service.js?v=20260821" type="text/javascript" charset="utf-8"></script>
@@ -2455,7 +2498,7 @@ video {
   <!-- Multi-ELN & alternative input plugins (Kadi4Mat API, .eln RO-Crate, vault/file upload) -->
   <script src="./js/modules/eln-adapter-20261201.js?v=20261201" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/arc-agent-20261202.js?v=20261208e" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/agent-ui.js?v=20261204c" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/agent-ui.js?v=20261208k" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/dataplan-dmp-bridge.js?v=20261208e" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/fair-evaluator.js?v=20261208e" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/edge-ocr-20261202.js?v=20261202" type="text/javascript" charset="utf-8"></script>
@@ -2469,10 +2512,10 @@ video {
   <script src="./js/modules/ui-tables.js?v=20261207a" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/llm-graph-visualizer.js?v=20261208j" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/side-by-side-workbench.js?v=20261208j" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/ui-redesign-controller.js?v=20261208j" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/ui-redesign-controller.js?v=20261208k" type="text/javascript" charset="utf-8"></script>
 
   <!-- Main application core -->
-  <script src="./js/elab2arc-core20260504.js?v=20261208j" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/elab2arc-core20260504.js?v=20261208k" type="text/javascript" charset="utf-8"></script>
 
   <!-- vis-network for LLM process graph visualization -->
   <script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js?v=20260505"></script>

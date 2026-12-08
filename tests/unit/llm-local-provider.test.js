@@ -84,11 +84,11 @@ function loadLlmWindow(storageInit = {}) {
     assert.deepEqual([...w.Elab2ArcLLM.getFallbackModels()], []);
   }
 
-  // 5. DataPlan provider uses glm-5.3-flash (Higress -> Ark) & verified fallbacks
+  // 5. DataPlan provider uses MiniMax-M3.1-Flash & verified fallbacks
   {
     const w = loadLlmWindow({ llmApiProvider: 'dataplan' });
-    assert.equal(w.Elab2ArcLLM.getSelectedModel(), 'glm-5.3-flash');
-    assert.deepEqual([...w.Elab2ArcLLM.getFallbackModels()], ['glm-5.3', 'MiniMax-M3.1-Flash', 'kimi-k3.1-pro', 'MiniMax-M4', 'deepseek-ai/DeepSeek-V4.1-Flash']);
+    assert.equal(w.Elab2ArcLLM.getSelectedModel(), 'MiniMax-M3.1-Flash');
+    assert.deepEqual([...w.Elab2ArcLLM.getFallbackModels()], ['glm-5.3-flash', 'glm-5.3', 'kimi-k3.1-pro', 'MiniMax-M4', 'deepseek-ai/DeepSeek-V4.1-Flash']);
   }
 
   // 6. Together.AI validates against VALID_MODELS and preserves Together fallbacks
@@ -475,13 +475,13 @@ function loadLlmWindow(storageInit = {}) {
     assert.equal(defaults.dailyIpTokenLimit, 150000);
     assert.equal(defaults.resetScheduleUtc, '00:00 UTC');
     assert.equal(defaults.modelSelectionPredefined, true);
-    assert.equal(defaults.predefinedModel, 'glm-5.3-flash');
+    assert.equal(defaults.predefinedModel, 'MiniMax-M3.1-Flash');
     assert.ok(/predefined server-side/i.test(defaults.modelSelectionNote));
     assert.deepEqual({ ...w.Elab2ArcLLM.getCommunityQuotaDefaults() }, { ...defaults });
 
     const providerCfg = w.Elab2ArcLLM.API_PROVIDERS.dataplan;
     assert.equal(providerCfg.modelPredefined, true);
-    assert.equal(providerCfg.predefinedModel, 'glm-5.3-flash');
+    assert.equal(providerCfg.predefinedModel, 'MiniMax-M3.1-Flash');
     assert.equal(providerCfg.dailyCommunityTokenLimit, 500000);
     assert.equal(providerCfg.dailyIpTokenLimit, 150000);
     assert.equal(providerCfg.quotaResetUtc, '00:00 UTC');
@@ -496,7 +496,7 @@ function loadLlmWindow(storageInit = {}) {
     assert.ok(summary.badgeText.includes('500K'));
     assert.ok(summary.noticeText.includes('150K/day per IP'));
     assert.ok(summary.noticeText.includes('00:00 UTC'));
-    assert.ok(summary.tooltip.includes('glm-5.3-flash'));
+    assert.ok(summary.tooltip.includes('MiniMax-M3.1-Flash'));
 
     // Exhausted 429 without explicit limit_tokens falls back to 500,000 (not stale 10M)
     w.fetch = async () => ({

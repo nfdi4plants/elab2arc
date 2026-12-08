@@ -328,9 +328,12 @@
       if (intBtn) intBtn.addEventListener('click', () => submitSteer(true));
       if (stopBtn) {
         stopBtn.addEventListener('click', () => {
-          if (!activeSteering || !isRunning) return;
-          activeSteering.stop();
-          setStatusBadge('Stopping…', 'danger');
+          if (!isRunning) return;
+          if (activeSteering) activeSteering.stop();
+          setStatusBadge('⏹ Stopping immediately…', 'danger');
+          if (root && typeof root.abortActiveConversion === 'function') {
+            root.abortActiveConversion('Stopped from Agent Workspace');
+          }
         });
       }
       if (input) {
@@ -455,7 +458,11 @@
           setControlsEnabled(false);
           const sec = Math.max(0, Math.round(((ev.ts || Date.now()) - runStartTs) / 1000));
           if (ev.aborted) {
-            setStatusBadge(`Stopped (${sec}s)`, 'secondary');
+            setStatusBadge(`⏹ Stopped (${sec}s)`, 'warning text-dark');
+            const notice = el('div', 'alert alert-warning py-2 px-2 mb-1 small');
+            notice.appendChild(el('div', 'fw-semibold', `⏹ Model run stopped immediately (${sec}s)`));
+            notice.appendChild(el('div', 'text-muted', 'Your selected entries and target ARC are preserved. Click "Restart Current Batch" or "Start Conversion" to resume.'));
+            appendTimelineItem(notice);
           } else if (ev.ok) {
             setStatusBadge(`Completed · ${ev.turns || 1} turns (${sec}s)`, 'success');
           } else {

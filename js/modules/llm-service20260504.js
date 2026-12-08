@@ -44,13 +44,13 @@
   const DEFAULT_MODEL = 'Qwen/Qwen3-235B-A22B-Instruct-2507-tput';
 
   // DataPLANT community server (`dataplan`) predefined model & daily token quota defaults.
-  // Model selection on the community server is predefined server-side (`glm-5.3-flash`);
+  // Model selection on the community server is predefined server-side (`MiniMax-M3.1-Flash`);
   // shared pool resets daily at 00:00 UTC (500,000 total community tokens/day, 150,000 single-IP tokens/day).
   const COMMUNITY_QUOTA_DEFAULTS = Object.freeze({
     provider: 'dataplan',
-    predefinedModel: 'glm-5.3-flash',
+    predefinedModel: 'MiniMax-M3.1-Flash',
     modelSelectionPredefined: true,
-    modelSelectionNote: 'Model selection on the DataPLANT community server is predefined server-side (glm-5.3-flash).',
+    modelSelectionNote: 'Model selection on the DataPLANT community server is predefined server-side (MiniMax-M3.1-Flash).',
     dailyCommunityTokenLimit: 500_000,
     dailyIpTokenLimit: 150_000,
     resetScheduleUtc: '00:00 UTC'
@@ -233,10 +233,9 @@
       return 'google/gemma-4-31B-it';
     }
 
-    // For dataplan provider, default to glm-5.3-flash routed via Higress -> Volcengine Ark
-    // (2x+ cheaper than DeepSeek-V4.1-Flash, native tool_use + reasoning_effort='low').
+    // For dataplan provider, default to MiniMax-M3.1-Flash routed via Higress
     if (provider === 'dataplan') {
-      return 'glm-5.3-flash';
+      return 'MiniMax-M3.1-Flash';
     }
 
     // For other providers, use existing logic
@@ -276,9 +275,8 @@
       return [];
     }
     if (provider === 'dataplan' || provider === 'dataplan-gemma') {
-      // Verified reachable on h.dataplan.top independently of the primary model
-      // (Ark glm-5.3 -> MiniMax-M3.1-Flash [2nd fallback] -> Ark kimi -> MiniMax-M4 -> Together).
-      return ['glm-5.3', 'MiniMax-M3.1-Flash', 'kimi-k3.1-pro', 'MiniMax-M4', 'deepseek-ai/DeepSeek-V4.1-Flash'];
+      // Verified reachable on h.dataplan.top independently of the primary MiniMax-M3.1-Flash model
+      return ['glm-5.3-flash', 'glm-5.3', 'kimi-k3.1-pro', 'MiniMax-M4', 'deepseek-ai/DeepSeek-V4.1-Flash'];
     }
     return [
       'Qwen/Qwen3-235B-A22B-Instruct-2507-tput',
@@ -1925,14 +1923,28 @@ Return ONLY valid JSON, no additional text.`;
 
             console.log('[Datamap LLM] Request body keys:', Object.keys(requestBody).join(', '));
 
-            // Guard against a hung/unreachable server - fetch() has no built-in
-            // timeout, so without this an unreachable host (e.g. h.dataplan.top
-            // down) would hang the conversion indefinitely instead of failing
-            // fast into the existing retry/fallback logic below.
-            // Local/custom MLX/GGUF servers may need longer prefill/generation time on large protocols.
+            const externalSignal = (options && options.signal)
+              || (typeof window !== 'undefined' && window._activeBatchAbortController ? window._activeBatchAbortController.signal : null);
+            const makeUserAbortError = () => {
+              const err = new Error('Conversion stopped by user');
+              err.name = 'AbortError';
+              err.isUserAbort = true;
+              return err;
+            };
+            if (externalSignal && externalSignal.aborted) {
+              throw makeUserAbortError();
+            }
+
             const REQUEST_TIMEOUT_MS = isLocalOrCustom ? 900000 : 180000;
             const sendRequest = async (bodyObj) => {
+              if (externalSignal && externalSignal.aborted) {
+                throw makeUserAbortError();
+              }
               const abortController = new AbortController();
+              const onExternalAbort = () => abortController.abort();
+              if (externalSignal) {
+                externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+              }
               const timeoutId = setTimeout(() => abortController.abort(), REQUEST_TIMEOUT_MS);
               try {
                 return await fetch(endpoint, {
@@ -1942,12 +1954,18 @@ Return ONLY valid JSON, no additional text.`;
                   signal: abortController.signal
                 });
               } catch (fetchError) {
+                if (externalSignal && externalSignal.aborted) {
+                  throw makeUserAbortError();
+                }
                 if (fetchError.name === 'AbortError') {
                   throw new Error(`Request to ${new URL(endpoint).host} timed out after ${REQUEST_TIMEOUT_MS / 1000}s - the server may be unreachable`);
                 }
                 throw fetchError;
               } finally {
                 clearTimeout(timeoutId);
+                if (externalSignal) {
+                  externalSignal.removeEventListener('abort', onExternalAbort);
+                }
               }
             };
 
@@ -1997,13 +2015,33 @@ Return ONLY valid JSON, no additional text.`;
           // Display stream header
           appendToLLMStream(`\n${'='.repeat(80)}\n[Chunk ${i + 1}/${chunks.length}] Model: ${usedModel} (Streaming)\n${'='.repeat(80)}\n`);
 
-          // Read streaming response with per-chunk inactivity timeout + per-attempt wall-clock cap
+          // Read streaming response with per-chunk inactivity timeout + immediate user abort
+          const streamExternalSignal = (options && options.signal)
+            || (typeof window !== 'undefined' && window._activeBatchAbortController ? window._activeBatchAbortController.signal : null);
           const reader = response.body.getReader();
+          const onStreamAbort = () => { try { reader.cancel(); } catch (_) {} };
+          if (streamExternalSignal) {
+            if (streamExternalSignal.aborted) {
+              onStreamAbort();
+              const abortErr = new Error('Conversion stopped by user');
+              abortErr.name = 'AbortError';
+              abortErr.isUserAbort = true;
+              throw abortErr;
+            }
+            streamExternalSignal.addEventListener('abort', onStreamAbort, { once: true });
+          }
           const decoder = new TextDecoder('utf-8');
           const streamStartMs = Date.now();
           let buffer = '';
 
+          try {
           while (true) {
+            if (streamExternalSignal && streamExternalSignal.aborted) {
+              const abortErr = new Error('Conversion stopped by user');
+              abortErr.name = 'AbortError';
+              abortErr.isUserAbort = true;
+              throw abortErr;
+            }
             const remainingWallMs = MAX_STREAM_WALL_MS - (Date.now() - streamStartMs);
             if (remainingWallMs <= 0) {
               try { reader.cancel(); } catch (_) {}
@@ -2029,6 +2067,12 @@ Return ONLY valid JSON, no additional text.`;
               ]);
             } catch (streamErr) {
               if (idleTimer) clearTimeout(idleTimer);
+              if (streamExternalSignal && streamExternalSignal.aborted) {
+                const abortErr = new Error('Conversion stopped by user');
+                abortErr.name = 'AbortError';
+                abortErr.isUserAbort = true;
+                throw abortErr;
+              }
               streamTimedOut = true;
               streamTimeoutError = String(streamErr?.message || streamErr);
               lastFinishReason = lastFinishReason || 'timeout';
@@ -2091,6 +2135,11 @@ Return ONLY valid JSON, no additional text.`;
               } catch (err) {
                 console.error('[Datamap LLM] Streaming parse error:', err, 'Line:', line);
               }
+            }
+          }
+          } finally {
+            if (streamExternalSignal) {
+              streamExternalSignal.removeEventListener('abort', onStreamAbort);
             }
           }
           if (buffer && buffer.trim().startsWith(':')) {
@@ -2186,6 +2235,10 @@ Return ONLY valid JSON, no additional text.`;
       }
 
     } catch (error) {
+      if (error && error.isUserAbort) {
+        lastLLMError = 'Stopped by user';
+        throw error;
+      }
       console.error('[Datamap LLM] Error calling Together.AI API:', error);
       lastLLMError = error.message || String(error);
       return null;

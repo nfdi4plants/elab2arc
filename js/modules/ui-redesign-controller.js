@@ -679,7 +679,7 @@
     const sel = document.getElementById('llmApiProvider');
     const val = sel ? sel.value : (typeof localStorage !== 'undefined' ? (localStorage.getItem('llmApiProvider') || 'dataplan') : 'dataplan');
     const labels = {
-      dataplan: { provider: 'dataplan', isCommunity: true, server: 'Community Server', model: 'glm-5.3-flash' },
+      dataplan: { provider: 'dataplan', isCommunity: true, server: 'Community Server', model: 'MiniMax-M3.1-Flash' },
       'dataplan-gemma': { provider: 'dataplan-gemma', isCommunity: true, server: 'Community Server (Gemma)', model: 'gemma' },
       omlx: { provider: 'omlx', isCommunity: false, server: 'oMLX (Local)', model: (document.getElementById('omlxModel')?.value || 'local model') },
       lmstudio: { provider: 'lmstudio', isCommunity: false, server: 'LM Studio (Local)', model: (document.getElementById('lmstudioModel')?.value || 'local model') },
@@ -687,7 +687,7 @@
       together: { provider: 'together', isCommunity: false, server: 'Together.AI', model: (document.getElementById('togetherAIModel')?.value || 'Qwen3-235B') },
       custom: { provider: 'custom', isCommunity: false, server: 'Custom API', model: (document.getElementById('llmCustomModel')?.value || 'custom model') }
     };
-    return labels[val] || { provider: val || 'dataplan', isCommunity: !val || val === 'dataplan' || val === 'dataplan-gemma', server: val || 'Community Server', model: 'glm-5.3-flash' };
+    return labels[val] || { provider: val || 'dataplan', isCommunity: !val || val === 'dataplan' || val === 'dataplan-gemma', server: val || 'Community Server', model: 'MiniMax-M3.1-Flash' };
   }
 
   function renderCommunityQuotaUI(info, isEnabled) {
@@ -758,7 +758,7 @@
         dailyCommunityTokenLimit: 500000,
         dailyIpTokenLimit: 150000,
         resetScheduleUtc: '00:00 UTC',
-        predefinedModel: 'glm-5.3-flash'
+        predefinedModel: 'MiniMax-M3.1-Flash'
       };
       const totalK = Math.round((defaults.dailyCommunityTokenLimit || 500000) / 1000);
       const ipK = Math.round((defaults.dailyIpTokenLimit || 150000) / 1000);
