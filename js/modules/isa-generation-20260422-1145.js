@@ -1124,7 +1124,9 @@
       // of that produced doubled paths like "dataset/dataset/...".
       const rawDataFiles = io.dataFiles || [];
       const resolvedDataFiles = rawDataFiles.map(f => {
-        const fileStr = safeString(f);
+        const fileStr = (f && typeof f === 'object')
+          ? safeString(f.name || f.filename || f.file || f.path || '')
+          : safeString(f);
         if (fileStr.trim() === '') return { raw: fileStr, resolved: '' };
         const resolved = resolveDataFileReference(fileStr, datasetFiles);
         if (resolved === null) {

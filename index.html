@@ -24,7 +24,7 @@ video {
   <link href="./css/MEMfsGUI0929.css?v=20261208g" rel="stylesheet" />
   <link href="./css/elabGUI1305.css?v=20261205f" rel="stylesheet" />
   <link href="./css/redesign-20261207.css?v=20261207a" rel="stylesheet" />
-  <link href="./css/custom0929.css?v=20261208g" rel="stylesheet" />
+  <link href="./css/custom0929.css?v=20261208h" rel="stylesheet" />
 
   <!-- Diff2html for version comparison -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/diff2html/bundles/css/diff2html.min.css" />
@@ -534,13 +534,13 @@ video {
 
     <!-- Dedicated Side-by-Side Tab: eLabFTW (Left) ↔ ARC List & Drill-Down File Explorer (Right) -->
     <div name="tab" class="col-12 d-none" id="sideBySideTab">
-      <!-- Shared toolbar mounts here when Side-by-Side tab is active -->
-      <div id="sideBySideHeaderMount"></div>
-
       <!-- Dual-Pane 54/46 Workspace -->
       <div class="elab-arc-dual-pane side-by-side-grid" id="sideBySideDualPane">
-        <!-- LEFT PANE MOUNT: eLabFTW Notebooks & Resources (reparented live from #elabftwClassicMount) -->
-        <div id="sideBySideElabMount" class="d-flex flex-column min-w-0"></div>
+        <!-- LEFT COLUMN: eLabFTW Search Toolbar + Notebooks & Resources (reparented live from #elabftwClassicMount) -->
+        <div id="sideBySideElabColumn" class="d-flex flex-column min-w-0">
+          <div id="sideBySideHeaderMount"></div>
+          <div id="sideBySideElabMount" class="d-flex flex-column flex-grow-1 min-w-0"></div>
+        </div>
 
         <!-- RIGHT PANE: Drill-Down ARC Selector List -> ARC File Explorer & Sync Inspector -->
         <aside class="workbench-pane arc-side-pane" id="arcSidePane" aria-label="ARC repositories and file explorer">
@@ -2433,7 +2433,7 @@ video {
   <script type="module" src="./js/modules/llm-consent-store.js?v=20260819a"></script>
 
   <!-- Application code (order matters - load after DOM and libraries) -->
-  <script src="./js/MEMfsGUI1006.js?v=20261208g" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/MEMfsGUI1006.js?v=20261208h" type="text/javascript" charset="utf-8"></script>
 
   <!-- Diff libraries for canonical JSON metadata & ISA table comparison -->
   <script src="./js/vendor/daff.min.js?v=1.4.2"></script>
@@ -2444,7 +2444,7 @@ video {
   <script src="./js/modules/sync-state-20261130.js?v=20261204d" type="text/javascript" charset="utf-8"></script>
   <!-- Pushes to the DataHUB without ever forcing: a rejected push is merged and retried -->
   <script src="./js/modules/git-safe-push-20261130.js?v=20261130" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/isa-generation-20260422-1145.js?v=20261208c" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/isa-generation-20260422-1145.js?v=20261208h" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/isa-enrichment-20260504.js?v=20261208c" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/llm-service20260504.js?v=20261208e" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/extra-fields-handler.js?v=20261205a" type="text/javascript" charset="utf-8"></script>

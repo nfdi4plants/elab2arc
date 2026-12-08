@@ -1952,6 +1952,26 @@ display: block;
 /* Side-by-Side Tab: ARC Repo List (View 1) & Drill-Down File Explorer (View 2) */
 .side-by-side-grid {
   grid-template-columns: minmax(0, 54fr) minmax(360px, 46fr);
+  align-items: start;
+}
+
+#sideBySideHeaderMount .workbench-toolbar {
+  padding: 0.5rem 0.65rem;
+  gap: 0.45rem;
+  margin-bottom: 0.55rem !important;
+}
+
+#sideBySideHeaderMount #elabSearch {
+  max-width: 190px;
+  min-width: 130px;
+}
+
+#sideBySideHeaderMount #elabColumnChips {
+  display: none !important;
+}
+
+#sideBySideElabMount #elabEntriesPane {
+  flex: 1 1 auto;
 }
 
 .arc-side-repo-table th {

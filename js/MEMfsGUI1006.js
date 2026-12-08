@@ -100,6 +100,8 @@ function getFolderLinkedElabId(folderPath) {
     const candidates = [
         `${folderPath}/conversion_metadata.json`,
         `${folderPath}/sync.json`,
+        `${folderPath}/elab2arc-metadata/latest.json`,
+        `${folderPath}/elab2arc-metadata/sync.json`,
         `${folderPath}/protocols/conversion_metadata.json`,
         `${folderPath}/protocols/latest.json`
     ];
@@ -107,7 +109,8 @@ function getFolderLinkedElabId(folderPath) {
         try {
             if (fs && fs.existsSync(c)) {
                 const parsed = JSON.parse(fs.readFileSync(c, 'utf8'));
-                const id = parsed?.source_id || parsed?.elab_id || parsed?.elabId || parsed?.entry_id || parsed?.experiment_id
+                const id = parsed?.source_id || parsed?.elab_id || parsed?.elabId || parsed?.entry_id || parsed?.entryId
+                    || parsed?.experiment_id || parsed?.source?.id || parsed?.metadata?.elabid
                     || (Array.isArray(parsed?.entries) && parsed.entries[0]?.id);
                 if (id) return String(id);
             }
@@ -204,7 +207,8 @@ function scanActiveArcIntelligence() {
                     if (lower === 'conversion_metadata.json' || lower === 'sync.json' || lower === 'latest.json') {
                         try {
                             const data = JSON.parse(fs.readFileSync(full, 'utf8'));
-                            const id = data?.source_id || data?.elab_id || data?.elabId || data?.entry_id || data?.experiment_id;
+                            const id = data?.source_id || data?.elab_id || data?.elabId || data?.entry_id || data?.entryId
+                                || data?.experiment_id || data?.source?.id || data?.metadata?.elabid;
                             if (id) linkedElabIds.add(String(id));
                             if (Array.isArray(data?.entries)) {
                                 data.entries.forEach(en => { if (en?.id) linkedElabIds.add(String(en.id)); });
