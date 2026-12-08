@@ -90,11 +90,12 @@
   };
 
   function round1(n) {
-    return Math.round(Number(n || 0) * 10) / 10;
+    const num = Number(n);
+    return Number.isFinite(num) ? Math.round(num * 10) / 10 : 0;
   }
 
   function cleanRoot(repoRoot) {
-    return String(repoRoot || '').replace(/\/+$/, '');
+    return String(repoRoot || '').trim().replace(/\/+$/, '');
   }
 
   function safeExists(fsImpl, p) {
@@ -107,8 +108,9 @@
 
   function safeReaddir(fsImpl, p) {
     try {
-      if (!safeExists(fsImpl, p)) return [];
-      return fsImpl.readdirSync(p) || [];
+      if (!safeExists(fsImpl, p) || typeof fsImpl.readdirSync !== 'function') return [];
+      const entries = fsImpl.readdirSync(p);
+      return Array.isArray(entries) ? entries : [];
     } catch (_) {
       return [];
     }
@@ -145,11 +147,26 @@
     return '';
   }
 
+  function parseIsaJsonInput(isaJson) {
+    if (!isaJson) return null;
+    if (typeof isaJson === 'string') {
+      const trimmed = isaJson.trim();
+      if (!trimmed) return null;
+      try {
+        const parsed = JSON.parse(trimmed);
+        return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : null;
+      } catch (_) {
+        return null;
+      }
+    }
+    return (typeof isaJson === 'object' && !Array.isArray(isaJson)) ? isaJson : null;
+  }
+
   /**
    * Layer 1: Inspect an ISA-JSON object (exact mirror of evaluate_fair.py inspect_isa_json).
    */
   function inspectIsaJson(isaJson) {
-    const data = (isaJson && typeof isaJson === 'object') ? isaJson : null;
+    const data = parseIsaJsonInput(isaJson);
     const structuralErrors = [];
 
     if (!data) {
@@ -165,6 +182,15 @@
         unit_annotations: 0,
         term_annotations: 0,
         non_role_term_annotations: 0,
+        obsolete_accessions: 0,
+        orphan_term_sources: 0,
+        ungrounded_userterm_units: 0,
+        ontology_hygiene: {
+          clean: true,
+          obsolete_accessions: 0,
+          orphan_term_sources: 0,
+          ungrounded_userterm_units: 0
+        },
         ontology_sources: 0,
         ontology_source_names: [],
         domain_ontology_sources: [],
@@ -229,8 +255,13 @@
         ungroundedUserTermUnits++;
       }
     }
+    const visited = typeof WeakSet === 'function' ? new WeakSet() : null;
     function walkTerms(obj, inRoles, parentKey) {
       if (!obj || typeof obj !== 'object') return;
+      if (visited) {
+        if (visited.has(obj)) return;
+        visited.add(obj);
+      }
       if (Array.isArray(obj)) {
         for (const item of obj) walkTerms(item, inRoles, parentKey);
         return;
@@ -263,6 +294,19 @@
         samples += a.materials.samples.length;
       }
     }
+    // Raw ARCtrl Investigation.toISAJsonString() may embed protocols on assay processSequence[].executesProtocol
+    // without duplicating them in study.protocols until enrichment runs.
+    if (protocols === 0 && processes.length > 0) {
+      const seenProtoIds = new Set();
+      for (const p of processes) {
+        const ep = p && p.executesProtocol;
+        if (ep && typeof ep === 'object') {
+          const key = String(ep['@id'] || ep.name || '').trim();
+          if (key) seenProtoIds.add(key);
+        }
+      }
+      protocols = seenProtoIds.size;
+    }
 
     const ontoArr = Array.isArray(data.ontologySourceReferences) ? data.ontologySourceReferences : [];
     const ontologySourceNames = ontoArr
@@ -280,7 +324,7 @@
       lastName: String((c && c.lastName) || '').trim(),
       email: String((c && c.email) || '').trim(),
       affiliation: String((c && c.affiliation) || '').trim(),
-      orcid: extractOrcidFromComments(c && c.comments)
+      orcid: extractOrcidFromComments(c && c.comments) || String((c && c.orcid) || '').trim()
     }));
 
     return {
@@ -321,8 +365,33 @@
    * and conversion provenance metadata.
    */
   function inspectArcArtifacts(fsImpl, repoRoot, isaStats) {
-    const rootDir = cleanRoot(repoRoot);
+    const rawRoot = String(repoRoot || '').trim();
+    const rootDir = cleanRoot(rawRoot);
     const stats = isaStats || {};
+    const statsAssayCount = Number.isFinite(Number(stats.assays)) ? Math.max(0, Number(stats.assays)) : 0;
+
+    if (!fsImpl || !rawRoot) {
+      return {
+        skeletonPresent: false,
+        hasValidationPkg: false,
+        hasArcSummary: false,
+        hasInvestigation: false,
+        hasLicenseFile: false,
+        metadataLicense: '',
+        investigationTitle: String(stats.investigation_title || '').trim(),
+        investigationDescription: String(stats.investigation_description || '').trim(),
+        contacts: Array.isArray(stats.contacts) ? stats.contacts : [],
+        assayDirCount: 0,
+        assayCount: statsAssayCount,
+        assayXlsxCount: 0,
+        protocolFileCount: 0,
+        metadataRecordCount: 0,
+        syncRecordCount: 0,
+        detectedSource: '',
+        llmUsedAny: false
+      };
+    }
+
     const skeletonDirs = ['assays', 'studies', 'workflows', 'runs'];
     const skeletonPresent = skeletonDirs.every(d => safeIsDir(fsImpl, `${rootDir}/${d}`));
     const hasValidationPkg =
@@ -367,20 +436,21 @@
       ];
       for (const mp of metaCandidates) {
         if (!safeExists(fsImpl, mp)) continue;
-        metadataRecordCount++;
         const raw = safeReadText(fsImpl, mp);
         try {
           const parsed = JSON.parse(raw);
-          if (parsed && parsed.llm && parsed.llm.enabled) llmUsedAny = true;
+          if (!parsed || typeof parsed !== 'object') continue;
+          metadataRecordCount++;
+          if (parsed.llm && parsed.llm.enabled) llmUsedAny = true;
           const inst = String(
-            (parsed && parsed.elabftw && parsed.elabftw.instance) ||
-            (parsed && parsed.source && parsed.source.system) ||
+            (parsed.elabftw && parsed.elabftw.instance) ||
+            (parsed.source && parsed.source.system) ||
             ''
           ).toLowerCase();
           if (inst && !detectedSource) detectedSource = inst;
           const lic = String(
-            (parsed && parsed.license) ||
-            (parsed && parsed.elabftw && parsed.elabftw.license) ||
+            parsed.license ||
+            (parsed.elabftw && parsed.elabftw.license) ||
             ''
           ).trim();
           if (lic && !metadataLicense) metadataLicense = lic;
@@ -414,7 +484,7 @@
       }
     }
 
-    const effectiveAssayCount = Math.max(assayXlsxCount, Number(stats.assays) || 0);
+    const effectiveAssayCount = Math.max(assayXlsxCount, statsAssayCount);
     return {
       skeletonPresent,
       hasValidationPkg,
@@ -454,6 +524,9 @@
       )
     );
 
+    const assayCount = Number.isFinite(Number(art.assayCount)) ? Math.max(0, Number(art.assayCount)) : 0;
+    const protocolFileCount = Number.isFinite(Number(art.protocolFileCount)) ? Math.max(0, Number(art.protocolFileCount)) : 0;
+
     const checks = {
       arc_skeleton: Boolean(art.skeletonPresent),
       validation_packages_yml: Boolean(art.hasValidationPkg),
@@ -461,7 +534,7 @@
       investigation_title: Boolean(art.investigationTitle),
       investigation_description: Boolean(art.investigationDescription),
       complete_contact_with_orcid: validContact,
-      assay_xlsx_and_protocols: Number(art.assayCount || 0) > 0 && Number(art.protocolFileCount || 0) >= Number(art.assayCount || 0),
+      assay_xlsx_and_protocols: assayCount > 0 && protocolFileCount >= assayCount,
       license_file_present: Boolean(art.hasLicenseFile)
     };
 
@@ -660,19 +733,89 @@
    * Run full 3-layer FAIR evaluation and compute Before (Raw) -> After (Converted ARC) improvement.
    */
   function evaluateArcFair(opts) {
-    const o = opts || {};
-    const arcName = String(o.arcName || 'ARC').trim();
-    const isaStats = inspectIsaJson(o.isaJson);
-    const artifacts = o.artifacts || (o.fsImpl && o.repoRoot ? inspectArcArtifacts(o.fsImpl, o.repoRoot, isaStats) : {});
+    const o = (opts && typeof opts === 'object') ? opts : {};
+    const arcName = String(o.arcName || 'ARC').trim() || 'ARC';
+    const parsedIsa = parseIsaJsonInput(o.isaJson);
+    const isaStats = inspectIsaJson(parsedIsa);
+    const artifacts = (o.artifacts && typeof o.artifacts === 'object')
+      ? o.artifacts
+      : (o.fsImpl && o.repoRoot ? inspectArcArtifacts(o.fsImpl, o.repoRoot, isaStats) : {});
     const invenio = checkInvenioReadiness(artifacts);
 
     const baselineId = inferRawBaselineId(artifacts, o.baselineId);
     const baselineSpec = o.rawBaseline || RAW_BASELINES[baselineId] || RAW_BASELINES.elabftw_freetext;
 
-    const rawScores = scoreRawBaseline(baselineSpec, Boolean(artifacts.metadataLicense));
-    const arcScores = scoreConvertedArc(isaStats, artifacts, Boolean(o.isLive));
+    const hasArcArtifacts = Boolean(
+      artifacts && (
+        artifacts.hasInvestigation ||
+        artifacts.skeletonPresent ||
+        Number(artifacts.assayDirCount || 0) > 0 ||
+        Number(artifacts.assayCount || 0) > 0 ||
+        Number(artifacts.metadataRecordCount || 0) > 0 ||
+        Number(artifacts.syncRecordCount || 0) > 0
+      )
+    );
 
+    const rawScores = scoreRawBaseline(baselineSpec, Boolean(artifacts.metadataLicense));
     const beforeSummary = summarizeScores(rawScores);
+
+    // Pre-clone / empty-workspace guard: never fabricate a 50% score when no ARC exists yet.
+    if (!o.isLive && !parsedIsa && !hasArcArtifacts) {
+      const zeroScores = {};
+      for (const ind of INDICATORS) zeroScores[ind.code] = 0;
+      const guidance = 'Select a target ARC in the ARC tab (or convert an eLabFTW entry first) so isa.investigation.xlsx and assays/ are present, then run FAIR Evaluation again.';
+      const emptyPillars = PILLARS.map(p => ({
+        key: p.key,
+        name: p.name,
+        beforePct: beforeSummary.pillars[p.key].pct,
+        afterPct: 0,
+        deltaPct: 0
+      }));
+      const emptyIndicators = INDICATORS.map(ind => ({
+        code: ind.code,
+        pillar: ind.pillar,
+        label: ind.label,
+        before: Number(rawScores[ind.code] || 0),
+        after: 0,
+        delta: 0,
+        note: 'No cloned or converted ARC found in workspace yet.'
+      }));
+      return {
+        ok: false,
+        code: 'NO_ARC_DATA',
+        error: `No cloned or converted ARC found for "${arcName}". ${guidance}`,
+        guidance,
+        evaluatedAt: new Date().toISOString(),
+        arcName,
+        conversionMode: 'none',
+        baseline: {
+          id: baselineId,
+          label: baselineSpec.label || baselineId
+        },
+        before: {
+          overallPct: beforeSummary.overallPct,
+          scores: rawScores
+        },
+        after: {
+          overallPct: 0,
+          scores: zeroScores
+        },
+        improvement: {
+          overallDeltaPct: 0,
+          improvedIndicators: 0,
+          passingIndicators: 0,
+          partialIndicators: 0,
+          totalIndicators: INDICATORS.length
+        },
+        pillars: emptyPillars,
+        indicators: emptyIndicators,
+        isa: isaStats,
+        invenio,
+        benchmark20Arc: BENCHMARK_20_ARC
+      };
+    }
+
+    const arcScores = scoreConvertedArc(isaStats, artifacts, Boolean(o.isLive));
     const afterSummary = summarizeScores(arcScores);
     const overallDeltaPct = round1(afterSummary.overallPct - beforeSummary.overallPct);
 

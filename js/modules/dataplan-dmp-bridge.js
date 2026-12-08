@@ -209,6 +209,69 @@
   // ---------------------------------------------------------------------------
   let rpcCounter = 1;
 
+  function parseMcpSsePayload(text) {
+    const lines = String(text || '').split(/\r?\n/);
+    let lastParsed = null;
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line.startsWith('data:')) continue;
+      const payload = line.slice(5).trim();
+      if (!payload || payload === '[DONE]') continue;
+      try {
+        const obj = JSON.parse(payload);
+        if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+          lastParsed = obj;
+        }
+      } catch (_) {}
+    }
+    return lastParsed;
+  }
+
+  async function readMcpJsonRpcResponse(resp) {
+    const contentType = String(resp && resp.headers && typeof resp.headers.get === 'function'
+      ? (resp.headers.get('content-type') || '')
+      : '').toLowerCase();
+
+    let rpc = null;
+    if (typeof resp.text === 'function') {
+      let rawText = '';
+      try {
+        rawText = await resp.text();
+      } catch (readErr) {
+        throw new Error(`Failed to read DataPLAN MCP response body: ${readErr?.message || readErr}`);
+      }
+      const trimmed = String(rawText || '').trim();
+      if (!trimmed) {
+        throw new Error('DataPLAN MCP returned an empty response body');
+      }
+      if (contentType.includes('text/event-stream') || trimmed.startsWith('event:') || trimmed.startsWith('data:')) {
+        rpc = parseMcpSsePayload(trimmed);
+        if (!rpc) {
+          throw new Error('DataPLAN MCP returned malformed SSE payload (no valid JSON-RPC data event)');
+        }
+      } else {
+        try {
+          rpc = JSON.parse(trimmed);
+        } catch (parseErr) {
+          throw new Error(`DataPLAN MCP returned malformed JSON: ${parseErr.message}`);
+        }
+      }
+    } else if (typeof resp.json === 'function') {
+      try {
+        rpc = await resp.json();
+      } catch (parseErr) {
+        throw new Error(`DataPLAN MCP returned malformed JSON: ${parseErr?.message || parseErr}`);
+      }
+    } else {
+      throw new Error('DataPLAN MCP response does not expose text() or json()');
+    }
+
+    if (!rpc || typeof rpc !== 'object' || Array.isArray(rpc)) {
+      throw new Error('DataPLAN MCP returned an invalid JSON-RPC object');
+    }
+    return rpc;
+  }
+
   async function callDataplanMcpTool(toolName, args = {}, opts = {}) {
     const endpoint = validateMcpUrl(opts.mcpUrl);
     const fetchFn = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
@@ -232,32 +295,72 @@
 
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
     const timeoutMs = Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : 60000;
-    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
-    const signal = opts.signal || (controller ? controller.signal : undefined);
+    let timedOut = false;
+    const onExternalAbort = () => {
+      if (controller && !controller.signal.aborted) controller.abort();
+    };
+    if (opts.signal && controller) {
+      if (opts.signal.aborted) {
+        controller.abort();
+      } else if (typeof opts.signal.addEventListener === 'function') {
+        opts.signal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+    }
+    const timer = controller
+      ? setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, timeoutMs)
+      : null;
+    const signal = controller ? controller.signal : opts.signal;
 
     try {
-      const resp = await fetchFn(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json, text/event-stream',
-          'MCP-Protocol-Version': MCP_PROTOCOL_VERSION
-        },
-        body: JSON.stringify(payload),
-        signal
-      });
-      if (!resp.ok) {
-        const bodyText = await resp.text().catch(() => '');
-        throw new Error(`DataPLAN MCP HTTP ${resp.status}: ${bodyText.slice(0, 200)}`);
+      let resp;
+      try {
+        resp = await fetchFn(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json, text/event-stream',
+            'MCP-Protocol-Version': MCP_PROTOCOL_VERSION
+          },
+          body: JSON.stringify(payload),
+          signal
+        });
+      } catch (fetchErr) {
+        if (timedOut) {
+          const err = new Error(`DataPLAN MCP request timed out after ${timeoutMs}ms (${endpoint})`);
+          err.code = 'MCP_TIMEOUT';
+          throw err;
+        }
+        if (opts.signal?.aborted || fetchErr?.name === 'AbortError') {
+          const err = new Error(`DataPLAN MCP request was aborted (${endpoint})`);
+          err.code = 'MCP_ABORTED';
+          throw err;
+        }
+        const err = new Error(`DataPLAN MCP network/CORS error (${endpoint}): ${fetchErr?.message || fetchErr}`);
+        err.code = 'MCP_NETWORK_ERROR';
+        err.cause = fetchErr;
+        throw err;
       }
-      const rpc = await resp.json();
+
+      if (!resp || typeof resp !== 'object') {
+        throw new Error('DataPLAN MCP fetch returned an empty response object');
+      }
+      if (!resp.ok) {
+        const bodyText = typeof resp.text === 'function'
+          ? await resp.text().catch(() => '')
+          : '';
+        throw new Error(`DataPLAN MCP HTTP ${resp.status}: ${String(bodyText).slice(0, 200)}`);
+      }
+      const rpc = await readMcpJsonRpcResponse(resp);
       if (rpc.error) {
         const msg = rpc.error.message || JSON.stringify(rpc.error);
         const err = new Error(`DataPLAN MCP error (${rpc.error.code ?? 'rpc'}): ${msg}`);
         err.rpcCode = rpc.error.code;
         throw err;
       }
-      const res = rpc.result || {};
+      const res = (rpc.result && typeof rpc.result === 'object') ? rpc.result : {};
       if (res.isError) {
         const errText = Array.isArray(res.content) && res.content[0] && res.content[0].text
           ? res.content[0].text
@@ -277,6 +380,9 @@
       return res;
     } finally {
       if (timer) clearTimeout(timer);
+      if (opts.signal && typeof opts.signal.removeEventListener === 'function') {
+        opts.signal.removeEventListener('abort', onExternalAbort);
+      }
     }
   }
 
@@ -528,7 +634,8 @@
   }
 
   function parseInvestigationSheets(sheets) {
-    const target = sheets.find(s => s.name.toLowerCase() === 'isa_investigation') || sheets[0];
+    const safeSheets = Array.isArray(sheets) ? sheets.filter(s => s && Array.isArray(s.rows)) : [];
+    const target = safeSheets.find(s => String(s.name || '').toLowerCase() === 'isa_investigation') || safeSheets[0];
     const out = {
       title: '',
       description: '',
@@ -669,8 +776,9 @@
     const seenProtocols = new Set();
     const seenDataFiles = new Set();
 
-    for (const sheet of sheets) {
-      const lcName = sheet.name.toLowerCase();
+    for (const sheet of (Array.isArray(sheets) ? sheets : [])) {
+      if (!sheet || !Array.isArray(sheet.rows)) continue;
+      const lcName = String(sheet.name || '').toLowerCase();
       if (lcName.includes('fsworkbook') || lcName === 'swate_metadata') continue;
 
       if (lcName === 'isa_study' || lcName === 'isa_assay') {
@@ -820,6 +928,7 @@
     } catch (_) {
       return out;
     }
+    if (!Array.isArray(entries)) return out;
     for (const name of entries) {
       if (name === '.git' || name === '.elab2arc') continue;
       const full = safeJoin(dir, name);
@@ -1273,31 +1382,40 @@
   // 5. High-Level Audit & DMP Sync Workflows (Browser -> https://mcp.dataplan.top/mcp)
   // ---------------------------------------------------------------------------
   async function auditArcInMemfsAgainstDmp(opts = {}) {
-    const profile = await buildArcIsaProfileFromMemfs(opts);
-    const stored = readArcDmpFromMemfs(opts);
-    const args = {
-      arc_isa_profile: profile,
-      mode: opts.mode || 'full',
-      strict_standards: Boolean(opts.strictStandards),
-      include_suggested_fixes: opts.includeSuggestedFixes !== false
-    };
-    if (opts.dataplanDmp && typeof opts.dataplanDmp === 'object') {
-      args.dataplan_dmp = opts.dataplanDmp;
-    } else if (opts.madmp && typeof opts.madmp === 'object') {
-      args.madmp = opts.madmp;
-    } else if (stored.dataplan) {
-      args.dataplan_dmp = stored.dataplan;
-    } else if (stored.madmp) {
-      args.madmp = stored.madmp;
-    } else {
-      // Infer baseline flags locally so check_arc_against_dmp checks the ARC's actual modalities
-      args.dataplan_dmp = inferDataplanFromProfile(profile);
-    }
-    if (Array.isArray(opts.flags) && opts.flags.length > 0) {
-      args.flags = opts.flags;
+    let safeMcpUrl = '';
+    try {
+      safeMcpUrl = validateMcpUrl(opts.mcpUrl);
+    } catch (_) {
+      safeMcpUrl = String(opts.mcpUrl || '');
     }
 
+    let profile = null;
+    let stored = { found: false, path: null, format: null, dataplan: null, madmp: null, guidance: null };
     try {
+      profile = await buildArcIsaProfileFromMemfs(opts);
+      stored = readArcDmpFromMemfs(opts);
+      const args = {
+        arc_isa_profile: profile,
+        mode: opts.mode || 'full',
+        strict_standards: Boolean(opts.strictStandards),
+        include_suggested_fixes: opts.includeSuggestedFixes !== false
+      };
+      if (opts.dataplanDmp && typeof opts.dataplanDmp === 'object') {
+        args.dataplan_dmp = opts.dataplanDmp;
+      } else if (opts.madmp && typeof opts.madmp === 'object') {
+        args.madmp = opts.madmp;
+      } else if (stored.dataplan) {
+        args.dataplan_dmp = stored.dataplan;
+      } else if (stored.madmp) {
+        args.madmp = stored.madmp;
+      } else {
+        // Infer baseline flags locally so check_arc_against_dmp checks the ARC's actual modalities
+        args.dataplan_dmp = inferDataplanFromProfile(profile);
+      }
+      if (Array.isArray(opts.flags) && opts.flags.length > 0) {
+        args.flags = opts.flags;
+      }
+
       const report = await callDataplanMcpTool('check_arc_against_dmp', args, opts);
       if (report && report.terminology && Array.isArray(report.terminology.suggested_fixes)) {
         const { kept, filteredOut } = filterOntologySuggestions(report.terminology.suggested_fixes);
@@ -1306,7 +1424,7 @@
       }
       return scrub({
         ok: true,
-        mcp_url: validateMcpUrl(opts.mcpUrl),
+        mcp_url: safeMcpUrl,
         stored_dmp_found: stored.found,
         stored_dmp_path: stored.path,
         local_profile_summary: {
@@ -1322,11 +1440,12 @@
     } catch (err) {
       return scrub({
         ok: false,
-        mcp_url: validateMcpUrl(opts.mcpUrl),
-        error: err.message || String(err),
+        mcp_url: safeMcpUrl,
+        error: err && err.message ? err.message : String(err),
+        error_code: (err && err.code) || null,
         stored_dmp_found: stored.found,
         stored_dmp_path: stored.path,
-        local_profile_summary: {
+        local_profile_summary: profile ? {
           title: profile.title,
           studies: profile.studies.length,
           assays: profile.assays.length,
@@ -1334,7 +1453,7 @@
           declared_ontologies: profile.declared_ontologies,
           has_license: profile.has_license,
           has_validation_packages: profile.has_validation_packages
-        }
+        } : null
       });
     }
   }
@@ -1548,7 +1667,7 @@
     });
   }
 
-  async function postLocalAgentFeedback({ callbackUrl, nonce = '', eventType = 'result', payload = null, fetchImpl } = {}) {
+  async function postLocalAgentFeedback({ callbackUrl, nonce = '', eventType = 'result', payload = null, fetchImpl, timeoutMs = 5000 } = {}) {
     const safeUrl = validateLocalCallbackUrl(callbackUrl);
     if (!safeUrl) {
       return { ok: false, error: 'Callback URL must be an http://127.0.0.1:<port>/... or http://localhost:<port>/... loopback endpoint (port >= 1024)' };
@@ -1561,15 +1680,25 @@
       nonce: String(nonce || '')
     });
 
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const ms = Number(timeoutMs) > 0 ? Number(timeoutMs) : 5000;
+    let timedOut = false;
+    const timer = controller ? setTimeout(() => { timedOut = true; controller.abort(); }, ms) : null;
     try {
       const resp = await fetchFn(safeUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body)
+        body: JSON.stringify(body),
+        signal: controller ? controller.signal : undefined
       });
-      return { ok: resp.ok, status: resp.status, callback_url: safeUrl };
+      return { ok: Boolean(resp && resp.ok), status: resp ? resp.status : 0, callback_url: safeUrl };
     } catch (err) {
-      return { ok: false, error: err.message || String(err), callback_url: safeUrl };
+      const msg = timedOut
+        ? `Local callback timed out after ${ms}ms`
+        : (err && err.message ? err.message : String(err));
+      return { ok: false, error: msg, callback_url: safeUrl };
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 
@@ -2060,8 +2189,13 @@
     const defs = facade.listTools().map(def => ({
       ...def,
       execute: async (input) => {
-        const out = await handlers[def.name](input || {});
-        return { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }] };
+        try {
+          const out = await handlers[def.name](input || {});
+          return { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }] };
+        } catch (err) {
+          const errObj = scrub({ ok: false, error: err && err.message ? err.message : String(err) });
+          return { isError: true, content: [{ type: 'text', text: JSON.stringify(errObj, null, 2) }] };
+        }
       }
     }));
 

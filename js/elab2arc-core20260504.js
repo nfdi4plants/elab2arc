@@ -118,14 +118,64 @@ var conversionStartTime = null; // Track when conversion starts
       return isGitHub ? `${clean}/commits/main` : `${clean}/-/commits/main`;
     }
 
+    // Track the last ARC key so selecting a different ARC immediately resets View ARC
+    let _lastSelectedArcKey = '';
+
+    // Reset "View ARC" & "Trace Changes" buttons whenever a new/different ARC is selected
+    function resetViewArcButton() {
+      const btn = document.getElementById('viewArcBtn');
+      if (btn) {
+        delete btn.dataset.url;
+        btn.disabled = true;
+        btn.classList.add('disabled', 'd-none');
+        btn.style.backgroundColor = '';
+        btn.style.color = '';
+        btn.style.borderColor = '';
+      }
+      const traceBtn = document.getElementById('traceChangesBtn');
+      if (traceBtn) {
+        delete traceBtn.dataset.url;
+        traceBtn.disabled = true;
+        traceBtn.classList.add('disabled', 'd-none');
+        traceBtn.style.backgroundColor = '';
+        traceBtn.style.color = '';
+        traceBtn.style.borderColor = '';
+      }
+      window._lastConversionFileUrl = null;
+      const postConvViewBtn = document.getElementById('postConvViewArcBtn');
+      if (postConvViewBtn) {
+        postConvViewBtn.disabled = true;
+        postConvViewBtn.onclick = null;
+      }
+      const postConvSec = document.getElementById('postConversionSection');
+      if (postConvSec) {
+        postConvSec.classList.add('d-none');
+      }
+    }
+    window.resetViewArcButton = resetViewArcButton;
+
+    function notifyArcSelectionChanged(nextArcKey) {
+      const normalized = String(nextArcKey || '').trim().replace(/\.git$/i, '').replace(/\/+$/, '');
+      if (normalized !== _lastSelectedArcKey) {
+        _lastSelectedArcKey = normalized;
+        resetViewArcButton();
+      }
+    }
+
     // Helper to manage "View ARC" and "Trace Changes" button states
     function setViewArcBtnState(enabled, url = null, traceUrl = null) {
       const btn = document.getElementById('viewArcBtn');
       if (btn) {
-        if (url) btn.dataset.url = url;
-        btn.disabled = !enabled;
-        btn.classList.toggle('disabled', !enabled);
-        if (enabled) {
+        if (url) {
+          btn.dataset.url = url;
+        } else if (!enabled) {
+          delete btn.dataset.url;
+        }
+        const canShow = Boolean(enabled && btn.dataset.url);
+        btn.disabled = !canShow;
+        btn.classList.toggle('disabled', !canShow);
+        btn.classList.toggle('d-none', !canShow);
+        if (canShow) {
           btn.style.backgroundColor = '#28a745';
           btn.style.color = 'white';
           btn.style.borderColor = '#28a745';
@@ -137,11 +187,16 @@ var conversionStartTime = null; // Track when conversion starts
       }
       const traceBtn = document.getElementById('traceChangesBtn');
       if (traceBtn) {
-        const resolvedTrace = traceUrl || deriveTraceChangesUrl(url || (btn && btn.dataset.url) || '');
-        if (resolvedTrace) traceBtn.dataset.url = resolvedTrace;
-        const canEnable = Boolean(enabled && (traceBtn.dataset.url || resolvedTrace));
+        if (!enabled && !url && !traceUrl) {
+          delete traceBtn.dataset.url;
+        } else {
+          const resolvedTrace = traceUrl || deriveTraceChangesUrl(url || (btn && btn.dataset.url) || '');
+          if (resolvedTrace) traceBtn.dataset.url = resolvedTrace;
+        }
+        const canEnable = Boolean(enabled && traceBtn.dataset.url);
         traceBtn.disabled = !canEnable;
         traceBtn.classList.toggle('disabled', !canEnable);
+        traceBtn.classList.toggle('d-none', !canEnable);
         if (canEnable) {
           traceBtn.style.backgroundColor = '#0d6efd';
           traceBtn.style.color = 'white';
@@ -2343,6 +2398,7 @@ CC BY 4.0
 
     const createNewArc = async () => {
       try {
+        resetViewArcButton();
         loading.show();
         const rawInput = document.getElementById("projectnameInput")?.value || '';
         const projectName = sanitizeArcProjectSlug(rawInput);
@@ -2630,6 +2686,7 @@ CC BY 4.0
       const name = button.dataset.name != null ? button.dataset.name : '';
       const url = button.dataset.url != null ? button.dataset.url : '';
       if (action === 'select-assay' || action === 'select-study') {
+        notifyArcSelectionChanged(url || name);
         const folder = action === 'select-assay' ? 'assays' : 'studies';
         const target = `${name}/${folder}`;
         const arcLabel = action === 'select-assay' ? name : `${name}/studies`;
@@ -2640,7 +2697,11 @@ CC BY 4.0
           document.getElementById('gitlabInfo').textContent = url;
           document.getElementById('arcInfo').textContent = arcLabel;
         }
+        if (typeof window.syncSideBySideArcPaneForSelection === 'function') {
+          window.syncSideBySideArcPaneForSelection(name, url);
+        }
       } else if (action === 'clone-arc') {
+        notifyArcSelectionChanged(url || name);
         cloneARCWithLoading(url, name);
       }
     }
@@ -2776,6 +2837,10 @@ CC BY 4.0
 
         // Insert the generated table HTML into the DOM
         document.getElementById("userProjectsTable").innerHTML = tableHTML;
+        // Sync side-by-side ARC selector dropdown in eLabFTW workbench
+        if (typeof window.syncSideBySideArcSelector === 'function') {
+          window.syncSideBySideArcSelector();
+        }
         // The rows carry their data in data-* attributes, so the table needs one
         // delegated listener (bound once, on the container).
         initProjectListButtons();
@@ -2857,6 +2922,106 @@ CC BY 4.0
         }
       }
     }
+    function renderElabWorkbenchRows(entries, typeKey, config, opts = {}) {
+      if (!Array.isArray(entries) || !config) return '';
+      const previewCache = opts.previewCache || null;
+      const syncStatusMap = opts.syncStatusMap || null;
+      const normType = String(typeKey || '').toLowerCase();
+      const safeType = escapeSyncHtml(typeKey);
+      const shortPrefix = escapeSyncHtml(config.short || '');
+      const typeBadgeClass = normType === 'resource'
+        ? 'bg-info-subtle text-info-emphasis border border-info-subtle'
+        : 'bg-primary-subtle text-primary-emphasis border border-primary-subtle';
+      const rows = [];
+
+      for (const entry of entries) {
+        if (!entry || !entry.id) continue;
+        const numId = Number(String(entry.id).trim());
+        const numericId = Number.isSafeInteger(numId) && numId > 0 ? numId : null;
+        const safeIdAttr = escapeSyncHtml(numericId !== null ? numericId : entry.id);
+        const checkboxId = `check${shortPrefix}${safeIdAttr}`;
+        const statusKey = `${normType}:${safeIdAttr}`;
+        const rowSyncStatus = syncStatusMap ? syncStatusMap[statusKey] : '';
+        const syncBadgeHtml = renderInlineSyncStatusBadge(rowSyncStatus);
+
+        const reviewBtn = config.hasPreview
+          ? `<button class="elab-inline-review-btn" type="button"
+                      data-bs-toggle="modal"
+                      data-bs-target="#elabPreviewCanvas"
+                      data-id="${safeIdAttr}"
+                      data-type="${safeType}"
+                      id="preview${shortPrefix}${safeIdAttr}"
+                      onclick="elabPreview(this)"
+                      title="Review &amp; preview eLabFTW entry">
+                Review
+              </button>`
+          : '';
+
+        const hasCachedGraph = !!(previewCache && previewCache[entry.id]);
+        const graphBtn = (config.hasPreview && numericId !== null)
+          ? `<button class="btn btn-sm btn-outline-primary py-0 px-1${hasCachedGraph ? '' : ' d-none'}" type="button"
+                      data-id="${numericId}"
+                      data-type="${safeType}"
+                      id="graph${shortPrefix}${numericId}"
+                      onclick="openPreviewGraph(${numericId})"
+                      title="View pre-conversion LLM graph">
+                🔮
+              </button>`
+          : '';
+
+        const extraDiv = config.hasPreview
+          ? `<div class="elab-linked-slot" id="linked${safeType}${safeIdAttr}"></div>`
+          : '';
+
+        rows.push(`
+            <tr class="elab-entry-row" data-entry-type="${safeType}" data-entry-id="${safeIdAttr}">
+              <th scope="row" class="elab-col-type" data-col="type" data-label="Type"><span class="badge ${typeBadgeClass} fw-normal">${escapeSyncHtml(config.displayName)}</span></th>
+              <td class="elab-col-id font-monospace text-muted" data-col="id" data-label="ID">${safeIdAttr}</td>
+              <td class="elab-col-name" data-col="name" data-label="Name">
+                <div class="elab-title-inline-wrap">
+                  <div class="elab-title-main">
+                    <a class="elab-title-link" href="javascript:void(0)" onclick="elabPreview(this)" data-id="${safeIdAttr}" data-type="${safeType}">${escapeSyncHtml(entry.title)}</a>
+                    <span class="elab-inline-sync-slot" data-sync-key="${escapeSyncHtml(statusKey)}">${syncBadgeHtml}</span>
+                  </div>
+                  <div class="elab-inline-actions">
+                    <label class="elab-inline-select-pill" for="${checkboxId}">
+                      <input class="form-check-input" type="checkbox"
+                            data-id="${safeIdAttr}"
+                            data-type="${safeType}"
+                            id="${checkboxId}"
+                            onchange="addidToText(this)"
+                            value="option1">
+                      <span class="elab-inline-sel-label">Select</span>
+                    </label>
+                    ${reviewBtn}
+                    ${graphBtn}
+                  </div>
+                </div>
+                ${extraDiv}
+              </td>
+              <td class="elab-col-date text-nowrap text-muted" data-col="date" data-label="Date">${escapeSyncHtml(entry.date)}</td>
+              <td class="elab-col-author text-muted" data-col="author" data-label="Author">${escapeSyncHtml(entry.fullname)}</td>
+            </tr>
+          `);
+      }
+      return rows.join('');
+    }
+    window.renderElabWorkbenchRows = renderElabWorkbenchRows;
+
+    function renderInlineSyncStatusBadge(status) {
+      const norm = String(status || '').toLowerCase();
+      if (norm === 'changed' || norm === 'modified') {
+        return '<span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle fw-normal" style="font-size:0.7rem;">Modified</span>';
+      }
+      if (norm === 'unchanged' || norm === 'synced' || norm === 'already converted') {
+        return '<span class="badge bg-success-subtle text-success border border-success-subtle fw-normal" style="font-size:0.7rem;">Synced</span>';
+      }
+      if (norm === 'new') {
+        return '<span class="badge bg-info-subtle text-info-emphasis border border-info-subtle fw-normal" style="font-size:0.7rem;">New</span>';
+      }
+      return '';
+    }
+
     window.fillElabTable = async (query = "?order=id&sort=des&scope=1&limit=99", tableid = "elabTable", action = "update", typeConfig = window.typeConfig, targetId) => {
       try {
         // Define the API endpoint for fetching user-related projects
@@ -2894,78 +3059,11 @@ CC BY 4.0
               data = results;
             }
 
-            if (window.Elab2ArcTables && window.Elab2ArcTables.renderElabTableRows) {
-              tableHTML += window.Elab2ArcTables.renderElabTableRows(data, typeKey, config, {
-                previewCache: window._previewLLMCache
-              });
-              return;
-            }
-            data.forEach((entry) => {
-              if (!entry.id) return; // Skip invalid entries
-              //if ( !(targetId==undefined || entry.id == targetId) ) return; // Skip invalid entries
-              const checkboxId = `check${config.short}${entry.id}`;
-              const previewBtn = config.hasPreview
-                ? `<button class="btn btn-sm " type="button"
-                            data-bs-toggle="offcanvas"
-                            data-bs-target="#elabPreviewCanvas"
-                            aria-controls="elabPreviewCanvas"
-                            data-id="${entry.id}"
-                            data-type="${typeKey}"
-                            id="preview${config.short}${entry.id}"
-                            onclick="elabPreview(this)"
-                            >
-                      Preview
-                    </button>`
-                : '';
-
-              const hasCachedGraph = window._previewLLMCache && window._previewLLMCache[entry.id];
-              const graphBtn = config.hasPreview
-                ? `<button class="btn btn-sm btn-outline-primary ms-1${hasCachedGraph ? '' : ' d-none'}" type="button"
-                            data-id="${entry.id}"
-                            data-type="${typeKey}"
-                            id="graph${config.short}${entry.id}"
-                            onclick="openPreviewGraph(${entry.id})"
-                            title="View pre-conversion LLM graph"
-                            >
-                      🔮
-                    </button>`
-                : '';
-
-              const extraDiv = config.hasPreview
-                ? `<div class="elab-linked-slot" id="linked${typeKey}${entry.id}"></div>`
-                : '';
-
-              tableHTML += `
-                  <tr class="elab-entry-row">
-                    <th scope="row" class="elab-col-type" data-label="Type">${config.displayName}</th>
-                    <td class="elab-col-id" data-label="ID">${escapeSyncHtml(entry.id)}</td>
-                    <td class="elab-col-name" data-label="Name"><a href="javascript:void(0)" onclick="elabPreview(this)" data-id="${escapeSyncHtml(entry.id)}" data-type="${typeKey}">${escapeSyncHtml(entry.title)}</a></td>
-                    <td class="elab-col-date" data-label="Date">${escapeSyncHtml(entry.date)}</td>
-                    <td class="elab-col-author" data-label="Author">${escapeSyncHtml(entry.fullname)}</td>
-                    <td class="elab-col-actions" data-label="Actions">
-                      <div class="elab-action-bar">
-                        <div class="form-check form-check-inline elab-select-check">
-                          <input class="form-check-input" type="checkbox"
-                                data-id="${entry.id}"
-                                data-type="${typeKey}"
-                                id="${checkboxId}"
-                                onchange="addidToText(this)"
-                                value="option1">
-                          <label class="form-check-label" for="${checkboxId}"><span class="elab-select-text">Select</span></label>
-                        </div>
-                        <div class="elab-action-btns">
-                          ${previewBtn}
-                          ${graphBtn}
-                        </div>
-                      </div>
-                      ${extraDiv}
-                    </td>
-                  </tr>
-                `;
+            tableHTML += renderElabWorkbenchRows(data, typeKey, config, {
+              previewCache: window._previewLLMCache,
+              syncStatusMap: window._elabSyncStatusMap || null
             });
           });
-          // document.getElementById('your-table-body').innerHTML = tableHTML;
-
           return tableHTML;
         };
 
@@ -2987,6 +3085,12 @@ CC BY 4.0
             default:
               break;
           }
+        }
+        if (typeof window.syncElabInlineSelectionStyles === 'function') {
+          window.syncElabInlineSelectionStyles();
+        }
+        if (typeof window.applyElabColumnPrefs === 'function') {
+          window.applyElabColumnPrefs();
         }
 
 
@@ -3824,7 +3928,15 @@ Date: ${timestamp}`;
     function providerConsentGiven(provider) {
       const info = CLOUD_LLM_PROVIDERS[provider];
       if (!info) return true; // local providers need no consent
-      return !!window.Elab2ArcConsentStore.getState().consent[info.group];
+      if (window.Elab2ArcConsentStore && typeof window.Elab2ArcConsentStore.getState === 'function') {
+        return !!window.Elab2ArcConsentStore.getState().consent[info.group];
+      }
+      try {
+        return window.localStorage.getItem(`llmCloudConsent_${provider}`) === 'true'
+          || window.localStorage.getItem(`llmCloudConsent_${info.group}`) === 'true';
+      } catch (_) {
+        return false;
+      }
     }
 
     // The status row's only render path. Registered as a store subscriber (see
@@ -3834,7 +3946,7 @@ Date: ${timestamp}`;
       const row = document.getElementById('llmConsentStatusRow');
       const checkbox = document.getElementById('llmConsentStatusCheckbox');
       const label = document.getElementById('llmConsentStatusLabel');
-      if (!row || !checkbox) return;
+      if (!row || !checkbox || !window.Elab2ArcConsentStore || typeof window.Elab2ArcConsentStore.getState !== 'function') return;
       const { provider, consent } = window.Elab2ArcConsentStore.getState();
       const info = CLOUD_LLM_PROVIDERS[provider];
       if (!info) {
@@ -3986,7 +4098,7 @@ Date: ${timestamp}`;
       if (enableSwitch && apiKeyContainer) {
         if (enableSwitch.checked) {
           // Gate on cloud-LLM privacy consent before actually using the service
-          const activeProvider = window.Elab2ArcConsentStore.getState().provider;
+          const activeProvider = window.Elab2ArcConsentStore?.getState?.()?.provider || window.localStorage.getItem('llmApiProvider') || 'dataplan';
           if (!providerConsentGiven(activeProvider)) {
             // requestCloudLlmConsent() calls store.setConsent() on accept, which
             // the status row's subscription already renders - no manual sync call.
@@ -4006,7 +4118,7 @@ Date: ${timestamp}`;
           }
 
           // Get the selected provider
-          const provider = window.Elab2ArcConsentStore.getState().provider;
+          const provider = window.Elab2ArcConsentStore?.getState?.()?.provider || window.localStorage.getItem('llmApiProvider') || 'dataplan';
 
           // Show/hide fields based on provider
           if (provider === 'together') {
@@ -4195,8 +4307,10 @@ Date: ${timestamp}`;
       // instead of relying on every provider/consent-changing call site to
       // remember to call a manual sync function. Render once immediately for
       // the initial state, then on every subsequent store change.
-      window.Elab2ArcConsentStore.subscribe(renderConsentStatusUI);
-      renderConsentStatusUI();
+      if (window.Elab2ArcConsentStore && typeof window.Elab2ArcConsentStore.subscribe === 'function') {
+        window.Elab2ArcConsentStore.subscribe(renderConsentStatusUI);
+        renderConsentStatusUI();
+      }
 
       // Restore LLM Annotation Table switch from localStorage (only if provider is local or already consented)
       const enableDatamapSwitch = document.getElementById('enableDatamapSwitch');
@@ -4240,15 +4354,72 @@ Date: ${timestamp}`;
       }
     };
 
+    function ensureOmlxProviderOption(present) {
+      const sel = document.getElementById('llmApiProvider');
+      if (!sel) return null;
+      let opt = document.getElementById('omlxProviderOption') || sel.querySelector('option[value="omlx"]');
+      if (present) {
+        if (!opt) {
+          opt = document.createElement('option');
+          opt.id = 'omlxProviderOption';
+          opt.value = 'omlx';
+          opt.textContent = 'oMLX (Local — Apple Silicon MLX)';
+          const customOpt = sel.querySelector('option[value="custom"]');
+          if (customOpt) sel.insertBefore(opt, customOpt);
+          else sel.appendChild(opt);
+        }
+        opt.hidden = false;
+        opt.disabled = false;
+        return opt;
+      } else if (opt && sel.value !== 'omlx') {
+        opt.remove();
+        return null;
+      }
+      return opt;
+    }
+
+    window.toggleLocalModelsSection = function(forceOpen) {
+      const panel = document.getElementById('localModelsPanel');
+      const btn = document.getElementById('localModelsToggleBtn');
+      const chevron = document.getElementById('localModelsToggleChevron');
+      if (!panel) return;
+      const shouldOpen = typeof forceOpen === 'boolean' ? forceOpen : panel.classList.contains('d-none');
+      panel.classList.toggle('d-none', !shouldOpen);
+      if (btn) btn.setAttribute('aria-expanded', shouldOpen ? 'true' : 'false');
+      if (chevron) chevron.textContent = shouldOpen ? '▴' : '▾';
+      ensureOmlxProviderOption(shouldOpen);
+    };
+
+    window.toggleArcLocalModelsPanel = function(forceOpen) {
+      const panel = document.getElementById('arcLocalModelsPanel');
+      const btn = document.getElementById('arcLocalModelsToggleBtn');
+      if (!panel) return;
+      const shouldOpen = typeof forceOpen === 'boolean' ? forceOpen : panel.classList.contains('d-none');
+      panel.classList.toggle('d-none', !shouldOpen);
+      if (btn) {
+        btn.setAttribute('aria-expanded', shouldOpen ? 'true' : 'false');
+        btn.textContent = shouldOpen ? 'Local Models ▴' : 'Local Models ▾';
+      }
+    };
+
+    window.selectLocalProvider = function(provider) {
+      window.toggleLocalModelsSection(true);
+      const providerSelect = document.getElementById('llmApiProvider');
+      if (providerSelect) {
+        providerSelect.value = provider;
+        window.saveApiProvider(true);
+      } else {
+        window.localStorage.setItem('llmApiProvider', provider);
+      }
+      window.updateAgenticLocalHint();
+    };
+
     window.updateAgenticLocalHint = function() {
       const hint = document.getElementById('agenticLocalHint');
-      const agentSwitch = document.getElementById('enableAgenticModeSwitch');
       const switchBtn = document.getElementById('switchToOmlxBtn');
       if (!hint) return;
-      const isAgentic = !!(agentSwitch && agentSwitch.checked);
-      hint.classList.toggle('d-none', !isAgentic);
+      const provider = window.localStorage.getItem('llmApiProvider') || 'dataplan';
       if (switchBtn) {
-        const provider = window.localStorage.getItem('llmApiProvider') || 'dataplan';
         switchBtn.classList.toggle('d-none', provider === 'omlx');
       }
     };
@@ -4261,6 +4432,8 @@ Date: ${timestamp}`;
     };
 
     window.selectOmlxProvider = function() {
+      window.toggleLocalModelsSection(true);
+      ensureOmlxProviderOption(true);
       const providerSelect = document.getElementById('llmApiProvider');
       if (providerSelect) {
         providerSelect.value = 'omlx';
@@ -4279,6 +4452,7 @@ Date: ${timestamp}`;
       const customContainer = document.getElementById('customEndpointContainer');
       const omlxContainer = document.getElementById('omlxContainer');
       const lmstudioContainer = document.getElementById('lmstudioContainer');
+      const communityInfoBox = document.getElementById('communityServerInfoBox');
 
       // Hide all first
       togetherContainer?.classList.add('d-none');
@@ -4286,16 +4460,21 @@ Date: ${timestamp}`;
       omlxContainer?.classList.add('d-none');
       lmstudioContainer?.classList.add('d-none');
 
+      const isCommunity = !provider || provider === 'dataplan' || provider === 'dataplan-gemma';
+      if (communityInfoBox) {
+        communityInfoBox.classList.toggle('d-none', !isCommunity);
+      }
+
       // Show relevant container
       if (provider === 'together') {
         togetherContainer?.classList.remove('d-none');
       } else if (provider === 'omlx') {
+        // oMLX is only visible when Local Models is active/expanded
+        window.toggleLocalModelsSection(true);
         omlxContainer?.classList.remove('d-none');
-        // Auto-fetch models when oMLX selected
         window.fetchOmlxModels();
       } else if (provider === 'lmstudio') {
         lmstudioContainer?.classList.remove('d-none');
-        // Auto-fetch models when LM Studio selected
         window.fetchLMStudioModels();
       } else if (provider === 'custom') {
         customContainer?.classList.remove('d-none');
@@ -4313,21 +4492,34 @@ Date: ${timestamp}`;
       if (!providerSelect) return;
 
       const provider = providerSelect.value;
-      const previousProvider = window.Elab2ArcConsentStore.getState().provider;
+      const consentStore = window.Elab2ArcConsentStore && typeof window.Elab2ArcConsentStore.getState === 'function'
+        ? window.Elab2ArcConsentStore
+        : null;
+      const previousProvider = consentStore
+        ? consentStore.getState().provider
+        : (window.localStorage.getItem('llmApiProvider') || 'dataplan');
 
       // Mirror the new selection into the store immediately, synchronously,
       // *before* the consent gate below. Every subscriber (the status row)
       // re-renders right away off this - including while the consent-gate
       // promise is still pending - so the status row never shows a stale
       // provider's consent state behind an open modal deciding on a new one.
-      window.Elab2ArcConsentStore.getState().setProvider(provider);
+      if (consentStore) {
+        consentStore.getState().setProvider(provider);
+      } else {
+        window.localStorage.setItem('llmApiProvider', provider);
+      }
 
       if (userInitiated && !providerConsentGiven(provider)) {
         const accepted = await window.requestCloudLlmConsent(provider);
         if (!accepted) {
           console.log(`[Config] Cloud LLM consent declined for "${provider}", reverting to "${previousProvider}"`);
           providerSelect.value = previousProvider;
-          window.Elab2ArcConsentStore.getState().setProvider(previousProvider);
+          if (consentStore) {
+            consentStore.getState().setProvider(previousProvider);
+          } else {
+            window.localStorage.setItem('llmApiProvider', previousProvider);
+          }
           window.updateProviderVisibility(previousProvider);
           return;
         }
@@ -5764,27 +5956,48 @@ Generated by elab2ARC`
       const body = document.getElementById('syncCheckBody');
       const modalEl = document.getElementById('syncCheckModal');
       const checkBtn = document.getElementById('syncCheckBtn');
-      body.innerHTML = '<p class="text-muted">Cloning the ARC and comparing it with eLabFTW…</p>';
-      document.getElementById('syncCheckSelectBtn').disabled = true;
-      bootstrap.Modal.getOrCreateInstance(modalEl).show();
+      const inlineCheckBtn = document.getElementById('elabCheckChangesBtn');
+      const inlineWorkbench = Boolean(opts && opts.inlineWorkbench);
+      if (body) body.innerHTML = '<p class="text-muted">Cloning the ARC and comparing it with eLabFTW…</p>';
+      const selectBtn = document.getElementById('syncCheckSelectBtn');
+      if (selectBtn) selectBtn.disabled = true;
+      if (!inlineWorkbench && modalEl && window.bootstrap?.Modal) {
+        bootstrap.Modal.getOrCreateInstance(modalEl).show();
+      }
+      if (inlineWorkbench && typeof window.setArcSidePaneLoading === 'function') {
+        window.setArcSidePaneLoading(arcName, 'Cloning ARC into browser memfs & analyzing previous sync records…');
+      }
       syncCheckRunning = true;
       if (checkBtn) checkBtn.disabled = true;
+      if (inlineCheckBtn) {
+        inlineCheckBtn.disabled = true;
+        inlineCheckBtn.textContent = '⏳ Checking…';
+      }
 
       try {
         // Clone without cloneARC()'s global loading modal: Bootstrap cannot stack two modals.
         deleteAll();
         await datahubClone(gitlabURL, arcName, document.getElementById("datahubToken").value);
         refreshTree("./" + arcName);
+        setViewArcBtnState(true, gitlabURL.replace(/\.git$/, ''));
         const params = await getParameters();
         const targetPathInput = document.getElementById("targetPath");
         const targetPath = targetPathInput ? targetPathInput.value.trim() : "";
-        const extraEntries = [
+        let extraEntries = [
           ...(params.elabidList.elabExperimentid || []).filter(Boolean).map(id => ({ type: 'experiment', id })),
           ...(params.elabidList.elabResourceid || []).filter(Boolean).map(id => ({ type: 'resource', id }))
         ];
+        // In side-by-side workbench mode, if no entries are selected yet, compare all currently shown table entries
+        if (inlineWorkbench && extraEntries.length === 0) {
+          const domRows = document.querySelectorAll('#elabTable tr.elab-entry-row');
+          extraEntries = Array.from(domRows).slice(0, 50).map(tr => ({
+            type: String(tr.dataset.entryType || 'experiment').toLowerCase(),
+            id: tr.dataset.entryId
+          })).filter(item => item.id);
+        }
         const useOnlySelected = (opts && typeof opts.onlySelected === 'boolean')
           ? opts.onlySelected
-          : extraEntries.length > 0;
+          : (!inlineWorkbench && extraEntries.length > 0);
         const result = await Elab2ArcSync.collectStatuses({
           fs, gitRoot, instance: params.instance,
           fetchEntry: makeSyncEntryFetcher(params.elabtoken, params.instance),
@@ -5796,14 +6009,30 @@ Generated by elab2ARC`
           row.status === 'deleted' || row.status === 'not-found') ? row : applyConversionPolicy(row, row.id));
         window._lastSyncCheck = { arcName, instance: params.instance, ...result };
         renderSyncCheck(result);
+        if (typeof window.renderSideBySideArcPane === 'function') {
+          await window.renderSideBySideArcPane({ arcName, gitUrl: gitlabURL, syncResult: result, cloned: true });
+        }
+        if (inlineWorkbench) {
+          const changedN = result.rows.filter(r => r.status === 'changed').length;
+          const syncedN = result.rows.filter(r => r.status === 'unchanged').length;
+          const newN = result.rows.filter(r => r.status === 'new').length;
+          showSuccessToast(`ARC analyzed: ${changedN} modified, ${syncedN} synced, ${newN} new.`, 5000);
+        }
         return result;
       } catch (error) {
         console.error('[Sync] Check for changes failed:', error);
-        body.innerHTML = `<div class="alert alert-danger">Check failed: ${escapeSyncHtml(error.message || error)}</div>`;
+        if (body) body.innerHTML = `<div class="alert alert-danger">Check failed: ${escapeSyncHtml(error.message || error)}</div>`;
+        if (inlineWorkbench && typeof window.renderSideBySideArcPane === 'function') {
+          await window.renderSideBySideArcPane({ arcName, gitUrl: gitlabURL, error: error.message || String(error), cloned: false });
+        }
         return null;
       } finally {
         syncCheckRunning = false;
         if (checkBtn) checkBtn.disabled = false;
+        if (inlineCheckBtn) {
+          inlineCheckBtn.disabled = false;
+          inlineCheckBtn.textContent = '🔄 Check for Changes';
+        }
       }
     };
 
@@ -6064,8 +6293,13 @@ Generated by elab2ARC`
       if (!container) return;
       container.replaceChildren();
       if (!report || !report.ok) {
-        container.appendChild(dmpEl('div', 'alert alert-warning mb-0',
+        const box = dmpEl('div', 'alert alert-warning mb-0');
+        box.appendChild(dmpEl('div', 'fw-semibold',
           (report && report.error) ? String(report.error) : 'Could not evaluate FAIR maturity for this ARC.'));
+        if (report && report.guidance) {
+          box.appendChild(dmpEl('div', 'small mt-1', String(report.guidance)));
+        }
+        container.appendChild(box);
         return;
       }
 
@@ -6311,11 +6545,12 @@ Generated by elab2ARC`
         isaJson: lastFairEvalInput.isaJson,
         baselineId: selected === 'auto' ? undefined : selected
       });
-      window._lastFairEvaluation = report;
+      const isOk = Boolean(report && report.ok);
+      window._lastFairEvaluation = isOk ? report : null;
       const copyBtn = document.getElementById('dmpCopyFeedbackBtn');
-      if (copyBtn) copyBtn.disabled = false;
+      if (copyBtn) copyBtn.disabled = !isOk;
       const dlBtn = document.getElementById('fairDownloadJsonBtn');
-      if (dlBtn) dlBtn.disabled = false;
+      if (dlBtn) dlBtn.disabled = !isOk;
       renderFairEvaluationOutput(body, report);
       return report;
     }
@@ -6338,9 +6573,10 @@ Generated by elab2ARC`
       if (!fb) return false;
       const text = JSON.stringify(fb, null, 2);
       try {
-        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-          await navigator.clipboard.writeText(text);
+        if (!(navigator.clipboard && typeof navigator.clipboard.writeText === 'function')) {
+          throw new Error('Clipboard API unavailable');
         }
+        await navigator.clipboard.writeText(text);
         showSuccessToast(
           window._lastFairEvaluation ? 'Copied FAIR evaluation report JSON to clipboard.' : 'Copied redacted Agent Feedback JSON to clipboard.',
           4000
@@ -6368,18 +6604,54 @@ Generated by elab2ARC`
           if (lastFairEvalInput) reevaluateFairWithCurrentBaseline();
         });
       }
+      const { gitRoot } = resolveSelectedArcForFairEval();
+      const switchedArc = !gitRoot || (lastFairEvalInput && lastFairEvalInput.arcName !== gitRoot);
+      if (switchedArc) {
+        lastFairEvalInput = null;
+        window._lastFairEvaluation = null;
+      }
       const copyBtn = document.getElementById('dmpCopyFeedbackBtn');
-      if (copyBtn) copyBtn.disabled = !(window._lastFairEvaluation || window._lastAgentFeedback);
+      if (copyBtn) copyBtn.disabled = !(window._lastFairEvaluation && window._lastFairEvaluation.ok);
       const dlBtn = document.getElementById('fairDownloadJsonBtn');
-      if (dlBtn) dlBtn.disabled = !window._lastFairEvaluation;
+      if (dlBtn) dlBtn.disabled = !(window._lastFairEvaluation && window._lastFairEvaluation.ok);
+      if (!gitRoot) {
+        const body = document.getElementById('dmpAuditBody');
+        if (body) {
+          body.replaceChildren(dmpEl('div', 'alert alert-info mb-0 small',
+            'Please select a target ARC first (from the ARC dropdown or ARCs tab), then click "Run FAIR Evaluation" to inspect ISA structure, ARC 2.0 / Invenio readiness, and the Before → After FAIR improvement.'));
+        }
+      }
       bootstrap.Modal.getOrCreateInstance(modalEl).show();
 
-      const { gitRoot } = resolveSelectedArcForFairEval();
       if (opts.autoRun !== false && gitRoot && window.Elab2ArcFairEval && !fairEvalInFlight) {
         window.runDmpFairAudit();
       }
     };
     window.openFairEvaluationModal = window.openDmpAuditModal;
+
+    function hasNonEmptyArcDir(gitRoot) {
+      if (!gitRoot || typeof fs === 'undefined' || !fs || typeof fs.existsSync !== 'function') return false;
+      const dir = `./${gitRoot}`;
+      if (!fs.existsSync(dir)) return false;
+      try {
+        const entries = fs.readdirSync(dir);
+        return Array.isArray(entries) && entries.length > 0;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    function hasAssayXlsxFiles(gitRoot) {
+      if (!gitRoot || typeof fs === 'undefined' || !fs || typeof fs.existsSync !== 'function') return false;
+      const assaysBase = `./${gitRoot}/assays`;
+      if (!fs.existsSync(assaysBase)) return false;
+      try {
+        const dirs = fs.readdirSync(assaysBase) || [];
+        return dirs.some(name => fs.existsSync(`${assaysBase}/${name}/isa.assay.xlsx`));
+      } catch (_) {
+        return false;
+      }
+    }
 
     window.runDmpFairAudit = async function () {
       if (fairEvalInFlight) return null;
@@ -6391,6 +6663,12 @@ Generated by elab2ARC`
       }
       const { gitRoot, gitlabURL } = resolveSelectedArcForFairEval();
       if (!gitRoot) {
+        lastFairEvalInput = null;
+        window._lastFairEvaluation = null;
+        const copyBtn = document.getElementById('dmpCopyFeedbackBtn');
+        if (copyBtn) copyBtn.disabled = true;
+        const dlBtn = document.getElementById('fairDownloadJsonBtn');
+        if (dlBtn) dlBtn.disabled = true;
         if (body) {
           body.replaceChildren(dmpEl('div', 'alert alert-info mb-0',
             'Please select a target ARC first in the ARC tab, then run the FAIR evaluation to inspect the Before → After FAIR improvement.'));
@@ -6404,7 +6682,7 @@ Generated by elab2ARC`
       }
       if (runBtn) runBtn.disabled = true;
       try {
-        if (!fs.existsSync(`./${gitRoot}`)) {
+        if (!hasNonEmptyArcDir(gitRoot)) {
           if (!gitlabURL || gitlabURL.includes('Please select')) {
             throw new Error(`ARC "${gitRoot}" is not cloned locally and no DataHUB URL is available. Please reselect the ARC.`);
           }
@@ -6426,7 +6704,14 @@ Generated by elab2ARC`
             console.warn('[FAIR Eval] arc.ISA serialization fallback:', serErr.message);
             jsonString = await buildIsaJsonDirectly(gitRoot);
           }
-          const parsed = JSON.parse(jsonString);
+          let parsed = JSON.parse(jsonString);
+          const hasStudiesWithAssays = Array.isArray(parsed?.studies) &&
+            parsed.studies.some(s => Array.isArray(s?.assays) && s.assays.length > 0);
+          if (!hasStudiesWithAssays && hasAssayXlsxFiles(gitRoot)) {
+            console.info('[FAIR Eval] Standalone assays detected in assays/*/isa.assay.xlsx — falling back to buildIsaJsonDirectly()');
+            const directJsonString = await buildIsaJsonDirectly(gitRoot);
+            parsed = JSON.parse(directJsonString);
+          }
           isaJson = (window.Elab2ArcEnrich && typeof window.Elab2ArcEnrich.enrichIsaJson === 'function')
             ? window.Elab2ArcEnrich.enrichIsaJson(parsed)
             : parsed;
@@ -6461,11 +6746,11 @@ Generated by elab2ARC`
       const tplSel = document.getElementById('dmpTemplateSelect');
       const syncBtn = document.getElementById('dmpSyncBtn');
       const pushBtn = document.getElementById('dmpCommitPushBtn');
-      const mcpUrl = urlInput && urlInput.value.trim() ? window.Elab2ArcMCP.setMcpUrl(urlInput.value.trim()) : undefined;
       const templateId = tplSel ? tplSel.value : 'horizon_europe';
       if (body) body.replaceChildren(dmpEl('p', 'text-muted', `Drafting / merging ${templateId} DMP into ARC resources/dmp/…`));
       if (syncBtn) syncBtn.disabled = true;
       try {
+        const mcpUrl = urlInput && urlInput.value.trim() ? window.Elab2ArcMCP.setMcpUrl(urlInput.value.trim()) : undefined;
         const res = await window.Elab2ArcMCP.syncDmpToArc({
           templateId,
           mcpUrl,
@@ -6696,20 +6981,106 @@ Generated by elab2ARC`
       return { pushed: false, summary };
     };
 
-    async function runReadmePreviewFlow(gitRoot) {
-      if (!window.Elab2ArcReadmeGen || typeof window.Elab2ArcReadmeGen.generateARCReadmesPreview !== 'function') {
+    function isAdvancedReadmeEnabled() {
+      if (window.Elab2ArcReadme && typeof window.Elab2ArcReadme.isEnabled === 'function') {
+        return Boolean(window.Elab2ArcReadme.isEnabled());
+      }
+      if (window.Elab2ArcReadme && typeof window.Elab2ArcReadme.ADVANCED_README_ENABLED === 'boolean') {
+        return window.Elab2ArcReadme.ADVANCED_README_ENABLED;
+      }
+      if (window.Elab2ArcReadmeGen && typeof window.Elab2ArcReadmeGen.ADVANCED_README_ENABLED === 'boolean') {
+        return window.Elab2ArcReadmeGen.ADVANCED_README_ENABLED;
+      }
+      try {
+        return typeof localStorage !== 'undefined' && localStorage.getItem('elab2arc_enable_advanced_readme') === 'true';
+      } catch (_) {
+        return false;
+      }
+    }
+    window.isAdvancedReadmeEnabled = isAdvancedReadmeEnabled;
+
+    function syncAdvancedReadmeUI() {
+      const enabled = isAdvancedReadmeEnabled();
+      const gatedIds = [
+        'arcToolsGenerateReadmesBtn',
+        'postConvUpdateReadmesBtn',
+        'generateReadmesModalBtn',
+        'commitPushReadmesModalBtn',
+        'readmeRegenerateBtn'
+      ];
+      gatedIds.forEach(id => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.disabled = !enabled;
+        el.setAttribute('aria-disabled', enabled ? 'false' : 'true');
+        el.classList.toggle('disabled', !enabled);
+      });
+      const disabledNotice = document.getElementById('readmeAdvancedDisabledNotice');
+      if (disabledNotice) disabledNotice.classList.toggle('d-none', enabled);
+      const modalBadge = document.getElementById('readmeModalFeatureBadge');
+      if (modalBadge) {
+        modalBadge.textContent = enabled
+          ? 'Advanced (Experimental) — enabled'
+          : 'Advanced (Experimental) — currently disabled';
+      }
+      const postBadge = document.getElementById('postConvReadmeBadge');
+      if (postBadge) postBadge.textContent = enabled ? 'Advanced · Enabled' : 'Advanced — disabled';
+      const postBtn = document.getElementById('postConvUpdateReadmesBtn');
+      if (postBtn) postBtn.textContent = enabled ? 'Preview READMEs' : 'Preview READMEs (Disabled)';
+      const toolsBadge = document.getElementById('arcToolsReadmeBadge');
+      if (toolsBadge) toolsBadge.textContent = enabled ? 'Advanced · Enabled' : 'Advanced — currently disabled';
+    }
+    window.syncAdvancedReadmeUI = syncAdvancedReadmeUI;
+
+    function getReadmeModule() {
+      return window.Elab2ArcReadme || window.Elab2ArcReadmeGen || null;
+    }
+
+    async function runReadmePreviewFlow(gitRoot, extraOpts = {}) {
+      const mod = getReadmeModule();
+      if (!mod || typeof mod.generateARCReadmesPreview !== 'function') {
         showErrorToast("README generator module not loaded. Please refresh the page.");
         return null;
       }
+      if (!isAdvancedReadmeEnabled() && !extraOpts.forceEnable) {
+        showWarningToast('README generation is an Advanced (Experimental) feature and is currently disabled by default.');
+        return { disabled: true, reason: 'Advanced README generation is disabled by default.' };
+      }
 
-      updateInfo('📝 Generating local README preview (will not push until you confirm)...', 10);
-      const preview = await window.Elab2ArcReadmeGen.generateARCReadmesPreview(gitRoot, {
-        onProgress: (msg) => updateInfo(msg, 50)
+      const streamPanel = document.getElementById('readmeStreamPanel');
+      const streamStepEl = document.getElementById('readmeStreamStep');
+      const streamOutEl = document.getElementById('readmeStreamOutput');
+      if (streamPanel) streamPanel.classList.remove('d-none');
+      if (streamStepEl) streamStepEl.textContent = 'Building compact ARC index…';
+      if (streamOutEl) streamOutEl.textContent = '';
+
+      updateInfo('📝 Generating local README preview (streaming compact ARC index)...', 10);
+      const preview = await mod.generateARCReadmesPreview(gitRoot, {
+        forceEnable: Boolean(extraOpts.forceEnable),
+        streamContainerId: 'readmeStreamOutput',
+        onStep: (stepInfo) => {
+          if (streamStepEl && stepInfo) {
+            const label = stepInfo.title || stepInfo.step || 'Working…';
+            streamStepEl.textContent = stepInfo.detail ? `${label}: ${stepInfo.detail}` : label;
+          }
+        },
+        onStreamDelta: (evt) => {
+          if (streamStepEl && evt && evt.phase) {
+            streamStepEl.textContent = `Streaming ${evt.phase} (${evt.accumulatedChars || 0} chars)…`;
+          }
+        },
+        onProgress: (msg, pct) => updateInfo(msg, typeof pct === 'number' ? pct : 50)
       });
+
+      if (preview && preview.disabled) {
+        showWarningToast(preview.reason || 'Advanced README generation is currently disabled.');
+        return preview;
+      }
 
       const studyList = preview.studyReadmes.length > 0 ? preview.studyReadmes.map(s => s.name).join(', ') : 'none';
       const assayList = preview.assayReadmes.length > 0 ? preview.assayReadmes.map(a => a.name).join(', ') : 'none';
       const totalFiles = 1 + preview.studyReadmes.length + preview.assayReadmes.length;
+      if (streamStepEl) streamStepEl.textContent = `Done (${totalFiles} README file${totalFiles === 1 ? '' : 's'})`;
       updateInfo(`✓ Local README preview ready (${totalFiles} files: Root + Studies: ${studyList} | Assays: ${assayList}). Review and confirm before pushing.`, 100);
       showToast(`Preview ready for ${totalFiles} README.md file(s). Nothing pushed yet.`, 'info', 5000);
 
@@ -6719,6 +7090,10 @@ Generated by elab2ARC`
 
     window.generateARCReadmesUI = async function() {
       try {
+        if (!isAdvancedReadmeEnabled()) {
+          showWarningToast('README generation is an Advanced (Experimental) feature and is currently disabled by default.');
+          return null;
+        }
         const gitRoot = resolveGitRootFromArcInfo();
         if (!gitRoot || gitRoot.includes("Please select")) {
           showWarningToast("Please select or clone an ARC first.");
@@ -6757,15 +7132,45 @@ Generated by elab2ARC`
     }
 
     // Aliases for UI Redesign controller (A2/A9 README Preview Modal)
-    window.previewARCReadmes = async function(gitRootOverride) {
+    window.previewARCReadmes = async function(gitRootOverride, opts = {}) {
+      if (!isAdvancedReadmeEnabled() && !opts.forceEnable) {
+        throw new Error('README generation is an Advanced (Experimental) feature and is currently disabled by default.');
+      }
       const gitRoot = gitRootOverride || resolveGitRootFromArcInfo();
       if (!gitRoot || gitRoot.includes('Please select')) {
         throw new Error('Please select or clone an ARC first.');
       }
-      if (!window.Elab2ArcReadmeGen || typeof window.Elab2ArcReadmeGen.generateARCReadmesPreview !== 'function') {
+      const mod = getReadmeModule();
+      if (!mod || typeof mod.generateARCReadmesPreview !== 'function') {
         throw new Error('README generator module not loaded.');
       }
-      const preview = await window.Elab2ArcReadmeGen.generateARCReadmesPreview(gitRoot);
+      const streamPanel = document.getElementById('readmeStreamPanel');
+      const streamStepEl = document.getElementById('readmeStreamStep');
+      const streamOutEl = document.getElementById('readmeStreamOutput');
+      if (streamPanel) streamPanel.classList.remove('d-none');
+      if (streamStepEl) streamStepEl.textContent = 'Building compact ARC index…';
+      if (streamOutEl) streamOutEl.textContent = '';
+
+      const preview = await mod.generateARCReadmesPreview(gitRoot, {
+        forceEnable: Boolean(opts.forceEnable),
+        streamContainerId: 'readmeStreamOutput',
+        onStep: (stepInfo) => {
+          if (streamStepEl && stepInfo) {
+            streamStepEl.textContent = stepInfo.detail
+              ? `${stepInfo.title || stepInfo.step}: ${stepInfo.detail}`
+              : (stepInfo.title || stepInfo.step || 'Working…');
+          }
+        },
+        onStreamDelta: (evt) => {
+          if (streamStepEl && evt && evt.phase) {
+            streamStepEl.textContent = `Streaming ${evt.phase} (${evt.accumulatedChars || 0} chars)…`;
+          }
+        },
+        onProgress: (msg, pct) => updateInfo(msg, typeof pct === 'number' ? pct : 50)
+      });
+      if (preview && preview.disabled) {
+        throw new Error(preview.reason || 'README generation is disabled by default.');
+      }
       window._pendingReadmePreview = preview;
       try {
         window.dispatchEvent(new CustomEvent('elab2arc:readme-preview-ready', { detail: preview }));
@@ -6779,6 +7184,10 @@ Generated by elab2ARC`
 
     window.generateARCReadmesFromModal = async function() {
       try {
+        if (!isAdvancedReadmeEnabled()) {
+          showWarningToast('README generation is an Advanced (Experimental) feature and is currently disabled by default.');
+          return null;
+        }
         const gitRoot = resolveGitRootFromArcInfo();
         if (!gitRoot || gitRoot.includes("Please select")) {
           showWarningToast("Please select or clone an ARC first.");
@@ -9197,7 +9606,7 @@ ${res.uploads && res.uploads.length > 0 ?
           if (dmpAct.auditMode && document.getElementById('dmpAuditModeSelect')) {
             document.getElementById('dmpAuditModeSelect').value = dmpAct.auditMode;
           }
-          window.openDmpAuditModal();
+          window.openDmpAuditModal({ autoRun: false });
           const body = document.getElementById('dmpAuditBody');
           if (window._pendingLaunchDmp && body) {
             body.prepend(dmpEl('div', 'alert alert-info py-1 px-2 small mb-2',
@@ -9540,8 +9949,11 @@ ${res.uploads && res.uploads.length > 0 ?
         }
       }
 
-      // Register the wrapper study in the investigation
-      isa.AddStudy(overallStudy);
+      // Register the wrapper study in the investigation (guard duplicate study identifier)
+      const existingStudyIds = new Set(Array.from(isa.Studies || []).map(s => s && s.Identifier).filter(Boolean));
+      if (!existingStudyIds.has(arcName)) {
+        isa.AddStudy(overallStudy);
+      }
 
       // Formally register each assay under the wrapper study in the investigation
       for (const assayName of registeredAssayNames) {
@@ -10072,6 +10484,7 @@ ${res.uploads && res.uploads.length > 0 ?
         }
         // URL parameters are untrusted: text, never markup (a crafted link must not inject HTML)
         document.getElementById("gitlabInfo").textContent = arcURL;
+        notifyArcSelectionChanged(arcURL);
       }
       if (config.targetPath) {
         const pathParts = config.targetPath.split('/').filter(p => p);
@@ -10231,6 +10644,9 @@ ${res.uploads && res.uploads.length > 0 ?
         const token = document.getElementById("datahubToken").value;
         await datahubClone(http_url_to_repo, name, token)
         refreshTree("./" + name);
+        if (http_url_to_repo) {
+          setViewArcBtnState(true, String(http_url_to_repo).replace(/\.git$/, ''));
+        }
       } catch (error) {
         console.error(error);
         throw error;  // Re-throw so caller knows clone failed
@@ -12841,3 +13257,513 @@ ${version.sections.examples}
         await softRoute();
       }
     });
+
+    // =========================================================================
+    // CANDIDATE C WORKBENCH: Flexible Columns, Inline Select/Review,
+    // Side-by-Side eLabFTW (Left) <-> ARC (Right) Sync Inspector & Guards
+    // =========================================================================
+    (function initCandidateCWorkbench() {
+      const COL_STORAGE_KEY = 'elab2arc_elab_columns_v1';
+      const DEFAULT_COLS = { type: true, id: true, date: true, author: true };
+      const COL_LABELS = { type: 'Type', id: 'ID', date: 'Date', author: 'Author' };
+
+      function loadElabColumnPrefs() {
+        try {
+          const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(COL_STORAGE_KEY) : null;
+          if (!raw) return { ...DEFAULT_COLS };
+          const parsed = JSON.parse(raw);
+          return {
+            type: parsed.type !== false,
+            id: parsed.id !== false,
+            date: parsed.date !== false,
+            author: parsed.author !== false
+          };
+        } catch (_) {
+          return { ...DEFAULT_COLS };
+        }
+      }
+
+      function saveElabColumnPrefs(prefs) {
+        try {
+          if (typeof localStorage !== 'undefined') {
+            localStorage.setItem(COL_STORAGE_KEY, JSON.stringify(prefs));
+          }
+        } catch (_) {}
+      }
+
+      function applyElabColumnPrefs(prefsOverride) {
+        const prefs = prefsOverride || loadElabColumnPrefs();
+        const table = document.getElementById('elabEntriesTableEl');
+        const keys = ['type', 'id', 'date', 'author'];
+        keys.forEach(key => {
+          const visible = prefs[key] !== false;
+          if (table) {
+            table.classList.toggle(`elab-hide-col-${key}`, !visible);
+          }
+          const cb = document.querySelector(`#elabColumnPickerMenu .elab-col-toggle[data-col-key="${key}"]`);
+          if (cb) cb.checked = visible;
+          const chip = document.querySelector(`#elabColumnChips .elab-col-chip[data-col-key="${key}"]`);
+          if (chip) {
+            chip.classList.toggle('active', visible);
+            chip.setAttribute('aria-pressed', visible ? 'true' : 'false');
+            chip.textContent = `${visible ? '✓' : '+'} ${COL_LABELS[key]}`;
+          }
+        });
+      }
+      window.applyElabColumnPrefs = applyElabColumnPrefs;
+
+      function setElabColumnVisible(key, visible) {
+        if (!Object.prototype.hasOwnProperty.call(DEFAULT_COLS, key)) return;
+        const prefs = loadElabColumnPrefs();
+        prefs[key] = Boolean(visible);
+        saveElabColumnPrefs(prefs);
+        applyElabColumnPrefs(prefs);
+      }
+      window.setElabColumnVisible = setElabColumnVisible;
+
+      function syncElabInlineSelectionStyles() {
+        const rows = document.querySelectorAll('#elabTable tr.elab-entry-row');
+        let visibleCount = 0;
+        rows.forEach(tr => {
+          if (!tr.classList.contains('d-none')) visibleCount++;
+          const cb = tr.querySelector('input[type="checkbox"]');
+          const pill = tr.querySelector('.elab-inline-select-pill');
+          const lbl = tr.querySelector('.elab-inline-sel-label');
+          const checked = Boolean(cb && cb.checked);
+          tr.classList.toggle('elab-row-selected', checked);
+          if (pill) pill.classList.toggle('is-selected', checked);
+          if (lbl) lbl.textContent = checked ? 'Selected' : 'Select';
+        });
+        const badge = document.getElementById('elabEntriesCountBadge');
+        if (badge) {
+          badge.textContent = `${visibleCount} shown`;
+        }
+      }
+      window.syncElabInlineSelectionStyles = syncElabInlineSelectionStyles;
+
+      function applyInlineSyncBadges(statusMap) {
+        window._elabSyncStatusMap = statusMap ? { ...statusMap } : {};
+        document.querySelectorAll('#elabTable .elab-inline-sync-slot').forEach(slot => {
+          const key = String(slot.dataset.syncKey || '').toLowerCase();
+          const st = window._elabSyncStatusMap[key] || '';
+          slot.innerHTML = renderInlineSyncStatusBadge(st);
+        });
+      }
+      window.applyInlineSyncBadges = applyInlineSyncBadges;
+
+      function highlightElabRowByKey(type, id) {
+        if (!id) return;
+        const normType = String(type || 'experiment').toLowerCase();
+        const rows = document.querySelectorAll('#elabTable tr.elab-entry-row');
+        for (const tr of rows) {
+          const rType = String(tr.dataset.entryType || '').toLowerCase();
+          const rId = String(tr.dataset.entryId || '');
+          if (rId === String(id) && (!type || rType === normType)) {
+            tr.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            tr.classList.add('elab-row-highlight');
+            setTimeout(() => tr.classList.remove('elab-row-highlight'), 1800);
+            break;
+          }
+        }
+      }
+      window.highlightElabRowByKey = highlightElabRowByKey;
+
+      function setArcSidePaneLoading(arcName, message) {
+        const titleEl = document.getElementById('arcSidePaneTitle');
+        const badgeEl = document.getElementById('arcSidePaneStatusBadge');
+        const bodyEl = document.getElementById('arcSidePaneBody');
+        const metaEl = document.getElementById('arcSideCommitMeta');
+        if (titleEl && arcName) titleEl.textContent = `📦 ARC: ${arcName}`;
+        if (badgeEl) {
+          badgeEl.className = 'badge bg-warning-subtle text-warning-emphasis border fw-normal';
+          badgeEl.textContent = 'Analyzing…';
+        }
+        if (metaEl) metaEl.textContent = message || 'Cloning and inspecting ARC…';
+        if (bodyEl) {
+          bodyEl.innerHTML = `<div class="d-flex align-items-center gap-2 text-muted small py-3">
+            <div class="spinner-border spinner-border-sm text-primary" role="status"></div>
+            <span>${escapeSyncHtml(message || 'Cloning ARC into memfs and analyzing sync records…')}</span>
+          </div>`;
+        }
+      }
+      window.setArcSidePaneLoading = setArcSidePaneLoading;
+
+      async function inspectClonedArcContents(arcName) {
+        const info = { cloned: false, commitSha: '', commitDate: '', assays: [], studies: [], rootFiles: [], hasInvestigation: false };
+        if (!arcName || typeof fs === 'undefined' || !fs || typeof fs.existsSync !== 'function') return info;
+        const root = `./${arcName}`;
+        if (!fs.existsSync(root)) return info;
+        let rootEntries = [];
+        try { rootEntries = fs.readdirSync(root) || []; } catch (_) { return info; }
+        if (rootEntries.length === 0) return info;
+
+        info.cloned = true;
+        info.rootFiles = rootEntries.filter(n => !String(n).startsWith('.'));
+        info.hasInvestigation = fs.existsSync(`${root}/isa.investigation.xlsx`);
+
+        if (typeof git !== 'undefined' && git && typeof git.log === 'function') {
+          try {
+            const commits = await git.log({ fs, dir: root, depth: 1 });
+            if (Array.isArray(commits) && commits[0]) {
+              info.commitSha = String(commits[0].oid || '').slice(0, 7);
+              const ts = commits[0].commit?.author?.timestamp;
+              if (ts) info.commitDate = new Date(ts * 1000).toISOString().slice(0, 10);
+            }
+          } catch (_) {}
+        }
+
+        const scanSection = (section) => {
+          const out = [];
+          const base = `${root}/${section}`;
+          if (!fs.existsSync(base)) return out;
+          let dirs = [];
+          try { dirs = fs.readdirSync(base) || []; } catch (_) { return out; }
+          for (const folder of dirs) {
+            if (!folder || folder.startsWith('.')) continue;
+            const full = `${base}/${folder}`;
+            try {
+              if (!fs.statSync(full).isDirectory()) continue;
+            } catch (_) { continue; }
+            let syncRec = null;
+            const syncPath = `${full}/elab2arc-metadata/sync.json`;
+            if (fs.existsSync(syncPath)) {
+              try { syncRec = JSON.parse(fs.readFileSync(syncPath, 'utf8')); } catch (_) {}
+            }
+            out.push({
+              name: folder,
+              relPath: `${section}/${folder}`,
+              entryId: syncRec?.source?.id ?? null,
+              entryType: syncRec?.source?.type ?? null,
+              convertedAt: syncRec?.convertedAt ? String(syncRec.convertedAt).slice(0, 10) : ''
+            });
+          }
+          return out;
+        };
+
+        info.assays = scanSection('assays');
+        info.studies = scanSection('studies');
+        return info;
+      }
+
+      async function renderSideBySideArcPane({ arcName = '', gitUrl = '', syncResult = null, cloned = false, error = '' } = {}) {
+        const titleEl = document.getElementById('arcSidePaneTitle');
+        const badgeEl = document.getElementById('arcSidePaneStatusBadge');
+        const bodyEl = document.getElementById('arcSidePaneBody');
+        const metaEl = document.getElementById('arcSideCommitMeta');
+        const browseBtn = document.getElementById('arcSideBrowseFilesBtn');
+        const fairBtn = document.getElementById('arcSideFairBtn');
+        const selChangedBtn = document.getElementById('arcSideSelectChangedBtn');
+        const statMod = document.getElementById('arcStatModified');
+        const statSync = document.getElementById('arcStatSynced');
+        const statNew = document.getElementById('arcStatNew');
+        if (!bodyEl) return;
+
+        const hasArc = Boolean(arcName);
+        if (browseBtn) browseBtn.disabled = !hasArc;
+        if (fairBtn) fairBtn.disabled = !hasArc;
+
+        if (!hasArc) {
+          if (titleEl) titleEl.textContent = '📦 Target ARC Workspace';
+          if (badgeEl) {
+            badgeEl.className = 'badge bg-light text-secondary border fw-normal';
+            badgeEl.textContent = 'No ARC selected';
+          }
+          if (metaEl) metaEl.textContent = 'Select an ARC above and click Check for Changes.';
+          if (statMod) statMod.textContent = '0';
+          if (statSync) statSync.textContent = '0';
+          if (statNew) statNew.textContent = '0';
+          if (selChangedBtn) selChangedBtn.classList.add('d-none');
+          applyInlineSyncBadges({});
+          bodyEl.innerHTML = `<div class="text-muted small">
+            <p class="mb-2"><strong>Side-by-side ARC comparison</strong></p>
+            <p class="mb-0">Pick an ARC from the <strong>ARC</strong> selector above (or the ARCs tab), then click <strong>🔄 Check for Changes</strong> to auto-clone and inspect previous pushes.</p>
+          </div>`;
+          return;
+        }
+
+        if (titleEl) titleEl.textContent = `📦 ARC: ${arcName}`;
+
+        if (error) {
+          if (badgeEl) {
+            badgeEl.className = 'badge bg-danger-subtle text-danger border fw-normal';
+            badgeEl.textContent = 'Check failed';
+          }
+          if (metaEl) metaEl.textContent = 'Could not analyze ARC.';
+          bodyEl.innerHTML = `<div class="alert alert-danger py-2 px-3 small mb-0">${escapeSyncHtml(error)}</div>`;
+          return;
+        }
+
+        const inspected = await inspectClonedArcContents(arcName);
+        const isCloned = Boolean(cloned || inspected.cloned);
+        if (badgeEl) {
+          if (isCloned) {
+            badgeEl.className = 'badge bg-success-subtle text-success border fw-normal';
+            badgeEl.textContent = inspected.commitSha ? `Cloned · HEAD ${inspected.commitSha}` : 'Cloned in memfs';
+          } else {
+            badgeEl.className = 'badge bg-secondary-subtle text-secondary border fw-normal';
+            badgeEl.textContent = 'Selected (not cloned yet)';
+          }
+        }
+
+        const rows = (syncResult && Array.isArray(syncResult.rows)) ? syncResult.rows : [];
+        const statusMap = {};
+        const rowByTarget = {};
+        let modCount = 0;
+        let syncedCount = 0;
+        let newCount = 0;
+
+        for (const r of rows) {
+          const key = `${String(r.type || 'experiment').toLowerCase()}:${r.id}`;
+          statusMap[key] = r.status;
+          if (r.record && r.record.target) {
+            rowByTarget[String(r.record.target).replace(/^\/+/, '')] = r;
+          }
+          if (r.status === 'changed') modCount++;
+          else if (r.status === 'unchanged') syncedCount++;
+          else if (r.status === 'new') newCount++;
+        }
+
+        if (rows.length > 0) {
+          applyInlineSyncBadges(statusMap);
+          if (window.Elab2ArcRedesign && typeof window.Elab2ArcRedesign.updateAlreadyConvertedUI === 'function') {
+            window.Elab2ArcRedesign.updateAlreadyConvertedUI({ unchangedCount: syncedCount, arcName });
+          }
+        }
+        if (statMod) statMod.textContent = String(modCount);
+        if (statSync) statSync.textContent = String(syncedCount);
+        if (statNew) statNew.textContent = String(newCount);
+
+        const needSyncCount = rows.filter(r => r.needsConversion).length;
+        if (selChangedBtn) {
+          selChangedBtn.classList.toggle('d-none', needSyncCount === 0);
+          selChangedBtn.textContent = `Select ${needSyncCount} modified & new`;
+        }
+
+        if (!isCloned && rows.length === 0) {
+          if (metaEl) metaEl.textContent = 'Ready to clone & analyze previous pushes.';
+          bodyEl.innerHTML = `<div class="border rounded p-3 bg-light small">
+            <div class="fw-semibold mb-1">Target ARC selected: <code>${escapeSyncHtml(arcName)}</code></div>
+            <p class="text-muted mb-2">Click <strong>🔄 Check for Changes</strong> in the toolbar above to clone this ARC into browser memfs and inspect <code>assays/</code>, <code>studies/</code>, git history, and <code>sync.json</code> records.</p>
+            <button type="button" class="btn btn-sm elab-check-changes-cta" onclick="checkArcForChanges({ inlineWorkbench: true })">
+              🔄 Auto-Clone &amp; Analyze ARC Now
+            </button>
+          </div>`;
+          return;
+        }
+
+        const commitSummary = inspected.commitSha
+          ? `HEAD ${inspected.commitSha}${inspected.commitDate ? ` (${inspected.commitDate})` : ''} · ${inspected.assays.length} assay(s), ${inspected.studies.length} study(ies)`
+          : `${inspected.assays.length} assay(s), ${inspected.studies.length} study(ies) in browser memfs`;
+        if (metaEl) metaEl.textContent = commitSummary;
+
+        const renderSectionCards = (title, items) => {
+          if (!items.length) return '';
+          const cardsHtml = items.map(item => {
+            const matchedRow = rowByTarget[item.relPath] || rows.find(r => String(r.id) === String(item.entryId));
+            const status = matchedRow ? matchedRow.status : 'unchanged';
+            const badgeHtml = status === 'changed'
+              ? '<span class="badge bg-warning text-dark">Modified</span>'
+              : (status === 'new'
+                ? '<span class="badge bg-info text-dark">New</span>'
+                : '<span class="badge bg-success-subtle text-success border">Synced</span>');
+            const linkedLabel = item.entryId
+              ? `eLab #${escapeSyncHtml(item.entryId)}${item.convertedAt ? ` · Last push ${escapeSyncHtml(item.convertedAt)}` : ''}`
+              : (item.convertedAt ? `Last push ${escapeSyncHtml(item.convertedAt)}` : 'ARC folder');
+            const diffDetail = matchedRow && Array.isArray(matchedRow.changes) && matchedRow.changes.length
+              ? ` · ${escapeSyncHtml(matchedRow.changes.slice(0, 2).map(c => c.label || c.path || c.type).join(', '))}`
+              : '';
+            return `<div class="arc-side-card status-${escapeSyncHtml(status)}" data-elab-type="${escapeSyncHtml(item.entryType || 'experiment')}" data-elab-id="${escapeSyncHtml(item.entryId || '')}">
+              <div class="min-w-0">
+                <div class="arc-side-card-path">${escapeSyncHtml(item.relPath)}</div>
+                <div class="arc-side-card-sub">${linkedLabel}${diffDetail}</div>
+              </div>
+              <div class="flex-shrink-0">${badgeHtml}</div>
+            </div>`;
+          }).join('');
+          return `<div class="arc-side-group">
+            <div class="arc-side-group-title"><span>${escapeSyncHtml(title)} (${items.length})</span></div>
+            ${cardsHtml}
+          </div>`;
+        };
+
+        const sectionsHtml = [
+          renderSectionCards('Assays in ARC', inspected.assays),
+          renderSectionCards('Studies in ARC', inspected.studies)
+        ].filter(Boolean).join('');
+
+        const newEntries = rows.filter(r => r.status === 'new');
+        const newSectionHtml = newEntries.length
+          ? `<div class="arc-side-group">
+              <div class="arc-side-group-title"><span>Not in ARC yet (${newEntries.length})</span></div>
+              ${newEntries.slice(0, 8).map(r => `
+                <div class="arc-side-card status-new" data-elab-type="${escapeSyncHtml(r.type || 'experiment')}" data-elab-id="${escapeSyncHtml(r.id)}">
+                  <div class="min-w-0">
+                    <div class="arc-side-card-path">${escapeSyncHtml(r.title || `${r.type} #${r.id}`)}</div>
+                    <div class="arc-side-card-sub">eLab ${escapeSyncHtml(r.type)} #${escapeSyncHtml(r.id)} · Ready to convert</div>
+                  </div>
+                  <span class="badge bg-info-subtle text-info-emphasis border">New</span>
+                </div>`).join('')}
+            </div>`
+          : '';
+
+        const rootMetaHtml = `<div class="arc-side-group mb-0">
+          <div class="arc-side-group-title">
+            <span>ARC Structure</span>
+            <span class="text-muted fw-normal">${inspected.hasInvestigation ? 'isa.investigation.xlsx ✓' : 'No investigation file yet'}</span>
+          </div>
+          <div class="small text-muted">${inspected.rootFiles.length ? escapeSyncHtml(inspected.rootFiles.join(' · ')) : 'Empty repository'}</div>
+        </div>`;
+
+        bodyEl.innerHTML = `${sectionsHtml}${newSectionHtml}${rootMetaHtml}`;
+      }
+      window.renderSideBySideArcPane = renderSideBySideArcPane;
+
+      function syncSideBySideArcPaneForSelection(arcName, gitUrl) {
+        const sel = document.getElementById('elabSideArcSelect');
+        if (sel && arcName) {
+          for (const opt of sel.options) {
+            if (opt.value === arcName || opt.dataset.url === gitUrl) {
+              sel.value = opt.value;
+              break;
+            }
+          }
+        }
+        renderSideBySideArcPane({ arcName, gitUrl });
+      }
+      window.syncSideBySideArcPaneForSelection = syncSideBySideArcPaneForSelection;
+
+      function syncSideBySideArcSelector() {
+        const sel = document.getElementById('elabSideArcSelect');
+        if (!sel) return;
+        const projects = Array.isArray(window.userProjects) ? window.userProjects : [];
+        const currentArc = resolveGitRootFromArcInfo() || sel.value || '';
+        const options = ['<option value="">-- Select target ARC --</option>'];
+        for (const p of projects) {
+          if (!p || !p.name || String(p.name).includes('deletion_scheduled')) continue;
+          const safeName = escapeSyncHtml(p.name);
+          const safeUrl = escapeSyncHtml(p.http_url_to_repo || '');
+          const safeWeb = escapeSyncHtml(p.web_url || '');
+          const selectedAttr = currentArc === p.name ? ' selected' : '';
+          options.push(`<option value="${safeName}" data-url="${safeUrl}" data-web-url="${safeWeb}"${selectedAttr}>${safeName}</option>`);
+        }
+        sel.innerHTML = options.join('');
+      }
+      window.syncSideBySideArcSelector = syncSideBySideArcSelector;
+
+      function bindWorkbenchEvents() {
+        // Column Picker checkboxes
+        const colMenu = document.getElementById('elabColumnPickerMenu');
+        if (colMenu && !colMenu.dataset.bound) {
+          colMenu.dataset.bound = '1';
+          colMenu.addEventListener('change', (e) => {
+            const cb = e.target.closest('.elab-col-toggle');
+            if (cb && cb.dataset.colKey) {
+              setElabColumnVisible(cb.dataset.colKey, cb.checked);
+            }
+          });
+        }
+        // Quick Column Chips
+        const colChips = document.getElementById('elabColumnChips');
+        if (colChips && !colChips.dataset.bound) {
+          colChips.dataset.bound = '1';
+          colChips.addEventListener('click', (e) => {
+            const chip = e.target.closest('.elab-col-chip');
+            if (!chip || !chip.dataset.colKey) return;
+            const isActive = chip.classList.contains('active');
+            setElabColumnVisible(chip.dataset.colKey, !isActive);
+          });
+        }
+        // Side-by-side Target ARC dropdown
+        const arcSel = document.getElementById('elabSideArcSelect');
+        if (arcSel && !arcSel.dataset.bound) {
+          arcSel.dataset.bound = '1';
+          arcSel.addEventListener('change', () => {
+            const opt = arcSel.selectedOptions && arcSel.selectedOptions[0];
+            const name = opt ? opt.value : '';
+            const url = (opt && opt.dataset && opt.dataset.url) || '';
+            const webUrl = (opt && opt.dataset && opt.dataset.webUrl) || '';
+            if (!name) {
+              notifyArcSelectionChanged('');
+              if (window.Elab2ArcRedesign && typeof window.Elab2ArcRedesign.deselectArc === 'function') {
+                window.Elab2ArcRedesign.deselectArc();
+              }
+              renderSideBySideArcPane({ arcName: '' });
+              return;
+            }
+            notifyArcSelectionChanged(url || name);
+            const target = `${name}/assays`;
+            setTargetPath(target);
+            if (window.Elab2ArcState && window.Elab2ArcState.defaultState) {
+              window.Elab2ArcState.defaultState.setArcTarget({ gitUrl: url, arcInfo: name, targetPath: target });
+            } else {
+              const gitEl = document.getElementById('gitlabInfo');
+              const arcEl = document.getElementById('arcInfo');
+              if (gitEl) gitEl.textContent = url;
+              if (arcEl) arcEl.textContent = name;
+            }
+            if (window.Elab2ArcRedesign) {
+              window.Elab2ArcRedesign.state.selectedArc = { name, url, webUrl };
+              window.Elab2ArcRedesign.updateArcSelectionUI();
+            }
+            renderSideBySideArcPane({ arcName: name, gitUrl: url });
+          });
+        }
+        // Clicking an ARC card on the right highlights the corresponding eLabFTW row on the left
+        const sideBody = document.getElementById('arcSidePaneBody');
+        if (sideBody && !sideBody.dataset.bound) {
+          sideBody.dataset.bound = '1';
+          sideBody.addEventListener('click', (e) => {
+            const card = e.target.closest('.arc-side-card[data-elab-id]');
+            if (card && card.dataset.elabId) {
+              highlightElabRowByKey(card.dataset.elabType, card.dataset.elabId);
+            }
+          });
+        }
+        // Keep inline Select/Selected pill styles in sync with checkbox changes
+        const elabTbody = document.getElementById('elabTable');
+        if (elabTbody && !elabTbody.dataset.inlinePillBound) {
+          elabTbody.dataset.inlinePillBound = '1';
+          elabTbody.addEventListener('change', () => syncElabInlineSelectionStyles());
+          if (typeof MutationObserver !== 'undefined') {
+            new MutationObserver(() => syncElabInlineSelectionStyles()).observe(elabTbody, { childList: true });
+          }
+        }
+        // Wrap Elab2ArcState.defaultState.setArcTarget so ANY ARC change resets viewArcBtn & syncs side pane
+        if (window.Elab2ArcState && window.Elab2ArcState.defaultState && !window.Elab2ArcState.defaultState.__viewArcResetWrapped) {
+          const st = window.Elab2ArcState.defaultState;
+          const origSet = st.setArcTarget.bind(st);
+          st.setArcTarget = function (payload) {
+            const gitUrl = (payload && payload.gitUrl) || '';
+            const arcInfo = (payload && payload.arcInfo) || '';
+            const isCleared = !gitUrl && (!arcInfo || /please select/i.test(arcInfo));
+            const nextKey = isCleared ? '' : (gitUrl || String(arcInfo).split('/')[0]);
+            notifyArcSelectionChanged(nextKey);
+            const res = origSet(payload);
+            const arcName = isCleared ? '' : String(arcInfo || '').split('/').filter(Boolean)[0];
+            syncSideBySideArcPaneForSelection(arcName, gitUrl);
+            return res;
+          };
+          st.__viewArcResetWrapped = true;
+        }
+      }
+
+      const bootWorkbench = () => {
+        bindWorkbenchEvents();
+        applyElabColumnPrefs();
+        syncElabInlineSelectionStyles();
+        syncSideBySideArcSelector();
+        syncAdvancedReadmeUI();
+        const savedProvider = (typeof localStorage !== 'undefined' && localStorage.getItem('llmApiProvider')) || 'dataplan';
+        if (typeof window.updateProviderVisibility === 'function') {
+          window.updateProviderVisibility(savedProvider);
+        }
+      };
+
+      if (typeof document !== 'undefined') {
+        if (document.readyState === 'loading') {
+          document.addEventListener('DOMContentLoaded', bootWorkbench);
+        } else {
+          bootWorkbench();
+        }
+      }
+    })();

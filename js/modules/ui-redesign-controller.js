@@ -734,7 +734,16 @@
         badgeEl.title = summary.tooltip;
       }
     } else {
-      const fallbackNotice = 'Shared DataPLANT community pool (finite daily token budget, resets at 00:00 UTC). For heavy runs, use your own API key or local LLM in AI settings.';
+      const defaults = (window.Elab2ArcLLM && window.Elab2ArcLLM.COMMUNITY_QUOTA_DEFAULTS) || {
+        dailyCommunityTokenLimit: 500000,
+        dailyIpTokenLimit: 150000,
+        resetScheduleUtc: '00:00 UTC',
+        predefinedModel: 'glm-5.3-flash'
+      };
+      const totalK = Math.round((defaults.dailyCommunityTokenLimit || 500000) / 1000);
+      const ipK = Math.round((defaults.dailyIpTokenLimit || 150000) / 1000);
+      const resetUtc = defaults.resetScheduleUtc || '00:00 UTC';
+      const fallbackNotice = `DataPLANT Community Server: model selection is predefined server-side (${defaults.predefinedModel || info.model}). Limits: ${totalK}k total daily community token limit, ${ipK}k single-IP daily limit (resets at ${resetUtc}).`;
       if (textEl) {
         if (textEl.textContent !== fallbackNotice) textEl.textContent = fallbackNotice;
         textEl.className = 'text-muted';
@@ -746,9 +755,9 @@
       if (badgeEl && (!state.lastFallback || state.badgeShowsExhausted)) {
         state.badgeShowsExhausted = false;
         badgeEl.className = 'badge bg-success-subtle text-success border border-success-subtle fw-normal';
-        const nextText = `${info.model} · shared daily pool`;
+        const nextText = `${defaults.predefinedModel || info.model} · predefined (${totalK}k/day, ${ipK}k/IP)`;
         if (badgeEl.textContent !== nextText) badgeEl.textContent = nextText;
-        badgeEl.title = `Active LLM model on ${info.server} (shared daily token pool, resets at 00:00 UTC)`;
+        badgeEl.title = `Predefined server-managed model on ${info.server} (${totalK}k total daily community limit, ${ipK}k single-IP daily limit, resets at ${resetUtc})`;
       }
     }
   }
@@ -1067,8 +1076,23 @@
     const confirmBtn = document.getElementById('readmeConfirmPushBtn');
     if (!modalEl) return;
 
+    if (typeof window.syncAdvancedReadmeUI === 'function') {
+      window.syncAdvancedReadmeUI();
+    }
+
     if (typeof bootstrap !== 'undefined' && bootstrap.Modal) {
       bootstrap.Modal.getOrCreateInstance(modalEl).show();
+    }
+
+    if (typeof window.isAdvancedReadmeEnabled === 'function' && !window.isAdvancedReadmeEnabled()) {
+      if (loading) loading.classList.add('d-none');
+      if (workspace) workspace.classList.add('d-none');
+      if (confirmBtn) confirmBtn.disabled = true;
+      if (errorEl) {
+        errorEl.textContent = 'README generation is an Advanced (Experimental) feature and is currently disabled by default.';
+        errorEl.classList.remove('d-none');
+      }
+      return;
     }
 
     if (loading) loading.classList.remove('d-none');

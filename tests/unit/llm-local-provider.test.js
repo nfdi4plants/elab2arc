@@ -466,7 +466,55 @@ function loadLlmWindow(storageInit = {}) {
     assert.equal(w3.Elab2ArcLLM.getCommunityQuota(), null);
   }
 
-  console.log('llm-local-provider: 13/13 test suites passed');
+  // 14. Community server quota defaults (500k total daily / 150k single-IP daily, 00:00 UTC) & predefined server-side model
+  {
+    const w = loadLlmWindow({ llmApiProvider: 'dataplan' });
+    const defaults = w.Elab2ArcLLM.COMMUNITY_QUOTA_DEFAULTS;
+    assert.ok(defaults, 'COMMUNITY_QUOTA_DEFAULTS must be exported');
+    assert.equal(defaults.dailyCommunityTokenLimit, 500000);
+    assert.equal(defaults.dailyIpTokenLimit, 150000);
+    assert.equal(defaults.resetScheduleUtc, '00:00 UTC');
+    assert.equal(defaults.modelSelectionPredefined, true);
+    assert.equal(defaults.predefinedModel, 'glm-5.3-flash');
+    assert.ok(/predefined server-side/i.test(defaults.modelSelectionNote));
+    assert.deepEqual({ ...w.Elab2ArcLLM.getCommunityQuotaDefaults() }, { ...defaults });
+
+    const providerCfg = w.Elab2ArcLLM.API_PROVIDERS.dataplan;
+    assert.equal(providerCfg.modelPredefined, true);
+    assert.equal(providerCfg.predefinedModel, 'glm-5.3-flash');
+    assert.equal(providerCfg.dailyCommunityTokenLimit, 500000);
+    assert.equal(providerCfg.dailyIpTokenLimit, 150000);
+    assert.equal(providerCfg.quotaResetUtc, '00:00 UTC');
+
+    const todayUtc = new Date().toISOString().slice(0, 10);
+    const q = w.Elab2ArcLLM.parseCommunityQuotaSseComment(
+      `: community-pool ${JSON.stringify({ date_utc: todayUtc, limit_tokens: 500000, used_tokens: 100000, remaining_tokens: 400000, status: 'ok', reset_in_seconds: 3600 })}`
+    );
+    assert.equal(q.limitTokens, 500000);
+    assert.equal(q.ipLimitTokens, 150000);
+    const summary = w.Elab2ArcLLM.formatCommunityQuotaSummary(q);
+    assert.ok(summary.badgeText.includes('500K'));
+    assert.ok(summary.noticeText.includes('150K/day per IP'));
+    assert.ok(summary.noticeText.includes('00:00 UTC'));
+    assert.ok(summary.tooltip.includes('glm-5.3-flash'));
+
+    // Exhausted 429 without explicit limit_tokens falls back to 500,000 (not stale 10M)
+    w.fetch = async () => ({
+      ok: false,
+      status: 429,
+      headers: { get: () => null },
+      clone: () => ({ json: async () => ({ error: { code: 'community_pool_exhausted', message: 'Exhausted' } }) }),
+      json: async () => ({ error: { code: 'community_pool_exhausted', message: 'Exhausted' } }),
+      text: async () => JSON.stringify({ error: { code: 'community_pool_exhausted', message: 'Exhausted' } })
+    });
+    const w4 = loadLlmWindow({ llmApiProvider: 'dataplan' });
+    w4.fetch = w.fetch;
+    await w4.Elab2ArcLLM.callTogetherAI('Grow E. coli.', false, { assayId: 'default_500k' });
+    assert.equal(w4.Elab2ArcLLM.getCommunityQuota().limitTokens, 500000);
+    assert.equal(w4.Elab2ArcLLM.getCommunityQuota().ipLimitTokens, 150000);
+  }
+
+  console.log('llm-local-provider: 14/14 test suites passed');
 })().catch((err) => {
   console.error(err);
   process.exit(1);

@@ -174,6 +174,155 @@ test('index.html exposes FAIR Evaluation UI and hides DataPLAN DMP integration c
   }
 });
 
+test('Pre-clone / empty memfs / null isaJson / missing fsImpl returns clear guidance with zero exceptions or NaN', () => {
+  const emptyFs = {
+    existsSync: () => false,
+    statSync: () => { throw new Error('ENOENT'); },
+    readdirSync: () => [],
+    readFileSync: () => { throw new Error('ENOENT'); }
+  };
+
+  const cases = [
+    FairEval.evaluateArcFair(),
+    FairEval.evaluateArcFair({ arcName: 'UnclonedARC', isaJson: null, fsImpl: null, repoRoot: '' }),
+    FairEval.evaluateArcFair({ arcName: 'EmptyMemfsARC', isaJson: null, fsImpl: emptyFs, repoRoot: './EmptyMemfsARC' }),
+    FairEval.evaluateArcFair({ arcName: 'MalformedIsaStr', isaJson: '{bad json', fsImpl: emptyFs, repoRoot: './EmptyMemfsARC' })
+  ];
+
+  for (const report of cases) {
+    assert.strictEqual(report.ok, false);
+    assert.strictEqual(report.code, 'NO_ARC_DATA');
+    assert.ok(report.error && report.error.length > 20, 'error message must explain missing ARC');
+    assert.ok(report.guidance && report.guidance.includes('Select a target ARC'), 'guidance must tell user next step');
+    assert.strictEqual(report.after.overallPct, 0);
+    assert.ok(Number.isFinite(report.before.overallPct));
+    assert.ok(Number.isFinite(report.improvement.overallDeltaPct));
+    assert.strictEqual(report.isa.errors, 1);
+    assert.ok(report.isa.ontology_hygiene && report.isa.ontology_hygiene.clean === true);
+    assert.strictEqual(report.invenio.automated_passed, 0);
+    assert.strictEqual(report.indicators.length, 15);
+    for (const ind of report.indicators) {
+      assert.ok(Number.isFinite(ind.before) && Number.isFinite(ind.after) && Number.isFinite(ind.delta));
+      assert.strictEqual(ind.after, 0);
+    }
+    for (const p of report.pillars) {
+      assert.ok(Number.isFinite(p.beforePct) && Number.isFinite(p.afterPct) && Number.isFinite(p.deltaPct));
+    }
+  }
+
+  // inspectArcArtifacts with missing fsImpl / empty repoRoot must never probe root "/"
+  let probedPaths = [];
+  const spyFs = {
+    existsSync: (p) => { probedPaths.push(p); return false; },
+    statSync: (p) => { probedPaths.push(p); return { isDirectory: () => false }; },
+    readdirSync: (p) => { probedPaths.push(p); return []; },
+    readFileSync: (p) => { probedPaths.push(p); return ''; }
+  };
+  const emptyArt = FairEval.inspectArcArtifacts(spyFs, '', null);
+  assert.strictEqual(probedPaths.length, 0, 'empty repoRoot must not probe filesystem root');
+  assert.strictEqual(emptyArt.hasInvestigation, false);
+  assert.strictEqual(emptyArt.skeletonPresent, false);
+});
+
+test('Real ARCtrl Investigation.toISAJsonString() + enrichment evaluates cleanly across all 4 raw baselines', () => {
+  const arctrl = require('../../js/node_modules/@nfdi4plants/arctrl');
+  const prevWin = globalThis.window;
+  globalThis.window = globalThis;
+  try {
+    require('../../js/modules/isa-enrichment-20260504.js');
+    const inv = arctrl.ArcInvestigation.init('RealARCtrlDemo');
+    inv.Title = 'Real ARCtrl Conversion Test';
+    inv.Description = 'End-to-end ISA-JSON verification with real ARCtrl serialization';
+    const person = new arctrl.Person(
+      '0000-0001-2345-6789', 'Doe', 'Jane', void 0,
+      'jane@fz-juelich.de', void 0, void 0, void 0, 'FZJ'
+    );
+    inv.Contacts = [person];
+
+    const study = arctrl.ArcStudy.init('RealARCtrlDemo');
+    const assay = arctrl.ArcAssay.init('Assay_Growth');
+    const tbl = arctrl.ArcTable.init('Growth');
+    const tempOnt = new arctrl.OntologyAnnotation('Temperature', 'NCIT', 'NCIT:C25206');
+    const unitOnt = new arctrl.OntologyAnnotation('degree Celsius', 'UO', 'UO:0000027');
+    tbl.AddColumn(arctrl.CompositeHeader.input(arctrl.IOType.source()), [arctrl.CompositeCell.createFreeText('S1')]);
+    tbl.AddColumn(arctrl.CompositeHeader.protocolREF(), [arctrl.CompositeCell.createFreeText('growth_protocol.md')]);
+    tbl.AddColumn(arctrl.CompositeHeader.parameter(tempOnt), [arctrl.CompositeCell.createUnitized('22', unitOnt)]);
+    tbl.AddColumn(arctrl.CompositeHeader.output(arctrl.IOType.sample()), [arctrl.CompositeCell.createFreeText('Sample_1')]);
+    assay.Tables = [tbl];
+    inv.AddStudy(study);
+    inv.AddAssay(assay);
+    inv.RegisterAssay('RealARCtrlDemo', 'Assay_Growth');
+
+    const rawIsaStr = arctrl.JsonController.Investigation.toISAJsonString(inv, void 0, true);
+    const rawStats = FairEval.inspectIsaJson(rawIsaStr);
+    assert.strictEqual(rawStats.errors, 0);
+    assert.strictEqual(rawStats.studies, 1);
+    assert.strictEqual(rawStats.assays, 1);
+    assert.strictEqual(rawStats.protocols, 1, 'raw ARCtrl executesProtocol should be counted');
+    assert.strictEqual(rawStats.processes, 1);
+    assert.strictEqual(rawStats.parameter_values, 1);
+    assert.strictEqual(rawStats.unit_annotations, 1);
+    assert.strictEqual(rawStats.contacts.length, 1);
+    assert.strictEqual(rawStats.contacts[0].orcid, '0000-0001-2345-6789');
+    assert.strictEqual(rawStats.ontology_hygiene.clean, true);
+
+    const enriched = globalThis.Elab2ArcEnrich.enrichIsaJson(JSON.parse(rawIsaStr));
+    const expectedBaselines = {
+      elabftw_freetext: 6.7,
+      protocols_text: 3.3,
+      eln_rocrate: 43.3,
+      kadi4mat_api: 50.0
+    };
+    const artifacts = {
+      skeletonPresent: true,
+      hasValidationPkg: true,
+      hasArcSummary: true,
+      hasInvestigation: true,
+      hasLicenseFile: false,
+      metadataLicense: '',
+      investigationTitle: inv.Title,
+      investigationDescription: inv.Description,
+      contacts: rawStats.contacts,
+      assayDirCount: 1,
+      assayCount: 1,
+      assayXlsxCount: 1,
+      protocolFileCount: 1,
+      metadataRecordCount: 1,
+      syncRecordCount: 0,
+      detectedSource: '',
+      llmUsedAny: true
+    };
+
+    for (const [baselineId, expectedBefore] of Object.entries(expectedBaselines)) {
+      const report = FairEval.evaluateArcFair({
+        arcName: 'RealARCtrlDemo',
+        isaJson: enriched,
+        artifacts,
+        baselineId
+      });
+      assert.strictEqual(report.ok, true);
+      assert.strictEqual(report.baseline.id, baselineId);
+      assert.strictEqual(report.before.overallPct, expectedBefore, `baseline ${baselineId} beforePct`);
+      assert.strictEqual(report.after.overallPct, 90.0, `baseline ${baselineId} afterPct`);
+      assert.strictEqual(report.invenio.automated_passed, 7);
+      assert.strictEqual(report.isa.ontology_hygiene.clean, true);
+      assert.strictEqual(report.indicators.length, 15);
+      for (const ind of report.indicators) {
+        assert.ok(Number.isFinite(ind.before) && ind.before >= 0 && ind.before <= 1);
+        assert.ok(Number.isFinite(ind.after) && ind.after >= 0 && ind.after <= 1);
+        assert.ok(Number.isFinite(ind.delta));
+      }
+      for (const p of report.pillars) {
+        assert.ok(Number.isFinite(p.beforePct) && p.beforePct >= 0 && p.beforePct <= 100);
+        assert.ok(Number.isFinite(p.afterPct) && p.afterPct >= 0 && p.afterPct <= 100);
+        assert.ok(Number.isFinite(p.deltaPct));
+      }
+    }
+  } finally {
+    globalThis.window = prevWin;
+  }
+});
+
 (async () => {
   let failed = 0;
   for (const [name, fn] of tests) {

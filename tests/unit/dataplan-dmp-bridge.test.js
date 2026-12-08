@@ -526,6 +526,132 @@ test('Elab2ArcISA.createSampleTable keeps header category accessions separate fr
   }
 });
 
+test('dataplan-dmp-bridge handles network/CORS failures, timeouts, malformed JSON, SSE responses, and invalid URLs without unhandled rejections', async () => {
+  const fsMock = createMockMemfs({
+    'myarc/isa.investigation.xlsx': 'inv'
+  });
+  const loadSheetsFn = async () => [{ name: 'isa_investigation', rows: [['INVESTIGATION'], ['Investigation Title', 'Resilience Demo']] }];
+
+  // 1. Network / CORS failure
+  const netFail = await Bridge.auditArcInMemfsAgainstDmp({
+    fsImpl: fsMock,
+    repoRoot: './myarc',
+    mcpUrl: 'https://mcp.dataplan.top/mcp',
+    loadSheetsFn,
+    fetchImpl: async () => { throw new TypeError('Failed to fetch'); }
+  });
+  assert.strictEqual(netFail.ok, false);
+  assert.strictEqual(netFail.error_code, 'MCP_NETWORK_ERROR');
+  assert.ok(/network\/CORS/i.test(netFail.error));
+  assert.strictEqual(netFail.local_profile_summary.title, 'Resilience Demo');
+
+  // 2. Timeout via AbortController
+  const timeoutRes = await Bridge.auditArcInMemfsAgainstDmp({
+    fsImpl: fsMock,
+    repoRoot: './myarc',
+    mcpUrl: 'https://mcp.dataplan.top/mcp',
+    timeoutMs: 25,
+    loadSheetsFn,
+    fetchImpl: (_url, init) => new Promise((_resolve, reject) => {
+      init.signal.addEventListener('abort', () => {
+        const err = new Error('The operation was aborted');
+        err.name = 'AbortError';
+        reject(err);
+      });
+    })
+  });
+  assert.strictEqual(timeoutRes.ok, false);
+  assert.strictEqual(timeoutRes.error_code, 'MCP_TIMEOUT');
+  assert.ok(/timed out/i.test(timeoutRes.error));
+
+  // 3. Malformed JSON (e.g. HTML 502 page returned with HTTP 200)
+  const badJsonRes = await Bridge.auditArcInMemfsAgainstDmp({
+    fsImpl: fsMock,
+    repoRoot: './myarc',
+    mcpUrl: 'https://mcp.dataplan.top/mcp',
+    loadSheetsFn,
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => 'text/html' },
+      text: async () => '<html><body>502 Bad Gateway</body></html>'
+    })
+  });
+  assert.strictEqual(badJsonRes.ok, false);
+  assert.ok(/malformed JSON/i.test(badJsonRes.error));
+
+  // 4. Null JSON-RPC body
+  const nullRpcRes = await Bridge.auditArcInMemfsAgainstDmp({
+    fsImpl: fsMock,
+    repoRoot: './myarc',
+    mcpUrl: 'https://mcp.dataplan.top/mcp',
+    loadSheetsFn,
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => 'application/json' },
+      text: async () => 'null'
+    })
+  });
+  assert.strictEqual(nullRpcRes.ok, false);
+  assert.ok(/invalid JSON-RPC/i.test(nullRpcRes.error));
+
+  // 5. Invalid MCP URL inside auditArcInMemfsAgainstDmp must resolve to { ok: false } instead of rejecting inside catch
+  const badUrlRes = await Bridge.auditArcInMemfsAgainstDmp({
+    fsImpl: fsMock,
+    repoRoot: './myarc',
+    mcpUrl: 'http://insecure.example.org/mcp',
+    loadSheetsFn
+  });
+  assert.strictEqual(badUrlRes.ok, false);
+  assert.ok(/https/i.test(badUrlRes.error));
+
+  // 6. Missing fsImpl / repoRoot inside auditArcInMemfsAgainstDmp returns { ok: false } cleanly
+  const noFsRes = await Bridge.auditArcInMemfsAgainstDmp({ fsImpl: null, repoRoot: '' });
+  assert.strictEqual(noFsRes.ok, false);
+  assert.ok(/memfs and repoRoot/i.test(noFsRes.error));
+
+  // 7. Valid SSE (text/event-stream) MCP response parses cleanly
+  const sseRes = await Bridge.callDataplanMcpTool('check_arc_against_dmp', {}, {
+    mcpUrl: 'https://mcp.dataplan.top/mcp',
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      headers: { get: (k) => (k.toLowerCase() === 'content-type' ? 'text/event-stream' : null) },
+      text: async () => 'event: message\ndata: {"jsonrpc":"2.0","id":1,"result":{"isError":false,"structuredContent":{"gate_status":"pass"}}}\n\n'
+    })
+  });
+  assert.strictEqual(sseRes.gate_status, 'pass');
+
+  // 8. syncDmpInMemfs degrades gracefully on MCP failure and still writes local dataplan.json
+  const syncOffline = await Bridge.syncDmpInMemfs({
+    fsImpl: fsMock,
+    repoRoot: './myarc',
+    mcpUrl: 'https://mcp.dataplan.top/mcp',
+    loadSheetsFn,
+    fetchImpl: async () => { throw new TypeError('Failed to fetch'); }
+  });
+  assert.strictEqual(syncOffline.ok, true);
+  assert.strictEqual(syncOffline.warnings.length, 3);
+  assert.ok(fsMock.existsSync('myarc/resources/dmp/dataplan.json'));
+
+  // 9. postLocalAgentFeedback handles timeout cleanly
+  const fbTimeout = await Bridge.postLocalAgentFeedback({
+    callbackUrl: 'http://127.0.0.1:54321/cb',
+    timeoutMs: 20,
+    payload: { test: true },
+    fetchImpl: (_url, init) => new Promise((_resolve, reject) => {
+      init.signal.addEventListener('abort', () => {
+        const err = new Error('Aborted');
+        err.name = 'AbortError';
+        reject(err);
+      });
+    })
+  });
+  assert.strictEqual(fbTimeout.ok, false);
+  assert.ok(/timed out/i.test(fbTimeout.error));
+});
+
 (async () => {
   let passed = 0;
   for (const [name, fn] of tests) {

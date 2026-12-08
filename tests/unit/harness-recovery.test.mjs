@@ -623,3 +623,273 @@ test('P3: isa-generation splits per-row mixed-unit strings (0.5 mg/mL, 200 nM, 1
   assert.deepEqual(unitizedCalls.map(c => c.val), ['0.5', '200', '150', '0.05']);
   assert.ok(unitizedCalls.every(c => c.unit && c.unit.length > 0));
 });
+
+test('Mandatory patch nudge: blocks premature submit ONCE on UNEXPANDED_MULTI_RUN and succeeds after isa_patch_draft', async () => {
+  const w = createLlmWindow(null, 'custom', true);
+  const multiRunProto = [
+    '# Repeated BioLector Assay Across 4 Dated Runs',
+    'All runs test Strain_A and Strain_B in standard M9 glucose medium at 30 °C and 800 rpm for 24 h.',
+    '## 2025-08-01',
+    'Inoculate Strain_A (OD600 = 0.12) and Strain_B (OD600 = 0.15) in 200 µL wells. Measure final OD600 after 24 h.',
+    '## 2025-08-08',
+    'Inoculate Strain_A (OD600 = 0.14) and Strain_B (OD600 = 0.16) in 200 µL wells. Measure final OD600 after 24 h.',
+    '## 2025-08-15',
+    'Inoculate Strain_A (OD600 = 0.11) and Strain_B (OD600 = 0.18) in 200 µL wells. Measure final OD600 after 24 h.',
+    '## 2025-08-22',
+    'Inoculate Strain_A (OD600 = 0.13) and Strain_B (OD600 = 0.17) in 200 µL wells. Measure final OD600 after 24 h.'
+  ].join('\n');
+
+  const unexpandedDraft = {
+    samples: [
+      { name: 'Strain_A', organism: 'Escherichia coli', characteristics: [] },
+      { name: 'Strain_B', organism: 'Escherichia coli', characteristics: [] }
+    ],
+    protocols: [{
+      name: 'Cultivation',
+      inputs: ['Strain_A', 'Strain_B'],
+      outputs: ['Strain_A_out', 'Strain_B_out'],
+      parameters: [
+        { name: 'Temperature', value: '30', unit: '°C' },
+        { name: 'Shaking speed', value: '800', unit: 'rpm' },
+        { name: 'Volume', value: '200', unit: 'µL' },
+        { name: 'Duration', value: '24', unit: 'h' }
+      ]
+    }]
+  };
+
+  const toolReplies = [];
+  let turn = 0;
+  w.Elab2ArcLLM = {
+    getSelectedProvider: () => 'custom',
+    getSelectedModel: () => 'Inkling-2-Mini-MLX-4bit',
+    chatCompletion: async ({ messages }) => {
+      const lastTool = [...messages].reverse().find(m => m.role === 'tool');
+      if (lastTool) toolReplies.push(JSON.parse(lastTool.content));
+      turn++;
+      if (turn === 1) {
+        return {
+          content: '',
+          toolCalls: [{ id: 'v1', name: 'isa_validate_draft', argumentsText: JSON.stringify(unexpandedDraft), arguments: unexpandedDraft, parseError: null }]
+        };
+      }
+      if (turn === 2) {
+        // Premature submit ignoring PATCH_REQUIRED -> must be blocked ONCE
+        return {
+          content: '',
+          toolCalls: [{ id: 's1', name: 'submit_extraction', argumentsText: '{"useLastValidated":true}', arguments: { useLastValidated: true }, parseError: null }]
+        };
+      }
+      if (turn === 3) {
+        // Surgical patch expanding all 4 dated runs via rowDesign
+        const patchArgs = {
+          patchProtocols: [{
+            index: 0,
+            rowDesign: {
+              inputs: ['Strain_A', 'Strain_B'],
+              factors: [{ name: 'Run Date', values: ['2025-08-01', '2025-08-08', '2025-08-15', '2025-08-22'], asParameter: true }],
+              outputSuffix: 'cult'
+            }
+          }]
+        };
+        return {
+          content: '',
+          toolCalls: [{ id: 'p1', name: 'isa_patch_draft', argumentsText: JSON.stringify(patchArgs), arguments: patchArgs, parseError: null }]
+        };
+      }
+      return {
+        content: '',
+        toolCalls: [{ id: 's2', name: 'submit_extraction', argumentsText: '{"useLastValidated":true}', arguments: { useLastValidated: true }, parseError: null }]
+      };
+    }
+  };
+
+  const res = await w.Elab2ArcAgent.runExtractionAgent({
+    protocolText: multiRunProto,
+    fetchImpl: async () => ({ ok: false, status: 500 }),
+    maxTurns: 6,
+    forceToolLoop: true
+  });
+
+  assert.equal(toolReplies[0].nextAction, 'PATCH_REQUIRED', 'isa_validate_draft must set nextAction=PATCH_REQUIRED on UNEXPANDED_MULTI_RUN');
+  assert.equal(toolReplies[1].ok, false, 'first premature submit_extraction must be blocked');
+  assert.equal(toolReplies[1].patchRequired, true, 'blocked submit must set patchRequired=true');
+  assert.match(toolReplies[1].error, /isa_patch_draft/i);
+  assert.equal(toolReplies[2].nextAction, 'SUBMIT_NOW', 'isa_patch_draft must advance to SUBMIT_NOW');
+  assert.equal(res.report.mandatoryPatchNudgeIssued, true);
+  assert.equal(res.report.turns, 4);
+  assert.equal(res.llmData.protocols[0].inputs.length, 8, 'patched draft with 2 strains x 4 dated runs must be returned');
+});
+
+test('Mandatory patch nudge: blocks ONCE on LOW_NUMERIC_COVERAGE < 25%, allows 2nd submit & direct re-submit & final turn without infinite loop', async () => {
+  const w = createLlmWindow(null, 'custom', true);
+  const measuredProto = [
+    'Protocol with 12 distinct numeric measurements:',
+    'Prepare buffer with 50 mM Tris, 150 mM NaCl, 5 mM MgCl2, 10 mM KCl, 2 mM DTT, 1 mM EDTA, 20 mM HEPES, 100 mM sucrose.',
+    'Incubate cells at 37 °C for 45 min at 220 rpm in 500 µL volume, add 25 µM CCCP, spin at 4000 rpm for 15 min, resuspend in 75 µL, read at 600 nm (OD600 = 0.65).'
+  ].join('\n');
+
+  const sparseDraft = {
+    samples: [{ name: 'S1', organism: 'Escherichia coli', characteristics: [] }],
+    protocols: [{
+      name: 'Incubation',
+      inputs: ['S1'],
+      outputs: ['S1_out'],
+      // Only 1 out of 15+ distinct measurements (~6% < 25%) -> severe LOW_NUMERIC_COVERAGE
+      parameters: [{ name: 'Temperature', value: '37', unit: '°C' }]
+    }]
+  };
+
+  // Subcase A: useLastValidated blocked once, then 2nd submit WITHOUT patching succeeds cleanly (no duplicate_call_blocked, no loop)
+  const repliesA = [];
+  let turnA = 0;
+  w.Elab2ArcLLM = {
+    getSelectedProvider: () => 'custom',
+    getSelectedModel: () => 'Inkling-2-Mini-MLX-4bit',
+    chatCompletion: async ({ messages }) => {
+      const lastTool = [...messages].reverse().find(m => m.role === 'tool');
+      if (lastTool) repliesA.push(JSON.parse(lastTool.content));
+      turnA++;
+      if (turnA === 1) {
+        return {
+          content: '',
+          toolCalls: [{ id: 'v1', name: 'isa_validate_draft', argumentsText: JSON.stringify(sparseDraft), arguments: sparseDraft, parseError: null }]
+        };
+      }
+      return {
+        content: '',
+        toolCalls: [{ id: `s_${turnA}`, name: 'submit_extraction', argumentsText: '{"useLastValidated":true}', arguments: { useLastValidated: true }, parseError: null }]
+      };
+    }
+  };
+
+  const resA = await w.Elab2ArcAgent.runExtractionAgent({
+    protocolText: measuredProto,
+    fetchImpl: async () => ({ ok: false, status: 500 }),
+    maxTurns: 5,
+    forceToolLoop: true
+  });
+  assert.equal(repliesA[0].nextAction, 'PATCH_REQUIRED', 'severe LOW_NUMERIC_COVERAGE (<25%) must trigger PATCH_REQUIRED');
+  assert.ok(repliesA[0].numericCoverage.pct < 25);
+  assert.equal(repliesA[1].ok, false);
+  assert.equal(repliesA[1].patchRequired, true);
+  assert.equal(resA.report.turns, 3, '2nd submit attempt must succeed without looping');
+  assert.equal(resA.llmData.protocols[0].name, 'Incubation', 'lastValidDraft must be preserved');
+
+  // Subcase B: direct submit_extraction({ samples, protocols }) re-submitting unexpanded draft -> blocked once, succeeds on 2nd attempt
+  const repliesB = [];
+  let turnB = 0;
+  w.Elab2ArcLLM = {
+    getSelectedProvider: () => 'custom',
+    getSelectedModel: () => 'Inkling-2-Mini-MLX-4bit',
+    chatCompletion: async ({ messages }) => {
+      const lastTool = [...messages].reverse().find(m => m.role === 'tool');
+      if (lastTool) repliesB.push(JSON.parse(lastTool.content));
+      turnB++;
+      return {
+        content: '',
+        toolCalls: [{ id: `sub_${turnB}`, name: 'submit_extraction', argumentsText: JSON.stringify(sparseDraft), arguments: sparseDraft, parseError: null }]
+      };
+    }
+  };
+  const resB = await w.Elab2ArcAgent.runExtractionAgent({
+    protocolText: measuredProto,
+    fetchImpl: async () => ({ ok: false, status: 500 }),
+    maxTurns: 4,
+    forceToolLoop: true
+  });
+  assert.equal(repliesB.length, 1);
+  assert.equal(repliesB[0].ok, false);
+  assert.equal(repliesB[0].patchRequired, true);
+  assert.equal(resB.report.turns, 2, 'direct re-submit must succeed on 2nd try');
+  assert.equal(resB.llmData.protocols[0].name, 'Incubation');
+
+  // Subcase C: final turn (turn === effectiveMaxTurns) allows submit immediately without blocking
+  let turnC = 0;
+  w.Elab2ArcLLM = {
+    getSelectedProvider: () => 'custom',
+    getSelectedModel: () => 'Inkling-2-Mini-MLX-4bit',
+    chatCompletion: async () => {
+      turnC++;
+      if (turnC === 1) {
+        return {
+          content: '',
+          toolCalls: [{ id: 'v1', name: 'isa_validate_draft', argumentsText: JSON.stringify(sparseDraft), arguments: sparseDraft, parseError: null }]
+        };
+      }
+      return {
+        content: '',
+        toolCalls: [{ id: 's_final', name: 'submit_extraction', argumentsText: '{"useLastValidated":true}', arguments: { useLastValidated: true }, parseError: null }]
+      };
+    }
+  };
+  const resC = await w.Elab2ArcAgent.runExtractionAgent({
+    protocolText: measuredProto,
+    fetchImpl: async () => ({ ok: false, status: 500 }),
+    maxTurns: 2,
+    forceToolLoop: true
+  });
+  assert.equal(resC.report.turns, 2);
+  assert.equal(resC.report.mandatoryPatchNudgeIssued, undefined, 'final turn submission must not be blocked');
+  assert.equal(resC.llmData.protocols[0].name, 'Incubation');
+});
+
+test('Mandatory patch nudge: normal drafts with >= 25% numeric coverage and no UNEXPANDED_MULTI_RUN submit on first try', async () => {
+  const w = createLlmWindow(null, 'custom', true);
+  const measuredProto = [
+    'Protocol with 10 distinct numeric measurements:',
+    'Prepare buffer with 50 mM Tris, 150 mM NaCl, 5 mM MgCl2, 10 mM KCl, 2 mM DTT.',
+    'Incubate at 37 °C for 45 min at 220 rpm in 500 µL volume and read absorbance at 600 nm.'
+  ].join('\n');
+
+  const adequateDraft = {
+    samples: [{ name: 'S1', organism: 'Escherichia coli', characteristics: [] }],
+    protocols: [{
+      name: 'Incubation',
+      inputs: ['S1'],
+      outputs: ['S1_out'],
+      // 4 out of 10 distinct measurements = 40% (>= 25%, still < 70% so LOW_NUMERIC_COVERAGE warning exists, but NOT severe!)
+      parameters: [
+        { name: 'Temperature', value: '37', unit: '°C' },
+        { name: 'Duration', value: '45', unit: 'min' },
+        { name: 'Shaking speed', value: '220', unit: 'rpm' },
+        { name: 'Volume', value: '500', unit: 'µL' }
+      ]
+    }]
+  };
+
+  const replies = [];
+  let turn = 0;
+  w.Elab2ArcLLM = {
+    getSelectedProvider: () => 'custom',
+    getSelectedModel: () => 'Inkling-2-Mini-MLX-4bit',
+    chatCompletion: async ({ messages }) => {
+      const lastTool = [...messages].reverse().find(m => m.role === 'tool');
+      if (lastTool) replies.push(JSON.parse(lastTool.content));
+      turn++;
+      if (turn === 1) {
+        return {
+          content: '',
+          toolCalls: [{ id: 'v1', name: 'isa_validate_draft', argumentsText: JSON.stringify(adequateDraft), arguments: adequateDraft, parseError: null }]
+        };
+      }
+      return {
+        content: '',
+        toolCalls: [{ id: 's1', name: 'submit_extraction', argumentsText: '{"useLastValidated":true}', arguments: { useLastValidated: true }, parseError: null }]
+      };
+    }
+  };
+
+  const res = await w.Elab2ArcAgent.runExtractionAgent({
+    protocolText: measuredProto,
+    fetchImpl: async () => ({ ok: false, status: 500 }),
+    maxTurns: 5,
+    forceToolLoop: true
+  });
+
+  assert.ok(replies[0].numericCoverage.pct >= 25, `expected >= 25% coverage, got ${replies[0].numericCoverage.pct}%`);
+  assert.notEqual(replies[0].nextAction, 'PATCH_REQUIRED', 'draft with >=25% coverage and no UNEXPANDED_MULTI_RUN must not force PATCH_REQUIRED');
+  assert.equal(replies[0].nextAction, 'PATCH_OR_SUBMIT');
+  assert.equal(res.report.turns, 2, 'must submit cleanly on first try');
+  assert.equal(res.report.mandatoryPatchNudgeIssued, undefined);
+  assert.equal(res.llmData.protocols[0].parameters.length, 4);
+});

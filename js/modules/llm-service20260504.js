@@ -43,6 +43,23 @@
 
   const DEFAULT_MODEL = 'Qwen/Qwen3-235B-A22B-Instruct-2507-tput';
 
+  // DataPLANT community server (`dataplan`) predefined model & daily token quota defaults.
+  // Model selection on the community server is predefined server-side (`glm-5.3-flash`);
+  // shared pool resets daily at 00:00 UTC (500,000 total community tokens/day, 150,000 single-IP tokens/day).
+  const COMMUNITY_QUOTA_DEFAULTS = Object.freeze({
+    provider: 'dataplan',
+    predefinedModel: 'glm-5.3-flash',
+    modelSelectionPredefined: true,
+    modelSelectionNote: 'Model selection on the DataPLANT community server is predefined server-side (glm-5.3-flash).',
+    dailyCommunityTokenLimit: 500_000,
+    dailyIpTokenLimit: 150_000,
+    resetScheduleUtc: '00:00 UTC'
+  });
+
+  function getCommunityQuotaDefaults() {
+    return { ...COMMUNITY_QUOTA_DEFAULTS };
+  }
+
   // =============================================================================
   // API PROVIDER CONFIGURATION
   // =============================================================================
@@ -66,6 +83,11 @@
       endpoint: 'https://h.dataplan.top/v1/chat/completions',
       quotaEndpoint: 'https://h.dataplan.top/v1/quota',
       requiresApiKey: false,
+      modelPredefined: true,
+      predefinedModel: COMMUNITY_QUOTA_DEFAULTS.predefinedModel,
+      dailyCommunityTokenLimit: COMMUNITY_QUOTA_DEFAULTS.dailyCommunityTokenLimit,
+      dailyIpTokenLimit: COMMUNITY_QUOTA_DEFAULTS.dailyIpTokenLimit,
+      quotaResetUtc: COMMUNITY_QUOTA_DEFAULTS.resetScheduleUtc,
       headers: {
         'Host': 'h.dataplan.top',
         'institution': 'IBG-4'
@@ -76,6 +98,11 @@
       endpoint: 'https://h.dataplan.top/v1/chat/completions',
       quotaEndpoint: 'https://h.dataplan.top/v1/quota',
       requiresApiKey: false,
+      modelPredefined: true,
+      predefinedModel: 'google/gemma-4-31B-it',
+      dailyCommunityTokenLimit: COMMUNITY_QUOTA_DEFAULTS.dailyCommunityTokenLimit,
+      dailyIpTokenLimit: COMMUNITY_QUOTA_DEFAULTS.dailyIpTokenLimit,
+      quotaResetUtc: COMMUNITY_QUOTA_DEFAULTS.resetScheduleUtc,
       headers: {
         'Host': 'h.dataplan.top',
         'institution': 'IBG-4'
@@ -716,10 +743,16 @@
     const reqTokRaw = toFiniteNumber(raw.request_tokens ?? raw.requestTokens);
     const requestTokens = Number.isFinite(reqTokRaw) ? Math.max(0, reqTokRaw) : null;
 
+    const ipLimitRaw = toFiniteNumber(raw.ip_limit_tokens ?? raw.ipLimitTokens ?? raw.dailyIpTokenLimit);
+    const ipLimitTokens = (Number.isFinite(ipLimitRaw) && ipLimitRaw > 0)
+      ? ipLimitRaw
+      : COMMUNITY_QUOTA_DEFAULTS.dailyIpTokenLimit;
+
     return {
       pool: String(raw.pool || 'community-daily'),
       dateUtc: String(raw.date_utc ?? raw.dateUtc ?? (resetAt ? '' : currentUtcDateString())),
       limitTokens,
+      ipLimitTokens,
       usedTokens: safeUsed,
       remainingTokens: safeRem,
       percentRemaining,
@@ -765,6 +798,7 @@
     if (limit == null || limit === '') return null;
     return normalizeCommunityQuota({
       limit_tokens: limit,
+      ip_limit_tokens: headers.get('x-community-ip-limit'),
       used_tokens: headers.get('x-community-pool-used'),
       remaining_tokens: headers.get('x-community-pool-remaining'),
       percent_remaining: headers.get('x-community-pool-percent'),
@@ -879,34 +913,35 @@
     if (!q || isQuotaStaleOrExpired(q)) return null;
     const remStr = formatCompactTokens(q.remainingTokens);
     const limStr = formatCompactTokens(q.limitTokens);
+    const ipLimStr = formatCompactTokens(q.ipLimitTokens || COMMUNITY_QUOTA_DEFAULTS.dailyIpTokenLimit);
     const secsLeft = computeEffectiveResetSeconds(q);
     const hasCountdown = secsLeft > 0;
     const resetWait = hasCountdown ? formatResetCountdown(secsLeft) : '';
-    const resetPhrase = hasCountdown ? `in ${resetWait} (00:00 UTC)` : 'at the next 00:00 UTC reset';
+    const resetPhrase = hasCountdown ? `in ${resetWait} (${COMMUNITY_QUOTA_DEFAULTS.resetScheduleUtc})` : `at the next ${COMMUNITY_QUOTA_DEFAULTS.resetScheduleUtc} reset`;
 
     if (q.status === 'exhausted' || q.remainingTokens <= 0) {
       return {
         status: 'exhausted',
         badgeText: hasCountdown
-          ? `Daily shared pool used up · resets in ${resetWait} (00:00 UTC)`
-          : 'Daily shared pool used up · resets at 00:00 UTC',
-        noticeText: `Today's shared DataPLANT community token pool (${limStr}/day) is exhausted. Please wait until it resets ${resetPhrase}, or switch to your own API key or local LLM in AI settings.`,
-        tooltip: `Shared daily pool: 0 / ${limStr} tokens remaining. Resets at ${q.resetAt || '00:00 UTC'}.`
+          ? `Daily shared pool used up · resets in ${resetWait} (${COMMUNITY_QUOTA_DEFAULTS.resetScheduleUtc})`
+          : `Daily shared pool used up · resets at ${COMMUNITY_QUOTA_DEFAULTS.resetScheduleUtc}`,
+        noticeText: `Today's shared DataPLANT community token pool (${limStr}/day total; ${ipLimStr}/day per IP) is exhausted. Please wait until it resets ${resetPhrase}, or switch to your own API key or local LLM in AI settings.`,
+        tooltip: `Shared daily pool: 0 / ${limStr} tokens remaining (${ipLimStr}/day single-IP limit). ${COMMUNITY_QUOTA_DEFAULTS.modelSelectionNote} Resets at ${q.resetAt || COMMUNITY_QUOTA_DEFAULTS.resetScheduleUtc}.`
       };
     }
     if (q.status === 'low') {
       return {
         status: 'low',
         badgeText: `Shared pool low: ${q.percentRemaining}% left (${remStr}/${limStr})`,
-        noticeText: `Shared community daily pool is running low (${remStr} of ${limStr} tokens left today; resets ${resetPhrase}).`,
-        tooltip: `Shared daily pool: ${remStr} / ${limStr} tokens remaining (${q.percentRemaining}%). Resets at ${q.resetAt || '00:00 UTC'}.`
+        noticeText: `Shared community daily pool is running low (${remStr} of ${limStr} tokens left today; ${ipLimStr}/day per IP; resets ${resetPhrase}).`,
+        tooltip: `Shared daily pool: ${remStr} / ${limStr} tokens remaining (${q.percentRemaining}%; ${ipLimStr}/day single-IP limit). ${COMMUNITY_QUOTA_DEFAULTS.modelSelectionNote} Resets at ${q.resetAt || COMMUNITY_QUOTA_DEFAULTS.resetScheduleUtc}.`
       };
     }
     return {
       status: 'ok',
       badgeText: `Shared pool ${q.percentRemaining}% left (${remStr}/${limStr} today)`,
-      noticeText: `Shared daily community pool: ${remStr} of ${limStr} tokens left today (resets ${resetPhrase}).`,
-      tooltip: `Shared daily pool: ${remStr} / ${limStr} tokens remaining (${q.percentRemaining}%). Resets at ${q.resetAt || '00:00 UTC'}.`
+      noticeText: `Shared daily community pool: ${remStr} of ${limStr} tokens left today (${ipLimStr}/day per IP; resets ${resetPhrase}).`,
+      tooltip: `Shared daily pool: ${remStr} / ${limStr} tokens remaining (${q.percentRemaining}%; ${ipLimStr}/day single-IP limit). ${COMMUNITY_QUOTA_DEFAULTS.modelSelectionNote} Resets at ${q.resetAt || COMMUNITY_QUOTA_DEFAULTS.resetScheduleUtc}.`
     };
   }
 
@@ -963,9 +998,10 @@
 
           if (isPoolExhausted) {
             if (errorData?.error) {
-              const lim = toFiniteNumber(errorData.error.limit_tokens) || lastCommunityQuota?.limitTokens || 10_000_000;
+              const lim = toFiniteNumber(errorData.error.limit_tokens) || lastCommunityQuota?.limitTokens || COMMUNITY_QUOTA_DEFAULTS.dailyCommunityTokenLimit;
               emitCommunityQuota({
                 limit_tokens: lim,
+                ip_limit_tokens: toFiniteNumber(errorData.error.ip_limit_tokens) || lastCommunityQuota?.ipLimitTokens || COMMUNITY_QUOTA_DEFAULTS.dailyIpTokenLimit,
                 used_tokens: lim,
                 remaining_tokens: 0,
                 percent_remaining: 0,
@@ -2938,6 +2974,8 @@ Return ONLY valid JSON, no additional text.`;
     getLastModelFallback: getLastModelFallback,
     onModelFallback: onModelFallback,
     // Shared Community Daily Token Pool API
+    COMMUNITY_QUOTA_DEFAULTS: COMMUNITY_QUOTA_DEFAULTS,
+    getCommunityQuotaDefaults: getCommunityQuotaDefaults,
     getCommunityQuota: getCommunityQuota,
     onCommunityQuota: onCommunityQuota,
     fetchCommunityQuota: fetchCommunityQuota,

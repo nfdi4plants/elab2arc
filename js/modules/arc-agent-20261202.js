@@ -3334,7 +3334,7 @@
         ? 'T1: Call eln_get_linked_entry (for linked IDs) + ONE ontology_batch_search call for key terms (organism, assay type, compounds) in parallel.'
         : 'T1: Call ONE ontology_batch_search call for key terms (organism, assay type, compounds) — or skip directly to T2 if none needed.',
       'T2: Build the complete {samples, protocols, assayMetadata} draft with every numeric setting+unit and call isa_validate_draft ONCE.',
-      'T3: If isa_validate_draft returns ok:true with no errors, call submit_extraction({ useLastValidated: true }) immediately — or call isa_patch_draft for a small targeted delta (NEVER re-emit the full draft JSON via isa_validate_draft).',
+      'T3: If isa_validate_draft returns nextAction:"PATCH_REQUIRED", call isa_patch_draft ONCE with a small targeted delta to expand missing dated runs / numeric measurements before submitting; otherwise if ok:true with no errors, call submit_extraction({ useLastValidated: true }) immediately (NEVER re-emit the full draft JSON via isa_validate_draft).',
       'T4: Call submit_extraction({ useLastValidated: true }) without re-typing JSON.',
       'Rules:',
       '- Samples & Per-Run Measurements: if the entry records the same procedure across multiple runs/dates/batches with individual recorded measurements (per-sample OD, weights, volumes, concentrations, times, dates), make EVERY physical sample of EVERY run its own entry in samples[] (e.g. "<RunDate>_<SampleName>") and keep EVERY recorded measurement as a per-row array ("value": ["0.42", "0.38", ...], matching inputs.length). Never summarize differing measurements as ranges ("0.1-0.5") or drop them.',
@@ -3424,8 +3424,31 @@
     let malformedArgCount = 0;
     let lastDraft = null;
     let lastValidDraft = null;
+    let lastValidationResult = null;
     let enrichmentNudged = false;
+    let patchAttemptedForDraft = false;
+    let mandatoryPatchNudgeIssued = false;
     let effectiveMaxTurns = maxTurns;
+
+    const getMandatoryPatchIssues = (valResult) => {
+      if (!valResult || typeof valResult !== 'object') return [];
+      const reasons = [];
+      const warns = Array.isArray(valResult.warnings) ? valResult.warnings : [];
+      const unexpandedWarn = warns.find(w => w && w.code === 'UNEXPANDED_MULTI_RUN');
+      if (unexpandedWarn) {
+        reasons.push(`UNEXPANDED_MULTI_RUN: ${unexpandedWarn.message}`);
+      }
+      const nc = valResult.numericCoverage;
+      if (nc && typeof nc.pct === 'number' && nc.pct < 25) {
+        const lowNumWarn = warns.find(w => w && w.code === 'LOW_NUMERIC_COVERAGE');
+        reasons.push(
+          lowNumWarn
+            ? `LOW_NUMERIC_COVERAGE (${nc.pct}%): ${lowNumWarn.message}`
+            : `LOW_NUMERIC_COVERAGE: only ${nc.matched}/${nc.detected} (${nc.pct}%) of numeric measurements from the protocol are captured (missing e.g. ${(nc.missingExamples || []).slice(0, 8).join(', ')})`
+        );
+      }
+      return reasons;
+    };
 
     const draftCoverageScore = (d) => {
       if (!d || typeof d !== 'object') return -1;
@@ -3435,7 +3458,7 @@
       return pop * 10 + pCount * 5 + sCount;
     };
 
-    const rememberBestDraft = (candidate, isValid = false) => {
+    const rememberBestDraft = (candidate, isValid = false, valResult = null) => {
       if (!candidate || typeof candidate !== 'object') return false;
       const hasProtocols = Array.isArray(candidate.protocols) && candidate.protocols.length > 0;
       if (!hasProtocols && !(Array.isArray(candidate.samples) && candidate.samples.length > 0)) return false;
@@ -3447,6 +3470,7 @@
         const nextValidPop = countPopulatedParams(candidate);
         if (!lastValidDraft || prevValidPop < 10 || nextValidPop >= Math.floor(prevValidPop * 0.8)) {
           lastValidDraft = candidate;
+          if (valResult) lastValidationResult = valResult;
           return true;
         }
         return false;
@@ -3571,13 +3595,12 @@
             const envName = isToolEnvelope ? parsed.name : null;
             const candidate = isToolEnvelope ? (parsed.args || parsed.arguments) : parsed;
 
-            // Recover {"name":"submit_extraction","args":{"useLastValidated":true}}
+            // Recover {"name":"submit_extraction","args":{"useLastValidated":true}} as a synthetic tool call
             if (envName === 'submit_extraction' && candidate && candidate.useLastValidated && lastValidDraft) {
-              report.validationOk = true;
-              return { llmData: lastValidDraft, report };
-            }
-            // Recover {"name":"isa_validate_draft","args":{...}} by executing it as a synthetic tool call
-            if (envName === 'isa_validate_draft' && candidate && (Array.isArray(candidate.samples) || Array.isArray(candidate.protocols))) {
+              resp.toolCalls = [{ id: `recovered_call_${turn}`, name: 'submit_extraction', arguments: candidate, argumentsText: JSON.stringify(candidate) }];
+            } else if (envName === 'isa_patch_draft' && candidate && typeof candidate === 'object') {
+              resp.toolCalls = [{ id: `recovered_call_${turn}`, name: 'isa_patch_draft', arguments: candidate, argumentsText: JSON.stringify(candidate) }];
+            } else if (envName === 'isa_validate_draft' && candidate && (Array.isArray(candidate.samples) || Array.isArray(candidate.protocols))) {
               resp.toolCalls = [{ id: `recovered_call_${turn}`, name: 'isa_validate_draft', arguments: candidate, argumentsText: JSON.stringify(candidate) }];
             } else if (candidate && (Array.isArray(candidate.samples) || Array.isArray(candidate.protocols))) {
               materializeAndNormalizeDraft(candidate, sourceTables);
@@ -3718,6 +3741,7 @@
               const nextValidPop = countPopulatedParams(draftCopy);
               if (!lastValidDraft || prevValidPop < 10 || nextValidPop >= Math.floor(prevValidPop * 0.8)) {
                 lastValidDraft = draftCopy;
+                lastValidationResult = toolResult;
               } else {
                 toolResult = {
                   ...toolResult,
@@ -3725,10 +3749,22 @@
                   hint: `New draft has fewer populated parameter cells (${nextValidPop} vs ${prevValidPop}); higher-coverage previous valid draft was preserved. Call submit_extraction({ useLastValidated: true }) or use isa_patch_draft.`
                 };
               }
+              const effectiveValForDraft = (lastValidDraft === draftCopy)
+                ? toolResult
+                : (lastValidationResult || toolResult);
+              const mandatoryPatchReasons = getMandatoryPatchIssues(effectiveValForDraft);
               const actionableWarn = (toolResult.warnings || []).some(w =>
                 w && (w.code === 'LOW_PARAMETER_COVERAGE' || w.code === 'LOW_NUMERIC_COVERAGE' || w.code === 'MISSING_EXPERIMENTAL_FACTOR' || w.code === 'UNCOVERED_TABLE' || w.code === 'LOW_SECTION_COVERAGE' || w.code === 'UNEXPANDED_MULTI_RUN' || w.code === 'ROW_EXPLOSION' || w.code === 'UNEXPANDED_SAMPLES' || w.code === 'BROKEN_SHEET_ALIGNMENT')
               );
-              if (actionableWarn && !enrichmentNudged && turn < effectiveMaxTurns - 1) {
+              if (mandatoryPatchReasons.length > 0 && !patchAttemptedForDraft && !mandatoryPatchNudgeIssued && turn < effectiveMaxTurns) {
+                enrichmentNudged = true;
+                toolResult = {
+                  ...toolResult,
+                  nextAction: 'PATCH_REQUIRED',
+                  patchRequired: true,
+                  hint: `PATCH REQUIRED before submitting: ${mandatoryPatchReasons.join(' | ')}. Call isa_patch_draft ONCE with a small targeted delta to expand the missing dated runs and/or add the missing numeric measurements before calling submit_extraction. NEVER re-emit the full draft JSON via isa_validate_draft.`
+                };
+              } else if (actionableWarn && !enrichmentNudged && turn < effectiveMaxTurns - 1) {
                 enrichmentNudged = true;
                 toolResult = {
                   ...toolResult,
@@ -3748,6 +3784,7 @@
             if (!baseDraft) {
               toolResult = { ok: false, error: 'No cached draft to patch. Call isa_validate_draft once first.' };
             } else {
+              patchAttemptedForDraft = true;
               const { patched, appliedPatches, rejectedPatches, hasExplicitRemoval } = applyDraftPatch(baseDraft, args);
               materializeAndNormalizeDraft(patched, sourceTables);
               draftForEvent = patched;
@@ -3780,6 +3817,10 @@
                 lastDraft = patched;
                 if (toolResult.ok && patched.protocols.length > 0) {
                   lastValidDraft = patched;
+                  lastValidationResult = toolResult;
+                  for (const k of Array.from(seenCallHashes.keys())) {
+                    if (k.startsWith('submit_extraction:')) seenCallHashes.delete(k);
+                  }
                   toolResult = {
                     ...toolResult,
                     nextAction: 'SUBMIT_NOW',
@@ -3791,6 +3832,48 @@
           } else if (tc.name === 'submit_extraction') {
             const cachedForSubmit = lastValidDraft || (lastDraft && Array.isArray(lastDraft.protocols) && lastDraft.protocols.length > 0 ? lastDraft : null);
             if (args.useLastValidated === true && cachedForSubmit) {
+              const cachedValidation = (lastValidDraft && cachedForSubmit === lastValidDraft && lastValidationResult)
+                ? lastValidationResult
+                : validateLlmDataDraft(cachedForSubmit, cleanedProtocolText, sourceTables);
+              const mandatoryReasons = getMandatoryPatchIssues(cachedValidation);
+              if (mandatoryReasons.length > 0 && !patchAttemptedForDraft && !mandatoryPatchNudgeIssued && turn < effectiveMaxTurns) {
+                mandatoryPatchNudgeIssued = true;
+                report.mandatoryPatchNudgeIssued = true;
+                seenCallHashes.delete(callHash);
+                const patchErr = `Premature submission blocked (validated draft is safely cached): ${mandatoryReasons.join(' | ')}. Run one surgical isa_patch_draft call first to expand the missing dated runs / missing numeric measurements, then call submit_extraction({ useLastValidated: true }).`;
+                report.toolCalls.push({ name: tc.name, ok: false, error: 'patch_required' });
+                recordTrace({
+                  type: 'tool',
+                  turn,
+                  name: tc.name,
+                  ok: false,
+                  args: 'useLastValidated',
+                  summary: 'Blocked premature submit: patch required',
+                  warnings: (cachedValidation.warnings || []).slice(0, 8).map(w => w.code)
+                });
+                emit({
+                  type: 'tool_end',
+                  turn,
+                  id: tc.id,
+                  name: tc.name,
+                  ok: false,
+                  summary: 'Blocked premature submit: isa_patch_draft required first',
+                  warnings: cachedValidation.warnings,
+                  draft: cachedForSubmit
+                });
+                messages.push({
+                  role: 'tool',
+                  tool_call_id: tc.id,
+                  content: truncateToolOutput({
+                    ok: false,
+                    patchRequired: true,
+                    error: patchErr,
+                    ...(cachedValidation.numericCoverage ? { numericCoverage: cachedValidation.numericCoverage } : {}),
+                    warnings: (cachedValidation.warnings || []).filter(w => w && (w.code === 'UNEXPANDED_MULTI_RUN' || w.code === 'LOW_NUMERIC_COVERAGE'))
+                  }, extraSecrets)
+                });
+                continue;
+              }
               if (args.assayMetadata && typeof args.assayMetadata === 'object') {
                 cachedForSubmit.assayMetadata = args.assayMetadata;
               }
@@ -3823,10 +3906,10 @@
             }
             materializeAndNormalizeDraft(candidate, sourceTables);
             const check = validateLlmDataDraft(candidate, cleanedProtocolText, sourceTables);
-            rememberBestDraft(candidate, check.ok);
+            rememberBestDraft(candidate, check.ok, check);
             report.validationOk = check.ok;
-            report.toolCalls.push({ name: tc.name, ok: check.ok });
             if (!check.ok && turn < effectiveMaxTurns) {
+              report.toolCalls.push({ name: tc.name, ok: false });
               emit({ type: 'tool_end', turn, id: tc.id, name: tc.name, ok: false, summary: `${(check.errors || []).length} validation error(s)`, errors: check.errors, draft: candidate });
               messages.push({
                 role: 'tool',
@@ -3835,6 +3918,46 @@
               });
               continue;
             }
+            const directMandatoryReasons = check.ok ? getMandatoryPatchIssues(check) : [];
+            if (directMandatoryReasons.length > 0 && !patchAttemptedForDraft && !mandatoryPatchNudgeIssued && turn < effectiveMaxTurns) {
+              mandatoryPatchNudgeIssued = true;
+              report.mandatoryPatchNudgeIssued = true;
+              seenCallHashes.delete(callHash);
+              const patchErr = `Premature submission blocked (draft is safely cached): ${directMandatoryReasons.join(' | ')}. Run one surgical isa_patch_draft call first to expand the missing dated runs / missing numeric measurements, then call submit_extraction({ useLastValidated: true }).`;
+              report.toolCalls.push({ name: tc.name, ok: false, error: 'patch_required' });
+              recordTrace({
+                type: 'tool',
+                turn,
+                name: tc.name,
+                ok: false,
+                args: summarizeToolArgs(tc.name, args),
+                summary: 'Blocked premature submit: patch required',
+                warnings: (check.warnings || []).slice(0, 8).map(w => w.code)
+              });
+              emit({
+                type: 'tool_end',
+                turn,
+                id: tc.id,
+                name: tc.name,
+                ok: false,
+                summary: 'Blocked premature submit: isa_patch_draft required first',
+                warnings: check.warnings,
+                draft: candidate
+              });
+              messages.push({
+                role: 'tool',
+                tool_call_id: tc.id,
+                content: truncateToolOutput({
+                  ok: false,
+                  patchRequired: true,
+                  error: patchErr,
+                  ...(check.numericCoverage ? { numericCoverage: check.numericCoverage } : {}),
+                  warnings: (check.warnings || []).filter(w => w && (w.code === 'UNEXPANDED_MULTI_RUN' || w.code === 'LOW_NUMERIC_COVERAGE'))
+                }, extraSecrets)
+              });
+              continue;
+            }
+            report.toolCalls.push({ name: tc.name, ok: check.ok });
             const finalSubmit = (!check.ok && lastValidDraft && draftCoverageScore(lastValidDraft) > draftCoverageScore(candidate))
               ? lastValidDraft
               : candidate;
@@ -3891,11 +4014,18 @@
         });
       }
       if (turn === effectiveMaxTurns - 1 && !steering?.hasPending()) {
+        const pendingMandatoryPatch = Boolean(
+          lastValidDraft &&
+          !patchAttemptedForDraft &&
+          getMandatoryPatchIssues(lastValidationResult).length > 0
+        );
         messages.push({
           role: 'user',
-          content: lastValidDraft
-            ? 'You have 1 turn remaining. Stop all lookups and call submit_extraction({ useLastValidated: true }) now so your validated draft is finalized without losing work.'
-            : 'You have 1 turn remaining. Stop all lookups and call isa_patch_draft to fix any remaining error or submit_extraction with your final {samples, protocols} JSON now.'
+          content: pendingMandatoryPatch
+            ? 'You have 1 turn remaining. Call isa_patch_draft now to expand the missing dated runs / numeric measurements (your validated draft is safely cached and will be finalized automatically), or call submit_extraction({ useLastValidated: true }) to submit as-is.'
+            : (lastValidDraft
+              ? 'You have 1 turn remaining. Stop all lookups and call submit_extraction({ useLastValidated: true }) now so your validated draft is finalized without losing work.'
+              : 'You have 1 turn remaining. Stop all lookups and call isa_patch_draft to fix any remaining error or submit_extraction with your final {samples, protocols} JSON now.')
         });
       }
     }
