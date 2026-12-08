@@ -1,256 +1,536 @@
-// Improved JavaScript
+// Modernized ARC File Explorer (MEMfsGUI) — Agentic-connected, clean & XSS-safe
 let currentPath = '.';
 let contextMenu = null;
+let explorerViewMode = 'list'; // 'list' | 'grid'
+let explorerFilterQuery = '';
+let explorerShowHidden = false;
+let explorerActiveImageBlobUrl = null;
+let explorerLastParsedAgenticJson = null;
+
+function escapeExplorerHtml(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function normalizeExplorerPath(rawPath) {
+    if (!rawPath || rawPath === '.' || rawPath === './' || rawPath === '/') return '.';
+    let clean = String(rawPath).replace(/\\/g, '/').replace(/^\/+/, '').replace(/^\.\//, '').replace(/\/+$/, '');
+    return clean || '.';
+}
+
+function safeReaddir(dirPath) {
+    try {
+        if (typeof fs === 'undefined' || !fs || typeof fs.readdirSync !== 'function') return [];
+        const target = dirPath || '.';
+        if (!fs.existsSync(target)) return [];
+        return fs.readdirSync(target).filter(e => e !== '.' && e !== '..');
+    } catch (_) {
+        return [];
+    }
+}
+
+function safeStat(filePath) {
+    try {
+        if (typeof fs === 'undefined' || !fs || typeof fs.statSync !== 'function') return null;
+        if (!fs.existsSync(filePath)) return null;
+        return fs.statSync(filePath);
+    } catch (_) {
+        return null;
+    }
+}
+
+function formatExplorerSize(bytes) {
+    const n = Number(bytes);
+    if (!Number.isFinite(n) || n < 0) return '—';
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+    return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function revokeExplorerImageBlobUrl() {
+    if (explorerActiveImageBlobUrl) {
+        try { URL.revokeObjectURL(explorerActiveImageBlobUrl); } catch (_) {}
+        explorerActiveImageBlobUrl = null;
+    }
+}
+
+function detectExplorerActiveArcName(pathHint = currentPath) {
+    const norm = normalizeExplorerPath(pathHint);
+    if (norm !== '.') {
+        const first = norm.split('/')[0];
+        if (first && safeStat(first)?.isDirectory()) return first;
+    }
+    const roots = safeReaddir('.').filter(name => !name.startsWith('.') && safeStat(name)?.isDirectory());
+    return roots[0] || '';
+}
+
+function getExplorerEntryRole(fullPath, entryName, isDir) {
+    const lower = String(entryName || '').toLowerCase();
+    const norm = normalizeExplorerPath(fullPath).toLowerCase();
+    if (isDir) {
+        if (lower === 'assays') return { label: 'ARC Assays', cls: 'role-isa' };
+        if (lower === 'studies') return { label: 'ARC Studies', cls: 'role-isa' };
+        if (lower === 'workflows' || lower === 'runs') return { label: 'CWL / Runs', cls: 'role-provenance' };
+        if (lower === 'protocols') return { label: 'Protocols', cls: 'role-agent' };
+        if (lower === 'dataset') return { label: 'Dataset', cls: 'role-folder' };
+        const parts = norm.split('/');
+        if (parts.length === 1) return { label: 'ARC Root', cls: 'role-isa' };
+        if (parts.length === 3 && parts[1] === 'assays') return { label: 'Assay', cls: 'role-isa' };
+        if (parts.length === 3 && parts[1] === 'studies') return { label: 'Study', cls: 'role-isa' };
+        return { label: 'Folder', cls: 'role-folder' };
+    }
+    if (lower === 'isa.assay.xlsx' || lower.includes('isa.assay.backup')) return { label: 'ISA Assay', cls: 'role-isa' };
+    if (lower === 'isa.study.xlsx' || lower.includes('isa.study.backup')) return { label: 'ISA Study', cls: 'role-isa' };
+    if (lower === 'isa.investigation.xlsx' || lower.includes('isa.investigation.backup')) return { label: 'Investigation', cls: 'role-isa' };
+    if (lower === 'conversion_metadata.json' || lower === 'sync.json' || lower === 'latest.json') return { label: 'Sync Provenance', cls: 'role-provenance' };
+    if (lower.includes('dmp') && lower.endsWith('.json')) return { label: 'DMP', cls: 'role-dmp' };
+    if (lower.endsWith('.json') && (norm.includes('/protocols/') || lower.includes('extraction') || lower.includes('isa_draft') || lower.includes('llm'))) {
+        return { label: 'Agentic JSON', cls: 'role-agent' };
+    }
+    if (lower === 'readme.md') return { label: 'README', cls: 'role-doc' };
+    if (lower.endsWith('.md') && norm.includes('/protocols/')) return { label: 'Protocol Doc', cls: 'role-doc' };
+    return null;
+}
+
+function getFolderLinkedElabId(folderPath) {
+    const candidates = [
+        `${folderPath}/conversion_metadata.json`,
+        `${folderPath}/sync.json`,
+        `${folderPath}/protocols/conversion_metadata.json`,
+        `${folderPath}/protocols/latest.json`
+    ];
+    for (const c of candidates) {
+        try {
+            if (fs && fs.existsSync(c)) {
+                const parsed = JSON.parse(fs.readFileSync(c, 'utf8'));
+                const id = parsed?.source_id || parsed?.elab_id || parsed?.elabId || parsed?.entry_id || parsed?.experiment_id
+                    || (Array.isArray(parsed?.entries) && parsed.entries[0]?.id);
+                if (id) return String(id);
+            }
+        } catch (_) {}
+    }
+    return '';
+}
+
+function scanActiveArcIntelligence() {
+    const arcName = detectExplorerActiveArcName(currentPath);
+    const arcBadge = document.getElementById('explorerArcBadge');
+    const targetPill = document.getElementById('explorerTargetPill');
+    const intelStrip = document.getElementById('explorerIntelStrip');
+    const footerStatus = document.getElementById('explorerFooterStatus');
+    const selectBtn = document.getElementById('select-button');
+
+    const validation = validateARCPathForDisplay(currentPath);
+
+    if (arcBadge) {
+        if (arcName) {
+            arcBadge.textContent = arcName;
+            arcBadge.classList.remove('d-none');
+        } else {
+            arcBadge.classList.add('d-none');
+        }
+    }
+
+    if (targetPill) {
+        if (arcName) {
+            const labelMap = {
+                new_assay: '🔬 New Assay Target',
+                new_assay_in_assays: '🔬 New Assay Target',
+                new_study: '📊 New Study Target',
+                existing_assay: '🔬+ Existing Assay',
+                existing_study: '📊+ Existing Study'
+            };
+            targetPill.textContent = validation.isValid ? (labelMap[validation.type] || 'Valid ARC Target') : 'Browse Only';
+            targetPill.className = `badge explorer-target-pill ${validation.isValid ? 'is-valid' : 'is-warn'}`;
+            targetPill.title = validation.message || '';
+        } else {
+            targetPill.className = 'badge explorer-target-pill d-none';
+        }
+    }
+
+    if (footerStatus) {
+        if (!arcName) {
+            footerStatus.innerHTML = '<span class="text-muted small">No cloned ARC in workspace yet — clone an ARC from <strong>ARCs</strong> or <strong>Side-by-Side</strong>.</span>';
+        } else if (validation.isValid) {
+            footerStatus.innerHTML = `<span class="badge bg-success-subtle text-success border border-success-subtle">Valid Target</span> <span class="text-truncate small"><strong>${escapeExplorerHtml(normalizeExplorerPath(currentPath))}</strong> &mdash; ${escapeExplorerHtml(validation.message)}</span>`;
+        } else {
+            footerStatus.innerHTML = `<span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">Inspect Mode</span> <span class="text-muted small text-truncate">${escapeExplorerHtml(validation.message)}</span>`;
+        }
+    }
+
+    if (selectBtn) {
+        selectBtn.disabled = !arcName;
+    }
+
+    if (!intelStrip) return;
+    if (!arcName) {
+        intelStrip.classList.add('d-none');
+        intelStrip.innerHTML = '';
+        return;
+    }
+
+    // Fast bounded scan of ARC structure for agentic/ISA/DMP pills
+    let assayCount = 0;
+    let studyCount = 0;
+    let isaWorkbooks = 0;
+    let agenticJsons = 0;
+    let hasDmp = false;
+    const linkedElabIds = new Set();
+
+    const walk = (dir, depth) => {
+        if (depth > 4) return;
+        const items = safeReaddir(dir);
+        for (const name of items) {
+            if (name === '.git' || name === 'node_modules') continue;
+            const full = `${dir}/${name}`;
+            const st = safeStat(full);
+            if (!st) continue;
+            const lower = name.toLowerCase();
+            if (st.isDirectory()) {
+                if (depth === 1 && dir.endsWith('/assays')) assayCount++;
+                if (depth === 1 && dir.endsWith('/studies')) studyCount++;
+                walk(full, depth + 1);
+            } else {
+                if (/^isa\.(assay|study|investigation)\.xlsx$/i.test(lower)) isaWorkbooks++;
+                if (lower.includes('dmp') && lower.endsWith('.json')) hasDmp = true;
+                if (lower.endsWith('.json')) {
+                    if (full.toLowerCase().includes('/protocols/') || lower.includes('extraction') || lower.includes('isa_draft')) {
+                        agenticJsons++;
+                    }
+                    if (lower === 'conversion_metadata.json' || lower === 'sync.json' || lower === 'latest.json') {
+                        try {
+                            const data = JSON.parse(fs.readFileSync(full, 'utf8'));
+                            const id = data?.source_id || data?.elab_id || data?.elabId || data?.entry_id || data?.experiment_id;
+                            if (id) linkedElabIds.add(String(id));
+                            if (Array.isArray(data?.entries)) {
+                                data.entries.forEach(en => { if (en?.id) linkedElabIds.add(String(en.id)); });
+                            }
+                            if (data?.mappings && typeof data.mappings === 'object') {
+                                Object.keys(data.mappings).forEach(k => linkedElabIds.add(String(k)));
+                            }
+                        } catch (_) {}
+                    }
+                }
+            }
+        }
+    };
+    walk(arcName, 0);
+
+    const pills = [
+        `<span class="explorer-intel-pill pill-success">🧪 ${assayCount} Assay${assayCount === 1 ? '' : 's'}</span>`,
+        `<span class="explorer-intel-pill pill-info">📊 ${studyCount} Stud${studyCount === 1 ? 'y' : 'ies'}</span>`,
+        `<span class="explorer-intel-pill">📑 ${isaWorkbooks} ISA Workbook${isaWorkbooks === 1 ? '' : 's'}</span>`
+    ];
+    if (agenticJsons > 0) {
+        pills.push(`<span class="explorer-intel-pill pill-accent">🤖 ${agenticJsons} Agentic Protocol JSON${agenticJsons === 1 ? '' : 's'}</span>`);
+    }
+    if (linkedElabIds.size > 0) {
+        pills.push(`<span class="explorer-intel-pill pill-info">🔗 ${linkedElabIds.size} Linked eLabFTW Entr${linkedElabIds.size === 1 ? 'y' : 'ies'}</span>`);
+    }
+    if (hasDmp) {
+        pills.push(`<span class="explorer-intel-pill pill-success">📋 DMP Detected</span>`);
+    }
+
+    intelStrip.innerHTML = pills.join('');
+    intelStrip.classList.remove('d-none');
+}
+
+// Agentic Bridge Actions from File Explorer Header
+window.openExplorerArcInSideBySide = function () {
+    const arcName = detectExplorerActiveArcName(currentPath);
+    const norm = normalizeExplorerPath(currentPath);
+    let relPath = '';
+    if (arcName && norm.startsWith(`${arcName}/`)) {
+        relPath = norm.slice(arcName.length + 1);
+    }
+    const modalEl = document.getElementById('folderModal');
+    const modalInst = modalEl && window.bootstrap?.Modal ? bootstrap.Modal.getInstance(modalEl) : null;
+    if (modalInst) modalInst.hide();
+
+    if (typeof window.navigateToTab === 'function') {
+        window.navigateToTab('sideBySideTab', { arc: arcName || '', path: relPath || '' });
+    }
+    if (arcName && typeof window.openSideBySideArc === 'function') {
+        window.openSideBySideArc(arcName, '', '', { path: relPath, autoClone: false });
+    }
+};
+
+window.triggerExplorerCheckChanges = function () {
+    const modalEl = document.getElementById('folderModal');
+    const modalInst = modalEl && window.bootstrap?.Modal ? bootstrap.Modal.getInstance(modalEl) : null;
+    if (modalInst) modalInst.hide();
+    if (typeof window.checkArcForChanges === 'function') {
+        window.checkArcForChanges({ inlineWorkbench: true });
+    }
+};
+
+window.triggerExplorerFairAudit = function () {
+    const modalEl = document.getElementById('folderModal');
+    const modalInst = modalEl && window.bootstrap?.Modal ? bootstrap.Modal.getInstance(modalEl) : null;
+    if (modalInst) modalInst.hide();
+    if (typeof window.openDmpAuditModal === 'function') {
+        window.openDmpAuditModal({ autoRun: true });
+    }
+};
+
+function sortExplorerEntries(entries, basePath) {
+    const priorityFolders = { assays: 1, studies: 2, workflows: 3, runs: 4, protocols: 5, dataset: 6 };
+    return entries
+        .filter(name => explorerShowHidden || !name.startsWith('.'))
+        .map(name => {
+            const fullPath = basePath === '.' ? name : `${basePath}/${name}`;
+            const stat = safeStat(fullPath);
+            return { name, fullPath, stat, isDir: Boolean(stat && stat.isDirectory()) };
+        })
+        .filter(item => item.stat !== null)
+        .sort((a, b) => {
+            if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+            const pa = priorityFolders[a.name.toLowerCase()] || 99;
+            const pb = priorityFolders[b.name.toLowerCase()] || 99;
+            if (pa !== pb) return pa - pb;
+            return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+        });
+}
+
 function buildTree(parentElement, path) {
-    const entries = fs.readdirSync(path).filter(e => e !== '.' && e !== '..');
-    
-    entries.forEach(entry => {
-        const fullPath = path === '.' ? entry : `${path}/${entry}`;
-        const stat = fs.statSync(fullPath);
-        
+    if (!parentElement) return;
+    const normBase = normalizeExplorerPath(path);
+    const items = sortExplorerEntries(safeReaddir(normBase), normBase);
+    const activeNorm = normalizeExplorerPath(currentPath);
+
+    items.forEach(item => {
+        if (!item.isDir && normBase === '.') return; // Keep root tree clean with ARC folders
         const node = document.createElement('div');
-        node.className = `tree-node ${stat.isDirectory() ? 'folder' : 'file'}`;
-        node.dataset.path = fullPath; // Store path for reference [[5]]
-        
-        const content = document.createElement('span');
-        content.className = 'node-content w-auto';
-        
-        const textSpan = document.createElement('span');
-        textSpan.textContent = entry;
-        content.appendChild(textSpan);
-        
+        node.className = `tree-node ${item.isDir ? 'folder' : 'file'}`;
+        node.dataset.path = item.fullPath;
+
+        const row = document.createElement('div');
+        row.className = 'tree-row node-content';
+        if (normalizeExplorerPath(item.fullPath) === activeNorm) {
+            row.classList.add('is-active');
+        }
+
+        const chevron = document.createElement('span');
+        chevron.className = 'tree-chevron';
+        chevron.textContent = item.isDir ? '▸' : '';
+
+        const icon = document.createElement('span');
+        icon.className = 'tree-icon';
+        if (item.isDir) {
+            const low = item.name.toLowerCase();
+            icon.textContent = low === 'assays' ? '🧪' : low === 'studies' ? '📊' : low === 'protocols' ? '📋' : '📁';
+        } else {
+            const ext = item.name.includes('.') ? item.name.split('.').pop().toLowerCase() : '';
+            icon.textContent = getFileIcon(ext);
+        }
+
+        const label = document.createElement('span');
+        label.className = 'tree-label';
+        label.textContent = item.name;
+        label.title = item.fullPath;
+
+        row.appendChild(chevron);
+        row.appendChild(icon);
+        row.appendChild(label);
+
+        if (item.isDir) {
+            const parts = normalizeExplorerPath(item.fullPath).split('/');
+            if (parts.length === 3 && (parts[1] === 'assays' || parts[1] === 'studies')) {
+                const elabId = getFolderLinkedElabId(item.fullPath);
+                if (elabId) {
+                    const pill = document.createElement('span');
+                    pill.className = 'tree-mini-pill pill-elab';
+                    pill.textContent = `#${elabId}`;
+                    pill.title = `Linked to eLabFTW entry #${elabId}`;
+                    row.appendChild(pill);
+                }
+            }
+        }
+
         const childrenContainer = document.createElement('div');
         childrenContainer.className = 'children';
         childrenContainer.style.display = 'none';
-        
-        if (stat.isDirectory()) {
-            // Add visual indicators for ARC structure compliance
-            addARCStructureIndicators(node, fullPath);
 
-            node.onclick = (e) => {
+        if (item.isDir) {
+            row.addEventListener('click', (e) => {
                 e.stopPropagation();
-                if (childrenContainer.style.display === 'none') {
+                const isClosed = childrenContainer.style.display === 'none';
+                if (isClosed) {
                     if (childrenContainer.children.length === 0) {
-                        buildTree(childrenContainer, fullPath);
-
+                        buildTree(childrenContainer, item.fullPath);
                     }
                     childrenContainer.style.display = 'block';
-                    selectPath(fullPath);
-                } else {
+                    chevron.textContent = '▾';
+                } else if (normalizeExplorerPath(currentPath) === normalizeExplorerPath(item.fullPath)) {
                     childrenContainer.style.display = 'none';
-                    selectPath(fullPath);
+                    chevron.textContent = '▸';
                 }
-            };
+                selectPath(item.fullPath);
+            });
+        } else {
+            row.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const parentDir = memfsPathDirname(item.fullPath);
+                if (normalizeExplorerPath(parentDir) !== normalizeExplorerPath(currentPath)) {
+                    selectPath(parentDir);
+                }
+                showFilePreview(item.fullPath);
+            });
         }
-        
-        node.appendChild(content);
+
+        node.appendChild(row);
         node.appendChild(childrenContainer);
         parentElement.appendChild(node);
     });
 }
 
-function refreshTree(targetPath = '.') {
-    const treeDiv = document.getElementById('fileTree');
-    treeDiv.innerHTML = '';
-    buildTree(treeDiv, '.');
-    
-    if (targetPath === '.') return;
-    
-    const pathSegments = targetPath.split('/').filter(p => p !== '.' && p !== '');
-    let currentPath = '.';
-    
-    // Programmatically expand all parent nodes [[2]][[6]]
-    pathSegments.forEach(segment => {
-        currentPath = currentPath === '.' ? segment : `${currentPath}/${segment}`;
-        const node = document.querySelector(`[data-path="${currentPath}"]`);
-        
-        if (node && node.classList.contains('folder')) {
-            node.click(); // Trigger expansion [[4]]
+function updateActiveTreeHighlight() {
+    const activeNorm = normalizeExplorerPath(currentPath);
+    document.querySelectorAll('#fileTree .tree-row.is-active').forEach(el => el.classList.remove('is-active'));
+    document.querySelectorAll('#fileTree .tree-node').forEach(node => {
+        if (normalizeExplorerPath(node.dataset.path) === activeNorm) {
+            const row = node.querySelector(':scope > .tree-row');
+            if (row) row.classList.add('is-active');
         }
     });
 }
 
-// Add new navigation function
+function refreshTree(targetPath = '.') {
+    const treeDiv = document.getElementById('fileTree');
+    if (!treeDiv) return;
+    const normTarget = normalizeExplorerPath(targetPath);
+    if (normTarget !== '.' && safeStat(normTarget)?.isDirectory()) {
+        currentPath = normTarget;
+    } else if (normTarget === '.') {
+        currentPath = '.';
+    }
+
+    treeDiv.innerHTML = '';
+    buildTree(treeDiv, '.');
+
+    if (normTarget !== '.') {
+        const segments = normTarget.split('/').filter(Boolean);
+        let acc = '';
+        segments.forEach(segment => {
+            acc = acc ? `${acc}/${segment}` : segment;
+            const node = Array.from(treeDiv.querySelectorAll('.tree-node.folder'))
+                .find(n => normalizeExplorerPath(n.dataset.path) === acc);
+            if (node) {
+                const children = node.querySelector(':scope > .children');
+                const chevron = node.querySelector(':scope > .tree-row > .tree-chevron');
+                if (children) {
+                    if (children.children.length === 0) buildTree(children, acc);
+                    children.style.display = 'block';
+                    if (chevron) chevron.textContent = '▾';
+                }
+            }
+        });
+    }
+
+    updateActiveTreeHighlight();
+    refreshMainArea();
+}
+
 function navigateBack() {
-    const parentPath = memfsPathDirname(currentPath);
-    if (fs.existsSync(parentPath)) {
+    const norm = normalizeExplorerPath(currentPath);
+    if (norm === '.') return;
+    const parentPath = memfsPathDirname(norm);
+    if (parentPath && safeStat(parentPath)?.isDirectory()) {
         navigateTo(parentPath);
+    } else {
+        navigateTo('.');
     }
 }
-// function deletePath(targetPath) {
-//     try {
-//         // Validate path existence [[1]][[5]]
-//         if (!fs.existsSync(targetPath)) {
-//             alert(`Error: Path "${targetPath}" does not exist.`);
-//             return;
-//         }
-
-//         // Verify it's a directory [[5]][[8]]
-//         const stats = fs.statSync(targetPath);
-//         if (!stats.isDirectory()) {
-//             alert(`Error: "${targetPath}" is not a directory.`);
-//             return;
-//         }
-
-//         // Check if directory is empty [[8]]
-//         const contents = fs.readdirSync(targetPath);
-//         if (contents.length > 0) {
-//             alert(`Deletion failed: Folder "${targetPath}" is not empty.`);
-//             return;
-//         }
-
-//         // Attempt deletion [[4]][[9]]
-//         fs.rmdirSync(targetPath);
-//         alert(`Successfully deleted empty folder: ${targetPath}`);
-//         refreshTree(memfsPathDirname(targetPath)); // Refresh parent directory [[8]]
-
-//     } catch (error) {
-//         // Handle specific permission errors [[2]][[7]]
-//         if (error.code === 'EPERM' || error.code === 'EACCES') {
-//             alert(`Permission denied: Unable to delete "${targetPath}"`);
-//         } else {
-//             alert(`Deletion failed: ${error.message}`);
-//         }
-//     }
-// }
-
-// function deletePath(targetPath) {
-//     try {
-//         // Validate path existence
-//         if (!fs.existsSync(targetPath)) {
-//             alert(`Error: Path "${targetPath}" does not exist.`);
-//             return;
-//         }
-
-//         const stats = fs.statSync(targetPath);
-//         if (stats.isFile()) {
-//             // Delete the file directly
-//             fs.unlinkSync(targetPath);
-//             console.log(`Successfully deleted file: ${targetPath}`);
-//             refreshTree(memfsPathDirname(targetPath));
-//             return;
-//         }
-
-//         if (!stats.isDirectory()) {
-//             alert(`Error: "${targetPath}" is not a directory.`);
-//             return;
-//         }
-
-//         // Delete all contents of the directory
-//         const contents = fs.readdirSync(targetPath);
-//         for (const entry of contents) {
-//             const entryPath = memfsPathJoin(targetPath, entry);
-//             deletePath(entryPath); // Recursively delete each entry
-//         }
-
-//         // Delete the now-empty directory
-//         fs.rmdirSync(targetPath);
-//         console.log(`Successfully deleted folder and its contents: ${targetPath}`);
-//         refreshTree(memfsPathDirname(targetPath));
-
-//     } catch (error) {
-//         // Handle specific permission errors
-//         if (error.code === 'EPERM' || error.code === 'EACCES') {
-//             alert(`Permission denied: Unable to delete "${targetPath}"`);
-//         } else {
-//             alert(`Deletion failed: ${error.message}`);
-//         }
-//     }
-// }
-
-
-// async function deleteFiles(targetPath) {
-//     try {
-//         // Validate path existence
-//         if (!fs.existsSync(targetPath)) {
-//             alert(`Error: Path "${targetPath}" does not exist.`);
-//             return;
-//         }
-
-//         // Delete all contents of the directory
-//         const contents = fs.readdirSync(targetPath);
-//         for (const entry of contents) {
-//             const entryPath = memfsPathJoin(targetPath, entry);
-//                     const stats = fs.statSync(entryPath);
-//             if (stats.isFile()) {
-//                 // Delete the file directly
-//                 fs.unlinkSync(entryPath);
-//                 console.log(`Successfully deleted file: ${entryPath}`);
-                
-//                 const gitroot = entryPath.split("/").slice(0)[0];
-//                 const filename = entryPath.replace(gitroot+"/", "");
-//                 await git.remove({ fs, dir: gitroot, filepath: filename })
-//                 refreshTree(memfsPathDirname(targetPath));
-//             }
-
-//         }
-
-//     } catch (error) {
-//         // Handle specific permission errors
-//         if (error.code === 'EPERM' || error.code === 'EACCES') {
-//             alert(`Permission denied: Unable to delete "${targetPath}"`);
-//         } else {
-//             alert(`Deletion failed: ${error.message}`);
-//         }
-//     }
-// }
-
-
-
-// function selectPath(targetPath) {
-//     try {
-//         // Check existence [[1]][[5]]
-//         if (!fs.existsSync(targetPath)) {
-//             alert(`Error: Path "${targetPath}" does not exist.`);
-//             return;
-//         }
-
-//         // Verify it's a directory [[5]][[8]]
-//         const stats = fs.statSync(targetPath);
-//         if (!stats.isDirectory()) {
-//             alert(`Error: "${targetPath}" is not a directory.`);
-//             return;
-//         }
-
-//         // Log and display path [[2]][[4]]
-//         console.log('Selected folder path:', targetPath);
-//         document.getElementById('arcInfo').innerHTML= targetPath;
-//         //alert(`Full path logged to console:\n${targetPath}`);
-        
-//     } catch (error) {
-//         // Handle unexpected errors [[9]]
-//         alert(`Selection failed: ${error.message}`);
-//     }
-// }
-
-
 
 // Initialize Explorer
 document.addEventListener('DOMContentLoaded', () => {
-    refreshTree();
-    refreshMainArea();
+    refreshTree('.');
     setupEventListeners();
 });
 
 function setupEventListeners() {
-    document.getElementById('select-button').addEventListener('click', () => {
-        finalPath(document.getElementById("current-path").value);
-    });
-    document.getElementById('back-button').addEventListener('click', navigateBack);
+    const selectBtn = document.getElementById('select-button');
+    if (selectBtn) {
+        selectBtn.addEventListener('click', () => {
+            const input = document.getElementById('current-path');
+            finalPath(input ? input.value : currentPath);
+        });
+    }
+    const backBtn = document.getElementById('back-button');
+    if (backBtn) backBtn.addEventListener('click', navigateBack);
 
-    // New folder button event
-    document.getElementById('new-folder-button').addEventListener('click', createNewFolder);
+    const newFolderBtn = document.getElementById('new-folder-button');
+    if (newFolderBtn) newFolderBtn.addEventListener('click', createNewFolder);
+
+    const refreshBtn = document.getElementById('explorer-refresh-btn');
+    if (refreshBtn) refreshBtn.addEventListener('click', () => refreshTree(currentPath));
+
+    const filterInput = document.getElementById('explorer-filter-input');
+    if (filterInput) {
+        filterInput.addEventListener('input', (e) => {
+            explorerFilterQuery = String(e.target.value || '').trim().toLowerCase();
+            refreshMainArea();
+        });
+    }
+
+    const showHiddenToggle = document.getElementById('explorerShowHiddenToggle');
+    if (showHiddenToggle) {
+        showHiddenToggle.addEventListener('change', (e) => {
+            explorerShowHidden = Boolean(e.target.checked);
+            refreshTree(currentPath);
+        });
+    }
+
+    const listBtn = document.getElementById('explorerViewListBtn');
+    const gridBtn = document.getElementById('explorerViewGridBtn');
+    const setViewMode = (mode) => {
+        explorerViewMode = mode;
+        const mainArea = document.getElementById('main-area');
+        if (mainArea) {
+            mainArea.classList.toggle('explorer-view-list', mode === 'list');
+            mainArea.classList.toggle('explorer-view-grid', mode === 'grid');
+        }
+        if (listBtn) listBtn.classList.toggle('active', mode === 'list');
+        if (gridBtn) gridBtn.classList.toggle('active', mode === 'grid');
+        refreshMainArea();
+    };
+    if (listBtn) listBtn.addEventListener('click', () => setViewMode('list'));
+    if (gridBtn) gridBtn.addEventListener('click', () => setViewMode('grid'));
+
+    // Refresh explorer whenever #folderModal opens so ARC intel & breadcrumbs are always fresh
+    const folderModalEl = document.getElementById('folderModal');
+    if (folderModalEl) {
+        folderModalEl.addEventListener('shown.bs.modal', () => {
+            const norm = normalizeExplorerPath(currentPath);
+            const fallback = (norm !== '.' && safeStat(norm)?.isDirectory()) ? norm : (detectExplorerActiveArcName('.') || '.');
+            refreshTree(fallback);
+        });
+        folderModalEl.addEventListener('hidden.bs.modal', () => {
+            revokeExplorerImageBlobUrl();
+        });
+    }
 
     // Preview panel events
-    document.getElementById('close-preview').addEventListener('click', closePreview);
-    document.getElementById('download-file').addEventListener('click', downloadCurrentFile);
-    document.getElementById('save-file').addEventListener('click', saveCurrentFile);
-    document.getElementById('fullscreen-preview').addEventListener('click', showOffcanvasPreview);
+    const closePreviewBtn = document.getElementById('close-preview');
+    if (closePreviewBtn) closePreviewBtn.addEventListener('click', closePreview);
+    const dlBtn = document.getElementById('download-file');
+    if (dlBtn) dlBtn.addEventListener('click', downloadCurrentFile);
+    const saveBtn = document.getElementById('save-file');
+    if (saveBtn) saveBtn.addEventListener('click', saveCurrentFile);
+    const fsPreviewBtn = document.getElementById('fullscreen-preview');
+    if (fsPreviewBtn) fsPreviewBtn.addEventListener('click', showOffcanvasPreview);
 
     // Offcanvas events
-    document.getElementById('offcanvas-download').addEventListener('click', downloadCurrentFile);
-    document.getElementById('offcanvas-save').addEventListener('click', saveCurrentFile);
-    document.getElementById('compact-preview').addEventListener('click', showCompactPreview);
+    const offDl = document.getElementById('offcanvas-download');
+    if (offDl) offDl.addEventListener('click', downloadCurrentFile);
+    const offSave = document.getElementById('offcanvas-save');
+    if (offSave) offSave.addEventListener('click', saveCurrentFile);
+    const compactBtn = document.getElementById('compact-preview');
+    if (compactBtn) compactBtn.addEventListener('click', showCompactPreview);
 
     // Close context menu on any click
     document.addEventListener('click', (e) => {
@@ -260,84 +540,223 @@ function setupEventListeners() {
         }
     });
 
-    // Enhanced double-click handler for both folders and files (plus single-tap on touch devices)
-    const openExplorerItem = (target) => {
-        const item = target && target.closest ? target.closest('.folder-item, .file-item') : null;
-        if (!item) return;
-        if (item.classList.contains('folder-item')) {
-            navigateTo(item.dataset.path);
-        } else if (item.classList.contains('file-item')) {
-            showFilePreview(item.dataset.path);
-        }
-    };
-    document.getElementById('main-area').addEventListener('dblclick', (e) => {
-        openExplorerItem(e.target);
-    });
-    document.getElementById('main-area').addEventListener('click', (e) => {
-        if (window.matchMedia && window.matchMedia('(hover: none) and (pointer: coarse)').matches) {
-            openExplorerItem(e.target);
-        }
-    });
+    // Clean single-click interaction: click file -> immediate preview; click folder -> open folder
+    const mainArea = document.getElementById('main-area');
+    if (mainArea) {
+        mainArea.addEventListener('click', (e) => {
+            const item = e.target && e.target.closest ? e.target.closest('.folder-item, .file-item') : null;
+            if (!item) return;
+            mainArea.querySelectorAll('.is-selected').forEach(el => el.classList.remove('is-selected'));
+            item.classList.add('is-selected');
+            if (item.classList.contains('folder-item')) {
+                navigateTo(item.dataset.path);
+            } else if (item.classList.contains('file-item')) {
+                showFilePreview(item.dataset.path);
+            }
+        });
 
-    // Enhanced context menu for both folders, files, and empty space
-    document.getElementById('main-area').addEventListener('contextmenu', (e) => {
-        e.preventDefault();
+        mainArea.addEventListener('contextmenu', (e) => {
+            e.preventDefault();
+            const folderItem = e.target.closest('.folder-item');
+            const fileItem = e.target.closest('.file-item');
+            if (folderItem) {
+                showFolderContextMenu(e, folderItem.dataset.path);
+            } else if (fileItem) {
+                showFileContextMenu(e, fileItem.dataset.path);
+            } else {
+                showMainAreaContextMenu(e);
+            }
+        });
+    }
+}
 
-        const folderItem = e.target.closest('.folder-item');
-        const fileItem = e.target.closest('.file-item');
+function renderExplorerBreadcrumbs() {
+    const crumbsEl = document.getElementById('explorer-breadcrumbs');
+    const backBtn = document.getElementById('back-button');
+    const norm = normalizeExplorerPath(currentPath);
 
-        if (folderItem) {
-            showFolderContextMenu(e, folderItem.dataset.path);
-        } else if (fileItem) {
-            showFileContextMenu(e, fileItem.dataset.path);
-        } else {
-            // Right-click on empty space
-            showMainAreaContextMenu(e);
-        }
-    });
+    if (backBtn) backBtn.disabled = norm === '.';
+    if (!crumbsEl) return;
+
+    crumbsEl.innerHTML = '';
+    const rootBtn = document.createElement('button');
+    rootBtn.type = 'button';
+    rootBtn.className = `explorer-crumb${norm === '.' ? ' active' : ''}`;
+    rootBtn.textContent = 'Workspace';
+    rootBtn.addEventListener('click', () => navigateTo('.'));
+    crumbsEl.appendChild(rootBtn);
+
+    if (norm !== '.') {
+        const parts = norm.split('/').filter(Boolean);
+        let acc = '';
+        parts.forEach((seg, idx) => {
+            acc = acc ? `${acc}/${seg}` : seg;
+            const sep = document.createElement('span');
+            sep.className = 'explorer-crumb-sep';
+            sep.textContent = '/';
+            crumbsEl.appendChild(sep);
+
+            const target = acc;
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = `explorer-crumb${idx === parts.length - 1 ? ' active' : ''}`;
+            btn.textContent = seg;
+            btn.title = target;
+            btn.addEventListener('click', () => navigateTo(target));
+            crumbsEl.appendChild(btn);
+        });
+    }
 }
 
 function refreshMainArea() {
     const mainArea = document.getElementById('main-area');
+    if (!mainArea) return;
     mainArea.innerHTML = '';
 
-    const entries = fs.readdirSync(currentPath).filter(e => e !== '.' && e !== '..');
+    const normPath = normalizeExplorerPath(currentPath);
+    const pathInput = document.getElementById('current-path');
+    if (pathInput) pathInput.value = normPath;
 
-    entries.forEach(entry => {
-        const fullPath = currentPath === '.' ? entry : `${currentPath}/${entry}`;
-        const stat = fs.statSync(fullPath);
+    renderExplorerBreadcrumbs();
+    scanActiveArcIntelligence();
 
-        const item = document.createElement('div');
-        item.className = stat.isDirectory() ? 'folder-item' : 'file-item';
-        item.dataset.path = fullPath;
+    const allItems = sortExplorerEntries(safeReaddir(normPath), normPath);
+    const filtered = explorerFilterQuery
+        ? allItems.filter(it => it.name.toLowerCase().includes(explorerFilterQuery))
+        : allItems;
 
-        if (stat.isDirectory()) {
-            item.innerHTML = `
-                <div class="item-icon">📁</div>
-                <div class="item-name">${entry}</div>
+    if (filtered.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'explorer-empty-state';
+        if (explorerFilterQuery) {
+            empty.innerHTML = `
+                <div class="explorer-empty-icon">🔍</div>
+                <div class="fw-semibold text-dark mb-1">No matching files</div>
+                <div class="small">No items match <code>${escapeExplorerHtml(explorerFilterQuery)}</code> in this folder.</div>
             `;
+        } else if (normPath === '.') {
+            empty.innerHTML = `
+                <div class="explorer-empty-icon">📦</div>
+                <div class="fw-semibold text-dark mb-1">No ARC cloned in browser workspace yet</div>
+                <div class="small mb-3">Select or clone an ARC repository to inspect ISA workbooks, agentic extraction JSONs, and sync provenance here.</div>
+                <div class="d-flex gap-2 flex-wrap justify-content-center">
+                  <button type="button" class="btn btn-sm btn-primary" id="explorerEmptyOpenSbsBtn">⇄ Open Side-by-Side</button>
+                  <button type="button" class="btn btn-sm btn-outline-secondary" id="explorerEmptyOpenArcsBtn">📦 Browse ARCs Tab</button>
+                </div>
+            `;
+            const sbsBtn = empty.querySelector('#explorerEmptyOpenSbsBtn');
+            const arcsBtn = empty.querySelector('#explorerEmptyOpenArcsBtn');
+            if (sbsBtn) sbsBtn.addEventListener('click', () => window.openExplorerArcInSideBySide());
+            if (arcsBtn) {
+                arcsBtn.addEventListener('click', () => {
+                    const m = bootstrap.Modal.getInstance(document.getElementById('folderModal'));
+                    if (m) m.hide();
+                    if (typeof window.navigateToTab === 'function') window.navigateToTab('arcTab');
+                });
+            }
         } else {
-            // Get file extension for better icons
-            const extension = entry.split('.').pop().toLowerCase();
-            item.dataset.extension = extension;
-
-            const icon = getFileIcon(extension);
-            item.innerHTML = `
-                <div class="item-icon">${icon}</div>
-                <div class="item-name">${entry}</div>
+            empty.innerHTML = `
+                <div class="explorer-empty-icon">📂</div>
+                <div class="fw-semibold text-dark mb-1">Empty folder</div>
+                <div class="small">Use <strong>+ Folder</strong> or right-click to create files or subfolders.</div>
             `;
+        }
+        mainArea.appendChild(empty);
+        return;
+    }
+
+    if (explorerViewMode === 'list') {
+        const header = document.createElement('div');
+        header.className = 'explorer-list-header';
+        header.innerHTML = '<span>Name</span><span>Type / Agentic Role</span><span class="text-end">Size</span>';
+        mainArea.appendChild(header);
+    }
+
+    filtered.forEach(entry => {
+        const item = document.createElement('div');
+        item.className = entry.isDir ? 'folder-item' : 'file-item';
+        item.dataset.path = entry.fullPath;
+        if (currentPreviewFile && normalizeExplorerPath(currentPreviewFile) === normalizeExplorerPath(entry.fullPath)) {
+            item.classList.add('is-selected');
+        }
+
+        const ext = entry.isDir ? '' : (entry.name.includes('.') ? entry.name.split('.').pop().toLowerCase() : '');
+        if (!entry.isDir) item.dataset.extension = ext;
+
+        const iconChar = entry.isDir
+            ? (entry.name.toLowerCase() === 'assays' ? '🧪' : entry.name.toLowerCase() === 'studies' ? '📊' : entry.name.toLowerCase() === 'protocols' ? '📋' : '📁')
+            : getFileIcon(ext);
+        const role = getExplorerEntryRole(entry.fullPath, entry.name, entry.isDir);
+        const elabId = entry.isDir ? getFolderLinkedElabId(entry.fullPath) : '';
+
+        if (explorerViewMode === 'list') {
+            const mainWrap = document.createElement('div');
+            mainWrap.className = 'explorer-item-main';
+            const iconEl = document.createElement('span');
+            iconEl.className = 'explorer-item-icon';
+            iconEl.textContent = iconChar;
+            const nameEl = document.createElement('span');
+            nameEl.className = 'explorer-item-name';
+            nameEl.textContent = entry.name;
+            nameEl.title = entry.fullPath;
+            mainWrap.appendChild(iconEl);
+            mainWrap.appendChild(nameEl);
+
+            const badgeWrap = document.createElement('div');
+            badgeWrap.className = 'd-flex align-items-center gap-1 justify-content-end';
+            if (elabId) {
+                const elabPill = document.createElement('span');
+                elabPill.className = 'explorer-role-pill role-dmp';
+                elabPill.textContent = `eLab #${elabId}`;
+                badgeWrap.appendChild(elabPill);
+            }
+            if (role) {
+                const rolePill = document.createElement('span');
+                rolePill.className = `explorer-role-pill ${role.cls}`;
+                rolePill.textContent = role.label;
+                badgeWrap.appendChild(rolePill);
+            }
+
+            const sizeEl = document.createElement('span');
+            sizeEl.className = 'explorer-item-size';
+            if (entry.isDir) {
+                const count = safeReaddir(entry.fullPath).filter(n => explorerShowHidden || !n.startsWith('.')).length;
+                sizeEl.textContent = `${count} item${count === 1 ? '' : 's'}`;
+            } else {
+                sizeEl.textContent = formatExplorerSize(entry.stat.size);
+            }
+
+            item.appendChild(mainWrap);
+            item.appendChild(badgeWrap);
+            item.appendChild(sizeEl);
+        } else {
+            const iconEl = document.createElement('div');
+            iconEl.className = 'explorer-item-icon';
+            iconEl.textContent = iconChar;
+            const nameEl = document.createElement('div');
+            nameEl.className = 'explorer-item-name';
+            nameEl.textContent = entry.name;
+            nameEl.title = entry.fullPath;
+            item.appendChild(iconEl);
+            item.appendChild(nameEl);
+            if (role) {
+                const rolePill = document.createElement('span');
+                rolePill.className = `explorer-role-pill ${role.cls}`;
+                rolePill.textContent = role.label;
+                item.appendChild(rolePill);
+            }
         }
 
         mainArea.appendChild(item);
     });
-
-    document.getElementById('current-path').value = currentPath;
 }
 
 function navigateTo(path) {
-    currentPath = path;
-    refreshMainArea();
-    refreshTree(path);
+    currentPath = normalizeExplorerPath(path);
+    explorerFilterQuery = '';
+    const filterInput = document.getElementById('explorer-filter-input');
+    if (filterInput) filterInput.value = '';
+    refreshTree(currentPath);
 }
 
 // Revised Context Menu Function
@@ -492,12 +911,13 @@ async function stageFileDeletions(deletedPaths) {
     }
 }
 
-// Keep existing tree functions but add path synchronization
+// Keep existing tree functions synchronized with breadcrumbs, highlight, and main area
 function selectPath(targetPath) {
-    currentPath = targetPath;
-    document.getElementById('current-path').value = targetPath;
+    currentPath = normalizeExplorerPath(targetPath);
+    const input = document.getElementById('current-path');
+    if (input) input.value = currentPath;
+    updateActiveTreeHighlight();
     refreshMainArea();
-
 }
 
 async function finalPath(targetPath){
@@ -1211,21 +1631,43 @@ function downloadFile(filePath) {
     }
 }
 
-// File Preview Functions
+// File Preview & Agentic Inspector Functions
 function showFilePreview(filePath) {
+    revokeExplorerImageBlobUrl();
     currentPreviewFile = filePath;
+    explorerLastParsedAgenticJson = null;
+
     const fileName = filePath.split('/').pop();
-    const extension = fileName.split('.').pop().toLowerCase();
+    const extension = fileName.includes('.') ? fileName.split('.').pop().toLowerCase() : '';
+    const stat = safeStat(filePath);
 
     // Show preview panel
     const previewPanel = document.getElementById('preview-panel');
     const mainContent = document.querySelector('.main-content');
 
-    previewPanel.style.display = 'flex';
-    mainContent.classList.add('with-preview');
+    if (previewPanel) previewPanel.style.display = 'flex';
+    if (mainContent) mainContent.classList.add('with-preview');
 
-    // Update title
-    document.getElementById('preview-title').textContent = `Preview: ${fileName}`;
+    // Update title, role badge, and metadata
+    const titleEl = document.getElementById('preview-title');
+    if (titleEl) titleEl.textContent = fileName;
+
+    const roleBadgeEl = document.getElementById('preview-role-badge');
+    const role = getExplorerEntryRole(filePath, fileName, false);
+    if (roleBadgeEl) {
+        if (role) {
+            roleBadgeEl.textContent = role.label;
+            roleBadgeEl.className = `badge explorer-role-pill ${role.cls}`;
+        } else {
+            roleBadgeEl.className = 'badge d-none';
+        }
+    }
+
+    const metaEl = document.getElementById('preview-meta');
+    if (metaEl) {
+        const sizeLabel = stat ? formatExplorerSize(stat.size) : '';
+        metaEl.textContent = sizeLabel ? `${normalizeExplorerPath(filePath)} · ${sizeLabel}` : normalizeExplorerPath(filePath);
+    }
 
     // Clear navigation and stale Excel state when switching to a non-Excel file
     const navigation = document.getElementById('preview-navigation');
@@ -1240,7 +1682,8 @@ function showFilePreview(filePath) {
 
     // Load content based on file type
     const previewContent = document.getElementById('preview-content');
-    previewContent.innerHTML = '<div class="loading-spinner"></div> Loading...';
+    if (!previewContent) return;
+    previewContent.innerHTML = '<div class="p-3 text-muted small"><span class="loading-spinner"></span>Loading preview…</div>';
 
     try {
         if (isTextFile(extension)) {
@@ -1252,28 +1695,35 @@ function showFilePreview(filePath) {
         } else if (isTableFile(extension)) {
             previewTableFile(filePath, previewContent);
         } else {
-            previewContent.innerHTML = `
-                <div style="text-align: center; padding: 40px;">
-                    <div style="font-size: 48px; margin-bottom: 16px;">📄</div>
-                    <p>Preview not available for this file type.</p>
-                    <p>File: ${fileName}</p>
-                    <button onclick="downloadFile('${filePath}')" class="btn btn-primary">Download File</button>
-                </div>
+            previewContent.innerHTML = '';
+            const box = document.createElement('div');
+            box.className = 'explorer-empty-state';
+            box.innerHTML = `
+                <div class="explorer-empty-icon">${getFileIcon(extension)}</div>
+                <div class="fw-semibold text-dark mb-1">${escapeExplorerHtml(fileName)}</div>
+                <div class="small mb-3">Binary or unsupported preview format${stat ? ` (${escapeExplorerHtml(formatExplorerSize(stat.size))})` : ''}.</div>
             `;
+            const dlBtn = document.createElement('button');
+            dlBtn.type = 'button';
+            dlBtn.className = 'btn btn-sm btn-primary';
+            dlBtn.textContent = '⬇ Download File';
+            dlBtn.addEventListener('click', () => downloadFile(filePath));
+            box.appendChild(dlBtn);
+            previewContent.appendChild(box);
+            const saveBtn = document.getElementById('save-file');
+            if (saveBtn) saveBtn.style.display = 'none';
         }
     } catch (error) {
         previewContent.innerHTML = `
-            <div style="text-align: center; padding: 40px; color: red;">
-                <div style="font-size: 48px; margin-bottom: 16px;">❌</div>
-                <p>Error loading file preview:</p>
-                <p>${error.message}</p>
+            <div class="alert alert-danger m-2 small">
+                <strong>Error loading preview:</strong> ${escapeExplorerHtml(error.message || String(error))}
             </div>
         `;
     }
 }
 
 function isTextFile(extension) {
-    const textExtensions = ['txt', 'md', 'json', 'css', 'js', 'html', 'xml', 'log', 'cfg', 'conf', 'ini'];
+    const textExtensions = ['txt', 'md', 'json', 'css', 'js', 'html', 'xml', 'log', 'cfg', 'conf', 'ini', 'yml', 'yaml', 'cwl', 'sh', 'py'];
     return !extension || textExtensions.includes(extension);
 }
 
@@ -1292,84 +1742,241 @@ function isExcelFile(extension) {
     return excelExtensions.includes(extension);
 }
 
+function countOntologyAccessionsInJson(obj) {
+    const seen = new Set();
+    const visit = (node, depth = 0) => {
+        if (!node || depth > 8) return;
+        if (typeof node === 'string') {
+            if (/^[A-Z][A-Za-z0-9_]{1,12}:[A-Za-z0-9_.-]+$/.test(node.trim())) seen.add(node.trim());
+            return;
+        }
+        if (Array.isArray(node)) {
+            node.forEach(item => visit(item, depth + 1));
+            return;
+        }
+        if (typeof node === 'object') {
+            for (const [k, v] of Object.entries(node)) {
+                if ((k === 'accession' || k === 'termAccession' || k === 'unitAccession' || k === 'tan') && typeof v === 'string' && v.trim()) {
+                    seen.add(v.trim());
+                } else {
+                    visit(v, depth + 1);
+                }
+            }
+        }
+    };
+    visit(obj, 0);
+    return seen.size;
+}
+
+function buildAgenticJsonInspectorCard(filePath, fileName, parsed) {
+    if (!parsed || typeof parsed !== 'object') return null;
+    const lower = String(fileName || '').toLowerCase();
+
+    // Case 1: Agentic Protocol / ISA Extraction JSON ({ samples, protocols })
+    const hasProtocols = Array.isArray(parsed.protocols);
+    const hasSamples = Array.isArray(parsed.samples);
+    if (hasProtocols || hasSamples) {
+        explorerLastParsedAgenticJson = parsed;
+        const samples = hasSamples ? parsed.samples : [];
+        const protocols = hasProtocols ? parsed.protocols : [];
+        const paramCount = protocols.reduce((acc, p) => acc + (Array.isArray(p?.parameters) ? p.parameters.length : 0), 0);
+        const ontoCount = countOntologyAccessionsInJson(parsed);
+
+        const card = document.createElement('div');
+        card.className = 'explorer-agent-card';
+
+        const stepsHtml = protocols.slice(0, 12).map((p, idx) => {
+            const name = p?.name || p?.protocol_name || p?.title || `Step ${idx + 1}`;
+            return `<span class="explorer-step-chip">${idx + 1}. ${escapeExplorerHtml(name)}</span>`;
+        }).join('');
+
+        card.innerHTML = `
+            <div class="explorer-agent-card-header">
+                <div class="explorer-agent-title">🤖 Agentic ISA Extraction</div>
+                <div class="d-flex gap-1 flex-wrap">
+                    <button type="button" class="btn btn-sm btn-primary" id="explorerOpenProcessGraphBtn">🔮 Visualize Process Graph</button>
+                    <button type="button" class="btn btn-sm btn-outline-success" id="explorerCardFairBtn">📊 FAIR Audit</button>
+                </div>
+            </div>
+            <div class="explorer-stat-grid">
+                <div class="explorer-stat-box"><div class="explorer-stat-val">${samples.length}</div><div class="explorer-stat-lbl">Samples</div></div>
+                <div class="explorer-stat-box"><div class="explorer-stat-val">${protocols.length}</div><div class="explorer-stat-lbl">Protocols</div></div>
+                <div class="explorer-stat-box"><div class="explorer-stat-val">${paramCount}</div><div class="explorer-stat-lbl">Parameters</div></div>
+                <div class="explorer-stat-box"><div class="explorer-stat-val">${ontoCount}</div><div class="explorer-stat-lbl">Ontology IDs</div></div>
+            </div>
+            ${stepsHtml ? `<div class="small text-muted fw-semibold mb-1">Process Flow</div><div class="explorer-step-chain">${stepsHtml}</div>` : ''}
+        `;
+
+        const graphBtn = card.querySelector('#explorerOpenProcessGraphBtn');
+        if (graphBtn) {
+            graphBtn.addEventListener('click', () => {
+                if (typeof window.openLlmProcessGraphFromData === 'function') {
+                    window.openLlmProcessGraphFromData(parsed, fileName);
+                }
+            });
+        }
+        const fairBtn = card.querySelector('#explorerCardFairBtn');
+        if (fairBtn) {
+            fairBtn.addEventListener('click', () => window.triggerExplorerFairAudit && window.triggerExplorerFairAudit());
+        }
+        return card;
+    }
+
+    // Case 2: Provenance / Sync / Conversion Metadata / DMP JSON
+    const isProvenance = lower === 'conversion_metadata.json' || lower === 'sync.json' || lower === 'latest.json'
+        || parsed.source_id || parsed.elab_id || parsed.elabId || parsed.conversion_timestamp || parsed.mappings;
+    const isDmp = lower.includes('dmp') || parsed.dmp || parsed.projectTitle || parsed.funding;
+
+    if (isProvenance || isDmp) {
+        const card = document.createElement('div');
+        card.className = 'explorer-agent-card';
+
+        const rows = [];
+        const pushRow = (k, v) => {
+            if (v !== undefined && v !== null && String(v).trim() !== '') {
+                rows.push(`<div class="explorer-kv-key">${escapeExplorerHtml(k)}</div><div class="explorer-kv-val">${escapeExplorerHtml(String(v))}</div>`);
+            }
+        };
+
+        if (isDmp) {
+            pushRow('Document', 'Data Management Plan (DMP)');
+            pushRow('Title', parsed.title || parsed.projectTitle || parsed.dmp?.title);
+            pushRow('Funder / Grant', parsed.funder || parsed.funding?.name || parsed.dmp?.project?.[0]?.funding?.[0]?.name);
+            pushRow('Updated', parsed.modified || parsed.updated_at || parsed.dmp?.modified);
+        } else {
+            pushRow('Source ELN', parsed.source_eln || parsed.eln || (parsed.elab_id || parsed.elabId || parsed.source_id ? 'eLabFTW' : ''));
+            pushRow('Entry ID', parsed.source_id || parsed.elab_id || parsed.elabId || parsed.entry_id || parsed.experiment_id);
+            pushRow('Title', parsed.title || parsed.entry_title || parsed.experiment_title);
+            pushRow('LLM / Agent', parsed.model || parsed.llm_model || parsed.agent_mode || parsed.mode);
+            pushRow('Converted At', parsed.converted_at || parsed.conversion_timestamp || parsed.timestamp || parsed.last_synced);
+            if (Array.isArray(parsed.entries)) pushRow('Tracked Entries', `${parsed.entries.length} entries`);
+            if (parsed.mappings && typeof parsed.mappings === 'object') pushRow('Synced Mappings', `${Object.keys(parsed.mappings).length} mapped entries`);
+        }
+
+        card.innerHTML = `
+            <div class="explorer-agent-card-header">
+                <div class="explorer-agent-title">${isDmp ? '📋 Data Management Plan (DMP)' : '🔗 Conversion & Sync Provenance'}</div>
+                <div class="d-flex gap-1 flex-wrap">
+                    <button type="button" class="btn btn-sm btn-outline-warning" id="explorerCardSyncBtn">🔄 Check Changes</button>
+                    <button type="button" class="btn btn-sm btn-outline-success" id="explorerCardFairBtn">📊 FAIR Audit</button>
+                </div>
+            </div>
+            <div class="explorer-kv-list">${rows.join('') || '<div class="text-muted small">Structured JSON metadata detected.</div>'}</div>
+        `;
+        const syncBtn = card.querySelector('#explorerCardSyncBtn');
+        if (syncBtn) syncBtn.addEventListener('click', () => window.triggerExplorerCheckChanges && window.triggerExplorerCheckChanges());
+        const fairBtn = card.querySelector('#explorerCardFairBtn');
+        if (fairBtn) fairBtn.addEventListener('click', () => window.triggerExplorerFairAudit && window.triggerExplorerFairAudit());
+        return card;
+    }
+
+    return null;
+}
+
 function previewTextFile(filePath, container) {
     const content = fs.readFileSync(filePath, 'utf8');
     originalFileContent = content;
     const fileName = filePath.split('/').pop();
-    const extension = fileName.split('.').pop().toLowerCase();
+    const extension = fileName.includes('.') ? fileName.split('.').pop().toLowerCase() : '';
 
-    // Check if this is a markdown file
+    container.innerHTML = '';
+
     if (extension === 'md') {
-        // Render markdown with both rendered view and raw editor
         const renderedHtml = renderMarkdown(content);
-        container.innerHTML = `
-            <div class="markdown-preview-container">
-                <div class="mb-3">
-                    <button class="btn btn-sm btn-outline-primary" onclick="toggleMarkdownView('rendered')">📄 Rendered</button>
-                    <button class="btn btn-sm btn-outline-secondary" onclick="toggleMarkdownView('source')">📝 Source</button>
-                </div>
-                <div id="markdown-rendered" class="markdown-preview" style="padding: 20px; border: 1px solid #ddd; border-radius: 4px; background: white;">
-                    ${renderedHtml}
-                </div>
-                <textarea class="text-preview-editor d-none" id="text-editor">${content}</textarea>
+        const wrapper = document.createElement('div');
+        wrapper.className = 'markdown-preview-container';
+        wrapper.innerHTML = `
+            <div class="d-flex gap-2 mb-2">
+                <button type="button" class="btn btn-sm btn-primary" onclick="toggleMarkdownView('rendered')">📄 Rendered</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" onclick="toggleMarkdownView('source')">📝 Source</button>
             </div>
+            <div id="markdown-rendered" class="markdown-preview">${renderedHtml}</div>
         `;
+        const textarea = document.createElement('textarea');
+        textarea.className = 'text-preview-editor d-none';
+        textarea.id = 'text-editor';
+        textarea.value = content;
+        wrapper.appendChild(textarea);
+        container.appendChild(wrapper);
     } else {
-        // Regular text file - show editor (and HEAD diff button for JSON files)
-        const jsonToolbar = extension === 'json'
-            ? `<div class="mb-2"><button class="btn btn-outline-secondary btn-sm" onclick="showFileDiffVsHead()">🔍 Diff vs. HEAD</button></div><div id="head-diff-panel" class="mb-3" style="display:none;"></div>`
-            : '';
-        container.innerHTML = `${jsonToolbar}<textarea class="text-preview-editor" id="text-editor">${content}</textarea>`;
+        if (extension === 'json') {
+            try {
+                const parsed = JSON.parse(content);
+                const agenticCard = buildAgenticJsonInspectorCard(filePath, fileName, parsed);
+                if (agenticCard) container.appendChild(agenticCard);
+            } catch (_) {}
+
+            const toolbar = document.createElement('div');
+            toolbar.className = 'd-flex align-items-center gap-2 mb-2 flex-wrap';
+            toolbar.innerHTML = `
+                <button type="button" class="btn btn-outline-secondary btn-sm" onclick="showFileDiffVsHead()">🔍 Diff vs. HEAD</button>
+                <button type="button" class="btn btn-outline-secondary btn-sm" id="explorerFormatJsonBtn">✨ Format JSON</button>
+            `;
+            container.appendChild(toolbar);
+
+            const diffPanel = document.createElement('div');
+            diffPanel.id = 'head-diff-panel';
+            diffPanel.className = 'mb-3';
+            diffPanel.style.display = 'none';
+            container.appendChild(diffPanel);
+        }
+
+        const textarea = document.createElement('textarea');
+        textarea.className = 'text-preview-editor';
+        textarea.id = 'text-editor';
+        textarea.value = content;
+        container.appendChild(textarea);
+
+        const formatBtn = container.querySelector('#explorerFormatJsonBtn');
+        if (formatBtn) {
+            formatBtn.addEventListener('click', () => {
+                try {
+                    textarea.value = JSON.stringify(JSON.parse(textarea.value), null, 2);
+                } catch (_) {}
+            });
+        }
     }
 
-    // Show save button for text files
-    document.getElementById('save-file').style.display = 'inline-block';
+    const saveBtn = document.getElementById('save-file');
+    if (saveBtn) saveBtn.style.display = 'inline-block';
 }
 
 function renderMarkdown(markdown) {
-    // Simple markdown renderer - converts basic markdown to HTML
-    let html = markdown
-        // Headers
-        .replace(/^### (.*$)/gim, '<h3>$1</h3>')
-        .replace(/^## (.*$)/gim, '<h2>$1</h2>')
-        .replace(/^# (.*$)/gim, '<h1>$1</h1>')
-        // Bold
+    const safeUrl = (raw) => {
+        const u = String(raw || '').trim();
+        if (/^(https?:\/\/|mailto:|#|\/|\.)/i.test(u)) return u;
+        return '#';
+    };
+
+    // Escape raw HTML first to prevent XSS, then apply lightweight markdown transforms
+    let html = escapeExplorerHtml(markdown || '')
+        .replace(/```(\w+)?\n([\s\S]*?)```/g, '<pre class="p-2 rounded bg-light border small overflow-auto"><code>$2</code></pre>')
+        .replace(/^### (.*$)/gim, '<h6 class="mt-2 mb-1 fw-bold">$1</h6>')
+        .replace(/^## (.*$)/gim, '<h5 class="mt-3 mb-1 fw-bold">$1</h5>')
+        .replace(/^# (.*$)/gim, '<h4 class="mt-2 mb-2 fw-bold">$1</h4>')
         .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
         .replace(/__(.+?)__/g, '<strong>$1</strong>')
-        // Italic
         .replace(/\*(.+?)\*/g, '<em>$1</em>')
-        .replace(/_(.+?)_/g, '<em>$1</em>')
-        // Links
-        .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank">$1</a>')
-        // Images
-        .replace(/!\[([^\]]*)\]\(([^)]+)\)/g, '<img src="$2" alt="$1" style="max-width: 100%;">')
-        // Code blocks
-        .replace(/```(\w+)?\n([\s\S]*?)```/g, '<pre><code>$2</code></pre>')
-        // Inline code
+        .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, label, url) => `<a href="${safeUrl(url)}" target="_blank" rel="noopener noreferrer">${label}</a>`)
         .replace(/`([^`]+)`/g, '<code>$1</code>')
-        // Unordered lists
         .replace(/^\* (.+)$/gim, '<li>$1</li>')
         .replace(/^- (.+)$/gim, '<li>$1</li>')
-        // Ordered lists
         .replace(/^\d+\. (.+)$/gim, '<li>$1</li>')
-        // Line breaks
         .replace(/\n\n/g, '</p><p>')
         .replace(/\n/g, '<br>');
 
-    // Wrap lists
-    html = html.replace(/(<li>.*<\/li>)/s, '<ul>$1</ul>');
-    // Wrap in paragraphs
-    html = '<p>' + html + '</p>';
-
-    return html;
+    html = html.replace(/(<li>[\s\S]*?<\/li>)/, '<ul>$1</ul>');
+    return `<p>${html}</p>`;
 }
 
 function toggleMarkdownView(view) {
     const rendered = document.getElementById('markdown-rendered');
     const source = document.getElementById('text-editor');
     const buttons = document.querySelectorAll('.markdown-preview-container button');
+    if (!rendered || !source || buttons.length < 2) return;
 
     if (view === 'rendered') {
+        rendered.innerHTML = renderMarkdown(source.value);
         rendered.classList.remove('d-none');
         source.classList.add('d-none');
         buttons[0].classList.remove('btn-outline-primary');
@@ -1387,64 +1994,63 @@ function toggleMarkdownView(view) {
 }
 
 function previewImageFile(filePath, container) {
+    revokeExplorerImageBlobUrl();
     const content = fs.readFileSync(filePath);
-    const blob = new Blob([content]);
-    const imageUrl = URL.createObjectURL(blob);
+    const ext = (filePath.split('.').pop() || '').toLowerCase();
+    const mimeMap = {
+        png: 'image/png',
+        jpg: 'image/jpeg',
+        jpeg: 'image/jpeg',
+        gif: 'image/gif',
+        webp: 'image/webp',
+        svg: 'image/svg+xml'
+    };
+    const blob = new Blob([content], { type: mimeMap[ext] || 'application/octet-stream' });
+    explorerActiveImageBlobUrl = URL.createObjectURL(blob);
 
-    container.innerHTML = `
-        <div class="image-preview">
-            <img src="${imageUrl}" alt="Image preview" id="preview-image">
-        </div>
-    `;
+    container.innerHTML = '';
+    const wrap = document.createElement('div');
+    wrap.className = 'image-preview';
+    const img = document.createElement('img');
+    img.src = explorerActiveImageBlobUrl;
+    img.alt = filePath.split('/').pop();
+    img.id = 'preview-image';
+    wrap.appendChild(img);
+    container.appendChild(wrap);
 
-    // Clean up object URL after image loads
-    const img = container.querySelector('#preview-image');
-    if (img) {
-        img.onload = function() {
-            URL.revokeObjectURL(imageUrl);
-        };
-    }
-
-    // Hide save button for images
-    document.getElementById('save-file').style.display = 'none';
+    const saveBtn = document.getElementById('save-file');
+    if (saveBtn) saveBtn.style.display = 'none';
 }
 
 function previewTableFile(filePath, container) {
     const content = fs.readFileSync(filePath, 'utf8');
-    const extension = filePath.split('.').pop().toLowerCase();
+    const extension = (filePath.split('.').pop() || '').toLowerCase();
+    const sep = extension === 'tsv' ? '\t' : ',';
 
-    let rows;
-    if (extension === 'csv') {
-        rows = content.split('\n').map(row => row.split(','));
-    } else if (extension === 'tsv') {
-        rows = content.split('\n').map(row => row.split('\t'));
-    }
+    const rows = content
+        .split(/\r?\n/)
+        .map(row => row.split(sep))
+        .filter(row => row.some(cell => cell.trim()));
 
-    // Filter out empty rows
-    rows = rows.filter(row => row.some(cell => cell.trim()));
-
-    let tableHtml = '<div class="table-preview"><table>';
+    const meta = `<div class="small text-muted mb-2">${rows.length} row${rows.length === 1 ? '' : 's'} &middot; ${(rows[0] || []).length} column${(rows[0] || []).length === 1 ? '' : 's'}</div>`;
+    let tableHtml = `${meta}<div class="table-preview"><table>`;
 
     if (rows.length > 0) {
-        // Header row
         tableHtml += '<thead><tr>';
         rows[0].forEach(cell => {
-            tableHtml += `<th>${cell.trim()}</th>`;
+            tableHtml += `<th>${escapeExplorerHtml(cell.trim())}</th>`;
         });
-        tableHtml += '</tr></thead>';
-
-        // Data rows (limit to first 100 rows for performance)
-        tableHtml += '<tbody>';
-        const maxRows = Math.min(rows.length, 101); // Header + 100 rows
+        tableHtml += '</tr></thead><tbody>';
+        const maxRows = Math.min(rows.length, 101);
         for (let i = 1; i < maxRows; i++) {
             tableHtml += '<tr>';
             rows[i].forEach(cell => {
-                tableHtml += `<td>${cell.trim()}</td>`;
+                tableHtml += `<td>${escapeExplorerHtml(cell.trim())}</td>`;
             });
             tableHtml += '</tr>';
         }
         if (rows.length > 101) {
-            tableHtml += `<tr><td colspan="${rows[0].length}" style="text-align: center; font-style: italic;">... and ${rows.length - 101} more rows</td></tr>`;
+            tableHtml += `<tr><td colspan="${rows[0].length}" class="text-center fst-italic text-muted">… and ${rows.length - 101} more rows</td></tr>`;
         }
         tableHtml += '</tbody>';
     }
@@ -1452,20 +2058,23 @@ function previewTableFile(filePath, container) {
     tableHtml += '</table></div>';
     container.innerHTML = tableHtml;
 
-    // Hide save button for tables
-    document.getElementById('save-file').style.display = 'none';
+    const saveBtn = document.getElementById('save-file');
+    if (saveBtn) saveBtn.style.display = 'none';
 }
 
 function closePreview() {
+    revokeExplorerImageBlobUrl();
     const previewPanel = document.getElementById('preview-panel');
     const mainContent = document.querySelector('.main-content');
 
-    previewPanel.style.display = 'none';
-    mainContent.classList.remove('with-preview');
+    if (previewPanel) previewPanel.style.display = 'none';
+    if (mainContent) mainContent.classList.remove('with-preview');
 
     currentPreviewFile = null;
     originalFileContent = null;
-    document.getElementById('save-file').style.display = 'none';
+    explorerLastParsedAgenticJson = null;
+    const saveBtn = document.getElementById('save-file');
+    if (saveBtn) saveBtn.style.display = 'none';
 }
 
 function downloadCurrentFile() {
@@ -1649,27 +2258,34 @@ function renderIsaPreview(container, fsWorkbook, arcObject, isaType) {
 
     let html = '<div class="excel-preview isa-preview">';
 
-    // Add ISA file info banner
+    // Clean modern ISA file card + agentic actions
     html += `
-        <div class="alert alert-info mb-3">
-            <strong>📋 ISA-Tab ${isaType.charAt(0).toUpperCase() + isaType.slice(1)} File</strong>
-            <br><small>Loaded with ARCtrl - ${arcObject?.Identifier || 'Unknown ID'}</small>
+        <div class="explorer-agent-card">
+            <div class="explorer-agent-card-header mb-1">
+                <div>
+                    <div class="explorer-agent-title">📑 ISA-Tab ${escapeExplorerHtml(isaType.charAt(0).toUpperCase() + isaType.slice(1))} Workbook</div>
+                    <div class="small text-muted">ARCtrl parsed &middot; ID: <strong>${escapeExplorerHtml(arcObject?.Identifier || 'Unknown')}</strong> &middot; ${worksheets.length} sheet${worksheets.length === 1 ? '' : 's'}</div>
+                </div>
+                <div class="d-flex gap-1 flex-wrap">
+                    <button type="button" class="btn btn-primary btn-sm" onclick="saveExcelFile()">💾 Save ISA</button>
+                    <button type="button" class="btn btn-outline-secondary btn-sm" onclick="showFileDiffVsHead()">🔍 Diff vs. HEAD</button>
+                    <button type="button" class="btn btn-outline-success btn-sm" onclick="window.triggerExplorerFairAudit && window.triggerExplorerFairAudit()">📊 FAIR Audit</button>
+                </div>
+            </div>
         </div>
+        <div id="head-diff-panel" class="mb-3" style="display:none;"></div>
     `;
-
-    // Add Save + Diff vs. HEAD buttons
-    html += '<div class="mb-3"><button class="btn btn-primary btn-sm" onclick="saveExcelFile()">💾 Save ISA File</button><button class="btn btn-outline-secondary btn-sm ms-2" onclick="showFileDiffVsHead()">🔍 Diff vs. HEAD</button></div><div id="head-diff-panel" class="mb-3" style="display:none;"></div>';
 
     // Add sheet tabs if multiple sheets
     if (worksheets.length > 1) {
-        html += '<div class="sheet-tabs mb-3">';
+        html += '<div class="sheet-tabs mb-2">';
         worksheets.forEach((sheet, index) => {
             const isActive = index === currentActiveSheet;
             html += `
-                <button class="sheet-tab ${isActive ? 'active' : ''}"
+                <button type="button" class="sheet-tab ${isActive ? 'active' : ''}"
                         onclick="switchExcelSheet(${index})"
                         data-sheet-index="${index}">
-                    ${sheet.Name || `Sheet ${index + 1}`}
+                    ${escapeExplorerHtml(sheet.Name || `Sheet ${index + 1}`)}
                 </button>
             `;
         });
@@ -2185,29 +2801,61 @@ window.showFileDiffVsHead = async function () {
 function showOffcanvasPreview() {
     if (!currentPreviewFile) return;
 
-    // Copy content from side panel to offcanvas
-    const sideContent = document.getElementById('preview-content').innerHTML;
+    const sideContainer = document.getElementById('preview-content');
     const offcanvasContent = document.getElementById('offcanvas-content');
     const offcanvasTitle = document.getElementById('offcanvas-title');
+    if (!sideContainer || !offcanvasContent || !offcanvasTitle) return;
 
-    // Update title
-    offcanvasTitle.textContent = document.getElementById('preview-title').textContent;
+    offcanvasTitle.textContent = document.getElementById('preview-title')?.textContent || currentPreviewFile.split('/').pop();
+    offcanvasContent.innerHTML = sideContainer.innerHTML;
 
-    // Copy content
-    offcanvasContent.innerHTML = sideContent;
+    // Preserve live textarea content when expanding to offcanvas
+    const sideEditor = sideContainer.querySelector('#text-editor');
+    const offEditor = offcanvasContent.querySelector('#text-editor');
+    if (sideEditor && offEditor) {
+        offEditor.value = sideEditor.value;
+        offEditor.addEventListener('input', () => { sideEditor.value = offEditor.value; });
+    }
+
+    // Re-bind agentic card action buttons inside offcanvas clone
+    const offGraphBtn = offcanvasContent.querySelector('#explorerOpenProcessGraphBtn');
+    if (offGraphBtn && explorerLastParsedAgenticJson) {
+        offGraphBtn.addEventListener('click', () => {
+            const off = bootstrap.Offcanvas.getInstance(document.getElementById('preview-offcanvas'));
+            if (off) off.hide();
+            if (typeof window.openLlmProcessGraphFromData === 'function') {
+                window.openLlmProcessGraphFromData(explorerLastParsedAgenticJson, currentPreviewFile.split('/').pop());
+            }
+        });
+    }
+    const offFairBtn = offcanvasContent.querySelector('#explorerCardFairBtn');
+    if (offFairBtn) {
+        offFairBtn.addEventListener('click', () => {
+            const off = bootstrap.Offcanvas.getInstance(document.getElementById('preview-offcanvas'));
+            if (off) off.hide();
+            if (window.triggerExplorerFairAudit) window.triggerExplorerFairAudit();
+        });
+    }
+    const offSyncBtn = offcanvasContent.querySelector('#explorerCardSyncBtn');
+    if (offSyncBtn) {
+        offSyncBtn.addEventListener('click', () => {
+            const off = bootstrap.Offcanvas.getInstance(document.getElementById('preview-offcanvas'));
+            if (off) off.hide();
+            if (window.triggerExplorerCheckChanges) window.triggerExplorerCheckChanges();
+        });
+    }
 
     // Show navigation if it's an Excel file with multiple sheets
     const navigation = document.getElementById('preview-navigation');
     if (currentWorkbook && currentWorkbook.worksheets && currentWorkbook.worksheets.length > 1) {
         navigation.style.display = 'block';
         renderSheetNavigation();
-    } else {
+    } else if (navigation) {
         navigation.style.display = 'none';
-        navigation.innerHTML = ''; // Clear the navigation content
+        navigation.innerHTML = '';
     }
 
-    // Show the offcanvas
-    const offcanvas = new bootstrap.Offcanvas(document.getElementById('preview-offcanvas'));
+    const offcanvas = bootstrap.Offcanvas.getOrCreateInstance(document.getElementById('preview-offcanvas'));
     offcanvas.show();
 }
 

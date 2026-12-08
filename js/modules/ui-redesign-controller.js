@@ -1201,7 +1201,7 @@
           updateSelectionUI();
           updateArcSelectionUI();
           updateLlmStatusUI();
-        } else if (name === 'elabftwTab') {
+        } else if (name === 'elabftwTab' || name === 'sideBySideTab') {
           updateConnectionBar();
           updateSelectionUI();
         }

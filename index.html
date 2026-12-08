@@ -21,10 +21,10 @@ video {
   </style>
   <link href="./css/bootstrap.min.css?v=20260505" rel="stylesheet">
   <link href="./css/bs5-intro-tour.css?v=20260505" rel="stylesheet" />
-  <link href="./css/MEMfsGUI0929.css?v=20261205e" rel="stylesheet" />
+  <link href="./css/MEMfsGUI0929.css?v=20261208g" rel="stylesheet" />
   <link href="./css/elabGUI1305.css?v=20261205f" rel="stylesheet" />
   <link href="./css/redesign-20261207.css?v=20261207a" rel="stylesheet" />
-  <link href="./css/custom0929.css?v=20261208e" rel="stylesheet" />
+  <link href="./css/custom0929.css?v=20261208g" rel="stylesheet" />
 
   <!-- Diff2html for version comparison -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/diff2html/bundles/css/diff2html.min.css" />
@@ -64,12 +64,12 @@ video {
 
 
       <button type="button" name="navBtn" aria-current="homeTab"
-        onclick="window.history.pushState('', '', '/elab2arc/#home'); showTab('homeTab')" class="nav-linkc px-3"
+        onclick="navigateToTab('homeTab')" class="nav-linkc px-3"
         id="homeBtn">
         Home&nbsp;
       </button>
       <button type="button" name="navBtn" aria-current="elabftwTab"
-        onclick="window.history.pushState('', '', '/elab2arc/#elabftw'); showTab('elabftwTab')" class="nav-linkc px-3"
+        onclick="navigateToTab('elabftwTab')" class="nav-linkc px-3"
         id="elabftwBtn">
         eLabFTW&nbsp;<span id="elabFTWCheck">&#127760;</span>
       </button>
@@ -81,12 +81,18 @@ video {
       </button>
 
       <button type="button" name="navBtn"
-        onclick="window.history.pushState('', '', '/elab2arc/#arc'); showTab( 'arcTab')" class="nav-linkc px-3"
+        onclick="navigateToTab('arcTab')" class="nav-linkc px-3"
         id="arcBtn">
         ARCs&nbsp;<span id="arcCheck">&#127760;</span>
       </button>
 
-      <button type="button" name="navBtn" onclick="location.href=location.href.split('#')[0]+'#token'"
+      <button type="button" name="navBtn"
+        onclick="navigateToTab('sideBySideTab')" class="nav-linkc px-3"
+        id="sideBySideBtn" title="Side-by-side eLabFTW and ARC File Explorer workbench">
+        Side-by-Side&nbsp;<span aria-hidden="true">&#8644;</span>
+      </button>
+
+      <button type="button" name="navBtn" onclick="navigateToTab('tokenTab')"
         class="nav-linkc px-3" id="tokenBtn">
         Tokens&nbsp;
       </button>
@@ -171,13 +177,6 @@ video {
 
     <div name="tab" class="justify-content-center align-items-center" id="elabftwTab">
 
-      <div class="d-flex flex-wrap align-items-baseline justify-content-between mb-2">
-        <div>
-          <h2 class="mb-0">Choose entries to convert</h2>
-          <p class="text-muted small mb-0">Pick entries from eLabFTW, import an exported file, or connect another ELN.</p>
-        </div>
-      </div>
-
       <!-- E1: Prominent default eLabFTW source card + two compact secondary source cards -->
       <div class="source-cards-row mb-2" id="elabSourceCards" role="tablist" aria-label="Entry source">
         <div class="card source-card source-card-active" id="sourceCardElabftw" role="tab" tabindex="0"
@@ -225,82 +224,79 @@ video {
           onclick="event.preventDefault(); window.history.pushState('', '', window.location.pathname + '#token'); showTab('tokenTab');">change in Tokens</a>
       </div>
 
-      <!-- Source Panel 1: Side-by-Side eLabFTW (Left) ↔ ARC (Right) Workbench (Candidate C) -->
+      <!-- Source Panel 1: Classic Full-Width eLabFTW View (mounts cleanly into Side-by-Side tab when active) -->
       <div id="sourcePanelElabftw">
-        <!-- Unified Sync Workbench Header Bar: Search, Filters, Flexible Column Picker, Target ARC & Highlighted Check for Changes -->
-        <div class="elab-sync-workbench-header mb-3" id="elabSyncWorkbenchHeader" role="search" aria-label="Search eLabFTW entries and check ARC changes">
-          <div class="d-flex flex-wrap align-items-center gap-2">
-            <input class="form-control form-control-sm table-search-input" style="width: 185px;" type="search"
-              id="elabSearch" placeholder="Search entries…" aria-label="Search eLabFTW entries">
-            <div class="table-search-actions d-flex gap-1">
-              <button id="elabSearchBtn" class="btn btn-sm btn-outline-primary" type="button"
-                onclick="updateelabList(document.getElementById('elabSearch').value)">Search</button>
-              <button id="elabSearchResetBtn" class="btn btn-sm btn-outline-secondary" type="button"
-                onclick="document.getElementById('elabSearch').value=''; fillElabTable()">Reset</button>
-            </div>
-            <div class="btn-group btn-group-sm" role="group" aria-label="Filter entry type" id="elabTypeFilterGroup">
-              <button type="button" class="btn btn-outline-secondary active" data-type-filter="all" id="elabFilterAllBtn">All</button>
-              <button type="button" class="btn btn-outline-secondary" data-type-filter="experiment" id="elabFilterExpBtn">Exp</button>
-              <button type="button" class="btn btn-outline-secondary" data-type-filter="resource" id="elabFilterResBtn">Res</button>
-            </div>
+        <div id="elabftwClassicMount">
+          <!-- Toolbar: Search, Filters, Flexible Column Picker & Highlighted Check for Changes -->
+          <div class="elab-sync-workbench-header mb-3" id="elabSyncWorkbenchHeader" role="search" aria-label="Search eLabFTW entries and check ARC changes">
+            <div class="d-flex flex-wrap align-items-center gap-2">
+              <input class="form-control form-control-sm table-search-input" style="width: 185px;" type="search"
+                id="elabSearch" placeholder="Search entries…" aria-label="Search eLabFTW entries">
+              <div class="table-search-actions d-flex gap-1">
+                <button id="elabSearchBtn" class="btn btn-sm btn-outline-primary" type="button"
+                  onclick="updateelabList(document.getElementById('elabSearch').value)">Search</button>
+                <button id="elabSearchResetBtn" class="btn btn-sm btn-outline-secondary" type="button"
+                  onclick="document.getElementById('elabSearch').value=''; fillElabTable()">Reset</button>
+              </div>
+              <div class="btn-group btn-group-sm" role="group" aria-label="Filter entry type" id="elabTypeFilterGroup">
+                <button type="button" class="btn btn-outline-secondary active" data-type-filter="all" id="elabFilterAllBtn">All</button>
+                <button type="button" class="btn btn-outline-secondary" data-type-filter="experiment" id="elabFilterExpBtn">Exp</button>
+                <button type="button" class="btn btn-outline-secondary" data-type-filter="resource" id="elabFilterResBtn">Res</button>
+              </div>
 
-            <!-- Flexible Column Picker (checkbox dropdown popover + quick chips, persisted in localStorage) -->
-            <div class="dropdown d-inline-block" id="elabColumnPickerWrap">
-              <button class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button" id="elabColumnPickerBtn"
-                data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false"
-                title="Show or hide table columns">
-                ⚙ Columns
-              </button>
-              <div class="dropdown-menu p-2 shadow-sm elab-col-picker-menu" id="elabColumnPickerMenu" aria-labelledby="elabColumnPickerBtn">
-                <div class="small fw-semibold text-muted px-1 pb-1 mb-1 border-bottom">Visible Columns</div>
-                <div class="form-check px-2 py-1">
-                  <input class="form-check-input elab-col-toggle" type="checkbox" id="colToggleType" data-col-key="type" checked>
-                  <label class="form-check-label small" for="colToggleType">Type</label>
-                </div>
-                <div class="form-check px-2 py-1">
-                  <input class="form-check-input elab-col-toggle" type="checkbox" id="colToggleId" data-col-key="id" checked>
-                  <label class="form-check-label small" for="colToggleId">ID</label>
-                </div>
-                <div class="form-check px-2 py-1">
-                  <input class="form-check-input" type="checkbox" id="colToggleName" checked disabled>
-                  <label class="form-check-label small text-muted" for="colToggleName">Name &amp; Actions (always on)</label>
-                </div>
-                <div class="form-check px-2 py-1">
-                  <input class="form-check-input elab-col-toggle" type="checkbox" id="colToggleDate" data-col-key="date" checked>
-                  <label class="form-check-label small" for="colToggleDate">Creation Date</label>
-                </div>
-                <div class="form-check px-2 py-1">
-                  <input class="form-check-input elab-col-toggle" type="checkbox" id="colToggleAuthor" data-col-key="author" checked>
-                  <label class="form-check-label small" for="colToggleAuthor">Author</label>
+              <!-- Flexible Column Picker (checkbox dropdown popover + quick chips, persisted in localStorage) -->
+              <div class="dropdown d-inline-block" id="elabColumnPickerWrap">
+                <button class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button" id="elabColumnPickerBtn"
+                  data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false"
+                  title="Show or hide table columns">
+                  ⚙ Columns
+                </button>
+                <div class="dropdown-menu p-2 shadow-sm elab-col-picker-menu" id="elabColumnPickerMenu" aria-labelledby="elabColumnPickerBtn">
+                  <div class="small fw-semibold text-muted px-1 pb-1 mb-1 border-bottom">Visible Columns</div>
+                  <div class="form-check px-2 py-1">
+                    <input class="form-check-input elab-col-toggle" type="checkbox" id="colToggleType" data-col-key="type" checked>
+                    <label class="form-check-label small" for="colToggleType">Type</label>
+                  </div>
+                  <div class="form-check px-2 py-1">
+                    <input class="form-check-input elab-col-toggle" type="checkbox" id="colToggleId" data-col-key="id" checked>
+                    <label class="form-check-label small" for="colToggleId">ID</label>
+                  </div>
+                  <div class="form-check px-2 py-1">
+                    <input class="form-check-input" type="checkbox" id="colToggleName" checked disabled>
+                    <label class="form-check-label small text-muted" for="colToggleName">Name &amp; Actions (always on)</label>
+                  </div>
+                  <div class="form-check px-2 py-1">
+                    <input class="form-check-input elab-col-toggle" type="checkbox" id="colToggleDate" data-col-key="date" checked>
+                    <label class="form-check-label small" for="colToggleDate">Creation Date</label>
+                  </div>
+                  <div class="form-check px-2 py-1">
+                    <input class="form-check-input elab-col-toggle" type="checkbox" id="colToggleAuthor" data-col-key="author" checked>
+                    <label class="form-check-label small" for="colToggleAuthor">Author</label>
+                  </div>
                 </div>
               </div>
+              <div class="d-none d-xxl-inline-flex align-items-center gap-1" id="elabColumnChips" aria-label="Quick column toggles">
+                <button type="button" class="elab-col-chip active" data-col-key="type" aria-pressed="true">✓ Type</button>
+                <button type="button" class="elab-col-chip active" data-col-key="id" aria-pressed="true">✓ ID</button>
+                <button type="button" class="elab-col-chip active" data-col-key="date" aria-pressed="true">✓ Date</button>
+                <button type="button" class="elab-col-chip active" data-col-key="author" aria-pressed="true">✓ Author</button>
+              </div>
             </div>
-            <div class="d-none d-xxl-inline-flex align-items-center gap-1" id="elabColumnChips" aria-label="Quick column toggles">
-              <button type="button" class="elab-col-chip active" data-col-key="type" aria-pressed="true">✓ Type</button>
-              <button type="button" class="elab-col-chip active" data-col-key="id" aria-pressed="true">✓ ID</button>
-              <button type="button" class="elab-col-chip active" data-col-key="date" aria-pressed="true">✓ Date</button>
-              <button type="button" class="elab-col-chip active" data-col-key="author" aria-pressed="true">✓ Author</button>
+
+            <div class="d-flex flex-wrap align-items-center gap-2 ms-auto">
+              <button type="button" class="btn btn-sm btn-outline-secondary" id="openSideBySideQuickBtn"
+                onclick="navigateToTab('sideBySideTab')" title="Open eLabFTW and ARC side by side">
+                ⇄ Side-by-Side View
+              </button>
+              <button type="button" class="btn btn-sm elab-check-changes-cta" id="elabCheckChangesBtn"
+                onclick="checkArcForChanges({ inlineWorkbench: true })"
+                title="Auto-clone selected ARC and analyze synced, modified, and new eLabFTW entries">
+                🔄 Check for Changes
+              </button>
             </div>
           </div>
 
-          <div class="d-flex flex-wrap align-items-center gap-2 ms-auto">
-            <div class="input-group input-group-sm elab-arc-quick-select">
-              <span class="input-group-text bg-light fw-semibold">ARC</span>
-              <select class="form-select form-select-sm" id="elabSideArcSelect" aria-label="Target ARC for comparison">
-                <option value="">-- Select target ARC --</option>
-              </select>
-            </div>
-            <button type="button" class="btn btn-sm elab-check-changes-cta" id="elabCheckChangesBtn"
-              onclick="checkArcForChanges({ inlineWorkbench: true })"
-              title="Auto-clone selected ARC and analyze synced, modified, and new eLabFTW entries">
-              🔄 Check for Changes
-            </button>
-          </div>
-        </div>
-
-        <!-- Dual-Pane 58/42 Side-by-Side Workspace (gracefully stacks on narrow viewports) -->
-        <div class="elab-arc-dual-pane" id="elabArcDualPane">
-          <!-- LEFT PANE: eLabFTW Notebooks & Resources -->
+          <!-- eLabFTW Notebooks & Resources Pane (full-width in eLabFTW tab, left pane in Side-by-Side tab) -->
           <div class="workbench-pane" id="elabEntriesPane">
             <div class="workbench-pane-header">
               <div class="d-flex align-items-center gap-2">
@@ -326,59 +322,12 @@ video {
                 </thead>
                 <tbody id="elabTable">
                   <tr class="mobile-empty-row">
-                    <td colspan="5" class="text-muted">No eLabFTW experiments/resources available. Use <a href="#token">Token tab</a> to add an eLabFTW API key</td>
+                    <td colspan="5" class="text-muted">No eLabFTW experiments/resources available. Use <a href="?tab=token" onclick="event.preventDefault(); navigateToTab('tokenTab');">Token tab</a> to add an eLabFTW API key</td>
                   </tr>
                 </tbody>
               </table>
             </div>
           </div>
-
-          <!-- RIGHT PANE: Selected ARC Repository & Sync Analysis -->
-          <aside class="workbench-pane arc-side-pane" id="arcSidePane" aria-label="Selected ARC repository and sync analysis">
-            <div class="workbench-pane-header">
-              <div class="d-flex align-items-center gap-2 min-w-0">
-                <span class="fw-semibold small text-truncate" id="arcSidePaneTitle">📦 Target ARC Workspace</span>
-                <span class="badge bg-light text-secondary border fw-normal" id="arcSidePaneStatusBadge">No ARC selected</span>
-              </div>
-              <div class="d-flex align-items-center gap-1 flex-shrink-0">
-                <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" id="arcSideBrowseFilesBtn"
-                  onclick="refreshTree(); bootstrap.Modal.getOrCreateInstance(document.getElementById('folderModal')).show()"
-                  title="Open ARC File Explorer" disabled>📁 Files</button>
-                <button type="button" class="btn btn-sm btn-outline-success py-0 px-2" id="arcSideFairBtn"
-                  onclick="openDmpAuditModal()" title="Run FAIR Evaluation on selected ARC" disabled>📊 FAIR</button>
-              </div>
-            </div>
-
-            <!-- 3-tile Sync Overview Strip -->
-            <div class="arc-side-stats" id="arcSideSyncStats">
-              <div class="arc-stat-tile arc-stat-mod">
-                <div class="arc-stat-num" id="arcStatModified">0</div>
-                <div class="arc-stat-lbl">Modified</div>
-              </div>
-              <div class="arc-stat-tile arc-stat-synced">
-                <div class="arc-stat-num" id="arcStatSynced">0</div>
-                <div class="arc-stat-lbl">Synced</div>
-              </div>
-              <div class="arc-stat-tile arc-stat-new">
-                <div class="arc-stat-num" id="arcStatNew">0</div>
-                <div class="arc-stat-lbl">New in eLab</div>
-              </div>
-            </div>
-
-            <div class="arc-side-toolbar px-3 py-2 border-bottom bg-light d-flex align-items-center justify-content-between gap-2 flex-wrap">
-              <span class="small text-muted" id="arcSideCommitMeta">Select an ARC above and click Check for Changes.</span>
-              <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 d-none" id="arcSideSelectChangedBtn"
-                onclick="selectEntriesNeedingSync()">Select modified &amp; new</button>
-            </div>
-
-            <div class="arc-side-body p-3 flex-grow-1" id="arcSidePaneBody">
-              <div class="text-muted small">
-                <p class="mb-2"><strong>Side-by-side ARC comparison</strong></p>
-                <p class="mb-2">Pick an ARC from the <strong>ARC</strong> selector above (or the <a href="#arc" onclick="event.preventDefault(); showTab('arcTab');">ARCs tab</a>), then click <strong>🔄 Check for Changes</strong>.</p>
-                <p class="mb-0">elab2ARC will clone the repository into browser memory, analyze previous <code>sync.json</code> records, git history, and <code>assays/</code> folders, and highlight which notebooks are <strong>Synced</strong>, <strong>Modified</strong>, or <strong>New</strong>.</p>
-              </div>
-            </div>
-          </aside>
         </div>
 
         <!-- E4: Dashed drop zone directly under the eLabFTW workspace -->
@@ -533,7 +482,8 @@ video {
         </div>
       </div>
 
-      <!-- E7: Sticky bottom selection bar -->
+      <!-- E7: Sticky bottom selection bar (mounts cleanly into Side-by-Side tab when active) -->
+      <div id="elabftwClassicFooterMount">
       <div class="elab-sticky-bar" id="elabStickySelectionBar">
         <div class="row g-2 align-items-center">
           <div class="col-12 col-lg-3">
@@ -572,14 +522,140 @@ video {
             <button class="btn btn-primary w-100 d-none" type="submit" data-bs-toggle="collapse"
               data-bs-target="#submitStatus" aria-expanded="true" aria-controls="submitStatus">One Click Submission</button>
             <button class="btn btn-primary w-100" type="button" id="confirmElabSelectionBtn"
-              onclick="showTab('arcTab')" disabled>Confirm eLabFTW Selection &rarr; ARCs</button>
+              onclick="navigateToTab('arcTab')" disabled>Confirm eLabFTW Selection &rarr; ARCs</button>
             <div id="toolstatus" class="small text-muted mt-1"></div>
           </div>
         </div>
       </div>
+      </div>
 
     </div>
+    </div>
 
+    <!-- Dedicated Side-by-Side Tab: eLabFTW (Left) ↔ ARC List & Drill-Down File Explorer (Right) -->
+    <div name="tab" class="col-12 d-none" id="sideBySideTab">
+      <!-- Shared toolbar mounts here when Side-by-Side tab is active -->
+      <div id="sideBySideHeaderMount"></div>
+
+      <!-- Dual-Pane 54/46 Workspace -->
+      <div class="elab-arc-dual-pane side-by-side-grid" id="sideBySideDualPane">
+        <!-- LEFT PANE MOUNT: eLabFTW Notebooks & Resources (reparented live from #elabftwClassicMount) -->
+        <div id="sideBySideElabMount" class="d-flex flex-column min-w-0"></div>
+
+        <!-- RIGHT PANE: Drill-Down ARC Selector List -> ARC File Explorer & Sync Inspector -->
+        <aside class="workbench-pane arc-side-pane" id="arcSidePane" aria-label="ARC repositories and file explorer">
+          <!-- VIEW 1: ARC Repository List (mirrors left eLabFTW table; NO dropdown) -->
+          <div id="arcSideListView" class="d-flex flex-column flex-grow-1">
+            <div class="workbench-pane-header">
+              <div class="d-flex align-items-center gap-2 min-w-0">
+                <span class="fw-semibold small">📦 ARC Repositories</span>
+                <span class="badge bg-light text-secondary border fw-normal" id="arcSideRepoCountBadge">0 ARCs</span>
+              </div>
+              <div class="d-flex align-items-center gap-1">
+                <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" id="arcSideRefreshReposBtn"
+                  onclick="if (typeof updateProjectList === 'function') updateProjectList()" title="Reload ARC list from DataHUB">↻ Refresh</button>
+              </div>
+            </div>
+
+            <div class="px-3 py-2 border-bottom bg-light d-flex align-items-center gap-2">
+              <input type="search" class="form-control form-control-sm" id="arcSideRepoSearch"
+                placeholder="Filter ARC repositories…" aria-label="Filter ARC repositories">
+              <button type="button" class="btn btn-sm btn-outline-secondary" id="arcSideRepoSearchReset"
+                onclick="const i=document.getElementById('arcSideRepoSearch'); if(i){i.value='';} if(window.renderSideBySideArcRepoList) window.renderSideBySideArcRepoList();">Reset</button>
+            </div>
+
+            <div class="table-scroll-x flex-grow-1" id="arcSideRepoTableWrap">
+              <table class="table table-striped table-hover border-0 mb-0 align-middle arc-side-repo-table" id="arcSideRepoTable">
+                <thead>
+                  <tr>
+                    <th scope="col">ARC Repository · Open</th>
+                    <th scope="col" class="text-end" style="width: 110px;">Visibility</th>
+                  </tr>
+                </thead>
+                <tbody id="arcSideRepoTableBody">
+                  <tr>
+                    <td colspan="2" class="text-muted small py-3 text-center">
+                      No ARC repositories loaded yet. Add a DataHUB token in the <a href="?tab=token" onclick="event.preventDefault(); navigateToTab('tokenTab');">Tokens tab</a>.
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- VIEW 2: Selected ARC File Explorer & Sync Inspector (drill-down with ← Back to ARCs) -->
+          <div id="arcSideExplorerView" class="d-none flex-column flex-grow-1">
+            <div class="workbench-pane-header">
+              <div class="d-flex align-items-center gap-2 min-w-0">
+                <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 flex-shrink-0" id="arcSideBackBtn"
+                  onclick="window.exitSideBySideArcExplorer && window.exitSideBySideArcExplorer()"
+                  title="Return to ARC repository list">← ARCs</button>
+                <span class="fw-semibold small text-truncate" id="arcSidePaneTitle">📦 ARC</span>
+                <span class="badge bg-light text-secondary border fw-normal flex-shrink-0" id="arcSidePaneStatusBadge">Selected</span>
+              </div>
+              <div class="d-flex align-items-center gap-1 flex-shrink-0">
+                <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" id="arcSideOpenWebBtn"
+                  onclick="if (this.dataset.url) window.open(this.dataset.url, '_blank', 'noopener')"
+                  title="Open ARC on DataHUB" disabled>↗</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" id="arcSideBrowseFilesBtn"
+                  onclick="refreshTree(); bootstrap.Modal.getOrCreateInstance(document.getElementById('folderModal')).show()"
+                  title="Open Full File Explorer Modal" disabled>⛶</button>
+                <button type="button" class="btn btn-sm btn-outline-success py-0 px-2" id="arcSideFairBtn"
+                  onclick="openDmpAuditModal()" title="Run FAIR Evaluation on selected ARC" disabled>📊 FAIR</button>
+              </div>
+            </div>
+
+            <!-- 3-tile Sync Overview Strip -->
+            <div class="arc-side-stats" id="arcSideSyncStats">
+              <div class="arc-stat-tile arc-stat-mod">
+                <div class="arc-stat-num" id="arcStatModified">0</div>
+                <div class="arc-stat-lbl">Modified</div>
+              </div>
+              <div class="arc-stat-tile arc-stat-synced">
+                <div class="arc-stat-num" id="arcStatSynced">0</div>
+                <div class="arc-stat-lbl">Synced</div>
+              </div>
+              <div class="arc-stat-tile arc-stat-new">
+                <div class="arc-stat-num" id="arcStatNew">0</div>
+                <div class="arc-stat-lbl">New in eLab</div>
+              </div>
+            </div>
+
+            <div class="arc-side-toolbar px-3 py-2 border-bottom bg-light d-flex align-items-center justify-content-between gap-2 flex-wrap">
+              <span class="small text-muted" id="arcSideCommitMeta">Cloning &amp; inspecting ARC…</span>
+              <div class="d-flex align-items-center gap-1">
+                <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 d-none" id="arcSideSelectChangedBtn"
+                  onclick="selectEntriesNeedingSync()">Select modified &amp; new</button>
+                <button type="button" class="btn btn-sm elab-check-changes-cta py-0 px-2" id="arcSideCheckAgainBtn"
+                  onclick="checkArcForChanges({ inlineWorkbench: true })" title="Clone/pull latest ARC and compare against eLabFTW">🔄 Check</button>
+              </div>
+            </div>
+
+            <!-- Interactive File Explorer Breadcrumb Bar -->
+            <div class="arc-explorer-breadcrumb px-3 py-2 border-bottom d-flex align-items-center justify-content-between gap-2" id="arcExplorerBreadcrumbBar">
+              <nav aria-label="ARC folder breadcrumb" class="d-flex align-items-center flex-wrap gap-1 small min-w-0" id="arcExplorerBreadcrumb"></nav>
+              <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 d-none flex-shrink-0" id="arcExplorerUpBtn"
+                onclick="window.navigateArcExplorerUp && window.navigateArcExplorerUp()" title="Go to parent folder">↑ Up</button>
+            </div>
+
+            <!-- Live File Explorer Entries + Sync Inspector Body -->
+            <div class="arc-side-body p-3 flex-grow-1" id="arcSidePaneBody"></div>
+
+            <!-- Inline File Preview Drawer (when clicking a text/JSON/MD/CSV file in the ARC explorer) -->
+            <div class="arc-explorer-preview d-none border-top bg-light p-2" id="arcExplorerFilePreview">
+              <div class="d-flex align-items-center justify-content-between mb-1">
+                <span class="small fw-semibold text-truncate" id="arcExplorerPreviewTitle">File preview</span>
+                <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2"
+                  onclick="document.getElementById('arcExplorerFilePreview').classList.add('d-none')">✕</button>
+              </div>
+              <pre class="arc-explorer-preview-code mb-0" id="arcExplorerPreviewCode"></pre>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <!-- Selection bar mounts here when Side-by-Side tab is active -->
+      <div id="sideBySideFooterMount" class="mt-2"></div>
     </div>
     <div name="tab" class="justify-content-center" id="tokenTab">
       <h1 class="center"> Please select your eLabFTW instance and enter your tokens </h1>
@@ -1469,65 +1545,112 @@ video {
       data-bs-target="#folderModal">
       Launch folderModal
     </button>
-    <div class="modal" id="folderModal" data-bs-backdrop="static" data-bs-keyboard="false" tabindex="-1"
-      aria-labelledby="#folderModalLabel" aria-hidden="true">
-      <div class="modal-dialog modal-xl modal-fullscreen-lg-down modal-dialog-scrollable">
-        <div class="modal-content">
-          <div class="modal-header">
-            <h1 class="modal-title fs-5" id="folderModalLabel">Select the folder for conversion</h1>
-            <button type="button" class="btn btn-sm btn-outline-secondary ms-auto me-2"
-                    id="recloneArcBtn" onclick="recloneCurrentARC()" title="Force re-clone the selected ARC from GitLab">
-              🔄 Re-clone
-            </button>
+    <div class="modal fade" id="folderModal" data-bs-backdrop="static" data-bs-keyboard="false" tabindex="-1"
+      aria-labelledby="folderModalLabel" aria-hidden="true">
+      <div class="modal-dialog modal-xl modal-fullscreen-lg-down modal-dialog-scrollable explorer-modal-dialog">
+        <div class="modal-content explorer-modal-content">
+          <div class="modal-header explorer-modal-header">
+            <div class="d-flex align-items-center gap-2 min-w-0 flex-wrap">
+              <span class="explorer-brand-icon" aria-hidden="true">📂</span>
+              <h1 class="modal-title fs-6 fw-semibold mb-0 text-truncate" id="folderModalLabel">ARC File Explorer</h1>
+              <span class="badge explorer-arc-badge d-none" id="explorerArcBadge"></span>
+              <span class="badge explorer-target-pill d-none" id="explorerTargetPill"></span>
+            </div>
+            <div class="d-flex align-items-center gap-1 flex-wrap ms-auto me-2 explorer-agentic-actions">
+              <button type="button" class="btn btn-sm btn-outline-primary explorer-action-btn"
+                      id="explorerOpenSideBySideBtn" onclick="window.openExplorerArcInSideBySide && window.openExplorerArcInSideBySide()"
+                      title="Open this ARC and folder in the Side-by-Side tab">
+                ⇄ Side-by-Side
+              </button>
+              <button type="button" class="btn btn-sm btn-outline-warning explorer-action-btn"
+                      id="explorerCheckChangesBtn" onclick="window.triggerExplorerCheckChanges && window.triggerExplorerCheckChanges()"
+                      title="Compare this ARC against eLabFTW for updates">
+                🔄 Check Changes
+              </button>
+              <button type="button" class="btn btn-sm btn-outline-success explorer-action-btn"
+                      id="explorerFairAuditBtn" onclick="window.triggerExplorerFairAudit && window.triggerExplorerFairAudit()"
+                      title="Run FAIR &amp; DMP Evaluation on this ARC">
+                📊 FAIR Audit
+              </button>
+              <button type="button" class="btn btn-sm btn-outline-secondary explorer-action-btn"
+                      id="recloneArcBtn" onclick="recloneCurrentARC()" title="Force re-clone the selected ARC from GitLab">
+                ↻ Re-clone
+              </button>
+            </div>
             <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
           </div>
-          <div class="modal-body">
 
+          <!-- Compact ARC Agentic & Sync Summary Strip -->
+          <div class="explorer-intel-strip d-none" id="explorerIntelStrip"></div>
+
+          <div class="modal-body p-0">
             <div class="explorer-container">
-              <div id="address-bar">
-                <button id="back-button">←</button>
-                <span>Address:</span>
-                <input type="text" id="current-path" readonly>
-                <button id="new-folder-button">📁 New Folder</button>
+              <div id="address-bar" class="explorer-toolbar">
+                <div class="explorer-nav-group">
+                  <button type="button" id="back-button" class="explorer-tool-btn" title="Go to parent folder">← Up</button>
+                  <div id="explorer-breadcrumbs" class="explorer-breadcrumbs" aria-label="Folder breadcrumbs"></div>
+                </div>
+                <div class="explorer-path-search-group">
+                  <input type="text" id="current-path" class="explorer-path-input" readonly aria-label="Current folder path" title="Current ARC path">
+                  <div class="explorer-search-wrap">
+                    <input type="search" id="explorer-filter-input" class="form-control form-control-sm explorer-search-input"
+                           placeholder="Filter files…" aria-label="Filter files and folders">
+                  </div>
+                  <div class="btn-group btn-group-sm explorer-view-toggle" role="group" aria-label="View mode">
+                    <button type="button" class="btn btn-outline-secondary active" id="explorerViewListBtn" title="Detailed list view">☰</button>
+                    <button type="button" class="btn btn-outline-secondary" id="explorerViewGridBtn" title="Icon grid view">⊞</button>
+                  </div>
+                  <button type="button" id="new-folder-button" class="btn btn-sm btn-outline-primary" title="Create a new folder in the current directory">+ Folder</button>
+                  <button type="button" id="explorer-refresh-btn" class="btn btn-sm btn-outline-secondary" title="Refresh directory view">↻</button>
+                </div>
               </div>
 
-              <div class="main-content">
-                <div id="sidebar">
+              <div class="main-content" id="explorer-main-content">
+                <aside id="sidebar" aria-label="ARC directory tree">
+                  <div class="explorer-sidebar-header">
+                    <span class="explorer-sidebar-title">WORKSPACE TREE</span>
+                    <label class="explorer-git-toggle" title="Show or hide hidden .git files">
+                      <input type="checkbox" id="explorerShowHiddenToggle">
+                      <span>.git</span>
+                    </label>
+                  </div>
                   <div id="fileTree"></div>
-                </div>
+                </aside>
 
-                <div id="main-area"></div>
+                <section id="main-area" class="explorer-view-list" aria-label="Folder contents"></section>
 
-                <div id="preview-panel" class="preview-panel" style="display: none;">
+                <aside id="preview-panel" class="preview-panel" style="display: none;" aria-label="File inspector">
                   <div class="preview-header">
-                    <h5 id="preview-title">File Preview</h5>
+                    <div class="min-w-0 flex-grow-1">
+                      <div class="d-flex align-items-center gap-2 min-w-0">
+                        <h5 id="preview-title" class="mb-0 text-truncate">File Preview</h5>
+                        <span class="badge d-none" id="preview-role-badge"></span>
+                      </div>
+                      <div class="preview-meta small text-muted text-truncate" id="preview-meta"></div>
+                    </div>
                     <div class="preview-header-actions">
-                      <button id="fullscreen-preview" class="btn btn-sm btn-outline-primary me-2" title="Fullscreen Preview">
-                        🔍 Fullscreen
+                      <button type="button" id="fullscreen-preview" class="btn btn-sm btn-outline-primary" title="Expand inspector to wide view">
+                        ⤢ Expand
                       </button>
-                      <button id="close-preview" class="btn-close" aria-label="Close Preview"></button>
+                      <button type="button" id="close-preview" class="btn-close" aria-label="Close Preview"></button>
                     </div>
                   </div>
                   <div class="preview-content" id="preview-content">
                     <!-- Dynamic content will be loaded here -->
                   </div>
                   <div class="preview-actions">
-                    <button id="download-file" class="btn btn-sm btn-secondary">Download</button>
-                    <button id="save-file" class="btn btn-sm btn-primary" style="display: none;">Save</button>
+                    <button type="button" id="download-file" class="btn btn-sm btn-outline-secondary">⬇ Download</button>
+                    <button type="button" id="save-file" class="btn btn-sm btn-primary" style="display: none;">💾 Save Changes</button>
                   </div>
-                </div>
+                </aside>
               </div>
-
-
             </div>
-
-
           </div>
 
-          <!-- Bootstrap Offcanvas for Fullscreen Preview -->
-          <div class="offcanvas offcanvas-end" id="preview-offcanvas" style="width: 70vw;" tabindex="-1" aria-labelledby="offcanvas-title">
-            <div class="offcanvas-header">
-              <h5 class="offcanvas-title" id="offcanvas-title">File Preview</h5>
+          <!-- Bootstrap Offcanvas for Expanded Preview -->
+          <div class="offcanvas offcanvas-end" id="preview-offcanvas" style="width: 72vw;" tabindex="-1" aria-labelledby="offcanvas-title">
+            <div class="offcanvas-header border-bottom">
+              <h5 class="offcanvas-title text-truncate" id="offcanvas-title">File Preview</h5>
               <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
             </div>
             <div class="offcanvas-body p-0">
@@ -1541,15 +1664,15 @@ video {
                 <div class="offcanvas-actions p-3 border-top bg-light">
                   <div class="d-flex justify-content-between align-items-center">
                     <div class="btn-group" role="group">
-                      <button id="offcanvas-download" class="btn btn-outline-secondary btn-sm">
-                        💾 Download
+                      <button type="button" id="offcanvas-download" class="btn btn-outline-secondary btn-sm">
+                        ⬇ Download
                       </button>
-                      <button id="offcanvas-save" class="btn btn-outline-primary btn-sm" style="display: none;">
+                      <button type="button" id="offcanvas-save" class="btn btn-outline-primary btn-sm" style="display: none;">
                         💾 Save
                       </button>
                     </div>
-                    <button id="compact-preview" class="btn btn-outline-info btn-sm">
-                      📱 Compact View
+                    <button type="button" id="compact-preview" class="btn btn-outline-secondary btn-sm">
+                      ⤡ Dock Side Panel
                     </button>
                   </div>
                 </div>
@@ -1557,22 +1680,36 @@ video {
             </div>
           </div>
 
-          <div class="modal-footer">
-            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
-            <button type="button" class="btn btn-success" id="exportIsaJsonBtn" onclick="handleExportIsaJson()">
-              📤 Export ISA-JSON
-            </button>
-            <button type="button" class="btn btn-outline-secondary" id="generateReadmesModalBtn" disabled aria-disabled="true"
-              title="Advanced (Experimental) feature — currently disabled by default"
-              onclick="window.generateARCReadmesFromModal()">
-              📝 Generate READMEs <span class="badge bg-secondary-subtle text-secondary border ms-1 fw-normal">Advanced · Disabled</span>
-            </button>
-            <button type="button" class="btn btn-outline-secondary" id="commitPushReadmesModalBtn" disabled aria-disabled="true"
-              title="Advanced (Experimental) feature — currently disabled by default"
-              onclick="window.commitPushReadmesFromModal()">
-              ⬆️ Commit &amp; Push READMEs
-            </button>
-            <button type="button" class="btn btn-primary" id="select-button">📁 Select Folder</button>
+          <div class="modal-footer explorer-modal-footer">
+            <div class="explorer-footer-status me-auto min-w-0" id="explorerFooterStatus">
+              <span class="text-muted small">Select an ARC folder (<code>assays/</code>, <code>studies/</code>, or ARC root) as conversion target.</span>
+            </div>
+            <div class="d-flex align-items-center gap-2 flex-wrap explorer-footer-actions">
+              <button type="button" class="btn btn-sm btn-outline-success" id="exportIsaJsonBtn" onclick="handleExportIsaJson()">
+                📤 Export ISA-JSON
+              </button>
+              <div class="dropdown d-inline-block">
+                <button class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button" id="explorerAdvancedMenuBtn"
+                        data-bs-toggle="dropdown" aria-expanded="false">
+                  Advanced
+                </button>
+                <div class="dropdown-menu dropdown-menu-end p-2 explorer-adv-menu" aria-labelledby="explorerAdvancedMenuBtn" style="min-width: 260px;">
+                  <div class="small text-muted px-2 pb-1 border-bottom mb-2">Experimental ARC Utilities</div>
+                  <button type="button" class="btn btn-sm btn-outline-secondary w-100 text-start mb-1" id="generateReadmesModalBtn" disabled aria-disabled="true"
+                    title="Advanced (Experimental) feature — currently disabled by default"
+                    onclick="window.generateARCReadmesFromModal()">
+                    📝 Generate READMEs <span class="badge bg-secondary-subtle text-secondary border ms-1 fw-normal">Disabled</span>
+                  </button>
+                  <button type="button" class="btn btn-sm btn-outline-secondary w-100 text-start" id="commitPushReadmesModalBtn" disabled aria-disabled="true"
+                    title="Advanced (Experimental) feature — currently disabled by default"
+                    onclick="window.commitPushReadmesFromModal()">
+                    ⬆️ Commit &amp; Push READMEs
+                  </button>
+                </div>
+              </div>
+              <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">Close</button>
+              <button type="button" class="btn btn-sm btn-primary" id="select-button">📁 Use as Target Folder</button>
+            </div>
           </div>
         </div>
       </div>
@@ -2296,7 +2433,7 @@ video {
   <script type="module" src="./js/modules/llm-consent-store.js?v=20260819a"></script>
 
   <!-- Application code (order matters - load after DOM and libraries) -->
-  <script src="./js/MEMfsGUI1006.js?v=20261205d" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/MEMfsGUI1006.js?v=20261208g" type="text/javascript" charset="utf-8"></script>
 
   <!-- Diff libraries for canonical JSON metadata & ISA table comparison -->
   <script src="./js/vendor/daff.min.js?v=1.4.2"></script>
@@ -2330,10 +2467,10 @@ video {
   <script src="./js/modules/elabftw-client.js?v=20261204" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/app-state.js?v=20261204" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/ui-tables.js?v=20261207a" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/ui-redesign-controller.js?v=20261208e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/ui-redesign-controller.js?v=20261208f" type="text/javascript" charset="utf-8"></script>
 
   <!-- Main application core -->
-  <script src="./js/elab2arc-core20260504.js?v=20261208e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/elab2arc-core20260504.js?v=20261208g" type="text/javascript" charset="utf-8"></script>
 
   <!-- vis-network for LLM process graph visualization -->
   <script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js?v=20260505"></script>
