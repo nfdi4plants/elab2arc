@@ -763,77 +763,6 @@ function navigateTo(path) {
     refreshTree(currentPath);
 }
 
-// Revised Context Menu Function
-function showContextMenu(e, targetPath) {
-    if (contextMenu) contextMenu.remove();
-    
-    contextMenu = document.createElement('div');
-    contextMenu.className = 'context-menu';
-    contextMenu.style.left = `${e.pageX}px`;
-    contextMenu.style.top = `${e.pageY}px`;
-    
-    const menuItems = [
-        { 
-            text: 'New Folder', 
-            action: () => {
-                const filename = prompt('Enter new folder name:');
-                if (filename) {
-                    const fullPath = `${targetPath}/${filename}`;
-                    fs.mkdirSync(fullPath);
-                    refreshTree(targetPath);
-                    refreshMainArea();
-                }
-            }
-        },
-        { 
-            text: 'Delete', 
-            action: () => {
-                if (confirm(`Delete ${targetPath.split('/').pop()}?`)) {
-                    deletePath(targetPath);
-                    // Navigate up if deleting current folder
-                    if (currentPath.startsWith(targetPath)) {
-                        navigateTo(memfsPathDirname(targetPath));
-                    }
-                    refreshMainArea();
-                }
-            }
-        },
-        { 
-            text: 'Select', 
-            action: () => {
-                selectPath(targetPath);
-                refreshMainArea();
-            }
-        }
-    ];
-    
-    menuItems.forEach(item => {
-        const div = document.createElement('div');
-        div.className = 'context-menu-item';
-        div.textContent = item.text;
-        div.addEventListener('click', item.action);
-        contextMenu.appendChild(div);
-    });
-    
-    document.body.appendChild(contextMenu);
-}
-
-// Modified existing functions to maintain tree sync
-function createFile(parentPath) {
-    const filename = prompt('Enter new folder name:');
-    if (filename) {
-        try {
-            const fullPath = parentPath === '.' ? filename : `${parentPath}/${filename}`;
-            fs.mkdirSync(fullPath);
-            refreshTree(fullPath);
-            refreshMainArea();
-        } catch (e) {
-            console.error('Error: ' + e.message);
-        }
-    }
-}
-
-// Modified Delete Function
 function deletePath(targetPath) {
     try {
         if (!fs.existsSync(targetPath)) {
@@ -1125,292 +1054,56 @@ function showNotification(message, type = 'info', autoHideMs = 5000) {
     }
 }
 
-/**
- * Validates if the selected path is appropriate for ARC conversion
- * @param {string} path - The selected folder path
- * @returns {Object} Validation result with isValid, type, and message
- */
 function validateARCPath(path) {
-    // Clean and normalize the path
-    const normalizedPath = path.replace(/^\.\//, '').replace(/\/$/, '');
-    const pathParts = normalizedPath.split('/').filter(p => p);
+    const normalized = String(path || '').replace(/^\.\//, '').replace(/\/+$/, '');
+    const [arcName, section, itemName, ...rest] = normalized.split('/').filter(Boolean);
 
-    if (pathParts.length === 0) {
-        // Root level - valid, will create new assay
+    if (!arcName) {
+        return { isValid: true, type: 'new_assay', message: 'Root level — creates a new assay', behavior: 'Creates new assay structure with isa.assay.xlsx' };
+    }
+    if (!section) {
+        return { isValid: true, type: 'new_assay', message: `ARC root (${arcName}) — creates a new assay`, behavior: 'Creates new assay structure with isa.assay.xlsx' };
+    }
+    if (section !== 'studies' && section !== 'assays') {
         return {
-            isValid: true,
-            type: 'new_assay',
-            message: 'Will create new assay in ARC root directory',
-            behavior: 'Creates new assay structure with isa.assay.xlsx'
+            isValid: false,
+            type: 'unmapped',
+            message: `Non-standard ARC folder "${section}". Select ${arcName}/, ${arcName}/assays/, ${arcName}/studies/, or a specific assay/study folder.`,
+            behavior: 'Requires standard ARC folder selection'
         };
     }
-
-    if (pathParts.length === 1) {
-        // /arc_name/ - ARC root level, will create new assay
-        return {
-            isValid: true,
-            type: 'new_assay',
-            message: `Will create new assay in ARC root: ${pathParts[0]}`,
-            behavior: 'Creates new assay structure with isa.assay.xlsx'
-        };
+    if (!itemName) {
+        return section === 'studies'
+            ? { isValid: true, type: 'new_study', message: `${arcName}/studies — creates a new study`, behavior: 'Creates new study structure' }
+            : { isValid: true, type: 'new_assay_in_assays', message: `${arcName}/assays — creates a new assay`, behavior: 'Creates new assay structure with isa.assay.xlsx' };
     }
-
-    if (pathParts.length === 2) {
-        const arcName = pathParts[0];
-        const secondLevel = pathParts[1];
-
-        if (secondLevel === 'studies') {
-            // /arc_name/studies/ - valid, will create new study
-            return {
-                isValid: true,
-                type: 'new_study',
-                message: `Will create new study in ${arcName}/studies/`,
-                behavior: 'Creates new study structure (no isa.assay.xlsx)'
-            };
-        } else if (secondLevel === 'assays') {
-            // /arc_name/assays/ - valid, will create new assay in assays directory
-            return {
-                isValid: true,
-                type: 'new_assay_in_assays',
-                message: `Will create new assay in ${arcName}/assays/`,
-                behavior: 'Creates new assay structure with isa.assay.xlsx'
-            };
-        } else {
-            // Other second-level directories
-            return {
-                isValid: false,
-                type: 'unmapped',
-                message: `Path "${normalizedPath}" is not a standard ARC structure. In ARC "${arcName}", please select:\n- /${arcName}/ for new assay in root\n- /${arcName}/studies/ for new study\n- /${arcName}/assays/ for new assay in assays\n- /${arcName}/studies/study-name/ for existing study\n- /${arcName}/assays/assay-name/ for existing assay`,
-                behavior: 'Requires standard ARC folder selection'
-            };
-        }
+    if (rest.length === 0) {
+        return section === 'studies'
+            ? { isValid: true, type: 'existing_study', message: `Existing study (${itemName}) — adds protocols and resources`, behavior: 'Adds content to existing study' }
+            : { isValid: true, type: 'existing_assay', message: `Existing assay (${itemName}) — adds protocols and datasets`, behavior: 'Adds content to existing assay' };
     }
-
-    if (pathParts.length === 3) {
-        const arcName = pathParts[0];
-        const secondLevel = pathParts[1];
-        const thirdLevel = pathParts[2];
-
-        if (secondLevel === 'studies') {
-            // /arc_name/studies/specific-study/ - valid, will load into existing study
-            return {
-                isValid: true,
-                type: 'existing_study',
-                message: `Will add protocols and resources to existing study: ${arcName}/studies/${thirdLevel}`,
-                behavior: 'Adds content to existing study (no new structure created)'
-            };
-        } else if (secondLevel === 'assays') {
-            // /arc_name/assays/specific-assay/ - valid, will load into existing assay
-            return {
-                isValid: true,
-                type: 'existing_assay',
-                message: `Will add protocols and datasets to existing assay: ${arcName}/assays/${thirdLevel}`,
-                behavior: 'Adds content to existing assay (no new isa.assay.xlsx)'
-            };
-        } else {
-            // Invalid second level with third level
-            return {
-                isValid: false,
-                type: 'invalid',
-                message: `Invalid ARC structure. "${secondLevel}" is not a standard ARC folder. Please select studies or assays.`,
-                behavior: 'Cannot process this path'
-            };
-        }
-    }
-
-    if (pathParts.length > 3) {
-        const arcName = pathParts[0];
-        const secondLevel = pathParts[1];
-
-        if (secondLevel === 'studies') {
-            return {
-                isValid: false,
-                type: 'invalid',
-                message: `Too deep in studies hierarchy. Please select either /${arcName}/studies/ or /${arcName}/studies/study-name/`,
-                behavior: 'Cannot process this path'
-            };
-        } else if (secondLevel === 'assays') {
-            return {
-                isValid: false,
-                type: 'invalid',
-                message: `Too deep in assays hierarchy. Please select /${arcName}/assays/assay-name/`,
-                behavior: 'Cannot process this path'
-            };
-        }
-    }
-
-    // Fallback for any other cases
     return {
         isValid: false,
-        type: 'unmapped',
-        message: `Path "${normalizedPath}" is not a standard ARC structure. Please select:\n- /arc-name/ for new assay in root\n- /arc-name/studies/ for new study\n- /arc-name/studies/study-name/ for existing study\n- /arc-name/assays/assay-name/ for existing assay`,
-        behavior: 'Requires proper ARC folder selection'
+        type: 'invalid',
+        message: `Too deep in ${section} hierarchy — select ${arcName}/${section}/ or ${arcName}/${section}/${itemName}/`,
+        behavior: 'Cannot process this path'
     };
 }
 
-/**
- * Show user feedback about the selected path and its behavior
- * @param {Object} validationResult - Result from validateARCPath
- */
+const validateARCPathForDisplay = validateARCPath;
+
 function showPathSelectionFeedback(validationResult) {
-    // Create or update feedback display
     let feedbackElement = document.getElementById('path-selection-feedback');
     if (!feedbackElement) {
         feedbackElement = document.createElement('div');
         feedbackElement.id = 'path-selection-feedback';
-        feedbackElement.style.cssText = `
-            position: fixed;
-            top: 20px;
-            right: 20px;
-            background: #d4edda;
-            border: 1px solid #c3e6cb;
-            border-radius: 5px;
-            padding: 10px 15px;
-            max-width: 300px;
-            z-index: 9999;
-            font-size: 14px;
-            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
-        `;
+        feedbackElement.style.cssText = 'position:fixed;top:20px;right:20px;background:#d4edda;border:1px solid #c3e6cb;border-radius:6px;padding:10px 15px;max-width:300px;z-index:9999;font-size:14px;box-shadow:0 2px 10px rgba(0,0,0,0.1);';
         document.body.appendChild(feedbackElement);
     }
-
-    feedbackElement.innerHTML = `
-        <div style="font-weight: bold; color: #155724; margin-bottom: 5px;">
-            ✓ Valid ARC Path Selected
-        </div>
-        <div style="color: #155724;">
-            ${validationResult.behavior}
-        </div>
-    `;
-
-    // Auto-hide after 5 seconds
-    setTimeout(() => {
-        if (feedbackElement && feedbackElement.parentNode) {
-            feedbackElement.parentNode.removeChild(feedbackElement);
-        }
-    }, 5000);
+    feedbackElement.innerHTML = `<div style="font-weight:bold;color:#155724;margin-bottom:4px;">✓ Valid ARC Path Selected</div><div style="color:#155724;">${escapeExplorerHtml(validationResult.behavior || validationResult.message)}</div>`;
+    setTimeout(() => feedbackElement && feedbackElement.remove(), 5000);
 }
 
-/**
- * Add visual indicators to folder nodes based on ARC structure compliance
- * @param {HTMLElement} node - The folder node element
- * @param {string} fullPath - The full path to the folder
- */
-function addARCStructureIndicators(node, fullPath) {
-    const pathValidation = validateARCPathForDisplay(fullPath);
-    const contentSpan = node.querySelector('.node-content');
-
-    if (!contentSpan) return;
-
-    // Remove any existing indicators
-    const existingIndicator = contentSpan.querySelector('.arc-indicator');
-    if (existingIndicator) {
-        existingIndicator.remove();
-    }
-
-    // Add new indicator based on validation result
-    const indicator = document.createElement('span');
-    indicator.className = 'arc-indicator';
-    indicator.style.marginLeft = '8px';
-    indicator.style.fontSize = '12px';
-    indicator.style.fontWeight = 'bold';
-
-    if (pathValidation.isValid) {
-        switch (pathValidation.type) {
-            case 'new_assay':
-                indicator.textContent = '🔬 New Assay';
-                indicator.style.color = '#28a745';
-                indicator.title = 'Will create new assay structure';
-                break;
-            case 'new_study':
-                indicator.textContent = '📊 New Study';
-                indicator.style.color = '#007bff';
-                indicator.title = 'Will create new study structure';
-                break;
-            case 'existing_study':
-                indicator.textContent = '📊+ Existing Study';
-                indicator.style.color = '#17a2b8';
-                indicator.title = 'Will add content to existing study';
-                break;
-            case 'existing_assay':
-                indicator.textContent = '🔬+ Existing Assay';
-                indicator.style.color = '#20c997';
-                indicator.title = 'Will add content to existing assay';
-                break;
-            case 'new_assay_in_assays':
-                indicator.textContent = '🔬 New Assay';
-                indicator.style.color = '#28a745';
-                indicator.title = 'Will create new assay in assays directory';
-                break;
-        }
-        node.style.backgroundColor = '#f8fff8';
-        node.style.border = '1px solid #d4edda';
-    } else {
-        indicator.textContent = '⚠️ Invalid';
-        indicator.style.color = '#dc3545';
-        indicator.title = pathValidation.message;
-        node.style.backgroundColor = '#fff8f8';
-        node.style.border = '1px solid #f5c6cb';
-    }
-
-    contentSpan.appendChild(indicator);
-}
-
-/**
- * Simplified version of validateARCPath for display purposes
- * @param {string} path - The folder path to validate
- * @returns {Object} Validation result for display
- */
-function validateARCPathForDisplay(path) {
-    const normalizedPath = path.replace(/^\.\//, '').replace(/\/$/, '');
-    const pathParts = normalizedPath.split('/').filter(p => p);
-
-    if (pathParts.length === 0) {
-        return { isValid: true, type: 'new_assay', message: 'Root level - will create new assay' };
-    }
-
-    if (pathParts.length === 1) {
-        return { isValid: true, type: 'new_assay', message: `ARC root (${pathParts[0]}) - will create new assay` };
-    }
-
-    if (pathParts.length === 2) {
-        const secondLevel = pathParts[1];
-        const arcName = pathParts[0];
-
-        if (secondLevel === 'studies') {
-            return { isValid: true, type: 'new_study', message: `${arcName}/studies - will create new study` };
-        } else if (secondLevel === 'assays') {
-            return { isValid: true, type: 'new_assay_in_assays', message: `${arcName}/assays - will create new assay` };
-        }
-        return { isValid: false, type: 'unmapped', message: `Non-standard folder in ${arcName}` };
-    }
-
-    if (pathParts.length === 3) {
-        const secondLevel = pathParts[1];
-        const thirdLevel = pathParts[2];
-
-        if (secondLevel === 'studies') {
-            return { isValid: true, type: 'existing_study', message: `Existing study (${thirdLevel}) - will add content` };
-        } else if (secondLevel === 'assays') {
-            return { isValid: true, type: 'existing_assay', message: `Existing assay (${thirdLevel}) - will add content` };
-        }
-        return { isValid: false, type: 'invalid', message: 'Invalid structure' };
-    }
-
-    // Too deep
-    if (pathParts.length > 3) {
-        const secondLevel = pathParts[1];
-        if (secondLevel === 'studies' || secondLevel === 'assays') {
-            return { isValid: false, type: 'invalid', message: `Too deep in ${secondLevel} hierarchy` };
-        }
-    }
-
-    return { isValid: false, type: 'unmapped', message: 'Non-standard ARC structure' };
-}
-
-// New Functions for Enhanced UI
-
-// Global variables for preview functionality
 let currentPreviewFile = null;
 let originalFileContent = null;
 
@@ -2170,64 +1863,21 @@ async function previewExcelFile(filePath, container) {
     document.getElementById('offcanvas-save').style.display = 'none';
 }
 
-/**
- * Load ISA file using ARCtrl library
- */
 async function loadIsaFileWithArctrl(filePath, content, isaType, container) {
     try {
-        console.log(`[ARCtrl] Loading ISA file: ${filePath}`);
-
-        // Convert content to FsWorkbook using ARCtrl
-        const arrayBuffer = content.buffer.slice(content.byteOffset, content.byteOffset + content.byteLength);
-        const blob = new Blob([arrayBuffer]);
-        const file = new File([blob], filePath.split('/').pop());
-
-        // Use Xlsx.fromXlsxFile to load as FsWorkbook
         const fsWorkbook = await window.Xlsx.fromXlsxFile(filePath);
+        const controllers = {
+            assay: () => window.arctrl.XlsxController.Assay.fromFsWorkbook(fsWorkbook),
+            study: () => window.arctrl.XlsxController.Study.fromFsWorkbook(fsWorkbook)[0],
+            investigation: () => window.arctrl.XlsxController.Investigation.fromFsWorkbook(fsWorkbook)
+        };
+        const arcObject = controllers[isaType] ? controllers[isaType]() : null;
 
-        console.log(`[ARCtrl] Loaded FsWorkbook:`, fsWorkbook);
-        console.log(`[ARCtrl] FsWorkbook type:`, typeof fsWorkbook);
-        console.log(`[ARCtrl] FsWorkbook properties:`, Object.keys(fsWorkbook));
-
-        // Check GetWorksheets method
-        if (typeof fsWorkbook.GetWorksheets === 'function') {
-            const worksheets = fsWorkbook.GetWorksheets();
-            console.log(`[ARCtrl] Worksheets count: ${worksheets.length}`);
-            console.log(`[ARCtrl] First worksheet:`, worksheets[0]);
-        } else {
-            console.error('[ARCtrl] GetWorksheets is not a function!');
-        }
-
-        // Parse based on ISA type
-        let arcObject = null;
-
-        if (isaType === 'assay') {
-            arcObject = window.arctrl.XlsxController.Assay.fromFsWorkbook(fsWorkbook);
-            console.log(`[ARCtrl] Parsed ArcAssay:`, arcObject);
-            console.log(`[ARCtrl] ArcAssay Identifier: ${arcObject.Identifier}`);
-        } else if (isaType === 'study') {
-            const result = window.arctrl.XlsxController.Study.fromFsWorkbook(fsWorkbook);
-            arcObject = result[0]; // First element is ArcStudy, second is assay identifiers
-            console.log(`[ARCtrl] Parsed ArcStudy:`, arcObject);
-            console.log(`[ARCtrl] ArcStudy Identifier: ${arcObject.Identifier}`);
-        } else if (isaType === 'investigation') {
-            arcObject = window.arctrl.XlsxController.Investigation.fromFsWorkbook(fsWorkbook);
-            console.log(`[ARCtrl] Parsed ArcInvestigation:`, arcObject);
-            console.log(`[ARCtrl] ArcInvestigation Identifier: ${arcObject.Identifier}`);
-        }
-
-        // Store the parsed ARCtrl object and FsWorkbook
         currentArcObject = arcObject;
         currentWorkbook = fsWorkbook;
-
-        // Render using ARCtrl-aware renderer
         renderIsaPreview(container, fsWorkbook, arcObject, isaType);
-
     } catch (error) {
-        console.error('[ARCtrl] Error loading ISA file:', error);
-        console.error('[ARCtrl] Error stack:', error.stack);
-        console.log('[ARCtrl] Falling back to ExcelJS');
-        // Fallback to ExcelJS if ARCtrl fails
+        console.warn('[ARCtrl] Falling back to ExcelJS:', error.message || error);
         await loadExcelFileWithExcelJS(content, container);
     }
 }
@@ -2927,80 +2577,19 @@ function switchExcelSheetOffcanvas(sheetIndex) {
     }
 }
 
-// Enhanced File Type Detection
+const FILE_ICON_MAP = {
+    txt: '📝', md: '📝', rtf: '📝',
+    jpg: '🖼️', jpeg: '🖼️', png: '🖼️', gif: '🖼️', bmp: '🖼️', svg: '🖼️', webp: '🖼️', ico: '🖼️',
+    csv: '📊', tsv: '📊', xlsx: '📊', xls: '📊',
+    pdf: '📕', doc: '📄', docx: '📄', odt: '📄', ppt: '📑', pptx: '📑',
+    zip: '📦', rar: '📦', tar: '📦', gz: '📦', '7z': '📦',
+    js: '⚙️', html: '🌐', css: '🎨', json: '🔧', xml: '🔧', py: '🐍', java: '☕', cpp: '⚡', c: '⚡', php: '🐘', rb: '💎', go: '🐹', sql: '🗃️',
+    mp3: '🎵', wav: '🎵', flac: '🎵', ogg: '🎵', mp4: '🎬', avi: '🎬', mov: '🎬', webm: '🎬',
+    log: '📋', cfg: '⚙️', conf: '⚙️', ini: '⚙️', yml: '⚙️', yaml: '⚙️', cwl: '⚙️'
+};
+
 function getFileIcon(extension) {
-    const iconMap = {
-        // Text files
-        'txt': '📝',
-        'md': '📝',
-        'rtf': '📝',
-
-        // Images
-        'jpg': '🖼️',
-        'jpeg': '🖼️',
-        'png': '🖼️',
-        'gif': '🖼️',
-        'bmp': '🖼️',
-        'svg': '🖼️',
-        'webp': '🖼️',
-        'ico': '🖼️',
-
-        // Tables and data
-        'csv': '📊',
-        'tsv': '📊',
-        'xlsx': '📊',
-        'xls': '📊',
-
-        // Documents
-        'pdf': '📕',
-        'doc': '📄',
-        'docx': '📄',
-        'odt': '📄',
-        'ppt': '📑',
-        'pptx': '📑',
-
-        // Archives
-        'zip': '📦',
-        'rar': '📦',
-        'tar': '📦',
-        'gz': '📦',
-        '7z': '📦',
-
-        // Code
-        'js': '⚙️',
-        'html': '🌐',
-        'css': '🎨',
-        'json': '🔧',
-        'xml': '🔧',
-        'py': '🐍',
-        'java': '☕',
-        'cpp': '⚡',
-        'c': '⚡',
-        'php': '🐘',
-        'rb': '💎',
-        'go': '🐹',
-        'sql': '🗃️',
-
-        // Media
-        'mp3': '🎵',
-        'wav': '🎵',
-        'flac': '🎵',
-        'ogg': '🎵',
-        'mp4': '🎬',
-        'avi': '🎬',
-        'mov': '🎬',
-        'webm': '🎬',
-
-        // Other
-        'log': '📋',
-        'cfg': '⚙️',
-        'conf': '⚙️',
-        'ini': '⚙️',
-        'yml': '⚙️',
-        'yaml': '⚙️'
-    };
-
-    return iconMap[extension] || '📄';
+    return FILE_ICON_MAP[extension] || '📄';
 }
 
 // Existing buildTree and refreshTree functions remain but ensure they sync with main area
