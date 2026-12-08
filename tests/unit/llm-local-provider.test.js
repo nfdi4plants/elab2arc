@@ -333,15 +333,22 @@ function loadLlmWindow(storageInit = {}) {
       samples: [{ name: 'PoolS1', organism: 'E. coli', characteristics: [] }],
       protocols: [{ name: 'PoolP1', description: 'D', inputs: ['PoolS1'], parameters: [], outputs: ['PoolOut'], dataFiles: [''] }],
     });
+    const todayUtcStr = new Date().toISOString().slice(0, 10);
+    const nextUtcMidnight = new Date(Date.UTC(
+      new Date().getUTCFullYear(),
+      new Date().getUTCMonth(),
+      new Date().getUTCDate() + 1,
+      0, 0, 0
+    )).toISOString().replace('.000Z', 'Z');
     const sseTrailer = JSON.stringify({
       pool: 'community-daily',
-      date_utc: '2026-12-07',
+      date_utc: todayUtcStr,
       limit_tokens: 10000000,
       used_tokens: 8500000,
       remaining_tokens: 1500000,
       percent_remaining: 15.0,
       status: 'low',
-      reset_at: '2026-12-08T00:00:00Z',
+      reset_at: nextUtcMidnight,
       reset_in_seconds: 18000,
       request_tokens: 1200,
     });
@@ -351,7 +358,7 @@ function loadLlmWindow(storageInit = {}) {
         ['x-community-pool-used', '8498800'],
         ['x-community-pool-remaining', '1501200'],
         ['x-community-pool-percent', '15.0'],
-        ['x-community-pool-reset', '2026-12-08T00:00:00Z'],
+        ['x-community-pool-reset', nextUtcMidnight],
         ['x-community-pool-reset-seconds', '18000'],
         ['x-community-pool-status', 'low'],
       ]);
@@ -392,7 +399,7 @@ function loadLlmWindow(storageInit = {}) {
         limit_tokens: 10000000,
         used_tokens: 10000000,
         remaining_tokens: 0,
-        reset_at: '2026-12-08T00:00:00Z',
+        reset_at: nextUtcMidnight,
         reset_in_seconds: 14400,
       },
     };
@@ -403,7 +410,7 @@ function loadLlmWindow(storageInit = {}) {
         ['x-community-pool-used', '10000000'],
         ['x-community-pool-remaining', '0'],
         ['x-community-pool-percent', '0.0'],
-        ['x-community-pool-reset', '2026-12-08T00:00:00Z'],
+        ['x-community-pool-reset', nextUtcMidnight],
         ['x-community-pool-reset-seconds', '14400'],
         ['x-community-pool-status', 'exhausted'],
       ]);

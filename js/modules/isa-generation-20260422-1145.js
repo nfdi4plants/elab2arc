@@ -603,17 +603,22 @@
     'μg': ['microgram', 'UO:0000023', 'http://purl.obolibrary.org/obo/UO_0000023'],
     'ug': ['microgram', 'UO:0000023', 'http://purl.obolibrary.org/obo/UO_0000023'],
     'ng': ['nanogram', 'UO:0000024', 'http://purl.obolibrary.org/obo/UO_0000024'],
-    'm': ['molar', 'UO:0000062', 'http://purl.obolibrary.org/obo/UO_0000062'],
+    'm': ['meter', 'UO:0000008', 'http://purl.obolibrary.org/obo/UO_0000008'],
+    'meter': ['meter', 'UO:0000008', 'http://purl.obolibrary.org/obo/UO_0000008'],
+    'cm': ['centimeter', 'UO:0000015', 'http://purl.obolibrary.org/obo/UO_0000015'],
+    'mm': ['millimeter', 'UO:0000016', 'http://purl.obolibrary.org/obo/UO_0000016'],
+    'µm': ['micrometer', 'UO:0000017', 'http://purl.obolibrary.org/obo/UO_0000017'],
+    'μm': ['micrometer', 'UO:0000017', 'http://purl.obolibrary.org/obo/UO_0000017'],
+    'um': ['micrometer', 'UO:0000017', 'http://purl.obolibrary.org/obo/UO_0000017'],
+    'nm': ['nanometer', 'UO:0000018', 'http://purl.obolibrary.org/obo/UO_0000018'],
+    'pm': ['picometer', 'UO:0000020', 'http://purl.obolibrary.org/obo/UO_0000020'],
     'molar': ['molar', 'UO:0000062', 'http://purl.obolibrary.org/obo/UO_0000062'],
-    'mm': ['millimolar', 'UO:0000063', 'http://purl.obolibrary.org/obo/UO_0000063'],
-    'µm': ['micromolar', 'UO:0000064', 'http://purl.obolibrary.org/obo/UO_0000064'],
-    'μm': ['micromolar', 'UO:0000064', 'http://purl.obolibrary.org/obo/UO_0000064'],
-    'um': ['micromolar', 'UO:0000064', 'http://purl.obolibrary.org/obo/UO_0000064'],
-    'nm_conc': ['nanomolar', 'UO:0000065', 'http://purl.obolibrary.org/obo/UO_0000065'],
-    'pm': ['picomolar', 'UO:0000066', 'http://purl.obolibrary.org/obo/UO_0000066'],
+    'millimolar': ['millimolar', 'UO:0000063', 'http://purl.obolibrary.org/obo/UO_0000063'],
+    'micromolar': ['micromolar', 'UO:0000064', 'http://purl.obolibrary.org/obo/UO_0000064'],
+    'nanomolar': ['nanomolar', 'UO:0000065', 'http://purl.obolibrary.org/obo/UO_0000065'],
+    'picomolar': ['picomolar', 'UO:0000066', 'http://purl.obolibrary.org/obo/UO_0000066'],
     '%': ['percent', 'UO:0000187', 'http://purl.obolibrary.org/obo/UO_0000187'],
     'percent': ['percent', 'UO:0000187', 'http://purl.obolibrary.org/obo/UO_0000187'],
-    'nm': ['nanometer', 'UO:0000018', 'http://purl.obolibrary.org/obo/UO_0000018'],
     'bp': ['base pair', 'UO:0000244', 'http://purl.obolibrary.org/obo/UO_0000244'],
     'kb': ['kilo base pair', 'UO:0000328', 'http://purl.obolibrary.org/obo/UO_0000328'],
     'kbp': ['kilo base pair', 'UO:0000328', 'http://purl.obolibrary.org/obo/UO_0000328'],
@@ -639,9 +644,18 @@
     if (/^(?:[\d.]+\s*)?(?:[x×]\s*g|rcf|rpm|od\d*)$/i.test(u)) {
       return { name: u, termSource: '', termAccession: '' };
     }
-    // Distinguish case-sensitive nM (nanomolar) vs nm (nanometer)
-    if (u === 'nM') {
-      return { name: u, termSource: 'UO', termAccession: 'http://purl.obolibrary.org/obo/UO_0000065' };
+    // Distinguish case-sensitive molarity (M, mM, µM, nM, pM) vs length (m, mm, µm, nm, pm)
+    const CASE_SENSITIVE_MOLAR_UO = {
+      'M':  'http://purl.obolibrary.org/obo/UO_0000062',
+      'mM': 'http://purl.obolibrary.org/obo/UO_0000063',
+      'µM': 'http://purl.obolibrary.org/obo/UO_0000064',
+      'μM': 'http://purl.obolibrary.org/obo/UO_0000064',
+      'uM': 'http://purl.obolibrary.org/obo/UO_0000064',
+      'nM': 'http://purl.obolibrary.org/obo/UO_0000065',
+      'pM': 'http://purl.obolibrary.org/obo/UO_0000066'
+    };
+    if (Object.prototype.hasOwnProperty.call(CASE_SENSITIVE_MOLAR_UO, u)) {
+      return { name: u, termSource: 'UO', termAccession: CASE_SENSITIVE_MOLAR_UO[u] };
     }
     const key = u.toLowerCase();
     const hit = STANDARD_UO_UNITS[key];
@@ -923,6 +937,15 @@
             const rawParamUnit = safeString(param.unit).trim();
             const paramUnit = /^(?:od\s*_?\d*|a\d{3}(?:\s*\/\s*a?\d{3})?|ph|dimensionless|unitless|none|n\/a|[-–—])$/i.test(rawParamUnit) ? '' : rawParamUnit;
 
+            // Helper for P3: split inline numeric+unit values (e.g. "0.5 mg/mL", "200 nM", "150 µg", "0.05%")
+            // when a column has mixed units across rows and leaves column-wide `unit` empty.
+            const splitInlineNumericUnit = (rawVal) => {
+              const s = String(rawVal ?? '').trim();
+              const m = s.match(/^([+-]?\d+(?:[.,]\d+)?)\s*(mg\/mL|µg\/mL|μg\/mL|ug\/mL|ng\/µL|ng\/μL|ng\/uL|g\/L|g\/l|µM|μM|uM|mM|nM|M|µg|μg|ug|mg|ng|g|µL|μL|uL|mL|ml|L|%|°C|℃|min|minutes?|hr|hrs|hours?|h|sec|seconds?|s|rpm|×\s*g|xg|rcf|nm|bp|kbp|kb|Gb|X|x)$/);
+              if (!m) return null;
+              return { value: m[1].replace(',', '.'), unit: m[2] };
+            };
+
             // Parameters are term columns - use OntologyAnnotation for values
             const paramCells = rowValues.map(paramValue => {
               if (!paramValue || paramValue.trim() === '') {
@@ -936,6 +959,13 @@
                 const unitOA = new window.arctrl.OntologyAnnotation(resolvedUnit.name, resolvedUnit.termSource, resolvedUnit.termAccession);
                 return window.arctrl.CompositeCell.createUnitized(paramValue, unitOA);
               } else {
+                // P3: Per-row mixed-unit value (e.g. "0.5 mg/mL", "200 nM", "0.05%")
+                const inline = splitInlineNumericUnit(paramValue);
+                if (inline) {
+                  const resolvedUnit = resolveUnitOntology(inline.unit, '', '');
+                  const unitOA = new window.arctrl.OntologyAnnotation(resolvedUnit.name, resolvedUnit.termSource, resolvedUnit.termAccession);
+                  return window.arctrl.CompositeCell.createUnitized(inline.value, unitOA);
+                }
                 // Value without unit - use term cell with OntologyAnnotation
                 const valueOA = new window.arctrl.OntologyAnnotation(paramValue, safeString(param.termSource), safeString(param.termAccession));
                 return window.arctrl.CompositeCell.createTerm(valueOA);
@@ -965,6 +995,13 @@
             const rawFactorUnit = safeString(factor.unit).trim();
             const factorUnit = /^(?:od\s*_?\d*|a\d{3}(?:\s*\/\s*a?\d{3})?|ph|dimensionless|unitless|none|n\/a|[-–—])$/i.test(rawFactorUnit) ? '' : rawFactorUnit;
 
+            const splitInlineFactorUnit = (rawVal) => {
+              const s = String(rawVal ?? '').trim();
+              const m = s.match(/^([+-]?\d+(?:[.,]\d+)?)\s*(mg\/mL|µg\/mL|μg\/mL|ug\/mL|ng\/µL|ng\/μL|ng\/uL|g\/L|g\/l|µM|μM|uM|mM|nM|M|µg|μg|ug|mg|ng|g|µL|μL|uL|mL|ml|L|%|°C|℃|min|minutes?|hr|hrs|hours?|h|sec|seconds?|s|rpm|×\s*g|xg|rcf|nm|bp|kbp|kb|Gb|X|x)$/);
+              if (!m) return null;
+              return { value: m[1].replace(',', '.'), unit: m[2] };
+            };
+
             const factorCells = rowValues.map(factorValue => {
               if (!factorValue || factorValue.trim() === '') {
                 return window.arctrl.CompositeCell.createTerm(new window.arctrl.OntologyAnnotation('', '', ''));
@@ -973,6 +1010,12 @@
                 const resolvedUnit = resolveUnitOntology(factorUnit, factor.unitTermSource, factor.unitTermAccession);
                 const unitOA = new window.arctrl.OntologyAnnotation(resolvedUnit.name, resolvedUnit.termSource, resolvedUnit.termAccession);
                 return window.arctrl.CompositeCell.createUnitized(factorValue, unitOA);
+              }
+              const inline = splitInlineFactorUnit(factorValue);
+              if (inline) {
+                const resolvedUnit = resolveUnitOntology(inline.unit, '', '');
+                const unitOA = new window.arctrl.OntologyAnnotation(resolvedUnit.name, resolvedUnit.termSource, resolvedUnit.termAccession);
+                return window.arctrl.CompositeCell.createUnitized(inline.value, unitOA);
               }
               const valueOA = new window.arctrl.OntologyAnnotation(factorValue, safeString(factor.termSource), safeString(factor.termAccession));
               return window.arctrl.CompositeCell.createTerm(valueOA);

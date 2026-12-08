@@ -286,6 +286,13 @@
    * @returns {number} - Default max_tokens (floor(contextWindow / 2))
    */
   function getDefaultMaxTokens(model) {
+    const m = String(model || '').toLowerCase();
+    // Lightweight MiniMax flash reasoning models can burn 65k+ tokens in <think>
+    // when given an unbounded ceiling; 24576 leaves ample room for complete ISA JSON
+    // while preventing 600s+ runaway generations.
+    if (m.includes('minimax') && m.includes('flash')) {
+      return Math.min(Math.floor(getModelContextWindow(model || '') / 2), 24576);
+    }
     return Math.floor(getModelContextWindow(model || '') / 2);
   }
 
@@ -2378,6 +2385,16 @@ Return ONLY valid JSON, no additional text.`;
       // GLM-5 on Volcengine Ark rejects thinking.type='disabled' with HTTP 400;
       // reasoning_effort='low' bounds reasoning cleanly (~10x faster, zero overflow).
       requestBody.reasoning_effort = 'low';
+      return requestBody;
+    }
+    if (m.includes('minimax')) {
+      // MiniMax ignores enable_thinking:false and emits <think> inside content unless
+      // reasoning_split:true separates reasoning into reasoning_details.
+      requestBody.reasoning_split = true;
+      requestBody.temperature = 0.2;
+      if (m.includes('flash') && (!requestBody.max_tokens || requestBody.max_tokens > 24576)) {
+        requestBody.max_tokens = 24576;
+      }
       return requestBody;
     }
     if (isLocalOrCustom || provider === 'dataplan' || provider === 'dataplan-gemma') {

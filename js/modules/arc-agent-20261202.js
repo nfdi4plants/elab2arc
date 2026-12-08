@@ -51,7 +51,8 @@
     SCORO: 'SCORO',
     BTO: 'BTO',
     MIAPPE: 'MIAPPE',
-    GAZ: 'GAZ'
+    GAZ: 'GAZ',
+    COB: 'COB'
   };
 
   function normalizeOntologyPrefix(raw) {
@@ -343,8 +344,10 @@
         .filter((d) => includeObsolete || !d?.is_obsolete)
         .slice(0, rows)
         .map((d) => {
-          const ont = normalizeOntologyPrefix(d.ontology_prefix || d.ontology_name || '');
-          const oboId = normalizeAccession(d.obo_id || d.short_form || '', ont);
+          const rawOnt = normalizeOntologyPrefix(d.ontology_prefix || d.ontology_name || '');
+          const oboId = normalizeAccession(d.obo_id || d.short_form || '', rawOnt);
+          const oboPrefix = oboId.includes(':') ? normalizeOntologyPrefix(oboId.split(':')[0]) : '';
+          const ont = (oboPrefix && oboPrefix.length > 1) ? oboPrefix : rawOnt;
           return {
             label: String(d.label || ''),
             obo_id: oboId,
@@ -854,6 +857,42 @@
             path: 'protocols',
             message: `Only ${matched}/${detectedMap.size} (${pct}%) of distinct numeric measurements from the protocol appear in the draft. Missing examples: ${missingExamples.join(', ')}. Use isa_patch_draft to add missing per-row measurements or protocol parameters.`
           });
+        }
+      }
+
+      // P2 Guard 1: Reject 0-parameter/0-factor stub drafts on measured protocols (>= 5 numeric+unit measurements)
+      const totalParamsAndFactors = protocols.reduce((acc, p) => (
+        acc +
+        (Array.isArray(p?.parameters) ? p.parameters.length : 0) +
+        (Array.isArray(p?.factors) ? p.factors.length : 0)
+      ), 0);
+      if (detectedMap.size >= 5 && totalParamsAndFactors === 0) {
+        errors.push({
+          code: 'ZERO_PARAMETERS_ON_MEASURED_PROTOCOL',
+          path: 'protocols',
+          message: `Protocol text contains ${detectedMap.size} numeric measurements with units, but draft extracted 0 parameters and 0 factors. Extract protocol parameters and experimental factors with their numeric values and units.`
+        });
+      }
+    }
+
+    // P2 Guard 2: Warn when physical-quantity numeric columns drop their unit string
+    const PHYSICAL_QTY_RE = /\b(concentration|volume|temperature|duration|time|incubation|mass|weight|amount|speed|centrifug|wavelength|voltage|pressure|molarity)\b/i;
+    const DIMENSIONLESS_HDR_RE = /\b(od\s*_?\d*|ph|ratio|a260|a280|fold|count|number|index|cycle)\b/i;
+    for (const p of protocols) {
+      for (const listKey of ['parameters', 'factors']) {
+        for (const item of (Array.isArray(p?.[listKey]) ? p[listKey] : [])) {
+          const nm = String(item?.name || '');
+          const u = String(item?.unit || '').trim();
+          if (u || !PHYSICAL_QTY_RE.test(nm) || DIMENSIONLESS_HDR_RE.test(nm)) continue;
+          const vals = Array.isArray(item?.value) ? item.value : [item?.value];
+          const hasBareNumber = vals.some(v => /^\s*[+-]?\d+(?:[.,]\d+)?\s*$/.test(String(v ?? '')));
+          if (hasBareNumber) {
+            warnings.push({
+              code: 'MISSING_PHYSICAL_UNIT',
+              path: `protocols.${p?.name || ''}.${nm}`,
+              message: `${listKey === 'factors' ? 'Factor' : 'Parameter'} "${nm}" has bare numeric value(s) with an empty unit. Include the explicit SI/lab unit (e.g., °C, µL, mL, ng/µL, min, h, rpm).`
+            });
+          }
         }
       }
     }
@@ -2135,6 +2174,33 @@
 
     if (readToolCapability(capKey) === 'no' && !opts.forceTools) {
       return fallbackToOneShot('cached_tools_unsupported');
+    }
+
+    // P0 Hybrid Fast Path for lightweight reasoning models (e.g. MiniMax-M3.1-Flash):
+    // 1 clean One-Shot extraction + deterministic SwateDB/OLS4 grounding + local validation,
+    // avoiding 8-turn tool-calling token exhaustion while preserving ontology grounding.
+    const useHybridFastPath = !opts.forceToolLoop &&
+      /minimax.*flash/i.test(String(model || '')) &&
+      typeof llm.callTogetherAI === 'function';
+    if (useHybridFastPath) {
+      recordTrace({ event: 'hybrid_fast_start', model });
+      try {
+        const llmData = await llm.callTogetherAI(protocolText, false, metadata, {
+          streamContainerId: opts.streamContainerId
+        });
+        if (llmData && (Array.isArray(llmData.protocols) && llmData.protocols.length > 0)) {
+          const sourceTablesFast = extractSourceTables(protocolText);
+          const val = validateLlmDataDraft(llmData, protocolText, sourceTablesFast);
+          report.mode = 'hybrid_fast';
+          report.turns = 1;
+          report.validationOk = val.ok;
+          report.autoGroundedTerms = await groundDraftTermsWithSwateDB(llmData, fetchImpl);
+          recordTrace({ event: 'hybrid_fast_done', validationOk: val.ok, autoGroundedTerms: report.autoGroundedTerms });
+          return { llmData, report };
+        }
+      } catch (e) {
+        recordTrace({ event: 'hybrid_fast_error', message: String(e?.message || e).slice(0, 160) });
+      }
     }
 
     const allowedLinkedIds = new Set([

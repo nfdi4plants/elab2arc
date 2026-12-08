@@ -198,7 +198,7 @@ test('retryWithBackoff dispatches elab2arc:model-fallback CustomEvent and notifi
   assert.equal(domEvents[0].provider, 'dataplan');
   assert.equal(domEvents[0].reason, 'rate_limit_429');
   assert.equal(domEvents[0].status, 429);
-  assert.match(domEvents[0].message, /Quota exceeded/);
+  assert.match(domEvents[0].message, /Quota exceeded|Rate limit \(429\)/);
   assert.deepEqual(w.Elab2ArcLLM.getLastModelFallback().toModel, 'glm-5.3');
 });
 
@@ -287,7 +287,8 @@ test('runExtractionAgent preserves best draft on repeated malformed tool args an
   const res1 = await AGENT_MOD.runExtractionAgent({
     protocolText: 'Incubate S1 at 37 °C.',
     fetchImpl: async () => ({ ok: false, status: 500 }),
-    maxTurns: 5
+    maxTurns: 5,
+    forceToolLoop: true
   });
   assert.equal(oneshotCalled, false, 'should preserve cached draft rather than falling back to failing one-shot');
   assert.ok(res1.llmData && res1.llmData.protocols.length === 1);
@@ -338,4 +339,88 @@ test('runExtractionAgent preserves best draft on repeated malformed tool args an
   assert.ok(res2.llmData && res2.llmData.protocols.length === 1);
   assert.equal(res2.llmData.protocols[0].name, 'Incubation');
   assert.equal(res2.report.partialReason, 'empty_submit_preserved_cached_draft');
+});
+
+test('P1: MiniMax-M3.1-Flash applies reasoning_split, temperature=0.2, and 24576 max_tokens cap', () => {
+  const w = createLlmWindow(null, 'custom', false);
+  assert.equal(w.Elab2ArcLLM.getDefaultMaxTokens('MiniMax-M3.1-Flash'), 24576);
+  const body = { model: 'MiniMax-M3.1-Flash', max_tokens: 65536 };
+  w.Elab2ArcLLM.applyModelThinkingParams(body, 'MiniMax-M3.1-Flash', 'custom', 'oneshot');
+  assert.equal(body.reasoning_split, true);
+  assert.equal(body.temperature, 0.2);
+  assert.equal(body.max_tokens, 24576);
+});
+
+test('P0: MiniMax-M3.1-Flash uses hybrid_fast 1-turn path with deterministic grounding', async () => {
+  const w = createLlmWindow(null, 'custom', true);
+  let chatCalls = 0, oneshotCalls = 0;
+  w.Elab2ArcLLM = {
+    getSelectedProvider: () => 'custom',
+    getSelectedModel: () => 'MiniMax-M3.1-Flash',
+    chatCompletion: async () => { chatCalls++; return { content: '', toolCalls: [] }; },
+    callTogetherAI: async () => {
+      oneshotCalls++;
+      return {
+        samples: [{ name: 'S1', characteristics: [] }],
+        protocols: [{ name: 'Incubation', inputs: ['S1'], outputs: ['S1_out'], parameters: [{ name: 'Temperature', value: '37', unit: '°C' }] }]
+      };
+    }
+  };
+  const res = await w.Elab2ArcAgent.runExtractionAgent({
+    protocolText: 'Incubate S1 at 37 °C for 2 h in 5 mL medium.',
+    fetchImpl: async () => ({ ok: false, status: 500 })
+  });
+  assert.equal(oneshotCalls, 1);
+  assert.equal(chatCalls, 0);
+  assert.equal(res.report.mode, 'hybrid_fast');
+  assert.equal(res.report.turns, 1);
+  assert.equal(res.llmData.protocols.length, 1);
+});
+
+test('P2: validateLlmDataDraft rejects 0-parameter stubs and warns on missing physical units', () => {
+  const w = createLlmWindow(null, 'custom', true);
+  const measuredProto = 'Protocol: Inoculate E. coli K-12 in 50 mL LB medium and incubate at 37 °C for 30 min at 200 rpm. ' +
+    'Harvest cells by centrifugation and resuspend in 10 µL elution buffer. Measure DNA concentration (120 ng/µL) and add 0.5 mg/mL inhibitor stock to a final volume of 500 µL before reading absorbance at 600 nm.';
+  const stub = { samples: [{ name: 'S1' }], protocols: [{ name: 'Step 1', inputs: ['S1'], outputs: ['S2'], parameters: [], factors: [] }] };
+  const r1 = w.Elab2ArcAgent.validateLlmDataDraft(stub, measuredProto);
+  assert.equal(r1.ok, false);
+  assert.ok(r1.errors.some(e => e.code === 'ZERO_PARAMETERS_ON_MEASURED_PROTOCOL'));
+
+  const noUnit = { samples: [{ name: 'S1' }], protocols: [{ name: 'Step 1', inputs: ['S1'], outputs: ['S2'], parameters: [{ name: 'DNA Concentration', value: '120', unit: '' }] }] };
+  const r2 = w.Elab2ArcAgent.validateLlmDataDraft(noUnit, measuredProto);
+  assert.ok(r2.warnings.some(warn => warn.code === 'MISSING_PHYSICAL_UNIT'));
+});
+
+test('P3: isa-generation splits per-row mixed-unit strings (0.5 mg/mL, 200 nM, 150 µg, 0.05%) into Unitized cells', () => {
+  const isaSrc = fs.readFileSync(path.join(APP_JS, 'modules', 'isa-generation-20260422-1145.js'), 'utf8');
+  const unitizedCalls = [];
+  const dom = new JSDOM('<!doctype html><html><body></body></html>', { runScripts: 'outside-only' });
+  const w = dom.window;
+  w.console = { log() {}, info() {}, debug() {}, warn() {}, error() {} };
+  w.arctrl = {
+    OntologyAnnotation: class { constructor(name, src, acc) { this.Name = name; this.TermSourceREF = src; this.TermAccessionNumber = acc; } },
+    CompositeHeader: {
+      input: () => 'Input', output: () => 'Output',
+      parameter: (oa) => `Parameter [${oa.Name}]`,
+      factor: (oa) => `Factor [${oa.Name}]`,
+      protocolREF: () => 'Protocol REF'
+    },
+    CompositeCell: {
+      createFreeText: (v) => ({ isFreeText: true, val: v }),
+      createTerm: (oa) => ({ isTerm: true, oa }),
+      createUnitized: (v, oa) => { const c = { isUnitized: true, val: v, unit: oa.Name, src: oa.TermSourceREF }; unitizedCalls.push(c); return c; }
+    },
+    ArcTable: { init: (name) => ({ Name: name, Columns: [], AddColumn(h, cells) { this.Columns.push({ h, cells }); } }) },
+    IOType: { source: () => 'Source', sample: () => 'Sample', data: () => 'Data' }
+  };
+  w.eval(isaSrc);
+  w.Elab2ArcISA.createProcessTable({
+    name: 'Phenotyping',
+    inputs: ['S1', 'S2', 'S3', 'S4'],
+    outputs: ['O1', 'O2', 'O3', 'O4'],
+    parameters: [{ name: 'Inhibitor concentration', value: ['0.5 mg/mL', '200 nM', '150 µg', '0.05%'], unit: '' }]
+  }, 1, new Set());
+  assert.equal(unitizedCalls.length, 4);
+  assert.deepEqual(unitizedCalls.map(c => c.val), ['0.5', '200', '150', '0.05']);
+  assert.ok(unitizedCalls.every(c => c.unit && c.unit.length > 0));
 });

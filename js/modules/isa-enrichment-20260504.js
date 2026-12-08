@@ -78,7 +78,7 @@
       // ('nucleic acid extraction'), so real sequencing-pipeline assays no
       // longer trip validator warning [4004] on this step.
       keywords: ['dna', 'pcr', 'amplification'],
-      type: { annotationValue: 'nucleic acid extraction', termSource: 'OBI', termAccession: 'http://purl.obolibrary.org/obo/OBI_0000856' }
+      type: { annotationValue: 'nucleic acid extraction', termSource: 'OBI', termAccession: 'http://purl.obolibrary.org/obo/OBI_0666667' }
     },
     {
       keywords: ['centrifugation', 'extraction', 'purification', 'preparation', 'digestion', 'lysis'],
@@ -90,7 +90,7 @@
     },
     {
       keywords: ['analysis', 'bioinformatic', 'alignment', 'assembly', 'annotation', 'computational'],
-      type: { annotationValue: 'data transformation', termSource: 'OBI', termAccession: 'http://purl.obolibrary.org/obo/OBI_0000094' }
+      type: { annotationValue: 'data transformation', termSource: 'OBI', termAccession: 'http://purl.obolibrary.org/obo/OBI_0200000' }
     },
     {
       keywords: ['measurement', 'assay', 'detection', 'quantification'],
@@ -99,7 +99,7 @@
   ];
 
   var PROTOCOL_TYPE_DEFAULT = {
-    annotationValue: 'material processing', termSource: 'OBI', termAccession: 'http://purl.obolibrary.org/obo/OBI_0000094'
+    annotationValue: 'material processing', termSource: 'COB', termAccession: 'http://purl.obolibrary.org/obo/COB_0000110'
   };
 
   // Measurement/technology type patterns — keyword signals mapped to one of
@@ -174,25 +174,25 @@
   // Single-letter patterns ('h','l','g','m','c') require word-boundary matching.
   // Fixes Python bug where duplicate dict keys ('rpm','v') silently dropped entries.
   var UNIT_PATTERNS = [
-    { pattern: '°c',     wb: false, unit: { annotationValue: 'degree Celsius',            termSource: 'UO', termAccession: 'http://purl.obolibrary.org/obo/UO_0000027' } },
-    { pattern: 'rpm',    wb: false, unit: { annotationValue: 'revolutions per minute',     termSource: 'UO', termAccession: 'http://purl.obolibrary.org/obo/UO_0000280' } },
-    { pattern: 'minute', wb: false, unit: { annotationValue: 'minute',                     termSource: 'UO', termAccession: 'http://purl.obolibrary.org/obo/UO_0000031' } },
-    { pattern: 'min',    wb: false, unit: { annotationValue: 'minute',                     termSource: 'UO', termAccession: 'http://purl.obolibrary.org/obo/UO_0000031' } },
-    { pattern: 'hour',   wb: false, unit: { annotationValue: 'hour',                       termSource: 'UO', termAccession: 'http://purl.obolibrary.org/obo/UO_0000032' } },
-    { pattern: 'volt',   wb: false, unit: { annotationValue: 'volt',                       termSource: 'UO', termAccession: 'http://purl.obolibrary.org/obo/UO_0000218' } },
-    { pattern: 'ml',     wb: false, unit: { annotationValue: 'milliliter',                 termSource: 'UO', termAccession: 'http://purl.obolibrary.org/obo/UO_0000098' } },
-    { pattern: 'ul',     wb: false, unit: { annotationValue: 'microliter',                 termSource: 'UO', termAccession: 'http://purl.obolibrary.org/obo/UO_0000101' } },
-    { pattern: 'mm',     wb: false, unit: { annotationValue: 'millimeter',                 termSource: 'UO', termAccession: 'http://purl.obolibrary.org/obo/UO_0000016' } },
-    { pattern: 'mg',     wb: false, unit: { annotationValue: 'milligram',                  termSource: 'UO', termAccession: 'http://purl.obolibrary.org/obo/UO_0000022' } },
-    { pattern: 'ng',     wb: false, unit: { annotationValue: 'nanogram',                   termSource: 'UO', termAccession: 'http://purl.obolibrary.org/obo/UO_0000024' } },
-    { pattern: 'nm',     wb: false, unit: { annotationValue: 'nanometer',                  termSource: 'UO', termAccession: 'http://purl.obolibrary.org/obo/UO_0000018' } },
-    { pattern: 'od',     wb: false, unit: { annotationValue: 'optical density unit',       termSource: 'UO', termAccession: 'http://purl.obolibrary.org/obo/UO_0000062' } },
+    { pattern: '°c',     wb: false, unit: { annotationValue: 'degree Celsius',            termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000027' } },
+    { pattern: 'rpm',    wb: false, unit: { annotationValue: 'revolutions per minute',     termSource: 'NCIT', termAccession: 'http://purl.obolibrary.org/obo/NCIT_C70469' } },
+    { pattern: 'minute', wb: false, unit: { annotationValue: 'minute',                     termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000031' } },
+    { pattern: 'min',    wb: false, unit: { annotationValue: 'minute',                     termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000031' } },
+    { pattern: 'hour',   wb: false, unit: { annotationValue: 'hour',                       termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000032' } },
+    { pattern: 'volt',   wb: false, unit: { annotationValue: 'volt',                       termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000218' } },
+    { pattern: 'ml',     wb: false, unit: { annotationValue: 'milliliter',                 termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000098' } },
+    { pattern: 'ul',     wb: false, unit: { annotationValue: 'microliter',                 termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000101' } },
+    { pattern: 'mm',     wb: false, unit: { annotationValue: 'millimeter',                 termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000016' } },
+    { pattern: 'mg',     wb: false, unit: { annotationValue: 'milligram',                  termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000022' } },
+    { pattern: 'ng',     wb: false, unit: { annotationValue: 'nanogram',                   termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000024' } },
+    { pattern: 'nm',     wb: false, unit: { annotationValue: 'nanometer',                  termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000018' } },
+    { pattern: 'od',     wb: false, unit: { annotationValue: 'absorbance unit',            termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000269' } },
     // Single-letter patterns — only match when the letter appears as a standalone word/suffix
-    { pattern: 'h',      wb: true,  unit: { annotationValue: 'hour',                       termSource: 'UO', termAccession: 'http://purl.obolibrary.org/obo/UO_0000032' } },
-    { pattern: 'l',      wb: true,  unit: { annotationValue: 'liter',                      termSource: 'UO', termAccession: 'http://purl.obolibrary.org/obo/UO_0000099' } },
-    { pattern: 'g',      wb: true,  unit: { annotationValue: 'gram',                       termSource: 'UO', termAccession: 'http://purl.obolibrary.org/obo/UO_0000021' } },
-    { pattern: 'm',      wb: true,  unit: { annotationValue: 'meter',                      termSource: 'UO', termAccession: 'http://purl.obolibrary.org/obo/UO_0000008' } },
-    { pattern: 'c',      wb: true,  unit: { annotationValue: 'degree Celsius',             termSource: 'UO', termAccession: 'http://purl.obolibrary.org/obo/UO_0000027' } }
+    { pattern: 'h',      wb: true,  unit: { annotationValue: 'hour',                       termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000032' } },
+    { pattern: 'l',      wb: true,  unit: { annotationValue: 'liter',                      termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000099' } },
+    { pattern: 'g',      wb: true,  unit: { annotationValue: 'gram',                       termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000021' } },
+    { pattern: 'm',      wb: true,  unit: { annotationValue: 'meter',                      termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000008' } },
+    { pattern: 'c',      wb: true,  unit: { annotationValue: 'degree Celsius',             termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000027' } }
   ];
 
   // Parameter value type patterns — infers dataType and optional unit from param name.
@@ -207,7 +207,7 @@
     },
     {
       keywords: ['speed', 'rpm', 'agitation', 'shaking'],
-      result: { dataType: 'decimal', unit: { annotationValue: 'rpm', termSource: 'UO', termAccession: 'http://purl.obolibrary.org/obo/UO_0000280' } }
+      result: { dataType: 'decimal', unit: { annotationValue: 'rpm', termSource: 'NCIT', termAccession: 'http://purl.obolibrary.org/obo/NCIT_C70469' } }
     },
     {
       keywords: ['volume', 'amount', 'medium'],
@@ -215,7 +215,7 @@
     },
     {
       keywords: ['concentration', 'od', 'density', 'dilution'],
-      result: { dataType: 'decimal', unit: { annotationValue: 'optical density unit', termSource: 'UO', termAccession: 'http://purl.obolibrary.org/obo/UO_0000062' } }
+      result: { dataType: 'decimal', unit: { annotationValue: 'absorbance unit', termSource: 'UO', termAccession: 'http://purl.obolibrary.org/obo/UO_0000269' } }
     },
     {
       keywords: ['ph'],
@@ -231,7 +231,7 @@
   var FACTOR_PATTERNS = [
     {
       keywords: ['temperature'],
-      factor: { id: '#Factor/Temperature', factorName: 'Temperature', factorType: { annotationValue: 'temperature', termSource: 'EFO', termAccession: 'http://www.ebi.ac.uk/efo/EFO_0000716' } }
+      factor: { id: '#Factor/Temperature', factorName: 'Temperature', factorType: { annotationValue: 'temperature', termSource: 'EFO', termAccession: 'http://www.ebi.ac.uk/efo/EFO_0001702' } }
     },
     {
       keywords: ['time', 'duration', 'period'],
@@ -239,7 +239,7 @@
     },
     {
       keywords: ['growth', 'culture', 'cultivation', 'inoculation'],
-      factor: { id: '#Factor/Growth_Condition', factorName: 'Growth Condition', factorType: { annotationValue: 'growth condition', termSource: 'EFO', termAccession: 'http://www.ebi.ac.uk/efo/EFO_0000683' } }
+      factor: { id: '#Factor/Growth_Condition', factorName: 'Growth Condition', factorType: { annotationValue: 'growth condition', termSource: 'EFO', termAccession: 'http://www.ebi.ac.uk/efo/EFO_0000523' } }
     },
     {
       keywords: ['treatment', 'exposure', 'condition'],
@@ -262,7 +262,8 @@
   // placeholder (see collectTermSources use below), just without this metadata.
   var KNOWN_ONTOLOGY_METADATA = {
     'NCBITaxon': { file: 'http://purl.obolibrary.org/obo/ncbitaxon.owl', version: '2024-01-01', description: 'NCBI Organismal Classification' },
-    'NCIT':      { file: 'http://purl.obolibrary.org/obo/ncit.owl',      version: '24.01e',      description: 'NCI Thesaurus OBO Edition' }
+    'NCIT':      { file: 'http://purl.obolibrary.org/obo/ncit.owl',      version: '24.01e',      description: 'NCI Thesaurus OBO Edition' },
+    'COB':       { file: 'http://purl.obolibrary.org/obo/cob.owl',       version: '2024-01-01', description: 'Core Ontology for Biology and Biomedicine' }
   };
 
   /**
@@ -1082,7 +1083,7 @@
               defaultProto = {
                 '@id': '#Protocol/_default',
                 'name': '_default',
-                'protocolType': { 'annotationValue': 'material processing', 'termSource': 'OBI', 'termAccession': 'http://purl.obolibrary.org/obo/OBI_0000094' },
+                'protocolType': { 'annotationValue': 'material processing', 'termSource': 'COB', 'termAccession': 'http://purl.obolibrary.org/obo/COB_0000110' },
                 'parameters': []
               };
               study.protocols.push(defaultProto);
@@ -1357,11 +1358,27 @@
     var usedOntSources = {};
     collectTermSources(data.studies, usedOntSources);
     collectTermSources(data.people, usedOntSources);
-    if (Array.isArray(data.ontologySourceReferences)) {
-      data.ontologySourceReferences = data.ontologySourceReferences.filter(function(ref) {
-        return ref && usedOntSources[ref.name];
-      });
+    if (!Array.isArray(data.ontologySourceReferences)) {
+      data.ontologySourceReferences = [];
     }
+    var declaredOntNames = {};
+    data.ontologySourceReferences.forEach(function(ref) {
+      if (ref && ref.name) declaredOntNames[ref.name] = true;
+    });
+    Object.keys(usedOntSources).forEach(function(name) {
+      if (declaredOntNames[name]) return;
+      var known = KNOWN_ONTOLOGY_METADATA[name];
+      data.ontologySourceReferences.push({
+        name: name,
+        file: known ? known.file : '',
+        version: known ? known.version : '',
+        description: known ? known.description : name
+      });
+      declaredOntNames[name] = true;
+    });
+    data.ontologySourceReferences = data.ontologySourceReferences.filter(function(ref) {
+      return ref && usedOntSources[ref.name];
+    });
 
     // Fix #27 — Link processSequence entries via previousProcess/nextProcess
     // elab2arc always writes a study/assay's process-table rows in intended

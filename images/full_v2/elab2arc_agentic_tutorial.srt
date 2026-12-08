@@ -111,53 +111,65 @@ Optionally connect a local private AI on your own laptop with zero cloud uploads
 Use the Interrupt & Steer dial to guide the helper agents live anytime.
 
 29
-00:04:15,800 --> 00:04:24,632
-Helper robots cross the mcp.dataplan.top Open Standards Bridge.
+00:04:15,800 --> 00:04:24,931
+Push verified ARCs directly from your browser to PLANTdataHUB (GitLab).
 
 30
-00:04:26,500 --> 00:04:36,036
-They check MIAPPE checklists, validate Data Management Plans, and query SwateDB + OLS4.
+00:04:25,600 --> 00:04:31,403
+Every push preserves Git commit history, cell-level diffs, and Git LFS.
 
 31
-00:04:36,800 --> 00:04:41,899
-Zero local backend install — open standards plug straight into your browser.
+00:04:34,200 --> 00:04:43,821
+Also supports GitHub and any Git-based platform (self-hosted GitLab, Gitea).
 
 32
-00:04:45,800 --> 00:04:58,045
-Universal AI Challenge 1: AI often squishes 31 samples × 5 doses into 1 collapsed row.
+00:04:45,800 --> 00:04:54,632
+Helper robots cross the mcp.dataplan.top Open Standards Bridge.
 
 33
-00:05:00,000 --> 00:05:11,115
-Solved: Sequential Input-to-Output Chaining preserves all 155 treatment rows + 6 separate sequencing tubes.
+00:04:56,500 --> 00:05:06,036
+They check MIAPPE checklists, validate Data Management Plans, and query SwateDB + OLS4.
 
 34
-00:05:15,800 --> 00:05:26,104
-Universal AI Challenge 2: AI invents fake units on OD600 or rewrites entire tables for one typo.
+00:05:06,800 --> 00:05:11,899
+Zero local backend install — open standards plug straight into your browser.
 
 35
-00:05:30,000 --> 00:05:37,531
-Solved: Unit Guard protects dimensionless values, and Surgical Patching swaps only 1 tile.
+00:05:15,800 --> 00:05:28,045
+Universal AI Challenge 1: AI often squishes 31 samples × 5 doses into 1 collapsed row.
 
 36
-00:05:45,800 --> 00:05:52,541
-Universal AI Challenge 3: Massive multi-day notes can hit turn limits and risk losing drafts.
+00:05:30,000 --> 00:05:41,115
+Solved: Sequential Input-to-Output Chaining preserves all 155 treatment rows + 6 separate sequencing tubes.
 
 37
-00:06:00,000 --> 00:06:09,259
-Solved: Live steering + Last-Valid-Draft Recovery cushion catch your latest valid table — zero lost work.
+00:05:45,800 --> 00:05:56,104
+Universal AI Challenge 2: AI invents fake units on OD600 or rewrites entire tables for one typo.
 
 38
-00:06:15,800 --> 00:06:23,565
-Tested against Sabrina Zander's hand-curated Golden Standards across 5 real lab experiments.
+00:06:00,000 --> 00:06:07,531
+Solved: Unit Guard protects dimensionless values, and Surgical Patching swaps only 1 tile.
 
 39
-00:06:27,200 --> 00:06:35,797
-All 4 cloud & zero-cost local models passed 20/20 live runs, preserving real scientific truth.
+00:06:15,800 --> 00:06:22,541
+Universal AI Challenge 3: Massive multi-day notes can hit turn limits and risk losing drafts.
 
 40
-00:06:45,800 --> 00:06:54,205
-From messy handwritten notes to reproducible digital twins — science anyone can trust and repeat.
+00:06:30,000 --> 00:06:39,259
+Solved: Live steering + Last-Valid-Draft Recovery cushion catch your latest valid table — zero lost work.
 
 41
-00:07:00,200 --> 00:07:11,635
+00:06:45,800 --> 00:06:55,763
+Tested against hand-curated Golden Standards by a scientific expert across 5 real lab experiments.
+
+42
+00:06:57,200 --> 00:07:05,797
+All 4 cloud & zero-cost local models passed 20/20 live runs, preserving real scientific truth.
+
+43
+00:07:15,800 --> 00:07:24,205
+From messy handwritten notes to reproducible digital twins — science anyone can trust and repeat.
+
+44
+00:07:30,200 --> 00:07:41,635
 Try elab2ARC now at e2a.dataplan.top or scan the QR code — demo tokens included for instant testing.
