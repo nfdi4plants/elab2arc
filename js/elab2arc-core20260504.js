@@ -2288,82 +2288,97 @@ CC BY 4.0
 
     }
 
-    // Function to check connection to GitLab API
+    // Function to check connection to GitLab API (tracks loading promise for unified ARC deep-link hydration)
     async function checkGitLabConnection() {
-      // This runs unconditionally on every page load (see the DOMContentLoaded handler
-      // below), before the user has necessarily entered anything. Treating "no token
-      // configured yet" the same as "an actual token was rejected" produces a
-      // misleading "Your DataHUB token is expired or invalid" warning on a completely
-      // fresh session that never had a token to begin with. Skip silently instead -
-      // there's nothing to check yet, and this isn't a failure.
-      const { datahubtoken: precheckToken } = await getParameters();
-      if (!precheckToken) {
-        return false;
-      }
+      const run = (async () => {
+        // This runs unconditionally on every page load (see the DOMContentLoaded handler
+        // below), before the user has necessarily entered anything. Treating "no token
+        // configured yet" the same as "an actual token was rejected" produces a
+        // misleading "Your DataHUB token is expired or invalid" warning on a completely
+        // fresh session that never had a token to begin with. Skip silently instead -
+        // there's nothing to check yet, and this isn't a failure.
+        const { datahubtoken: precheckToken } = await getParameters();
+        if (!precheckToken) {
+          return false;
+        }
 
-      if (isGitHubHost()) {
-        // GitHub has no /projects endpoint to probe - go straight through /user,
-        // which is the same call the GitLab branch below makes once it confirms /projects.
+        if (isGitHubHost()) {
+          // GitHub has no /projects endpoint to probe - go straight through /user,
+          // which is the same call the GitLab branch below makes once it confirms /projects.
+          try {
+            const { datahubtoken } = await getParameters();
+            const id = await fetchUser(datahubtoken);
+            if (id) {
+              await fetchUserProjects(id.username, datahubtoken);
+              document.getElementById("arcCheck").innerHTML = "&#127760;";
+              console.log('✅ Successfully connected to GitHub API');
+              return true;
+            } else {
+              console.error('🚨 GitHub API can be accessed but the user information could not be fetched. Please check your credentials.');
+              return false;
+            }
+          } catch (error) {
+            document.getElementById("arcCheck").innerHTML = "&#128680;";
+            console.error('🚨 Failed to connect to GitHub API:', error.message);
+            return false;
+          }
+        }
+
+        const targetUrl = getDatahubAPIURL() + '/projects';
+
         try {
-          const { datahubtoken } = await getParameters();
-          const id = await fetchUser(datahubtoken);
-          if (id) {
-            await fetchUserProjects(id.username, datahubtoken);
-            document.getElementById("arcCheck").innerHTML = "&#127760;";
-            console.log('✅ Successfully connected to GitHub API');
-            return true;
+          const response = await fetchWithProxyFallback(targetUrl, {
+            method: 'GET',
+          });
+
+          console.log('GitLab API Status Code:', response.status);
+
+          if (response.status === 404) {
+            console.warn('⚠️ GitLab API endpoint not found (404)');
+            return false;
+          }
+
+          if (response.ok) {
+
+            const { elabtoken, datahubtoken, instance, elabidList } = await getParameters();
+            // Fetch user info
+            const id = await fetchUser(datahubtoken);
+
+            if (id) {
+              // Optionally load user projects
+              await fetchUserProjects(id.username, datahubtoken);
+              document.getElementById("arcCheck").innerHTML = "&#127760;";
+              console.log('✅ Successfully connected to DataHUB API');
+              return true;
+
+            } else {
+              console.error('🚨 DataHUB API can be accessed but the user information could not be fetched. Please check your credentials.');
+              return;
+            }
+
           } else {
-            console.error('🚨 GitHub API can be accessed but the user information could not be fetched. Please check your credentials.');
+            document.getElementById("arcCheck").innerHTML = "&#10060;";
+            console.error('❌ DataHUB API returned an error:', response.statusText);
             return false;
           }
         } catch (error) {
           document.getElementById("arcCheck").innerHTML = "&#128680;";
-          console.error('🚨 Failed to connect to GitHub API:', error.message);
+          console.error('🚨 Failed to connect to DataHUB API:', error.message);
           return false;
         }
-      }
+      })();
 
-      const targetUrl = getDatahubAPIURL() + '/projects';
-
+      window._arcProjectsLoadingPromise = run;
       try {
-        const response = await fetchWithProxyFallback(targetUrl, {
-          method: 'GET',
-        });
-
-        console.log('GitLab API Status Code:', response.status);
-
-        if (response.status === 404) {
-          console.warn('⚠️ GitLab API endpoint not found (404)');
-          return false;
+        return await run;
+      } finally {
+        if (window._arcProjectsLoadingPromise === run) {
+          window._arcProjectsLoadingPromise = null;
         }
-
-        if (response.ok) {
-
-          const { elabtoken, datahubtoken, instance, elabidList } = await getParameters();
-          // Fetch user info
-          const id = await fetchUser(datahubtoken);
-
-          if (id) {
-            // Optionally load user projects
-            await fetchUserProjects(id.username, datahubtoken);
-            document.getElementById("arcCheck").innerHTML = "&#127760;";
-            console.log('✅ Successfully connected to DataHUB API');
-            return true;
-
-          } else {
-            console.error('🚨 DataHUB API can be accessed but the user information could not be fetched. Please check your credentials.');
-            return;
-          }
-
-        } else {
-          document.getElementById("arcCheck").innerHTML = "&#10060;";
-          console.error('❌ DataHUB API returned an error:', response.statusText);
-          return false;
+        window._arcProjectsLoadedOnce = true;
+        if (typeof window.hydratePendingSideBySideArc === 'function') {
+          window.hydratePendingSideBySideArc();
         }
-      } catch (error) {
-        document.getElementById("arcCheck").innerHTML = "&#128680;";
-        console.error('🚨 Failed to connect to DataHUB API:', error.message);
-        return false;
       }
     }
 
@@ -2731,22 +2746,44 @@ CC BY 4.0
       const name = button.dataset.name != null ? button.dataset.name : '';
       const url = button.dataset.url != null ? button.dataset.url : '';
       if (action === 'select-assay' || action === 'select-study') {
-        notifyArcSelectionChanged(url || name);
         const folder = action === 'select-assay' ? 'assays' : 'studies';
         const target = `${name}/${folder}`;
         const arcLabel = action === 'select-assay' ? name : `${name}/studies`;
-        setTargetPath(target);
-        if (window.Elab2ArcState && window.Elab2ArcState.defaultState) {
-          window.Elab2ArcState.defaultState.setArcTarget({ gitUrl: url, arcInfo: arcLabel, targetPath: target });
+        if (typeof window.commitUnifiedArcSelection === 'function') {
+          window.commitUnifiedArcSelection({
+            arcName: name,
+            gitUrl: url,
+            webUrl: url ? url.replace(/\.git$/, '') : '',
+            targetPath: target,
+            arcLabel,
+            source: 'project-list'
+          });
         } else {
-          document.getElementById('gitlabInfo').textContent = url;
-          document.getElementById('arcInfo').textContent = arcLabel;
+          notifyArcSelectionChanged(url || name);
+          setTargetPath(target);
+          if (window.Elab2ArcState && window.Elab2ArcState.defaultState) {
+            window.Elab2ArcState.defaultState.setArcTarget({ gitUrl: url, arcInfo: arcLabel, targetPath: target });
+          } else {
+            document.getElementById('gitlabInfo').textContent = url;
+            document.getElementById('arcInfo').textContent = arcLabel;
+          }
         }
         if (typeof window.syncSideBySideArcPaneForSelection === 'function') {
           window.syncSideBySideArcPaneForSelection(name, url);
         }
       } else if (action === 'clone-arc') {
-        notifyArcSelectionChanged(url || name);
+        if (typeof window.commitUnifiedArcSelection === 'function') {
+          window.commitUnifiedArcSelection({
+            arcName: name,
+            gitUrl: url,
+            webUrl: url ? url.replace(/\.git$/, '') : '',
+            targetPath: `${name}/assays`,
+            arcLabel: name,
+            source: 'project-list-clone'
+          });
+        } else {
+          notifyArcSelectionChanged(url || name);
+        }
         cloneARCWithLoading(url, name);
       }
     }
@@ -5983,8 +6020,43 @@ Generated by elab2ARC`
         showWarningToast('Please wait until the running conversion or check has finished.');
         return null;
       }
-      const gitlabURL = document.getElementById("gitlabInfo").textContent;
       const inlineWorkbench = Boolean(opts && opts.inlineWorkbench);
+      let gitlabURL = (document.getElementById("gitlabInfo")?.textContent || '').trim();
+      let arcName = '';
+
+      // Unified ARC target resolution: hydrate from URL (?arc=), sideState, userProjects, cache, or live DataHUB search
+      if (typeof window.resolveActiveArcTarget === 'function') {
+        if (inlineWorkbench && (!gitlabURL || gitlabURL.includes('Please select')) && typeof window.setArcSidePaneLoading === 'function') {
+          const hintName = String(opts?.arcName || '').trim() || (typeof window.parseUrlNavState === 'function' ? window.parseUrlNavState(window.location.href).arc : '');
+          if (hintName) {
+            window.setArcSidePaneLoading(hintName, `Resolving ${hintName} repository URL from DataHUB…`);
+          }
+        }
+        const resolved = await window.resolveActiveArcTarget({
+          arcNameHint: opts?.arcName || '',
+          allowRemoteFetch: true
+        });
+        if (resolved && resolved.ok && resolved.gitUrl) {
+          gitlabURL = resolved.gitUrl;
+          arcName = resolved.arcName;
+        } else if (resolved && !resolved.ok) {
+          if (resolved.reason === 'missing_token') {
+            showWarningToast(resolved.message);
+            if (inlineWorkbench && typeof window.renderSideBySideArcPane === 'function') {
+              window.renderSideBySideArcPane({ arcName: resolved.arcName || '', gitUrl: '' });
+            }
+            return null;
+          }
+          if (resolved.reason === 'not_found') {
+            showWarningToast(resolved.message);
+            if (inlineWorkbench && typeof window.renderSideBySideArcPane === 'function') {
+              window.renderSideBySideArcPane({ arcName: resolved.arcName || '', gitUrl: '', error: resolved.message });
+            }
+            return null;
+          }
+        }
+      }
+
       if (!gitlabURL || gitlabURL.includes("Please select") || gitlabURL.trim() === '') {
         if (inlineWorkbench && typeof window.navigateToTab === 'function') {
           window.navigateToTab('sideBySideTab', { arc: '', path: '' });
@@ -5999,9 +6071,11 @@ Generated by elab2ARC`
         return null;
       }
       const arcInfo = document.getElementById("arcInfo").textContent;
-      const arcName = (arcInfo && !arcInfo.includes("Please select"))
-        ? arcInfo.split('/').filter(p => p)[0]
-        : gitlabURL.split("/").slice(-1)[0].replace(".git", "");
+      if (!arcName) {
+        arcName = (arcInfo && !arcInfo.includes("Please select"))
+          ? arcInfo.split('/').filter(p => p)[0]
+          : gitlabURL.split("/").slice(-1)[0].replace(".git", "");
+      }
       const gitRoot = arcName + '/';
 
       const body = document.getElementById('syncCheckBody');
@@ -13665,12 +13739,306 @@ ${version.sections.examples}
         }
       }
 
-      function findProjectByName(name) {
-        const projects = Array.isArray(window.userProjects) ? window.userProjects : [];
-        const needle = String(name || '').trim().toLowerCase();
-        if (!needle) return null;
-        return projects.find(p => p && String(p.name || '').trim().toLowerCase() === needle) || null;
+      const ARC_URL_CACHE_KEY = 'elab2arc.arcUrlCache.v1';
+
+      function readArcUrlCache() {
+        try {
+          const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(ARC_URL_CACHE_KEY) : '';
+          const parsed = raw ? JSON.parse(raw) : {};
+          return parsed && typeof parsed === 'object' ? parsed : {};
+        } catch (_) {
+          return {};
+        }
       }
+
+      function writeArcUrlCache(map) {
+        try {
+          if (typeof localStorage === 'undefined') return;
+          const entries = Object.entries(map || {});
+          const trimmed = entries.length > 500 ? Object.fromEntries(entries.slice(-500)) : (map || {});
+          localStorage.setItem(ARC_URL_CACHE_KEY, JSON.stringify(trimmed));
+        } catch (_) {}
+      }
+
+      function cacheArcUrlEntry({ name, path, pathWithNamespace, gitUrl, webUrl }) {
+        const cleanGit = String(gitUrl || '').trim();
+        if (!cleanGit || !/^https?:\/\//i.test(cleanGit)) return;
+        const cleanWeb = String(webUrl || cleanGit.replace(/\.git$/, '')).trim();
+        const slug = cleanGit.split('/').pop().replace(/\.git$/i, '');
+        const entry = {
+          name: String(name || slug || '').trim(),
+          path: String(path || slug || '').trim(),
+          http_url_to_repo: cleanGit,
+          web_url: cleanWeb
+        };
+        const cache = readArcUrlCache();
+        [entry.name, entry.path, slug, pathWithNamespace].forEach(k => {
+          const key = String(k || '').trim().toLowerCase();
+          if (key) cache[key] = entry;
+        });
+        writeArcUrlCache(cache);
+      }
+
+      function saveProjectsToUrlCache(projects) {
+        if (!Array.isArray(projects) || !projects.length) return;
+        const cache = readArcUrlCache();
+        for (const p of projects) {
+          if (!p || !p.http_url_to_repo) continue;
+          const gitUrl = String(p.http_url_to_repo).trim();
+          const webUrl = String(p.web_url || gitUrl.replace(/\.git$/, '')).trim();
+          const slug = gitUrl.split('/').pop().replace(/\.git$/i, '');
+          const entry = {
+            name: String(p.name || slug).trim(),
+            path: String(p.path || slug).trim(),
+            http_url_to_repo: gitUrl,
+            web_url: webUrl
+          };
+          [p.name, p.path, p.path_with_namespace, slug].forEach(k => {
+            const key = String(k || '').trim().toLowerCase();
+            if (key) cache[key] = entry;
+          });
+        }
+        writeArcUrlCache(cache);
+      }
+
+      function hasConfiguredDatahubToken() {
+        if (window.TokenStore && typeof window.TokenStore.get === 'function') {
+          const t = String(window.TokenStore.get('datahubtoken') || '').trim();
+          if (t) return true;
+        }
+        const tokenEl = document.getElementById('datahubToken');
+        return Boolean(tokenEl && String(tokenEl.value || '').trim());
+      }
+
+      function findProjectByName(nameOrUrl) {
+        const raw = String(nameOrUrl || '').trim();
+        const needle = raw.toLowerCase().replace(/\.git$/, '').replace(/\/+$/, '');
+        if (!needle) return null;
+
+        const projects = Array.isArray(window.userProjects) ? window.userProjects : [];
+        const matchInList = projects.find(p => {
+          if (!p) return false;
+          const repoUrl = String(p.http_url_to_repo || '').trim().toLowerCase();
+          const webUrl = String(p.web_url || '').trim().toLowerCase().replace(/\/+$/, '');
+          const slug = repoUrl ? repoUrl.split('/').pop().replace(/\.git$/, '') : '';
+          const candidates = [
+            String(p.name || '').trim().toLowerCase(),
+            String(p.path || '').trim().toLowerCase(),
+            String(p.path_with_namespace || '').trim().toLowerCase(),
+            slug,
+            repoUrl.replace(/\.git$/, ''),
+            webUrl
+          ].filter(Boolean);
+          return candidates.includes(needle);
+        });
+        if (matchInList) return matchInList;
+
+        // Fallback 1: check rendered #userProjectsTable / #projectListTable DOM rows
+        if (typeof document !== 'undefined') {
+          const domBtn = Array.from(document.querySelectorAll('#userProjectsTable [data-name][data-url], #projectListTable tr[data-arc-name]'))
+            .find(el => {
+              const dn = String(el.dataset.name || el.dataset.arcName || '').trim().toLowerCase();
+              const du = String(el.dataset.url || el.dataset.arcUrl || '').trim().toLowerCase();
+              const slug = du ? du.split('/').pop().replace(/\.git$/, '') : '';
+              return dn === needle || slug === needle || du.replace(/\.git$/, '') === needle;
+            });
+          if (domBtn) {
+            const url = String(domBtn.dataset.url || domBtn.dataset.arcUrl || '').trim();
+            const name = String(domBtn.dataset.name || domBtn.dataset.arcName || raw).trim();
+            const web = String(domBtn.dataset.arcWeb || (url ? url.replace(/\.git$/, '') : '')).trim();
+            if (url) return { name, path: name, http_url_to_repo: url, web_url: web };
+          }
+        }
+
+        // Fallback 2: check non-sensitive local URL cache from previous DataHUB fetches
+        const cache = readArcUrlCache();
+        if (cache[needle] && cache[needle].http_url_to_repo) {
+          return cache[needle];
+        }
+        return null;
+      }
+      window.findProjectByName = findProjectByName;
+
+      // Single Source of Truth for committing an ARC selection across ALL UI surfaces
+      function commitUnifiedArcSelection({ arcName = '', gitUrl = '', webUrl = '', targetPath = '', arcLabel = '', source = '' } = {}) {
+        const cleanName = String(arcName || '').trim();
+        const matched = cleanName ? findProjectByName(cleanName) : null;
+        const resolvedGitUrl = String(gitUrl || (matched && matched.http_url_to_repo) || '').trim();
+        const canonicalName = cleanName || (matched && matched.name) || (resolvedGitUrl ? resolvedGitUrl.split('/').pop().replace(/\.git$/i, '') : '');
+        const resolvedWebUrl = String(webUrl || (matched && matched.web_url) || (resolvedGitUrl ? resolvedGitUrl.replace(/\.git$/, '') : '')).trim();
+        const resolvedTarget = String(targetPath || (canonicalName ? `${canonicalName}/assays` : '')).trim();
+        const resolvedLabel = String(arcLabel || canonicalName).trim();
+
+        const prevKey = sideState.gitUrl || sideState.arcName || '';
+        const nextKey = resolvedGitUrl || canonicalName;
+        const arcChanged = Boolean(nextKey && prevKey && prevKey.toLowerCase() !== nextKey.toLowerCase()) || (!prevKey && Boolean(nextKey));
+
+        if (canonicalName) sideState.arcName = canonicalName;
+        if (resolvedGitUrl) sideState.gitUrl = resolvedGitUrl;
+        else if (arcChanged) sideState.gitUrl = '';
+        if (resolvedWebUrl) sideState.webUrl = resolvedWebUrl;
+        else if (arcChanged) sideState.webUrl = '';
+        if (arcChanged) sideState.syncResult = null;
+
+        if (resolvedGitUrl) {
+          cacheArcUrlEntry({ name: canonicalName, path: matched?.path, pathWithNamespace: matched?.path_with_namespace, gitUrl: resolvedGitUrl, webUrl: resolvedWebUrl });
+        }
+
+        if (arcChanged) {
+          notifyArcSelectionChanged(nextKey);
+        }
+
+        if (resolvedTarget && typeof setTargetPath === 'function') {
+          setTargetPath(resolvedTarget);
+        } else {
+          const targetInput = document.getElementById('targetPath');
+          if (targetInput && resolvedTarget) targetInput.value = resolvedTarget;
+        }
+
+        if (window.Elab2ArcState && window.Elab2ArcState.defaultState) {
+          window.Elab2ArcState.defaultState.setArcTarget({
+            gitUrl: resolvedGitUrl,
+            arcInfo: resolvedLabel || 'Please select your ARC',
+            targetPath: resolvedTarget
+          });
+        } else {
+          const gitEl = document.getElementById('gitlabInfo');
+          const arcEl = document.getElementById('arcInfo');
+          if (gitEl) gitEl.textContent = resolvedGitUrl;
+          if (arcEl) arcEl.textContent = resolvedLabel || 'Please select your ARC';
+        }
+
+        if (window.Elab2ArcRedesign && canonicalName) {
+          window.Elab2ArcRedesign.state.selectedArc = {
+            name: canonicalName,
+            url: resolvedGitUrl,
+            webUrl: resolvedWebUrl
+          };
+          if (typeof window.Elab2ArcRedesign.syncSelectedArcRowHighlight === 'function') {
+            window.Elab2ArcRedesign.syncSelectedArcRowHighlight(canonicalName, resolvedGitUrl);
+          }
+          if (source !== 'redesign-row' && typeof window.Elab2ArcRedesign.updateArcSelectionUI === 'function') {
+            window.Elab2ArcRedesign.updateArcSelectionUI();
+          }
+        }
+
+        return {
+          arcName: canonicalName,
+          gitUrl: resolvedGitUrl,
+          webUrl: resolvedWebUrl,
+          targetPath: resolvedTarget,
+          arcChanged
+        };
+      }
+      window.commitUnifiedArcSelection = commitUnifiedArcSelection;
+
+      function clearUnifiedArcSelection() {
+        sideState.arcName = '';
+        sideState.gitUrl = '';
+        sideState.webUrl = '';
+        sideState.currentPath = '';
+        sideState.syncResult = null;
+        notifyArcSelectionChanged('');
+        const targetInput = document.getElementById('targetPath');
+        if (targetInput) targetInput.value = '';
+        if (window.Elab2ArcState && window.Elab2ArcState.defaultState) {
+          window.Elab2ArcState.defaultState.setArcTarget({ gitUrl: '', arcInfo: 'Please select your ARC', targetPath: '' });
+        } else {
+          const gitEl = document.getElementById('gitlabInfo');
+          const arcEl = document.getElementById('arcInfo');
+          if (gitEl) gitEl.textContent = '';
+          if (arcEl) arcEl.textContent = 'Please select your ARC';
+        }
+        if (sideState.view === 'explorer') {
+          setSidePaneView('list');
+        }
+        renderSideBySideArcRepoList();
+      }
+      window.clearUnifiedArcSelection = clearUnifiedArcSelection;
+
+      async function resolveActiveArcTarget({ arcNameHint = '', allowRemoteFetch = true } = {}) {
+        const urlNav = parseUrlNavState(typeof window !== 'undefined' ? window.location.href : '');
+        const arcInfoRaw = (document.getElementById('arcInfo')?.textContent || '').trim();
+        const arcInfoName = (arcInfoRaw && !arcInfoRaw.includes('Please select')) ? arcInfoRaw.split('/').filter(Boolean)[0] : '';
+        const targetPathRaw = (document.getElementById('targetPath')?.value || '').trim();
+        const targetFirstSeg = targetPathRaw ? targetPathRaw.split('/').filter(Boolean)[0] : '';
+
+        const candidateName = String(
+          arcNameHint || sideState.arcName || urlNav.arc || arcInfoName || targetFirstSeg || ''
+        ).trim();
+
+        const domGitUrl = (document.getElementById('gitlabInfo')?.textContent || '').trim();
+        const validDomGitUrl = (domGitUrl && !domGitUrl.includes('Please select') && /^https?:\/\//i.test(domGitUrl)) ? domGitUrl : '';
+        const redesignUrl = String(window.Elab2ArcRedesign?.state?.selectedArc?.url || '').trim();
+        const validRedesignUrl = /^https?:\/\//i.test(redesignUrl) ? redesignUrl : '';
+
+        let matched = candidateName ? findProjectByName(candidateName) : null;
+        let resolvedGitUrl = validDomGitUrl || sideState.gitUrl || validRedesignUrl || (matched && matched.http_url_to_repo) || '';
+        let resolvedName = candidateName || (matched && matched.name) || (resolvedGitUrl ? resolvedGitUrl.split('/').pop().replace(/\.git$/i, '') : '');
+        let resolvedWebUrl = sideState.webUrl || (matched && matched.web_url) || (resolvedGitUrl ? resolvedGitUrl.replace(/\.git$/, '') : '');
+
+        // If we have an ARC name (e.g. from ?tab=sidebyside&arc=elab2arc_test) but no gitUrl yet, resolve asynchronously!
+        if (resolvedName && !resolvedGitUrl && allowRemoteFetch && hasConfiguredDatahubToken()) {
+          if (window._arcProjectsLoadingPromise) {
+            try { await window._arcProjectsLoadingPromise; } catch (_) {}
+            matched = findProjectByName(resolvedName);
+            if (matched && matched.http_url_to_repo) {
+              resolvedGitUrl = matched.http_url_to_repo;
+              resolvedWebUrl = matched.web_url || resolvedGitUrl.replace(/\.git$/, '');
+            }
+          }
+          if (!resolvedGitUrl && typeof window.updateARCList === 'function') {
+            try {
+              await window.updateARCList(resolvedName);
+            } catch (_) {}
+            matched = findProjectByName(resolvedName);
+            if (matched && matched.http_url_to_repo) {
+              resolvedGitUrl = matched.http_url_to_repo;
+              resolvedWebUrl = matched.web_url || resolvedGitUrl.replace(/\.git$/, '');
+            }
+          }
+        }
+
+        if (resolvedName && resolvedGitUrl) {
+          const committed = commitUnifiedArcSelection({
+            arcName: resolvedName,
+            gitUrl: resolvedGitUrl,
+            webUrl: resolvedWebUrl,
+            source: 'resolve'
+          });
+          return { ok: true, ...committed };
+        }
+
+        if (resolvedName) {
+          const clonedInMemfs = Boolean(typeof fs !== 'undefined' && fs && fs.existsSync(`./${resolvedName}`));
+          if (clonedInMemfs) {
+            commitUnifiedArcSelection({ arcName: resolvedName, gitUrl: '', webUrl: '', source: 'resolve-memfs' });
+            return { ok: true, arcName: resolvedName, gitUrl: '', webUrl: '', alreadyCloned: true };
+          }
+          if (!hasConfiguredDatahubToken()) {
+            return {
+              ok: false,
+              reason: 'missing_token',
+              arcName: resolvedName,
+              message: `ARC "${resolvedName}" is selected, but no DataHUB token is configured yet. Add your DataHUB token in the Tokens tab to clone and explore it.`
+            };
+          }
+          return {
+            ok: false,
+            reason: 'not_found',
+            arcName: resolvedName,
+            message: `ARC "${resolvedName}" could not be found in your accessible DataHUB repositories. Verify the ARC name or pick an ARC from the list.`
+          };
+        }
+
+        return {
+          ok: false,
+          reason: 'no_arc',
+          arcName: '',
+          message: 'No ARC selected. Please select an ARC repository first.'
+        };
+      }
+      window.resolveActiveArcTarget = resolveActiveArcTarget;
 
       function renderSideBySideArcRepoList() {
         const tbody = document.getElementById('arcSideRepoTableBody');
@@ -13826,53 +14194,33 @@ ${version.sections.examples}
           exitSideBySideArcExplorer(opts);
           return;
         }
-        const matchedProj = findProjectByName(cleanName);
-        const resolvedGitUrl = gitUrl || (matchedProj && matchedProj.http_url_to_repo) || '';
-        const resolvedWebUrl = webUrl || (matchedProj && matchedProj.web_url) || (resolvedGitUrl ? resolvedGitUrl.replace(/\.git$/, '') : '');
-        const arcChanged = sideState.arcName !== cleanName;
-
-        sideState.arcName = cleanName;
-        sideState.gitUrl = resolvedGitUrl;
-        sideState.webUrl = resolvedWebUrl;
+        const committed = commitUnifiedArcSelection({
+          arcName: cleanName,
+          gitUrl,
+          webUrl,
+          targetPath: `${cleanName}/assays`,
+          arcLabel: cleanName,
+          source: 'side-by-side'
+        });
+        const resolvedName = committed.arcName || cleanName;
+        const resolvedGitUrl = committed.gitUrl || '';
         sideState.currentPath = sanitizeExplorerPath(opts.path || '');
-        if (arcChanged) sideState.syncResult = null;
-
-        // Keep global ARC selection & viewArcBtn reset in sync
-        if (arcChanged) {
-          notifyArcSelectionChanged(resolvedGitUrl || cleanName);
-        }
-        const target = `${cleanName}/assays`;
-        setTargetPath(target);
-        if (window.Elab2ArcState && window.Elab2ArcState.defaultState) {
-          window.Elab2ArcState.defaultState.setArcTarget({ gitUrl: resolvedGitUrl, arcInfo: cleanName, targetPath: target });
-        } else {
-          const gitEl = document.getElementById('gitlabInfo');
-          const arcEl = document.getElementById('arcInfo');
-          if (gitEl) gitEl.textContent = resolvedGitUrl;
-          if (arcEl) arcEl.textContent = cleanName;
-        }
-        if (window.Elab2ArcRedesign) {
-          window.Elab2ArcRedesign.state.selectedArc = { name: cleanName, url: resolvedGitUrl, webUrl: resolvedWebUrl };
-          window.Elab2ArcRedesign.updateArcSelectionUI();
-        }
 
         setSidePaneView('explorer');
         if (!opts.fromPopState) {
           syncUrlNavState({
             tabId: 'sideBySideTab',
-            arc: cleanName,
+            arc: resolvedName,
             path: sideState.currentPath,
             replace: Boolean(opts.replace)
           });
         }
-        await renderSideBySideArcPane({ arcName: cleanName, gitUrl: resolvedGitUrl, syncResult: sideState.syncResult });
+        await renderSideBySideArcPane({ arcName: resolvedName, gitUrl: resolvedGitUrl, syncResult: sideState.syncResult });
 
         // Auto-clone & analyze updates on ARC selection if not yet cloned and DataHUB token is present
-        const inspected = await inspectClonedArcContents(cleanName);
-        const tokenEl = document.getElementById('datahubToken');
-        const hasToken = Boolean(tokenEl && String(tokenEl.value || '').trim());
-        if (opts.autoClone !== false && !inspected.cloned && resolvedGitUrl && hasToken && typeof checkArcForChanges === 'function') {
-          checkArcForChanges({ inlineWorkbench: true });
+        const inspected = await inspectClonedArcContents(resolvedName);
+        if (opts.autoClone !== false && !inspected.cloned && resolvedGitUrl && hasConfiguredDatahubToken() && typeof checkArcForChanges === 'function') {
+          checkArcForChanges({ inlineWorkbench: true, arcName: resolvedName });
         }
       }
       window.openSideBySideArc = openSideBySideArc;
@@ -13988,14 +14336,49 @@ ${version.sections.examples}
         }
 
         if (!isCloned && rows.length === 0) {
-          if (metaEl) metaEl.textContent = 'Ready to clone & explore ARC.';
+          const hasToken = hasConfiguredDatahubToken();
+          const effectiveGitUrl = gitUrl || sideState.gitUrl || (findProjectByName(arcName)?.http_url_to_repo) || '';
+          const isResolvingFromDatahub = Boolean(!effectiveGitUrl && hasToken && window._arcProjectsLoadingPromise);
+
+          if (isResolvingFromDatahub) {
+            if (metaEl) metaEl.textContent = 'Resolving ARC repository from DataHUB…';
+            bodyEl.innerHTML = `<div class="border rounded p-3 bg-light small">
+              <div class="d-flex align-items-center gap-2 mb-1">
+                <span class="spinner-border spinner-border-sm text-primary" role="status" aria-hidden="true"></span>
+                <span class="fw-semibold">Resolving ARC: <code>${escapeSyncHtml(arcName)}</code></span>
+              </div>
+              <p class="text-muted mb-0">Loading your DataHUB repository list so we can clone and open <code>${escapeSyncHtml(arcName)}</code> automatically…</p>
+            </div>`;
+            return;
+          }
+
+          if (!hasToken && !effectiveGitUrl) {
+            if (metaEl) metaEl.textContent = 'DataHUB token needed to clone ARC.';
+            bodyEl.innerHTML = `<div class="border rounded p-3 bg-light small">
+              <div class="fw-semibold mb-1">ARC selected: <code>${escapeSyncHtml(arcName)}</code></div>
+              <p class="text-muted mb-2">Add your DataHUB token in the <strong>Tokens</strong> tab so Elab2ARC can resolve and clone <code>${escapeSyncHtml(arcName)}</code> into browser memory.</p>
+              <div class="d-flex flex-wrap gap-2">
+                <button type="button" class="btn btn-sm btn-primary" onclick="navigateToTab('tokenTab')">🔑 Open Tokens Tab</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" onclick="window.exitSideBySideArcExplorer && window.exitSideBySideArcExplorer()">← Choose Another ARC</button>
+              </div>
+            </div>`;
+            return;
+          }
+
+          if (metaEl) metaEl.textContent = effectiveGitUrl ? 'Ready to clone & explore ARC.' : 'ARC selected via URL — click Check to resolve & clone.';
           bodyEl.innerHTML = `<div class="border rounded p-3 bg-light small">
             <div class="fw-semibold mb-1">ARC selected: <code>${escapeSyncHtml(arcName)}</code></div>
-            <p class="text-muted mb-2">Click <strong>🔄 Check</strong> to clone this ARC into browser memory, browse its folders like a file explorer, and compare against your eLabFTW entries.</p>
-            <button type="button" class="btn btn-sm elab-check-changes-cta" onclick="checkArcForChanges({ inlineWorkbench: true })">
+            <p class="text-muted mb-2">Click <strong>🔄 Clone &amp; Explore ARC Now</strong> to clone this ARC into browser memory, browse its folders like a file explorer, and compare against your eLabFTW entries.</p>
+            <button type="button" class="btn btn-sm elab-check-changes-cta" id="arcSideCloneNowBtn" data-arc-name="${escapeSyncHtml(arcName)}">
               🔄 Clone &amp; Explore ARC Now
             </button>
           </div>`;
+          const cloneNowBtn = bodyEl.querySelector('#arcSideCloneNowBtn');
+          if (cloneNowBtn) {
+            cloneNowBtn.addEventListener('click', () => {
+              checkArcForChanges({ inlineWorkbench: true, arcName });
+            });
+          }
           return;
         }
 
@@ -14103,8 +14486,40 @@ ${version.sections.examples}
       }
       window.syncSideBySideArcPaneForSelection = syncSideBySideArcPaneForSelection;
 
+      async function hydratePendingSideBySideArc() {
+        const urlNav = parseUrlNavState(typeof window !== 'undefined' ? window.location.href : '');
+        const pendingArc = sideState.arcName || (urlNav.tabId === 'sideBySideTab' ? urlNav.arc : '');
+        if (!pendingArc) return;
+
+        const matched = findProjectByName(pendingArc);
+        if (matched && matched.http_url_to_repo) {
+          const hadGitUrl = Boolean(sideState.gitUrl);
+          commitUnifiedArcSelection({
+            arcName: matched.name || pendingArc,
+            gitUrl: matched.http_url_to_repo,
+            webUrl: matched.web_url || matched.http_url_to_repo.replace(/\.git$/, ''),
+            source: 'hydrate'
+          });
+          if (sideState.view === 'explorer') {
+            await renderSideBySideArcPane({ arcName: sideState.arcName, gitUrl: sideState.gitUrl, syncResult: sideState.syncResult });
+            const inspected = await inspectClonedArcContents(sideState.arcName);
+            if (!hadGitUrl && !inspected.cloned && !syncCheckRunning && hasConfiguredDatahubToken() && typeof checkArcForChanges === 'function') {
+              checkArcForChanges({ inlineWorkbench: true, arcName: sideState.arcName });
+            }
+          }
+        } else if (sideState.view === 'explorer' && !sideState.gitUrl) {
+          // Re-render pane so loading spinner transitions cleanly to actionable state once DataHUB finishes
+          await renderSideBySideArcPane({ arcName: pendingArc, gitUrl: '', syncResult: sideState.syncResult });
+        }
+      }
+      window.hydratePendingSideBySideArc = hydratePendingSideBySideArc;
+
       function syncSideBySideArcSelector() {
+        if (Array.isArray(window.userProjects) && window.userProjects.length) {
+          saveProjectsToUrlCache(window.userProjects);
+        }
         renderSideBySideArcRepoList();
+        hydratePendingSideBySideArc();
       }
       window.syncSideBySideArcSelector = syncSideBySideArcSelector;
 
@@ -14235,7 +14650,7 @@ ${version.sections.examples}
         const initialNav = parseUrlNavState(window.location.href);
         if (initialNav.tabId === 'sideBySideTab') {
           showTab('sideBySideTab');
-          applySideBySideUrlState(initialNav, { fromPopState: true, autoClone: false });
+          applySideBySideUrlState(initialNav, { fromPopState: true, autoClone: true });
         }
       };
 

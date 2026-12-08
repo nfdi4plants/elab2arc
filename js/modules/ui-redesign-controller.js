@@ -527,6 +527,22 @@
     });
   }
 
+  function syncSelectedArcRowHighlight(arcName, gitUrl) {
+    const nameNeedle = String(arcName || '').trim().toLowerCase();
+    const urlNeedle = String(gitUrl || '').trim().toLowerCase().replace(/\.git$/, '');
+    document.querySelectorAll('#userProjectsTable tr.arc-project-row').forEach(r => {
+      const rn = String(r.dataset.arcName || '').trim().toLowerCase();
+      const ru = String(r.dataset.arcUrl || '').trim().toLowerCase().replace(/\.git$/, '');
+      const match = Boolean(
+        (urlNeedle && ru && ru === urlNeedle) ||
+        (nameNeedle && rn && rn === nameNeedle)
+      );
+      r.classList.toggle('arc-row-selected', match);
+      const radio = r.querySelector('.arc-select-radio');
+      if (radio) radio.checked = match;
+    });
+  }
+
   function selectArcFromRow(tr) {
     if (!tr) return;
     const name = tr.dataset.arcName || '';
@@ -537,26 +553,30 @@
     state.selectedArc = { name, url, webUrl };
     state.targetMode = 'assays';
 
-    // Update row highlight & radio
-    document.querySelectorAll('#userProjectsTable tr.arc-project-row').forEach(r => {
-      const match = r === tr;
-      r.classList.toggle('arc-row-selected', match);
-      const radio = r.querySelector('.arc-select-radio');
-      if (radio) radio.checked = match;
-    });
+    syncSelectedArcRowHighlight(name, url);
 
-    // Apply via existing assay button or state mirror
     const target = `${name}/assays`;
-    const targetInput = document.getElementById('targetPath');
-    if (targetInput) targetInput.value = target;
-
-    if (window.Elab2ArcState && window.Elab2ArcState.defaultState) {
-      window.Elab2ArcState.defaultState.setArcTarget({ gitUrl: url, arcInfo: name, targetPath: target });
+    if (typeof window !== 'undefined' && typeof window.commitUnifiedArcSelection === 'function') {
+      window.commitUnifiedArcSelection({
+        arcName: name,
+        gitUrl: url,
+        webUrl,
+        targetPath: target,
+        arcLabel: name,
+        source: 'redesign-row'
+      });
     } else {
-      const gitEl = document.getElementById('gitlabInfo');
-      const arcEl = document.getElementById('arcInfo');
-      if (gitEl) gitEl.textContent = url;
-      if (arcEl) arcEl.textContent = name;
+      const targetInput = document.getElementById('targetPath');
+      if (targetInput) targetInput.value = target;
+
+      if (window.Elab2ArcState && window.Elab2ArcState.defaultState) {
+        window.Elab2ArcState.defaultState.setArcTarget({ gitUrl: url, arcInfo: name, targetPath: target });
+      } else {
+        const gitEl = document.getElementById('gitlabInfo');
+        const arcEl = document.getElementById('arcInfo');
+        if (gitEl) gitEl.textContent = url;
+        if (arcEl) arcEl.textContent = name;
+      }
     }
 
     updateArcSelectionUI();
@@ -568,22 +588,22 @@
     state.syncCheckedForArc = '';
     state.unchangedCount = 0;
 
-    document.querySelectorAll('#userProjectsTable tr.arc-project-row').forEach(r => {
-      r.classList.remove('arc-row-selected');
-      const radio = r.querySelector('.arc-select-radio');
-      if (radio) radio.checked = false;
-    });
+    syncSelectedArcRowHighlight('', '');
 
-    const targetInput = document.getElementById('targetPath');
-    if (targetInput) targetInput.value = '';
-
-    if (window.Elab2ArcState && window.Elab2ArcState.defaultState) {
-      window.Elab2ArcState.defaultState.setArcTarget({ gitUrl: '', arcInfo: 'Please select your ARC', targetPath: '' });
+    if (typeof window !== 'undefined' && typeof window.clearUnifiedArcSelection === 'function') {
+      window.clearUnifiedArcSelection();
     } else {
-      const gitEl = document.getElementById('gitlabInfo');
-      const arcEl = document.getElementById('arcInfo');
-      if (gitEl) gitEl.textContent = '';
-      if (arcEl) arcEl.textContent = 'Please select your ARC';
+      const targetInput = document.getElementById('targetPath');
+      if (targetInput) targetInput.value = '';
+
+      if (window.Elab2ArcState && window.Elab2ArcState.defaultState) {
+        window.Elab2ArcState.defaultState.setArcTarget({ gitUrl: '', arcInfo: 'Please select your ARC', targetPath: '' });
+      } else {
+        const gitEl = document.getElementById('gitlabInfo');
+        const arcEl = document.getElementById('arcInfo');
+        if (gitEl) gitEl.textContent = '';
+        if (arcEl) arcEl.textContent = 'Please select your ARC';
+      }
     }
 
     updateArcSelectionUI();
@@ -1550,6 +1570,7 @@
     updateSelectionUI,
     clearSelection,
     enhanceArcTableRows,
+    syncSelectedArcRowHighlight,
     selectArcFromRow,
     deselectArc,
     updateArcSelectionUI,
