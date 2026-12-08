@@ -172,8 +172,9 @@ function makeSseResponse(lines) {
     assert.ok(!allSent.includes('glpat-abcdefghijklmnop'), 'glpat token pattern must be scrubbed');
     // Request with tools must never include response_format
     assert.equal(llmRequests[0].response_format, undefined);
-    assert.ok(Array.isArray(llmRequests[0].tools) && llmRequests[0].tools.length === 5);
+    assert.ok(Array.isArray(llmRequests[0].tools) && llmRequests[0].tools.length === 6);
     assert.equal(llmRequests[0].tools[0].function.name, 'ontology_search');
+    assert.ok(llmRequests[0].tools.some(t => t.function.name === 'ontology_batch_search'));
     assert.ok(llmRequests[0].tools.some(t => t.function.name === 'isa_patch_draft'));
   }
 

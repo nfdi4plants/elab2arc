@@ -1445,18 +1445,21 @@ display: block;
     width: 100%;
   }
 
-  /* 3. DMP Suggested Fixes Table cards */
-  .dmp-fixes-table > tbody > tr {
+  /* 3. DMP Suggested Fixes & FAIR Indicator Tables cards */
+  .dmp-fixes-table > tbody > tr,
+  .fair-indicators-table > tbody > tr {
     grid-template-columns: minmax(0, 1fr);
     gap: 0.3rem;
   }
-  .dmp-fixes-table > tbody > tr > td::before {
+  .dmp-fixes-table > tbody > tr > td::before,
+  .fair-indicators-table > tbody > tr > td::before {
     content: attr(data-label) ": ";
     font-weight: 600;
     color: #5c636a;
     font-family: var(--bs-font-sans-serif);
   }
-  .dmp-fixes-table > tbody > tr > td.dmp-col-loc {
+  .dmp-fixes-table > tbody > tr > td.dmp-col-loc,
+  .fair-indicators-table > tbody > tr > td.fair-col-note {
     overflow-wrap: anywhere;
     font-size: 0.8rem;
   }

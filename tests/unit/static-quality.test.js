@@ -45,7 +45,7 @@ test('Static gate: every <script src="./js/modules/..."> in index.html exists, h
 });
 
 test('Static gate: no innerHTML +=, no unescape(), and no un-prefixed multiCheck IDs in new modules & core sync paths', () => {
-  const newMods = ['selection-store.js', 'elabftw-client.js', 'app-state.js', 'ui-tables.js', 'dataplan-dmp-bridge.js'];
+  const newMods = ['selection-store.js', 'elabftw-client.js', 'app-state.js', 'ui-tables.js', 'dataplan-dmp-bridge.js', 'fair-evaluator.js'];
   for (const f of newMods) {
     const src = fs.readFileSync(path.join(MODULES_DIR, f), 'utf8')
       .replace(/\/\*[\s\S]*?\*\//g, '')

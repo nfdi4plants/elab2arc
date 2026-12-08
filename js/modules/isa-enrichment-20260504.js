@@ -115,6 +115,11 @@
   // confirm.
   var MEASUREMENT_TYPE_PATTERNS = [
     {
+      keywords: ['cell count', 'cell counting'],
+      measurementType: { annotationValue: 'cell counting', termSource: 'OBI', termAccession: '' },
+      technologyType: { annotationValue: 'flow cytometry', termSource: 'OBI', termAccession: '' }
+    },
+    {
       keywords: ['flow cytometry', 'facs', 'cell sorting'],
       measurementType: { annotationValue: 'cell sorting', termSource: 'OBI', termAccession: '' },
       technologyType: { annotationValue: 'flow cytometry', termSource: 'OBI', termAccession: '' }
@@ -125,7 +130,27 @@
       technologyType: { annotationValue: 'real time PCR', termSource: 'OBI', termAccession: '' }
     },
     {
-      keywords: ['mass spectrometry', 'lc-ms', 'gc-ms', 'lcms', 'gcms'],
+      keywords: ['rna-seq', 'rnaseq', 'rna sequencing', 'transcriptom'],
+      measurementType: { annotationValue: 'transcription profiling', termSource: 'OBI', termAccession: '' },
+      technologyType: { annotationValue: 'nucleotide sequencing', termSource: 'OBI', termAccession: '' }
+    },
+    {
+      keywords: ['methylation', 'bisulfite'],
+      measurementType: { annotationValue: 'DNA methylation profiling', termSource: 'OBI', termAccession: '' },
+      technologyType: { annotationValue: 'nucleotide sequencing', termSource: 'OBI', termAccession: '' }
+    },
+    {
+      keywords: ['proteom', 'protein expression'],
+      measurementType: { annotationValue: 'protein expression profiling', termSource: 'OBI', termAccession: '' },
+      technologyType: { annotationValue: 'mass spectrometry', termSource: 'OBI', termAccession: '' }
+    },
+    {
+      keywords: ['protein identification', 'peptide identification'],
+      measurementType: { annotationValue: 'protein identification', termSource: 'OBI', termAccession: '' },
+      technologyType: { annotationValue: 'mass spectrometry', termSource: 'OBI', termAccession: '' }
+    },
+    {
+      keywords: ['mass spectrometry', 'lc-ms', 'gc-ms', 'lcms', 'gcms', 'metabolom'],
       measurementType: { annotationValue: 'metabolite profiling', termSource: 'OBI', termAccession: '' },
       technologyType: { annotationValue: 'mass spectrometry', termSource: 'OBI', termAccession: '' }
     },
@@ -135,9 +160,29 @@
       technologyType: { annotationValue: 'NMR spectroscopy', termSource: 'OBI', termAccession: '' }
     },
     {
+      keywords: ['protein microarray', 'protein-protein interaction'],
+      measurementType: { annotationValue: 'protein-protein interaction detection', termSource: 'OBI', termAccession: '' },
+      technologyType: { annotationValue: 'protein microarray', termSource: 'OBI', termAccession: '' }
+    },
+    {
       keywords: ['microarray', 'hybridization array'],
       measurementType: { annotationValue: 'transcription profiling', termSource: 'OBI', termAccession: '' },
       technologyType: { annotationValue: 'DNA microarray', termSource: 'OBI', termAccession: '' }
+    },
+    {
+      keywords: ['genome sequencing', 'whole genome', 'wgs', 'bacteriophage', 'phage sequencing', 'nanopore'],
+      measurementType: { annotationValue: 'genome sequencing', termSource: 'OBI', termAccession: '' },
+      technologyType: { annotationValue: 'nucleotide sequencing', termSource: 'OBI', termAccession: '' }
+    },
+    {
+      keywords: ['histolog', 'microscop', 'staining'],
+      measurementType: { annotationValue: 'histology', termSource: 'OBI', termAccession: '' },
+      technologyType: { annotationValue: '', termSource: '', termAccession: '' }
+    },
+    {
+      keywords: ['hematolog', 'haematolog'],
+      measurementType: { annotationValue: 'hematology', termSource: 'OBI', termAccession: '' },
+      technologyType: { annotationValue: '', termSource: '', termAccession: '' }
     }
   ];
 
@@ -261,10 +306,140 @@
   // actually referenced. Unrecognized names still get declared with a minimal
   // placeholder (see collectTermSources use below), just without this metadata.
   var KNOWN_ONTOLOGY_METADATA = {
-    'NCBITaxon': { file: 'http://purl.obolibrary.org/obo/ncbitaxon.owl', version: '2024-01-01', description: 'NCBI Organismal Classification' },
+    'CHEBI':     { file: 'http://purl.obolibrary.org/obo/chebi.owl',     version: '231',         description: 'Chemical Entities of Biological Interest' },
+    'NCBITaxon': { file: 'http://purl.obolibrary.org/obo/ncbitaxon.owl', version: '2024-01-01',  description: 'NCBI Organismal Classification' },
+    'OBI':       { file: 'http://purl.obolibrary.org/obo/obi.owl',       version: '2024-01-01',  description: 'Ontology for Biomedical Investigations' },
+    'COB':       { file: 'http://purl.obolibrary.org/obo/cob.owl',       version: '2024-01-01',  description: 'Core Ontology for Biology and Biomedicine' },
+    'UO':        { file: 'http://purl.obolibrary.org/obo/uo.owl',        version: '2023-01-01',  description: 'Units of Measurement Ontology' },
     'NCIT':      { file: 'http://purl.obolibrary.org/obo/ncit.owl',      version: '24.01e',      description: 'NCI Thesaurus OBO Edition' },
-    'COB':       { file: 'http://purl.obolibrary.org/obo/cob.owl',       version: '2024-01-01', description: 'Core Ontology for Biology and Biomedicine' }
+    'EFO':       { file: 'http://www.ebi.ac.uk/efo/efo.owl',             version: '3.60.0',      description: 'Experimental Factor Ontology' },
+    'ENVO':      { file: 'http://purl.obolibrary.org/obo/envo.owl',      version: '2024-01-01',  description: 'Environment Ontology' },
+    'PO':        { file: 'http://purl.obolibrary.org/obo/po.owl',        version: '2024-01-01',  description: 'Plant Ontology' },
+    'PATO':      { file: 'http://purl.obolibrary.org/obo/pato.owl',      version: '2024-01-01',  description: 'Phenotype And Trait Ontology' },
+    'UBERON':    { file: 'http://purl.obolibrary.org/obo/uberon.owl',    version: '2024-01-01',  description: 'Uber-anatomy ontology' },
+    'SO':        { file: 'http://purl.obolibrary.org/obo/so.owl',        version: '2024-01-01',  description: 'Sequence Ontology' },
+    'PR':        { file: 'http://purl.obolibrary.org/obo/pr.owl',        version: '2024-01-01',  description: 'Protein Ontology' },
+    'IAO':       { file: 'http://purl.obolibrary.org/obo/iao.owl',       version: '2024-01-01',  description: 'Information Artifact Ontology' },
+    'SCORO':     { file: 'http://purl.org/spar/scoro',                   version: '1.0',         description: 'Scientific Contribution Roles Ontology' },
+    'DPBO':      { file: 'https://nfdi4plants.org/ontology/dpbo.owl',    version: '1.0',         description: 'DataPLANT Biological Ontology' }
   };
+
+  var ENRICH_PREFIX_ALIASES = {
+    'ncbi': 'NCBITaxon', 'ncbitaxon': 'NCBITaxon', 'chebi': 'CHEBI', 'obi': 'OBI',
+    'uo': 'UO', 'efo': 'EFO', 'ncit': 'NCIT', 'cob': 'COB', 'dpbo': 'DPBO',
+    'envo': 'ENVO', 'po': 'PO', 'pato': 'PATO', 'uberon': 'UBERON', 'so': 'SO',
+    'pr': 'PR', 'iao': 'IAO', 'scoro': 'SCORO'
+  };
+
+  // Verified UO/NCIT unit lookup table for hydrating legacy #UserTerm_* unit placeholders
+  var CANONICAL_UNIT_HYDRATION = {
+    'ul':      { annotationValue: 'microliter',               termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000101' },
+    'µl':      { annotationValue: 'microliter',               termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000101' },
+    'microliter': { annotationValue: 'microliter',            termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000101' },
+    'ml':      { annotationValue: 'milliliter',               termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000098' },
+    'milliliter': { annotationValue: 'milliliter',            termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000098' },
+    'l':       { annotationValue: 'liter',                    termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000099' },
+    'liter':   { annotationValue: 'liter',                    termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000099' },
+    '°c':      { annotationValue: 'degree Celsius',           termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000027' },
+    '℃':       { annotationValue: 'degree Celsius',           termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000027' },
+    'degree celsius': { annotationValue: 'degree Celsius',    termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000027' },
+    'min':     { annotationValue: 'minute',                   termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000031' },
+    'mins':    { annotationValue: 'minute',                   termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000031' },
+    'minute':  { annotationValue: 'minute',                   termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000031' },
+    'minutes': { annotationValue: 'minute',                   termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000031' },
+    's':       { annotationValue: 'second',                   termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000010' },
+    'sec':     { annotationValue: 'second',                   termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000010' },
+    'second':  { annotationValue: 'second',                   termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000010' },
+    'seconds': { annotationValue: 'second',                   termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000010' },
+    'h':       { annotationValue: 'hour',                     termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000032' },
+    'hr':      { annotationValue: 'hour',                     termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000032' },
+    'hrs':     { annotationValue: 'hour',                     termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000032' },
+    'hour':    { annotationValue: 'hour',                     termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000032' },
+    'hours':   { annotationValue: 'hour',                     termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000032' },
+    'd':       { annotationValue: 'day',                      termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000033' },
+    'day':     { annotationValue: 'day',                      termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000033' },
+    'days':    { annotationValue: 'day',                      termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000033' },
+    'rpm':     { annotationValue: 'revolutions per minute',   termSource: 'NCIT', termAccession: 'http://purl.obolibrary.org/obo/NCIT_C70469' },
+    '%':       { annotationValue: 'percent',                  termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000187' },
+    'percent': { annotationValue: 'percent',                  termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000187' },
+    'g':       { annotationValue: 'gram',                     termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000021' },
+    'mg':      { annotationValue: 'milligram',                termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000022' },
+    'µg':      { annotationValue: 'microgram',                termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000023' },
+    'ug':      { annotationValue: 'microgram',                termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000023' },
+    'ng':      { annotationValue: 'nanogram',                 termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000024' },
+    'g/l':     { annotationValue: 'gram per liter',           termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000175' },
+    'mg/ml':   { annotationValue: 'milligram per milliliter', termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000176' },
+    'ng/µl':   { annotationValue: 'nanogram per microliter',  termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000275' },
+    'ng/ul':   { annotationValue: 'nanogram per microliter',  termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000275' },
+    'mm':      { annotationValue: 'millimeter',               termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000016' },
+    'nm':      { annotationValue: 'nanometer',                termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000018' },
+    'bp':      { annotationValue: 'base pair',                termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000244' },
+    'kb':      { annotationValue: 'kilobase',                 termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000328' },
+    'gb':      { annotationValue: 'gigabase',                 termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000330' },
+    'v':       { annotationValue: 'volt',                     termSource: 'UO',   termAccession: 'http://purl.obolibrary.org/obo/UO_0000218' }
+  };
+
+  var CASE_SENSITIVE_UNIT_HYDRATION = {
+    'M':  { annotationValue: 'molar',       termSource: 'UO', termAccession: 'http://purl.obolibrary.org/obo/UO_0000062' },
+    'mM': { annotationValue: 'millimolar',  termSource: 'UO', termAccession: 'http://purl.obolibrary.org/obo/UO_0000063' },
+    'µM': { annotationValue: 'micromolar',  termSource: 'UO', termAccession: 'http://purl.obolibrary.org/obo/UO_0000064' },
+    'μM': { annotationValue: 'micromolar',  termSource: 'UO', termAccession: 'http://purl.obolibrary.org/obo/UO_0000064' },
+    'uM': { annotationValue: 'micromolar',  termSource: 'UO', termAccession: 'http://purl.obolibrary.org/obo/UO_0000064' },
+    'nM': { annotationValue: 'nanomolar',   termSource: 'UO', termAccession: 'http://purl.obolibrary.org/obo/UO_0000065' },
+    'pM': { annotationValue: 'picomolar',   termSource: 'UO', termAccession: 'http://purl.obolibrary.org/obo/UO_0000066' }
+  };
+
+  function hydrateUnitObject(unitObj) {
+    if (!unitObj || typeof unitObj !== 'object') return null;
+    if (unitObj.termAccession) return null;
+    var raw = String(unitObj.annotationValue || '').trim();
+    if (!raw && typeof unitObj['@id'] === 'string' && unitObj['@id'].indexOf('#UserTerm_') === 0) {
+      raw = unitObj['@id'].slice('#UserTerm_'.length).replace(/_/g, ' ').trim();
+    }
+    if (!raw) return null;
+    var normMu = raw.replace(/μ/g, 'µ');
+    var hit = Object.prototype.hasOwnProperty.call(CASE_SENSITIVE_UNIT_HYDRATION, normMu)
+      ? CASE_SENSITIVE_UNIT_HYDRATION[normMu]
+      : CANONICAL_UNIT_HYDRATION[normMu.toLowerCase()];
+    if (!hit) return null;
+    unitObj.annotationValue = hit.annotationValue;
+    unitObj.termSource = hit.termSource;
+    unitObj.termAccession = hit.termAccession;
+    return hit;
+  }
+
+  function canonicalizeOntologyAnnotations(obj) {
+    if (!obj || typeof obj !== 'object') return;
+    if (Array.isArray(obj)) {
+      obj.forEach(canonicalizeOntologyAnnotations);
+      return;
+    }
+    if ('termSource' in obj || 'termAccession' in obj) {
+      var acc = String(obj.termAccession || '').trim();
+      var src = String(obj.termSource || '').trim();
+      if (acc) {
+        var bioM = acc.match(/^https?:\/\/bioregistry\.io\/([A-Za-z]+):([A-Za-z0-9_]+)$/i);
+        if (bioM) {
+          var pfx = ENRICH_PREFIX_ALIASES[bioM[1].toLowerCase()] || bioM[1];
+          acc = pfx === 'EFO'
+            ? ('http://www.ebi.ac.uk/efo/EFO_' + bioM[2])
+            : (pfx === 'SCORO' ? ('http://purl.org/spar/scoro/' + bioM[2]) : ('http://purl.obolibrary.org/obo/' + pfx + '_' + bioM[2]));
+          obj.termAccession = acc;
+          if (!src) src = pfx;
+        }
+        if (src) {
+          obj.termSource = ENRICH_PREFIX_ALIASES[src.toLowerCase()] || src;
+        }
+      } else if (src) {
+        // Clear orphan termSource when termAccession is empty (except registered ISA-API measurement/technology pairs)
+        obj.termSource = '';
+      }
+    }
+    Object.keys(obj).forEach(function(k) {
+      if (k === 'measurementType' || k === 'technologyType') return;
+      canonicalizeOntologyAnnotations(obj[k]);
+    });
+  }
 
   /**
    * Recursively collect every non-empty `termSource` value found anywhere in obj.
@@ -705,7 +880,7 @@
         var isRegisteredPair = function(mtVal, ttVal) {
           var mtL = String(mtVal || '').trim().toLowerCase();
           var ttL = String(ttVal || '').trim().toLowerCase();
-          if (!mtL || !ttL) return false;
+          if (!mtL) return false;
           if (mtL === MEASUREMENT_TYPE_DEFAULT.annotationValue.toLowerCase() &&
               ttL === TECHNOLOGY_TYPE_DEFAULT.annotationValue.toLowerCase()) return true;
           for (var pIdx = 0; pIdx < MEASUREMENT_TYPE_PATTERNS.length; pIdx++) {
@@ -716,8 +891,7 @@
           return false;
         };
         if (!assay.measurementType || !assay.measurementType.annotationValue ||
-            !assay.technologyType || !assay.technologyType.annotationValue ||
-            !isRegisteredPair(assay.measurementType.annotationValue, assay.technologyType.annotationValue)) {
+            !isRegisteredPair(assay.measurementType.annotationValue, assay.technologyType && assay.technologyType.annotationValue)) {
           var assayProtocolNames = (assay.processSequence || []).map(function(proc) {
             var pid = proc.executesProtocol && proc.executesProtocol['@id'];
             return pid ? protocolNameById[pid] : '';
@@ -1304,24 +1478,63 @@
         collectUsedCharCats(assay.materials);
       });
 
-      // Collect all unit IDs actually used
-      var usedUnitIds = {};
-      function collectUsedUnits(materials) {
-        if (!materials) return;
-        (materials.sources || []).forEach(function(s) {
-          (s.characteristics || []).forEach(function(c) {
-            if (c && c.unit && c.unit['@id']) usedUnitIds[c.unit['@id']] = true;
+      // Hydrate legacy #UserTerm_* unit placeholders across study/assay unitCategories & process parameterValues
+      var hydrateProcessUnits = function(processSeq, targetUnitCategories) {
+        var unitCatById = {};
+        (targetUnitCategories || []).forEach(function(u) {
+          if (u && typeof u === 'object') {
+            hydrateUnitObject(u);
+            if (u['@id']) unitCatById[u['@id']] = u;
+          }
+        });
+        (processSeq || []).forEach(function(proc) {
+          (proc.parameterValues || []).forEach(function(pv) {
+            if (!pv || !pv.unit || typeof pv.unit !== 'object') return;
+            var hit = hydrateUnitObject(pv.unit);
+            if (hit && pv.unit['@id'] && !unitCatById[pv.unit['@id']] && Array.isArray(targetUnitCategories)) {
+              var catEntry = {
+                '@id': pv.unit['@id'],
+                annotationValue: hit.annotationValue,
+                termSource: hit.termSource,
+                termAccession: hit.termAccession
+              };
+              targetUnitCategories.push(catEntry);
+              unitCatById[pv.unit['@id']] = catEntry;
+            }
           });
         });
-        (materials.samples || []).forEach(function(s) {
-          (s.characteristics || []).forEach(function(c) {
-            if (c && c.unit && c.unit['@id']) usedUnitIds[c.unit['@id']] = true;
+      };
+      if (!Array.isArray(study.unitCategories)) study.unitCategories = [];
+      hydrateProcessUnits(study.processSequence, study.unitCategories);
+      (study.assays || []).forEach(function(assay) {
+        if (!Array.isArray(assay.unitCategories)) assay.unitCategories = [];
+        hydrateProcessUnits(assay.processSequence, assay.unitCategories);
+      });
+
+      // Collect all unit IDs actually used (including process parameterValues)
+      var usedUnitIds = {};
+      function collectUsedUnits(materials, processSeq) {
+        if (materials) {
+          (materials.sources || []).forEach(function(s) {
+            (s.characteristics || []).forEach(function(c) {
+              if (c && c.unit && c.unit['@id']) usedUnitIds[c.unit['@id']] = true;
+            });
+          });
+          (materials.samples || []).forEach(function(s) {
+            (s.characteristics || []).forEach(function(c) {
+              if (c && c.unit && c.unit['@id']) usedUnitIds[c.unit['@id']] = true;
+            });
+          });
+        }
+        (processSeq || []).forEach(function(proc) {
+          (proc.parameterValues || []).forEach(function(pv) {
+            if (pv && pv.unit && pv.unit['@id']) usedUnitIds[pv.unit['@id']] = true;
           });
         });
       }
-      collectUsedUnits(study.materials);
+      collectUsedUnits(study.materials, study.processSequence);
       (study.assays || []).forEach(function(assay) {
-        collectUsedUnits(assay.materials);
+        collectUsedUnits(assay.materials, assay.processSequence);
       });
       collectUsedParams(study.processSequence);
       (study.assays || []).forEach(function(assay) {
@@ -1355,6 +1568,11 @@
     // characteristics (e.g. NCBITaxon on an organism characteristic) was
     // wrongly treated as unused and stripped back out right after Fix #10b
     // added it.
+    // Canonicalize bioregistry IRIs, prefix aliases (NCBI -> NCBITaxon, ChEBI -> CHEBI),
+    // and clear orphan termSource fields where termAccession is empty before Fix #26.
+    canonicalizeOntologyAnnotations(data.studies);
+    canonicalizeOntologyAnnotations(data.people);
+
     var usedOntSources = {};
     collectTermSources(data.studies, usedOntSources);
     collectTermSources(data.people, usedOntSources);
@@ -1363,7 +1581,17 @@
     }
     var declaredOntNames = {};
     data.ontologySourceReferences.forEach(function(ref) {
-      if (ref && ref.name) declaredOntNames[ref.name] = true;
+      if (!ref || !ref.name) return;
+      // Canonicalize ontologySourceReferences names & backfill missing file/version/description
+      var canonName = ENRICH_PREFIX_ALIASES[String(ref.name).toLowerCase()] || ref.name;
+      ref.name = canonName;
+      var knownMeta = KNOWN_ONTOLOGY_METADATA[canonName];
+      if (knownMeta) {
+        if (!ref.file) ref.file = knownMeta.file;
+        if (!ref.version) ref.version = knownMeta.version;
+        if (!ref.description) ref.description = knownMeta.description;
+      }
+      declaredOntNames[canonName] = true;
     });
     Object.keys(usedOntSources).forEach(function(name) {
       if (declaredOntNames[name]) return;

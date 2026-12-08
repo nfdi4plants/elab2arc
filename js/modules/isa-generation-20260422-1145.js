@@ -490,16 +490,18 @@
           }
 
           // Characteristic columns are term columns - values must be OntologyAnnotations
-          // If LLM provided term source/accession, use them; otherwise leave empty
-          const valueTermSource = char ? safeString(char.termSource) : "";
-          const valueTermAccession = char ? safeString(char.termAccession) : "";
+          // Sanitize cell-value annotations (strip date/number/category leaks & normalize prefix case)
+          const cleanValOnt = sanitizeValueOntologyAnnotation(charValueStr, char?.termSource, char?.termAccession);
+          const valueTermSource = cleanValOnt.termSource;
+          const valueTermAccession = cleanValOnt.termAccession;
 
           // Check if unit is provided (strip dimensionless pseudo-units like OD600, pH, A260/280)
           const rawUnitStr = char ? safeString(char.unit).trim() : "";
           const unitStr = /^(?:od\s*_?\d*|a\d{3}(?:\s*\/\s*a?\d{3})?|ph|dimensionless|unitless|none|n\/a|[-–—])$/i.test(rawUnitStr) ? "" : rawUnitStr;
           if (unitStr !== '') {
-            // Create unitized cell with OntologyAnnotation for unit
-            const unitOA = new window.arctrl.OntologyAnnotation(unitStr, "", "");
+            // Create unitized cell with OntologyAnnotation for unit (grounded in UO when known)
+            const resolvedCharUnit = resolveUnitOntology(unitStr, char?.unitTermSource, char?.unitTermAccession);
+            const unitOA = new window.arctrl.OntologyAnnotation(resolvedCharUnit.name, resolvedCharUnit.termSource, resolvedCharUnit.termAccession);
             return window.arctrl.CompositeCell.createUnitized(charValueStr, unitOA);
           }
 
@@ -634,17 +636,92 @@
     'g/l': ['gram per liter', 'UO:0000175', 'http://purl.obolibrary.org/obo/UO_0000175']
   };
 
+  const CANONICAL_PREFIX_MAP = {
+    chebi: 'CHEBI', ncbitaxon: 'NCBITaxon', ncbi: 'NCBITaxon', obi: 'OBI', uo: 'UO', efo: 'EFO',
+    ncit: 'NCIT', cob: 'COB', dpbo: 'DPBO', pato: 'PATO', bto: 'BTO',
+    go: 'GO', so: 'SO', edam: 'EDAM', miappe: 'MIAPPE', scoro: 'SCORO', ms: 'MS', chmo: 'CHMO',
+    iao: 'IAO', envo: 'ENVO', po: 'PO', uberon: 'UBERON', pr: 'PR'
+  };
+  const VALUE_BLOCKED_CATEGORY_ACCESSIONS = new Set([
+    'NCIT:C81286', 'NCIT:C25164', 'NCIT:C25341',
+    'NCIT:C25364', 'NCIT:C25404', 'NCIT:C42614',
+    'IAO:0000109', 'OBI:0000181'
+  ]);
+  const DATE_VALUE_RE = /^(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.](?:19|20)?\d{2})$/;
+  const WHOLE_NUMBER_RE = /^[+-]?\d+(?:[.,]\d+)?(?:\s*[-–]\s*\d+(?:[.,]\d+)?)?$/;
+  const LAB_IDENTIFIER_RE = /^(?:(?:sample|tube|well|rep|replicate|plate|lane|run|batch|lot|cat\.?|#)[-_. ]?[A-Za-z0-9-]+|EXP\d+[_-][A-Za-z0-9_-]+|p[A-Z]{2,4}\d+[A-Za-z0-9_-]*|U[A-Z][a-z]?\d+[A-Za-z0-9_-]*|SDY\d+|BioLector[-_]?\d+)$/i;
+
+  function canonicalizeOntologyPrefix(raw) {
+    const s = safeString(raw).trim();
+    if (!s) return '';
+    return CANONICAL_PREFIX_MAP[s.toLowerCase()] || s;
+  }
+
+  function canonicalizeAccessionCase(rawAcc) {
+    const s = safeString(rawAcc).trim();
+    if (!s) return '';
+    const obo = s.match(/^(https?:\/\/purl\.obolibrary\.org\/obo\/)([A-Za-z]+)(_[A-Za-z0-9]+)$/);
+    if (obo) {
+      const pfx = canonicalizeOntologyPrefix(obo[2]);
+      if (pfx === 'EFO') return 'http://www.ebi.ac.uk/efo/EFO' + obo[3];
+      return obo[1] + pfx + obo[3];
+    }
+    // Canonicalize bioregistry.io IRIs to official OBO / EFO / SCORO IRIs
+    const bio = s.match(/^https?:\/\/bioregistry\.io\/([A-Za-z]+):([A-Za-z0-9_]+)$/i);
+    if (bio) {
+      const pfx = canonicalizeOntologyPrefix(bio[1]);
+      if (pfx === 'EFO') return `http://www.ebi.ac.uk/efo/EFO_${bio[2]}`;
+      if (pfx === 'SCORO') return `http://purl.org/spar/scoro/${bio[2]}`;
+      return `http://purl.obolibrary.org/obo/${pfx}_${bio[2]}`;
+    }
+    const curie = s.match(/^([A-Za-z]+):([A-Za-z0-9_]+)$/);
+    if (curie) return canonicalizeOntologyPrefix(curie[1]) + ':' + curie[2];
+    return s;
+  }
+
+  function extractShortCurie(rawAcc) {
+    const s = canonicalizeAccessionCase(rawAcc);
+    const obo = s.match(/\/(?:obo|efo)\/([A-Za-z]+)_([A-Za-z0-9]+)$/);
+    if (obo) return `${obo[1]}:${obo[2]}`;
+    const bio = s.match(/bioregistry\.io\/([A-Za-z]+:[A-Za-z0-9_]+)$/);
+    if (bio) return bio[1];
+    const curie = s.match(/^([A-Za-z]+:[A-Za-z0-9_]+)$/);
+    return curie ? curie[1] : s;
+  }
+
+  /**
+   * Defense-in-depth sanitizer for cell VALUE ontology annotations (never applied to column headers).
+   * Strips category-on-value leaks, orphan termSources without accessions, and accessions on literal
+   * dates, whole-string numbers/ranges, or internal lab/plasmid/tube codes while preserving chemicals
+   * like "2-mercaptoethanol" and "16S rRNA".
+   */
+  function sanitizeValueOntologyAnnotation(rawValue, rawSource, rawAccession) {
+    const val = safeString(rawValue).trim();
+    let src = canonicalizeOntologyPrefix(rawSource);
+    let acc = canonicalizeAccessionCase(rawAccession);
+    // Clear orphan termSource whenever termAccession is empty
+    if (!acc) return { termSource: '', termAccession: '' };
+    if (DATE_VALUE_RE.test(val) || WHOLE_NUMBER_RE.test(val) || LAB_IDENTIFIER_RE.test(val)) {
+      return { termSource: '', termAccession: '' };
+    }
+    const shortCurie = extractShortCurie(acc);
+    if (VALUE_BLOCKED_CATEGORY_ACCESSIONS.has(shortCurie)) {
+      return { termSource: '', termAccession: '' };
+    }
+    if (!src && shortCurie.includes(':')) {
+      src = canonicalizeOntologyPrefix(shortCurie.split(':')[0]);
+    }
+    return { termSource: src, termAccession: acc };
+  }
+
   function resolveUnitOntology(rawUnit, explicitSource = '', explicitAccession = '') {
     const u = safeString(rawUnit).trim();
     if (!u) return { name: '', termSource: '', termAccession: '' };
-    if (explicitSource || explicitAccession) {
-      return { name: u, termSource: safeString(explicitSource), termAccession: safeString(explicitAccession) };
-    }
     // Never mis-ground centrifugal force ("x g" / "× g" / "rcf"), rpm, or dimensionless OD as mass (gram)
     if (/^(?:[\d.]+\s*)?(?:[x×]\s*g|rcf|rpm|od\d*)$/i.test(u)) {
       return { name: u, termSource: '', termAccession: '' };
     }
-    // Distinguish case-sensitive molarity (M, mM, µM, nM, pM) vs length (m, mm, µm, nm, pm)
+    // Prefer verified case-sensitive molarity & STANDARD_UO_UNITS over unverified LLM guesses
     const CASE_SENSITIVE_MOLAR_UO = {
       'M':  'http://purl.obolibrary.org/obo/UO_0000062',
       'mM': 'http://purl.obolibrary.org/obo/UO_0000063',
@@ -661,6 +738,13 @@
     const hit = STANDARD_UO_UNITS[key];
     if (hit) {
       return { name: u, termSource: 'UO', termAccession: hit[2] };
+    }
+    if (explicitSource || explicitAccession) {
+      return {
+        name: u,
+        termSource: canonicalizeOntologyPrefix(explicitSource),
+        termAccession: canonicalizeAccessionCase(explicitAccession)
+      };
     }
     return { name: u, termSource: '', termAccession: '' };
   }
@@ -966,8 +1050,9 @@
                   const unitOA = new window.arctrl.OntologyAnnotation(resolvedUnit.name, resolvedUnit.termSource, resolvedUnit.termAccession);
                   return window.arctrl.CompositeCell.createUnitized(inline.value, unitOA);
                 }
-                // Value without unit - use term cell with OntologyAnnotation
-                const valueOA = new window.arctrl.OntologyAnnotation(paramValue, safeString(param.termSource), safeString(param.termAccession));
+                // Value without unit - use term cell with sanitized OntologyAnnotation
+                const cleanParamOnt = sanitizeValueOntologyAnnotation(paramValue, param.termSource, param.termAccession);
+                const valueOA = new window.arctrl.OntologyAnnotation(paramValue, cleanParamOnt.termSource, cleanParamOnt.termAccession);
                 return window.arctrl.CompositeCell.createTerm(valueOA);
               }
             });
@@ -1017,7 +1102,8 @@
                 const unitOA = new window.arctrl.OntologyAnnotation(resolvedUnit.name, resolvedUnit.termSource, resolvedUnit.termAccession);
                 return window.arctrl.CompositeCell.createUnitized(inline.value, unitOA);
               }
-              const valueOA = new window.arctrl.OntologyAnnotation(factorValue, safeString(factor.termSource), safeString(factor.termAccession));
+              const cleanFacOnt = sanitizeValueOntologyAnnotation(factorValue, factor.termSource, factor.termAccession);
+              const valueOA = new window.arctrl.OntologyAnnotation(factorValue, cleanFacOnt.termSource, cleanFacOnt.termAccession);
               return window.arctrl.CompositeCell.createTerm(valueOA);
             });
 
@@ -1906,6 +1992,7 @@
     uniqueTableName: uniqueTableName,
     reconcileProtocolIO: reconcileProtocolIO,
     resolveUnitOntology: resolveUnitOntology,
+    sanitizeValueOntologyAnnotation: sanitizeValueOntologyAnnotation,
     resolveProtocolInputs: resolveProtocolInputs,
     generateIsaAssayElab2arcWithDatamap: generateIsaAssayElab2arcWithDatamap,
     generateIsaStudy: generateIsaStudy,

@@ -334,47 +334,246 @@ test('runExtractionAgent preserves best draft on repeated malformed tool args an
   const res2 = await AGENT_MOD.runExtractionAgent({
     protocolText: 'Incubate S1 at 37 °C.',
     fetchImpl: async () => ({ ok: false, status: 500 }),
-    maxTurns: 4
+    maxTurns: 4,
+    forceToolLoop: true
   });
   assert.ok(res2.llmData && res2.llmData.protocols.length === 1);
   assert.equal(res2.llmData.protocols[0].name, 'Incubation');
   assert.equal(res2.report.partialReason, 'empty_submit_preserved_cached_draft');
 });
 
-test('P1: MiniMax-M3.1-Flash applies reasoning_split, temperature=0.2, and 24576 max_tokens cap', () => {
+test('Plan A: MiniMax-M3.1-Flash applies reasoning_split, reasoning_effort=low, temperature=0.2, 24576 cap; MiniMax-M4 does NOT force reasoning_effort', () => {
   const w = createLlmWindow(null, 'custom', false);
   assert.equal(w.Elab2ArcLLM.getDefaultMaxTokens('MiniMax-M3.1-Flash'), 24576);
-  const body = { model: 'MiniMax-M3.1-Flash', max_tokens: 65536 };
-  w.Elab2ArcLLM.applyModelThinkingParams(body, 'MiniMax-M3.1-Flash', 'custom', 'oneshot');
-  assert.equal(body.reasoning_split, true);
-  assert.equal(body.temperature, 0.2);
-  assert.equal(body.max_tokens, 24576);
+  const bodyFlash = { model: 'MiniMax-M3.1-Flash', max_tokens: 65536 };
+  w.Elab2ArcLLM.applyModelThinkingParams(bodyFlash, 'MiniMax-M3.1-Flash', 'dataplan', 'hybrid_fast');
+  assert.equal(bodyFlash.reasoning_split, true);
+  assert.equal(bodyFlash.reasoning_effort, 'low');
+  assert.equal(bodyFlash.temperature, 0.2);
+  assert.equal(bodyFlash.max_tokens, 24576);
+
+  const bodyM4 = { model: 'MiniMax-M4', max_tokens: 65536 };
+  w.Elab2ArcLLM.applyModelThinkingParams(bodyM4, 'MiniMax-M4', 'dataplan', 'agentic');
+  assert.equal(bodyM4.reasoning_split, true);
+  assert.equal(bodyM4.reasoning_effort, undefined, 'MiniMax-M4 must not force Flash reasoning_effort');
 });
 
-test('P0: MiniMax-M3.1-Flash uses hybrid_fast 1-turn path with deterministic grounding', async () => {
-  const w = createLlmWindow(null, 'custom', true);
-  let chatCalls = 0, oneshotCalls = 0;
+test('Opus H3 & M5: generic 400 error does not disable MiniMax Flash reasoning_effort; hybrid_fast accepts explicit removeProtocols repair', async () => {
+  // H3: HTTP 400 "context length invalid" must NOT trigger reasoning_effort downgrade or cache 'none'
+  const sentBodies = [];
+  const w = createLlmWindow(async (_url, init) => {
+    sentBodies.push(JSON.parse(init.body));
+    return {
+      ok: false,
+      status: 400,
+      headers: new Map([['content-type', 'application/json']]),
+      clone() { return this; },
+      text: async () => JSON.stringify({ error: { message: 'context length invalid for this request' } })
+    };
+  }, 'custom', true);
+  w.localStorage.setItem('llmCustomModel', 'MiniMax-M3.1-Flash');
+  w.localStorage.setItem('llmCustomEndpoint', 'https://h.dataplan.top/v1/chat/completions');
+  let threw = false;
+  let chatRes = null;
+  try {
+    chatRes = await w.Elab2ArcLLM.chatCompletion({
+      messages: [{ role: 'user', content: 'hi' }],
+      reasoningEffort: 'low',
+      mode: 'hybrid_fast'
+    });
+  } catch (_) {
+    threw = true;
+  }
+  assert.ok(threw || (chatRes && chatRes.error), 'non-reasoning_effort 400 should surface as error without downgrading reasoning_effort');
+  assert.equal(sentBodies.length, 1, 'should not retry reasoning_effort on unrelated 400');
+  assert.equal(sentBodies[0].reasoning_effort, 'low');
+  // Confirm capability cache was NOT poisoned to 'none'
+  const nextBody = { model: 'MiniMax-M3.1-Flash' };
+  w.Elab2ArcLLM.applyModelThinkingParams(nextBody, 'MiniMax-M3.1-Flash', 'custom', 'hybrid_fast');
+  assert.equal(nextBody.reasoning_effort, 'low', 'reasoning_effort cache must remain intact after unrelated 400');
+
+  // M5: hybrid_fast repair with removeProtocols is accepted even when populated param count decreases
+  let callN = 0;
   w.Elab2ArcLLM = {
-    getSelectedProvider: () => 'custom',
+    getSelectedProvider: () => 'dataplan',
     getSelectedModel: () => 'MiniMax-M3.1-Flash',
-    chatCompletion: async () => { chatCalls++; return { content: '', toolCalls: [] }; },
-    callTogetherAI: async () => {
-      oneshotCalls++;
+    chatCompletion: async () => {
+      callN++;
+      if (callN === 1) {
+        return {
+          content: JSON.stringify({
+            samples: [{ name: 'S1', organism: 'E. coli', characteristics: [] }],
+            protocols: [
+              { name: 'Incubation', inputs: ['S1'], outputs: ['S1_out'], parameters: [{ name: 'Temp', value: '37', unit: '°C' }, { name: 'Time', value: '30', unit: 'min' }] },
+              // Bad duplicate protocol with empty name -> triggers hard validation error
+              { name: '', inputs: ['S1_out'], outputs: ['S1_bad'], parameters: [{ name: 'Noise', value: '1', unit: 'mL' }] }
+            ]
+          }),
+          toolCalls: []
+        };
+      }
       return {
-        samples: [{ name: 'S1', characteristics: [] }],
-        protocols: [{ name: 'Incubation', inputs: ['S1'], outputs: ['S1_out'], parameters: [{ name: 'Temperature', value: '37', unit: '°C' }] }]
+        content: JSON.stringify({ removeProtocols: [1] }),
+        toolCalls: []
       };
     }
   };
   const res = await w.Elab2ArcAgent.runExtractionAgent({
-    protocolText: 'Incubate S1 at 37 °C for 2 h in 5 mL medium.',
+    protocolText: 'Incubate S1 at 37 °C for 30 min.',
     fetchImpl: async () => ({ ok: false, status: 500 })
   });
-  assert.equal(oneshotCalls, 1);
-  assert.equal(chatCalls, 0);
-  assert.equal(res.report.mode, 'hybrid_fast');
-  assert.equal(res.report.turns, 1);
+  assert.equal(res.report.repairAccepted, true, 'explicit removeProtocols repair should be accepted despite lower populated param count');
   assert.equal(res.llmData.protocols.length, 1);
+});
+
+test('Plan C: MiniMax-M3.1-Flash hybrid_fast uses chatCompletion with same-prefix 1-turn repair, strict-improvement gate, and materialization', async () => {
+  const w = createLlmWindow(null, 'dataplan', true);
+  const recordedMessages = [];
+  let oneshotCalls = 0;
+  w.Elab2ArcLLM = {
+    getSelectedProvider: () => 'dataplan',
+    getSelectedModel: () => 'MiniMax-M3.1-Flash',
+    chatCompletion: async ({ messages }) => {
+      recordedMessages.push(JSON.parse(JSON.stringify(messages)));
+      if (recordedMessages.length === 1) {
+        // Turn 1: emits 0-parameter stub on a measured protocol -> triggers 1-turn surgical repair
+        return {
+          content: JSON.stringify({
+            samples: [{ name: 'S1', organism: 'Escherichia coli', characteristics: [] }],
+            protocols: [{ name: 'Incubation', inputs: ['S1'], outputs: ['S1_out'], parameters: [] }]
+          }),
+          toolCalls: [],
+          usage: { prompt_tokens: 500, completion_tokens: 80 }
+        };
+      }
+      // Turn 2: surgical patch adding the missing parameters
+      return {
+        content: JSON.stringify({
+          patchProtocols: [{
+            index: 0,
+            addParameters: [
+              { name: 'Temperature', value: '37', unit: '°C' },
+              { name: 'Duration', value: '30', unit: 'min' },
+              { name: 'Volume', value: '50', unit: 'mL' },
+              { name: 'Speed', value: '200', unit: 'rpm' },
+              { name: 'Concentration', value: '120', unit: 'ng/µL' }
+            ]
+          }]
+        }),
+        toolCalls: [],
+        usage: { prompt_tokens: 700, prompt_tokens_details: { cached_tokens: 490 }, completion_tokens: 60 }
+      };
+    },
+    callTogetherAI: async () => { oneshotCalls++; return null; }
+  };
+  const proto = 'Protocol: Inoculate S1 (Escherichia coli K-12) in 50 mL LB medium and incubate at 37 °C for 30 min at 200 rpm. ' +
+    'Harvest cells by centrifugation, resuspend in 10 µL elution buffer, measure DNA concentration (120 ng/µL), and dilute to 500 µL before reading absorbance at 600 nm.';
+  const res = await w.Elab2ArcAgent.runExtractionAgent({
+    protocolText: proto,
+    fetchImpl: async () => ({ ok: false, status: 500 })
+  });
+  assert.equal(oneshotCalls, 0);
+  assert.equal(recordedMessages.length, 2, 'should run 1 extraction + 1 surgical repair');
+  // Verify exact prefix preserved for server-side prompt caching
+  assert.deepEqual(recordedMessages[1][0], recordedMessages[0][0]);
+  assert.deepEqual(recordedMessages[1][1], recordedMessages[0][1]);
+  assert.equal(res.report.mode, 'hybrid_fast');
+  assert.equal(res.report.turns, 2);
+  assert.equal(res.report.repairAccepted, true);
+  assert.equal(res.llmData.protocols[0].parameters.length, 5);
+});
+
+test('Plan C: ontology_batch_search handles strings/objects/pipes with per-query budget & applyDraftPatch resolves pre-patch indices + cascades sample renames', async () => {
+  const w = createLlmWindow(null, 'custom', true);
+  const agent = w.Elab2ArcAgent;
+  agent.clearOlsCache();
+
+  const mockFetch = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ([
+      { Accession: 'NCBITaxon:562', FK_Ontology: 'NCBITAXON', Name: 'Escherichia coli', IsObsolete: false, Description: '' }
+    ])
+  });
+
+  // Pipe-delimited string with budget cap = 2
+  const bRes = await agent.ontologyBatchSearch('Escherichia coli|CCCP|glucose', { fetchImpl: mockFetch, budgetRemaining: 2 });
+  assert.equal(bRes.ok, true);
+  assert.equal(bRes.executedQueries, 2);
+  assert.equal(bRes.truncatedByBudget, true);
+
+  // applyDraftPatch: pre-patch index resolution + sample rename cascade + removeProtocols last
+  const base = {
+    samples: [{ name: 'OldSample', organism: 'E. coli', characteristics: [] }],
+    protocols: [
+      { name: 'Bogus', inputs: ['OldSample'], outputs: ['B1'], parameters: [] },
+      { name: 'Culture', inputs: ['OldSample'], outputs: ['C1'], parameters: [{ name: 'Temp', value: '37', unit: '°C' }, { name: 'Noise', value: 'x', unit: '' }] }
+    ]
+  };
+  const { patched, appliedPatches, rejectedPatches, hasExplicitRemoval } = agent.applyDraftPatch(base, {
+    patchSamples: [{ index: 0, newName: 'S_Renamed' }],
+    patchProtocols: [{ index: 1, removeParameters: ['Noise'], addParameters: [{ name: 'Time', value: '16', unit: 'h' }] }],
+    removeProtocols: [0]
+  });
+  assert.equal(rejectedPatches.length, 0);
+  assert.ok(appliedPatches >= 3);
+  assert.equal(hasExplicitRemoval, true);
+  assert.equal(patched.samples[0].name, 'S_Renamed');
+  assert.equal(patched.protocols.length, 1);
+  assert.equal(patched.protocols[0].name, 'Culture');
+  assert.deepEqual(Array.from(patched.protocols[0].inputs), ['S_Renamed'], 'sample rename cascaded into protocol inputs');
+  assert.deepEqual(Array.from(patched.protocols[0].parameters.map(p => p.name)), ['Temp', 'Time']);
+
+  // protocol_inspect_structure wraps table rows in UNTRUSTED markers
+  const cleaned = agent.cleanProtocolTextForExtraction('data:image/png;base64,AAAA\n\n\n\n| Sample | Conc (mM) |\n|---|---|\n| S1 | 10 |\n| S2 | 20 |\n| S3 | 30 |');
+  assert.ok(!cleaned.includes('base64,AAAA'));
+  const tbls = agent.extractSourceTables(cleaned);
+  const insp = agent.inspectProtocolStructure(tbls, cleaned, { tableId: 'T1', rowStart: 1, rowLimit: 2 });
+  assert.equal(insp.ok, true);
+  assert.equal(insp.rowCountReturned, 2);
+  assert.ok(insp.rowsBlock.includes('BEGIN UNTRUSTED TABLE DATA'));
+  assert.ok(insp.rowsBlock.includes('END UNTRUSTED TABLE DATA'));
+});
+
+test('Plan C: one-shot draft passes through materializeAndNormalizeDraft + isa-generation resolveProtocolInputs without conflict', () => {
+  const w = createLlmWindow(null, 'custom', true);
+  const isaSrc = fs.readFileSync(path.join(APP_JS, 'modules', 'isa-generation-20260422-1145.js'), 'utf8');
+  w.eval(isaSrc);
+  const draft = {
+    samples: [{ name: 'S1', organism: 'E. coli', characteristics: [] }, { name: 'S2', organism: 'E. coli', characteristics: [] }],
+    protocols: [
+      { name: 'Culture', inputs: ['S1', 'S2'], outputs: ['S1_cult', 'S2_cult'], parameters: [{ name: 'Temperature', value: '37', unit: '°C' }] },
+      { name: 'Harvest', inputs: [], outputs: [], parameters: [{ name: 'Speed', value: '4000', unit: 'rpm' }] }
+    ]
+  };
+  w.Elab2ArcAgent.materializeAndNormalizeDraft(draft, []);
+  assert.deepEqual(Array.from(draft.protocols[1].inputs), ['S1_cult', 'S2_cult']);
+  assert.equal(draft.protocols[1].outputs.length, 2);
+  const resolved = w.Elab2ArcISA.resolveProtocolInputs(draft);
+  assert.deepEqual(Array.from(resolved[0]), ['S1', 'S2']);
+  assert.deepEqual(Array.from(resolved[1]), ['S1_cult', 'S2_cult']);
+
+  // Table header unit parser + HTML &nbsp; decoding + uniform-array collapse
+  const htmlTbl = '<table><tr><th>sample&nbsp;</th><th>ng/µl</th><th>volume in µl</th><th>ng DNA</th><th>OD 600 ( Tecan measurement )</th></tr><tr><td>S1</td><td>45.0</td><td>11</td><td>495</td><td>0.72</td></tr></table>';
+  const tbls = w.Elab2ArcAgent.extractSourceTables(htmlTbl);
+  assert.equal(tbls.length, 1);
+  assert.equal(tbls[0].headers[0].name, 'sample');
+  assert.equal(tbls[0].headers[1].unit, 'ng/µl');
+  assert.equal(tbls[0].headers[2].unit, 'µl');
+  assert.equal(tbls[0].headers[3].unit, 'ng');
+  assert.equal(tbls[0].headers[4].unit, '', 'prose parenthetical (Tecan measurement) must NOT become a unit');
+
+  const mismatchDraft = {
+    samples: [{ name: 'A' }, { name: 'B' }, { name: 'C' }],
+    protocols: [{
+      name: 'Digest',
+      inputs: ['A', 'B', 'C'],
+      outputs: ['A_d', 'B_d', 'C_d'],
+      parameters: [{ name: 'gDNA volume', value: ['15', '15', '15', '15', '15', '15', '15'], unit: 'µL' }]
+    }]
+  };
+  w.Elab2ArcAgent.materializeAndNormalizeDraft(mismatchDraft, []);
+  assert.equal(mismatchDraft.protocols[0].parameters[0].value, '15', 'uniform array with mismatched rowCount collapses to scalar');
 });
 
 test('P2: validateLlmDataDraft rejects 0-parameter stubs and warns on missing physical units', () => {

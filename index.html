@@ -20,7 +20,7 @@ video {
 }
   </style>
   <link href="./css/bootstrap.min.css?v=20260505" rel="stylesheet">
-  <link href="./css/custom0929.css?v=20261205g" rel="stylesheet" />
+  <link href="./css/custom0929.css?v=20261208a" rel="stylesheet" />
   <link href="./css/bs5-intro-tour.css?v=20260505" rel="stylesheet" />
   <link href="./css/MEMfsGUI0929.css?v=20261205e" rel="stylesheet" />
   <link href="./css/elabGUI1305.css?v=20261205f" rel="stylesheet" />
@@ -821,7 +821,7 @@ video {
               </li>
               <li>
                 <button type="button" class="dropdown-item" id="dmpAuditBtn" onclick="openDmpAuditModal()">
-                  📋 DMP &amp; FAIR Audit
+                  📊 FAIR Evaluation
                 </button>
               </li>
               <li>
@@ -1135,9 +1135,9 @@ video {
             <div class="card arc-next-step-card">
               <div class="card-body d-flex flex-column">
                 <h6 class="card-title fw-semibold mb-1">Check FAIRness</h6>
-                <p class="card-text small text-muted flex-grow-1">Run a DataPLAN DMP &amp; FAIR compliance audit on your converted ARC.</p>
+                <p class="card-text small text-muted flex-grow-1">Evaluate your converted ARC across 15 RDA FAIR indicators and inspect the Before &rarr; After FAIR improvement.</p>
                 <div>
-                  <button type="button" class="btn btn-sm btn-outline-success" id="postConvCheckFairBtn" onclick="openDmpAuditModal()">Run check</button>
+                  <button type="button" class="btn btn-sm btn-outline-success" id="postConvCheckFairBtn" onclick="openDmpAuditModal()">Run FAIR check</button>
                 </div>
               </div>
             </div>
@@ -1818,52 +1818,62 @@ video {
       </div>
     </div>
 
-    <!-- DataPLAN DMP & FAIR Compliance Modal (Browser-First -> https://mcp.dataplan.top/mcp) -->
+    <!-- Multi-Layer ARC FAIR Evaluation Modal (Before -> After RDA FAIR Improvement; DMP integration hidden) -->
     <div class="modal fade" id="dmpAuditModal" tabindex="-1" aria-labelledby="dmpAuditModalLabel" aria-hidden="true">
       <div class="modal-dialog modal-xl modal-fullscreen-lg-down modal-dialog-scrollable">
         <div class="modal-content">
           <div class="modal-header">
-            <h1 class="modal-title fs-5" id="dmpAuditModalLabel">📋 DataPLAN DMP &amp; FAIR Compliance Audit</h1>
+            <h1 class="modal-title fs-5" id="dmpAuditModalLabel">📊 ARC FAIR Evaluation (Before &rarr; After)</h1>
             <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
           </div>
           <div class="modal-body">
             <div class="row g-2 align-items-end mb-3 pb-2 border-bottom">
               <div class="col-12 col-md-5">
-                <label for="dmpMcpUrlInput" class="form-label small mb-1">DataPLAN MCP Endpoint (direct browser CORS, zero credentials sent)</label>
-                <input type="url" class="form-control form-control-sm" id="dmpMcpUrlInput" value="https://mcp.dataplan.top/mcp" />
-              </div>
-              <div class="col-12 col-sm-6 col-md-3">
-                <label for="dmpAuditModeSelect" class="form-label small mb-1">Audit Mode</label>
-                <select class="form-select form-select-sm" id="dmpAuditModeSelect">
-                  <option value="full" selected>Full (SwateDB + OLS4)</option>
-                  <option value="fast">Fast (structural only)</option>
+                <label for="fairBaselineSelect" class="form-label small fw-semibold mb-1">Raw Input Baseline (Before Conversion)</label>
+                <select class="form-select form-select-sm" id="fairBaselineSelect">
+                  <option value="auto" selected>Auto-detect from ARC metadata</option>
+                  <option value="elabftw_freetext">eLabFTW free-text entry (6.7% baseline)</option>
+                  <option value="protocols_text">Plain-text / Markdown lab notes (3.3% baseline)</option>
+                  <option value="eln_rocrate">.eln RO-Crate archive (43.3% baseline)</option>
+                  <option value="kadi4mat_api">Kadi4Mat REST API record (50.0% baseline)</option>
                 </select>
               </div>
-              <div class="col-12 col-sm-6 col-md-4">
-                <label for="dmpTemplateSelect" class="form-label small mb-1">Funder Template (for DMP Sync)</label>
-                <select class="form-select form-select-sm" id="dmpTemplateSelect">
-                  <option value="horizon_europe" selected>Horizon Europe</option>
-                  <option value="dfg-dmp">DFG (German Research Foundation)</option>
-                  <option value="bmbf-dmp">BMBF</option>
-                  <option value="bmel-dmp">BMEL</option>
-                  <option value="NSF-dmp">NSF</option>
-                  <option value="BBSRC-dmp">BBSRC</option>
-                  <option value="msca-dmp">MSCA</option>
-                  <option value="practical-guide">Science Europe Practical Guide</option>
-                  <option value="rdmo-dmp">RDMO XML</option>
-                </select>
+              <div class="col-12 col-md-7">
+                <div class="small text-muted">
+                  Runs 100% locally in your browser: Layer 1 ISA-JSON structural check, Layer 2 DataPLANT ARC 2.0 &amp; <code>invenio@3.2.0</code> readiness, and Layer 3 15-indicator RDA FAIR Data Maturity (Before &rarr; After).
+                </div>
               </div>
             </div>
+            <!-- DataPLAN DMP integration controls hidden for now -->
+            <div class="d-none" data-dmp-hidden="true" aria-hidden="true">
+              <input type="url" class="form-control form-control-sm" id="dmpMcpUrlInput" value="https://mcp.dataplan.top/mcp" />
+              <select class="form-select form-select-sm" id="dmpAuditModeSelect">
+                <option value="full" selected>Full (SwateDB + OLS4)</option>
+                <option value="fast">Fast (structural only)</option>
+              </select>
+              <select class="form-select form-select-sm" id="dmpTemplateSelect">
+                <option value="horizon_europe" selected>Horizon Europe</option>
+                <option value="dfg-dmp">DFG (German Research Foundation)</option>
+                <option value="bmbf-dmp">BMBF</option>
+                <option value="bmel-dmp">BMEL</option>
+                <option value="NSF-dmp">NSF</option>
+                <option value="BBSRC-dmp">BBSRC</option>
+                <option value="msca-dmp">MSCA</option>
+                <option value="practical-guide">Science Europe Practical Guide</option>
+                <option value="rdmo-dmp">RDMO XML</option>
+              </select>
+            </div>
             <div id="dmpAuditBody">
-              <p class="text-muted small mb-0">Select an ARC, then run a FAIR &amp; Minimal-Information audit against <code>resources/dmp/dataplan.json</code> or draft/merge a DMP into your ARC directly from the browser. Only a PII-safe structural ISA profile is sent to DataPLAN MCP — your eLabFTW and DataHUB tokens never leave the browser.</p>
+              <p class="text-muted small mb-0">Select an ARC, then run the 3-layer FAIR evaluation to inspect ISA structure, ARC 2.0 / Invenio readiness, and the Before &rarr; After FAIR improvement across all 15 RDA FAIR indicators.</p>
             </div>
           </div>
           <div class="modal-footer flex-wrap gap-2">
             <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
-            <button type="button" class="btn btn-outline-secondary btn-sm" id="dmpCopyFeedbackBtn" onclick="copyAgentFeedbackJson()" disabled title="Copy redacted JSON summary for Claude Code, Codex, Antigravity, or ChatGPT">📋 Copy Feedback JSON</button>
-            <button type="button" class="btn btn-outline-primary btn-sm" id="dmpRunAuditBtn" onclick="runDmpFairAudit()">🔍 Run FAIR &amp; MI Audit</button>
-            <button type="button" class="btn btn-outline-success btn-sm" id="dmpSyncBtn" onclick="syncDmpIntoArc()">📝 Draft / Sync DMP to ARC</button>
-            <button type="button" class="btn btn-success btn-sm" id="dmpCommitPushBtn" onclick="pushSyncedDmpToArc()" disabled>🚀 Commit &amp; Push DMP</button>
+            <button type="button" class="btn btn-outline-secondary btn-sm" id="dmpCopyFeedbackBtn" onclick="copyAgentFeedbackJson()" disabled title="Copy FAIR evaluation report JSON">📋 Copy FAIR JSON</button>
+            <button type="button" class="btn btn-outline-secondary btn-sm" id="fairDownloadJsonBtn" onclick="downloadFairReportJson()" disabled title="Download FAIR evaluation report JSON">📥 Download JSON</button>
+            <button type="button" class="btn btn-primary btn-sm" id="dmpRunAuditBtn" onclick="runDmpFairAudit()">🔍 Run FAIR Evaluation</button>
+            <button type="button" class="btn btn-outline-success btn-sm d-none" data-dmp-hidden="true" id="dmpSyncBtn" onclick="syncDmpIntoArc()">📝 Draft / Sync DMP to ARC</button>
+            <button type="button" class="btn btn-success btn-sm d-none" data-dmp-hidden="true" id="dmpCommitPushBtn" onclick="pushSyncedDmpToArc()" disabled>🚀 Commit &amp; Push DMP</button>
           </div>
         </div>
       </div>
@@ -2102,9 +2112,9 @@ video {
   <script src="./js/modules/sync-state-20261130.js?v=20261204d" type="text/javascript" charset="utf-8"></script>
   <!-- Pushes to the DataHUB without ever forcing: a rejected push is merged and retried -->
   <script src="./js/modules/git-safe-push-20261130.js?v=20261130" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/isa-generation-20260422-1145.js?v=20261208" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/isa-enrichment-20260504.js?v=20261208" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/llm-service20260504.js?v=20261208" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/isa-generation-20260422-1145.js?v=20261208c" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/isa-enrichment-20260504.js?v=20261208c" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/llm-service20260504.js?v=20261208c" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/extra-fields-handler.js?v=20261205a" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/git-lfs-service.js?v=20260825" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/arc-skeleton-service.js?v=20260821" type="text/javascript" charset="utf-8"></script>
@@ -2112,9 +2122,10 @@ video {
 
   <!-- Multi-ELN & alternative input plugins (Kadi4Mat API, .eln RO-Crate, vault/file upload) -->
   <script src="./js/modules/eln-adapter-20261201.js?v=20261201" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/arc-agent-20261202.js?v=20261208" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/arc-agent-20261202.js?v=20261208c" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/agent-ui.js?v=20261204c" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/dataplan-dmp-bridge.js?v=20261205a" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/fair-evaluator.js?v=20261208c" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/edge-ocr-20261202.js?v=20261202" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/alt-input-parsers-20260730.js?v=20261202" type="text/javascript" charset="utf-8"></script>
   <script src="./js/modules/alt-input-convert-20260730.js?v=20261205a" type="text/javascript" charset="utf-8"></script>
@@ -2127,7 +2138,7 @@ video {
   <script src="./js/modules/ui-redesign-controller.js?v=20261207d" type="text/javascript" charset="utf-8"></script>
 
   <!-- Main application core -->
-  <script src="./js/elab2arc-core20260504.js?v=20261207b" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/elab2arc-core20260504.js?v=20261208c" type="text/javascript" charset="utf-8"></script>
 
   <!-- vis-network for LLM process graph visualization -->
   <script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js?v=20260505"></script>

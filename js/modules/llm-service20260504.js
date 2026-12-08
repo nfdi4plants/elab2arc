@@ -1557,8 +1557,8 @@ Extract and return ONLY a JSON object (no markdown, no explanation) with this st
           "category": "Characteristic category (e.g., age, strain, tissue type, genotype, treatment, location, collection date)",
           "value": "Characteristic value (actual value, not a description)",
           "unit": "Unit if applicable (e.g., years, °C, mg/L) or empty string",
-          "termSource": "Ontology source (e.g., NCBITaxon for organisms/strains, NCIT, OBI, EFO) or empty string if unknown",
-          "termAccession": "Ontology term ID (e.g., NCBITaxon:562 for E. coli, NCBITaxon:9606 for human) or empty string if unknown"
+          "termSource": "Ontology source (ONLY if verified by a lookup tool; otherwise empty string — never guess from memory or attach to dates/lab names)",
+          "termAccession": "Ontology term ID (ONLY if verified by a lookup tool; otherwise empty string — never guess from memory or attach to dates/lab names)"
         }
       ]
     }
@@ -1720,7 +1720,7 @@ ${chunks.length > 1 ? 'NOTE: This is part of a larger protocol, extract what you
 - {"name": "Minimum read length", "value": "50", "unit": "bp", "description": "Threshold for read trimming"}
 - {"name": "DNA concentration", "value": ["12.1", "15.4", "9.8"], "unit": "ng/µl", "description": "Qubit reading per library (one per row)"}
 
-Note: Parameters are stored as free text with units combined (e.g., "37 °C"), not as ontology terms.
+Note: Keep numeric values in "value" and their unit separately in "unit" (e.g., "value": "37", "unit": "°C") so ISA-Tab generates proper Unitized cells.
 
 **Good protocol linking**:
 - Protocol 1: inputs: ["Raw sequencing data"], outputs: ["Quality report", "Trimmed reads"]
@@ -1728,16 +1728,17 @@ Note: Parameters are stored as free text with units combined (e.g., "37 °C"), n
 - Protocol 3: inputs: ["Assembled contigs"], outputs: ["Annotated genomes"]
 
 **Good sample extraction with characteristics**:
-Sample with location and collection date:
+Sample with location and collection date (leave termSource/termAccession empty for dates, lab names, strain codes, or any unverified term — never attach category IDs to literal values):
 - {"name": "Sample_1", "organism": "Escherichia coli", "characteristics": [
-    {"category": "strain", "value": "K-12", "unit": "", "termSource": "NCBITaxon", "termAccession": "NCBITaxon:83333"},
-    {"category": "Location", "value": "Lab A", "unit": "", "termSource": "NCIT", "termAccession": "NCIT:C25341"},
-    {"category": "Collection Date", "value": "2024-01-15", "unit": "", "termSource": "NCIT", "termAccession": "NCIT:C81286"}
+    {"category": "Organism", "value": "Escherichia coli", "unit": "", "termSource": "NCBITaxon", "termAccession": "NCBITaxon:562"},
+    {"category": "strain", "value": "K-12", "unit": "", "termSource": "", "termAccession": ""},
+    {"category": "Location", "value": "Lab A", "unit": "", "termSource": "", "termAccession": ""},
+    {"category": "Collection Date", "value": "2024-01-15", "unit": "", "termSource": "", "termAccession": ""}
   ]}
 
 Sample with treatment:
 - {"name": "Sample_2", "organism": "Mus musculus", "characteristics": [
-    {"category": "age", "value": "8", "unit": "weeks", "termSource": "UO", "termAccession": "UO:0000034"},
+    {"category": "age", "value": "8", "unit": "weeks", "termSource": "", "termAccession": ""},
     {"category": "treatment", "value": "Drug X", "unit": "mg/kg", "termSource": "", "termAccession": ""}
   ]}
 
@@ -1915,11 +1916,36 @@ Return ONLY valid JSON, no additional text.`;
             };
 
             let fetchResponse = await sendRequest(requestBody);
-            if (useJsonResponseFormat && (fetchResponse.status === 400 || fetchResponse.status === 422)) {
-              console.warn(`[Datamap LLM] Provider rejected response_format (HTTP ${fetchResponse.status}), retrying without response_format`);
-              useJsonResponseFormat = false;
-              delete requestBody.response_format;
-              fetchResponse = await sendRequest(requestBody);
+            if (fetchResponse && (fetchResponse.status === 400 || fetchResponse.status === 422) && (useJsonResponseFormat || requestBody.reasoning_effort)) {
+              const errClone = typeof fetchResponse.clone === 'function' ? fetchResponse.clone() : null;
+              const errText = errClone ? await errClone.text().catch(() => '') : '';
+              let errParam = '';
+              try { errParam = String(JSON.parse(errText)?.error?.param || '').toLowerCase(); } catch (_) {}
+              let retried = false;
+              let pendingCap = null;
+              if (requestBody.reasoning_effort && (errParam === 'reasoning_effort' || /reasoning[_ ]?effort/i.test(errText))) {
+                const capKey = getReasoningEffortCapKey(provider, model);
+                if (requestBody.reasoning_effort === 'minimal') {
+                  pendingCap = { key: capKey, val: 'low' };
+                  requestBody.reasoning_effort = 'low';
+                } else {
+                  pendingCap = { key: capKey, val: 'none' };
+                  delete requestBody.reasoning_effort;
+                }
+                retried = true;
+              }
+              if (useJsonResponseFormat && (!retried || errParam === 'response_format' || /response_format|json_object/i.test(errText))) {
+                console.warn(`[Datamap LLM] Provider rejected response_format (HTTP ${fetchResponse.status}), retrying without response_format`);
+                useJsonResponseFormat = false;
+                delete requestBody.response_format;
+                retried = true;
+              }
+              if (retried) {
+                fetchResponse = await sendRequest(requestBody);
+                if (fetchResponse && fetchResponse.ok && pendingCap) {
+                  providerReasoningEffortCaps.set(pendingCap.key, pendingCap.val);
+                }
+              }
             }
             return fetchResponse;
           }, selectedModel, 3, 2000); // Start with selected model, 3 retries, 2s delay
@@ -2364,12 +2390,20 @@ Return ONLY valid JSON, no additional text.`;
     return { temperature: 0.2 };
   }
 
+  // Per-(provider|model) cache of reasoning_effort support discovered via HTTP 400 fallback
+  // Values: 'low' (downgraded from minimal) or 'none' (provider rejects reasoning_effort)
+  const providerReasoningEffortCaps = new Map();
+
+  function getReasoningEffortCapKey(provider, model) {
+    return `${String(provider || '').toLowerCase()}|${String(model || '').toLowerCase()}`;
+  }
+
   /**
    * Apply model-specific thinking/reasoning budget controls in both one-shot and
    * agentic modes. Applied unconditionally across all providers for Kimi and GLM
    * models so large protocols never overflow max_tokens in unbounded reasoning.
    */
-  function applyModelThinkingParams(requestBody, model, provider, mode = 'agentic') {
+  function applyModelThinkingParams(requestBody, model, provider, mode = 'agentic', opts = {}) {
     const m = String(model || '').toLowerCase();
     const isLocalOrCustom = isLocalOrCustomProvider(provider);
 
@@ -2392,8 +2426,17 @@ Return ONLY valid JSON, no additional text.`;
       // reasoning_split:true separates reasoning into reasoning_details.
       requestBody.reasoning_split = true;
       requestBody.temperature = 0.2;
-      if (m.includes('flash') && (!requestBody.max_tokens || requestBody.max_tokens > 24576)) {
-        requestBody.max_tokens = 24576;
+      if (m.includes('flash')) {
+        // Gate reasoning_effort specifically to MiniMax Flash (probed live on h.dataplan.top:
+        // 'low' cuts reasoning tokens ~5x; 'minimal' cuts to 0). Do NOT force on MiniMax-M4.
+        const cap = providerReasoningEffortCaps.get(getReasoningEffortCapKey(provider, model));
+        if (cap !== 'none') {
+          const requested = opts && opts.reasoningEffort ? String(opts.reasoningEffort).toLowerCase() : 'low';
+          requestBody.reasoning_effort = (requested === 'minimal' && cap !== 'low') ? 'minimal' : 'low';
+        }
+        if (!requestBody.max_tokens || requestBody.max_tokens > 24576) {
+          requestBody.max_tokens = 24576;
+        }
       }
       return requestBody;
     }
@@ -2428,6 +2471,9 @@ Return ONLY valid JSON, no additional text.`;
       toolChoice = 'auto',
       maxTokens,
       temperature,
+      responseFormat,
+      reasoningEffort,
+      mode = 'agentic',
       signal,
       streamContainerId,
       onStreamDelta
@@ -2471,45 +2517,88 @@ Return ONLY valid JSON, no additional text.`;
           max_tokens: maxTokens || defaultAgentMax,
           temperature: temperature !== undefined ? temperature : sampling.temperature,
           stream: true,
+          stream_options: { include_usage: true },
           messages: messages
         };
         if (temperature === undefined) {
           if (sampling.top_p !== undefined) requestBody.top_p = sampling.top_p;
           if (sampling.repetition_penalty !== undefined) requestBody.repetition_penalty = sampling.repetition_penalty;
         }
-        applyModelThinkingParams(requestBody, model, provider, 'agentic');
+        applyModelThinkingParams(requestBody, model, provider, mode, { reasoningEffort });
         if (Array.isArray(tools) && tools.length > 0) {
           requestBody.tools = tools;
           requestBody.tool_choice = toolChoice || 'auto';
+        } else if (responseFormat && typeof responseFormat === 'object') {
+          requestBody.response_format = responseFormat;
         }
 
-        const abortController = new AbortController();
-        const timeoutId = setTimeout(() => abortController.abort(), REQUEST_TIMEOUT_MS);
-        const onExternalAbort = () => abortController.abort();
-        if (signal) {
-          if (signal.aborted) abortController.abort();
-          else signal.addEventListener('abort', onExternalAbort, { once: true });
-        }
-        try {
-          return await fetch(endpoint, {
-            method: 'POST',
-            headers: headers,
-            body: JSON.stringify(requestBody),
-            signal: abortController.signal
-          });
-        } catch (fetchError) {
-          if (fetchError.name === 'AbortError' || signal?.aborted) {
-            const err = new Error(signal?.aborted
-              ? 'Agent request cancelled by user'
-              : `Request to ${new URL(endpoint).host} timed out after ${REQUEST_TIMEOUT_MS / 1000}s`);
-            if (signal?.aborted) err.isUserAbort = true;
-            throw err;
+        const sendOnce = async (bodyObj) => {
+          const abortController = new AbortController();
+          const timeoutId = setTimeout(() => abortController.abort(), REQUEST_TIMEOUT_MS);
+          const onExternalAbort = () => abortController.abort();
+          if (signal) {
+            if (signal.aborted) abortController.abort();
+            else signal.addEventListener('abort', onExternalAbort, { once: true });
           }
-          throw fetchError;
-        } finally {
-          clearTimeout(timeoutId);
-          if (signal) signal.removeEventListener('abort', onExternalAbort);
+          try {
+            return await fetch(endpoint, {
+              method: 'POST',
+              headers: headers,
+              body: JSON.stringify(bodyObj),
+              signal: abortController.signal
+            });
+          } catch (fetchError) {
+            if (fetchError.name === 'AbortError' || signal?.aborted) {
+              const err = new Error(signal?.aborted
+                ? 'Agent request cancelled by user'
+                : `Request to ${new URL(endpoint).host} timed out after ${REQUEST_TIMEOUT_MS / 1000}s`);
+              if (signal?.aborted) err.isUserAbort = true;
+              throw err;
+            }
+            throw fetchError;
+          } finally {
+            clearTimeout(timeoutId);
+            if (signal) signal.removeEventListener('abort', onExternalAbort);
+          }
+        };
+
+        let resp = await sendOnce(requestBody);
+        // Provider compatibility 400 fallback: downgrade reasoning_effort ('minimal' -> 'low' -> omitted),
+        // drop stream_options or response_format ONLY when explicitly named in the error, and cache capability ONLY after retry succeeds.
+        if (resp && (resp.status === 400 || resp.status === 422) && (requestBody.reasoning_effort || requestBody.response_format || requestBody.stream_options)) {
+          const errClone = typeof resp.clone === 'function' ? resp.clone() : null;
+          const errPreview = errClone ? await errClone.text().catch(() => '') : '';
+          let errParam = '';
+          try { errParam = String(JSON.parse(errPreview)?.error?.param || '').toLowerCase(); } catch (_) {}
+          let retried = false;
+          let pendingCap = null;
+          if (requestBody.reasoning_effort && (errParam === 'reasoning_effort' || /reasoning[_ ]?effort/i.test(errPreview))) {
+            const capKey = getReasoningEffortCapKey(provider, model);
+            if (requestBody.reasoning_effort === 'minimal') {
+              pendingCap = { key: capKey, val: 'low' };
+              requestBody.reasoning_effort = 'low';
+            } else {
+              pendingCap = { key: capKey, val: 'none' };
+              delete requestBody.reasoning_effort;
+            }
+            retried = true;
+          }
+          if (requestBody.stream_options && (errParam === 'stream_options' || /stream_options|include_usage/i.test(errPreview))) {
+            delete requestBody.stream_options;
+            retried = true;
+          }
+          if (requestBody.response_format && (errParam === 'response_format' || /response_format|json_object/i.test(errPreview))) {
+            delete requestBody.response_format;
+            retried = true;
+          }
+          if (retried) {
+            resp = await sendOnce(requestBody);
+            if (resp && resp.ok && pendingCap) {
+              providerReasoningEffortCaps.set(pendingCap.key, pendingCap.val);
+            }
+          }
         }
+        return resp;
       }, selectedModel, 2, 2000);
       response = resObj.response;
       usedModel = resObj.model;
@@ -2555,6 +2644,7 @@ Return ONLY valid JSON, no additional text.`;
     let content = '';
     let reasoningChars = 0;
     let finishReason = null;
+    let usage = null;
     const toolCallMap = new Map();
 
     const finalizeToolCalls = (rawList) => {
@@ -2597,6 +2687,10 @@ Return ONLY valid JSON, no additional text.`;
       const msg = choice?.message || {};
       content = typeof msg.content === 'string' ? msg.content : '';
       reasoningChars = typeof msg.reasoning_content === 'string' ? msg.reasoning_content.length : 0;
+      if (!reasoningChars && Array.isArray(msg.reasoning_details)) {
+        reasoningChars = msg.reasoning_details.reduce((s, d) => s + String(d?.text || '').length, 0);
+      }
+      if (data?.usage && typeof data.usage === 'object') usage = data.usage;
       finishReason = choice?.finish_reason || null;
       const rawCalls = Array.isArray(msg.tool_calls) ? msg.tool_calls.map((tc, idx) => ({
         id: tc.id || `call_${idx + 1}`,
@@ -2612,6 +2706,7 @@ Return ONLY valid JSON, no additional text.`;
         toolCalls: finalizeToolCalls(rawCalls),
         finishReason,
         model: usedModel,
+        usage,
         toolsUnsupported: false
       };
     }
@@ -2730,6 +2825,7 @@ Return ONLY valid JSON, no additional text.`;
         if (!dataPayload || dataPayload === '[DONE]') continue;
         try {
           const data = JSON.parse(dataPayload);
+          if (data.usage && typeof data.usage === 'object') usage = data.usage;
           const choice = data.choices?.[0];
           const delta = choice?.delta || choice?.message || {};
           if (choice?.finish_reason) finishReason = choice.finish_reason;
@@ -2738,6 +2834,15 @@ Return ONLY valid JSON, no additional text.`;
             appendToLLMStream(delta.reasoning_content);
             if (typeof onStreamDelta === 'function') {
               try { onStreamDelta({ kind: 'reasoning', delta: delta.reasoning_content }); } catch (_) {}
+            }
+          } else if (Array.isArray(delta.reasoning_details) && delta.reasoning_details.length) {
+            const rdTxt = delta.reasoning_details.map(d => String(d?.text || '')).join('');
+            if (rdTxt) {
+              reasoningChars += rdTxt.length;
+              appendToLLMStream(rdTxt);
+              if (typeof onStreamDelta === 'function') {
+                try { onStreamDelta({ kind: 'reasoning', delta: rdTxt }); } catch (_) {}
+              }
             }
           }
           if (delta.content) {
@@ -2806,6 +2911,7 @@ Return ONLY valid JSON, no additional text.`;
       toolCalls: finalizeToolCalls(orderedCalls),
       finishReason,
       model: usedModel,
+      usage,
       toolsUnsupported: false
     };
   }
