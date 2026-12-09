@@ -22,16 +22,17 @@ test('Static gate: all js/modules/*.js and core pass node --check syntax validat
   const files = fs.readdirSync(MODULES_DIR)
     .filter(f => f.endsWith('.js'))
     .map(f => path.join(MODULES_DIR, f));
+  files.push(path.join(ROOT, 'js', 'vendor', 'zustand-vanilla.js'));
   files.push(path.join(ROOT, 'js', 'elab2arc-core20260504.js'));
   for (const f of files) {
     execFileSync(process.execPath, ['--check', f], { stdio: 'pipe' });
   }
 });
 
-test('Static gate: every <script src="./js/modules/..."> in index.html exists, has ?v=, and loads before core', () => {
+test('Static gate: every <script src="./js/modules/..."> and ./js/vendor/... in index.html exists, has ?v=, and loads before core', () => {
   const coreIdx = INDEX_HTML.indexOf('js/elab2arc-core20260504.js');
   assert.ok(coreIdx > 0, 'elab2arc-core20260504.js script tag missing');
-  const re = /<script[^>]+src="\.\/(js\/modules\/[^"?]+)(\?v=[^"]+)?"/g;
+  const re = /<script[^>]+src="\.\/(js\/(?:modules|vendor)\/[^"?]+)(\?v=[^"]+)?"/g;
   let m, count = 0;
   while ((m = re.exec(INDEX_HTML)) !== null) {
     count++;
@@ -41,11 +42,12 @@ test('Static gate: every <script src="./js/modules/..."> in index.html exists, h
     assert.ok(query && query.startsWith('?v='), `Missing ?v= cache buster on ${relPath}`);
     assert.ok(m.index < coreIdx, `Module ${relPath} must load before elab2arc-core20260504.js`);
   }
-  assert.ok(count >= 15, `Expected >=15 module script tags, found ${count}`);
+  assert.ok(count >= 18, `Expected >=18 module+vendor script tags, found ${count}`);
+  assert.ok(CORE_SRC.includes('shouldUseIncrementalSync()'), 'Core checkIncrementalSync must delegate to unified Elab2ArcStore.shouldUseIncrementalSync()');
 });
 
 test('Static gate: no innerHTML +=, no unescape(), and no un-prefixed multiCheck IDs in new modules & core sync paths', () => {
-  const newMods = ['selection-store.js', 'elabftw-client.js', 'app-state.js', 'ui-tables.js', 'dataplan-dmp-bridge.js', 'fair-evaluator.js'];
+  const newMods = ['selection-store.js', 'elabftw-client.js', 'app-state.js', 'ui-tables.js', 'dataplan-dmp-bridge.js', 'fair-evaluator.js', 'conversion-settings-store.js', 'llm-consent-store.js'];
   for (const f of newMods) {
     const src = fs.readFileSync(path.join(MODULES_DIR, f), 'utf8')
       .replace(/\/\*[\s\S]*?\*\//g, '')

@@ -38,11 +38,26 @@
     if (norm === 'unchanged' || norm === 'already converted') {
       return '<span class="badge bg-light text-dark border">already converted</span>';
     }
-    if (norm === 'changed') {
+    if (norm === 'llm-model-changed') {
+      return '<span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle" title="Converted earlier with a different LLM model/provider">model changed</span>';
+    }
+    if (norm === 'llm-requested') {
+      return '<span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle" title="Converted earlier without AI annotation">needs AI</span>';
+    }
+    if (norm === 'changed' || norm === 'edited' || norm === 'missing' || norm === 'retargeted' || norm === 'invalid-record') {
       return '<span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">changed</span>';
     }
     if (norm === 'new') {
       return '<span class="badge bg-success-subtle text-success border border-success-subtle">new</span>';
+    }
+    if (norm === 'checking') {
+      return '<span class="badge bg-light text-muted border">checking…</span>';
+    }
+    if (norm === 'error') {
+      return '<span class="badge bg-danger-subtle text-danger border border-danger-subtle" title="Could not check status against ARC">check failed</span>';
+    }
+    if (norm === 'unchecked' && arcSelected) {
+      return '<span class="badge bg-light text-muted border">not checked</span>';
     }
     return '<span class="text-muted small">choose an ARC in the ARCs tab</span>';
   }

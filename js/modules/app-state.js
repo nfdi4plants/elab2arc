@@ -82,6 +82,26 @@
       if (targetPath !== undefined) {
         state.targetPath = String(targetPath || '');
       }
+      // Mirror into unified Zustand store when using default browser document
+      if (!opts.document && typeof globalThis !== 'undefined' && globalThis.Elab2ArcStore && typeof globalThis.Elab2ArcStore.getState === 'function') {
+        const unified = globalThis.Elab2ArcStore.getState();
+        const cleanGit = String(state.gitUrl || '').trim();
+        const validGit = cleanGit && !/please select/i.test(cleanGit) ? cleanGit : '';
+        const cleanName = extractGitRoot(state.arcInfo);
+        const nextKey = globalThis.Elab2ArcStoreFactory?.normalizeArcKey
+          ? globalThis.Elab2ArcStoreFactory.normalizeArcKey(validGit, cleanName)
+          : '';
+        if (!nextKey) {
+          if (unified.arc && unified.arc.key) unified.clearArcTarget();
+        } else {
+          const nextTargetPath = String(state.targetPath || '').trim() || (cleanName ? `${cleanName}/assays` : '');
+          unified.setArcTarget({
+            name: cleanName,
+            gitUrl: validGit,
+            targetPath: nextTargetPath
+          });
+        }
+      }
       return snapshot();
     }
 
@@ -98,6 +118,9 @@
       state.gitUrl = '';
       state.arcInfo = '';
       state.targetPath = '';
+      if (!opts.document && typeof globalThis !== 'undefined' && globalThis.Elab2ArcStore && typeof globalThis.Elab2ArcStore.getState === 'function') {
+        globalThis.Elab2ArcStore.getState().clearArcTarget();
+      }
     }
 
     return {

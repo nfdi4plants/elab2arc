@@ -448,6 +448,13 @@
     const isNumericId = /^[1-9]\d*$/.test(idStr);
     let record = null;
 
+    const activeLlmProvider = ctx.llmEnabled
+      ? (window.Elab2ArcStore?.getState?.()?.provider || window.Elab2ArcLLM?.getSelectedProvider?.() || '')
+      : '';
+    const activeLlmModel = ctx.llmEnabled
+      ? (window.Elab2ArcStore?.getState?.()?.getActiveModel?.() || window.Elab2ArcLLM?.getSelectedModel?.() || '')
+      : '';
+
     if (window.Elab2ArcSync && typeof exp.toSyncEntry === 'function' && isNumericId) {
       record = window.Elab2ArcSync.buildRecord({
         instance,
@@ -457,7 +464,10 @@
         isa: isaSnapshot,
         tool: `elab2ARC (${exp.sourceFormat})`,
         llm: ctx.llmEnabled,
-        llmRequested: ctx.llmEnabled
+        llmRequested: ctx.llmEnabled,
+        llmModel: activeLlmModel || undefined,
+        llmModelRequested: activeLlmModel || undefined,
+        llmProvider: activeLlmProvider || undefined
       });
     } else {
       // Canonical sync record for .eln / local-file / non-numeric ID imports
@@ -482,6 +492,8 @@
         tool: `elab2ARC (${exp.sourceFormat || 'alt-input'})`,
         llm: Boolean(ctx.llmEnabled),
         llmRequested: Boolean(ctx.llmEnabled),
+        ...(activeLlmModel ? { llmModel: activeLlmModel, llmModelRequested: activeLlmModel } : {}),
+        ...(activeLlmProvider ? { llmProvider: activeLlmProvider } : {}),
         syncedAt: new Date().toISOString()
       };
     }

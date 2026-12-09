@@ -1,56 +1,94 @@
-// Cloud LLM privacy consent — single source of truth (Zustand vanilla store)
-//
-// Previously, "current provider" and "consent granted" lived only in
-// localStorage, and every piece of UI that needed to reflect them
-// (the status checkbox next to the LLM provider dropdown, the review modal's
-// checkbox/Accept button) was resynced by manually calling
-// updateConsentStatusUI(provider) at each call site that changed something.
-// That's exactly the class of bug that shipped: saveApiProvider() only
-// resynced the status row *after* the async consent modal resolved, so while
-// the modal was open deciding on a newly-selected provider, the status row
-// behind it still showed the *previous* provider's (already-granted) consent
-// as checked - a visibly contradictory pair of checkboxes on screen at once.
-//
-// Replacing the ad-hoc localStorage+manual-resync pattern with a store that
-// every UI piece subscribes to removes that whole bug class structurally:
-// there is exactly one place that changes "provider" or "consent", and every
-// subscriber re-renders synchronously off the same state, so no call site can
-// forget to keep some other element in sync.
-import { createStore } from 'https://cdn.jsdelivr.net/npm/zustand@5/vanilla/+esm';
+/**
+ * Cloud LLM privacy consent facade backed lazily by the unified Zustand vanilla store
+ * (window.Elab2ArcStore in js/modules/conversion-settings-store.js).
+ *
+ * Preserves the exact window.Elab2ArcConsentStore API (getState, subscribe,
+ * setProvider, setConsent) synchronously without external CDN ESM imports.
+ */
+(function (root) {
+  'use strict';
 
-const CONSENT_GROUPS = ['together', 'community'];
+  const CONSENT_GROUPS = ['together', 'community'];
 
-function readStoredProvider() {
-  return window.localStorage.getItem('llmApiProvider') || 'dataplan';
-}
-
-function readStoredConsent(group) {
-  return window.localStorage.getItem(`llmCloudConsent_${group}`) === 'true';
-}
-
-const store = createStore((set) => ({
-  provider: readStoredProvider(),
-  consent: CONSENT_GROUPS.reduce((acc, group) => {
-    acc[group] = readStoredConsent(group);
-    return acc;
-  }, {}),
-
-  // Mirrors the <select>'s value into the store immediately (synchronously,
-  // before any async consent-modal decision), so every subscriber re-renders
-  // with the newly-selected provider's info right away - including while a
-  // consent decision for that provider is still pending.
-  setProvider(provider) {
-    window.localStorage.setItem('llmApiProvider', provider);
-    set({ provider });
-  },
-
-  // The one write path for consent (localStorage + reactive state together),
-  // replacing the duplicated localStorage.setItem calls that used to live
-  // inline in requestCloudLlmConsent().
-  setConsent(group, granted) {
-    window.localStorage.setItem(`llmCloudConsent_${group}`, granted ? 'true' : 'false');
-    set((state) => ({ consent: { ...state.consent, [group]: granted } }));
+  function readFallbackState() {
+    const ls = root && root.localStorage;
+    const provider = (ls && ls.getItem('llmApiProvider')) || 'dataplan';
+    const consent = {};
+    for (const group of CONSENT_GROUPS) {
+      consent[group] = Boolean(ls && ls.getItem(`llmCloudConsent_${group}`) === 'true');
+    }
+    return { provider, consent };
   }
-}));
 
-window.Elab2ArcConsentStore = store;
+  function createConsentBridge(getStoreFn) {
+    const resolveStore = typeof getStoreFn === 'function'
+      ? getStoreFn
+      : () => (root && root.Elab2ArcStore && typeof root.Elab2ArcStore.getState === 'function' ? root.Elab2ArcStore : null);
+
+    // Fallback listener list only used if Elab2ArcStore is absent
+    const fallbackListeners = new Set();
+    let fallbackState = readFallbackState();
+
+    function projectUnified(store, s) {
+      return {
+        provider: s.provider,
+        consent: s.consent,
+        setProvider: (provider) => store.getState().setProvider(provider, { userInitiated: true }),
+        setConsent: (group, granted) => store.getState().setConsent(group, granted)
+      };
+    }
+
+    function projectFallback() {
+      return {
+        provider: fallbackState.provider,
+        consent: fallbackState.consent,
+        setProvider: (provider) => {
+          const prev = projectFallback();
+          try { root.localStorage.setItem('llmApiProvider', provider); } catch (_) {}
+          fallbackState = Object.assign({}, fallbackState, { provider });
+          const next = projectFallback();
+          fallbackListeners.forEach((fn) => fn(next, prev));
+        },
+        setConsent: (group, granted) => {
+          const prev = projectFallback();
+          try { root.localStorage.setItem(`llmCloudConsent_${group}`, granted ? 'true' : 'false'); } catch (_) {}
+          fallbackState = Object.assign({}, fallbackState, {
+            consent: Object.assign({}, fallbackState.consent, { [group]: Boolean(granted) })
+          });
+          const next = projectFallback();
+          fallbackListeners.forEach((fn) => fn(next, prev));
+        }
+      };
+    }
+
+    return {
+      getState() {
+        const store = resolveStore();
+        return store ? projectUnified(store, store.getState()) : projectFallback();
+      },
+      subscribe(listener) {
+        const store = resolveStore();
+        if (store && typeof store.subscribe === 'function') {
+          let prevProj = projectUnified(store, store.getState());
+          return store.subscribe((nextState) => {
+            if (nextState.provider !== prevProj.provider || nextState.consent !== prevProj.consent) {
+              const prev = prevProj;
+              prevProj = projectUnified(store, nextState);
+              listener(prevProj, prev);
+            }
+          });
+        }
+        fallbackListeners.add(listener);
+        return () => fallbackListeners.delete(listener);
+      }
+    };
+  }
+
+  const facade = createConsentBridge();
+  if (typeof module === 'object' && module.exports) {
+    module.exports = { createConsentBridge, store: facade };
+  }
+  if (root) {
+    root.Elab2ArcConsentStore = facade;
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this));

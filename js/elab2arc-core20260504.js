@@ -1498,15 +1498,21 @@ CC BY 4.0
         };
       }
 
-      // Cache LLM data keyed by experiment ID for reuse
+      // Cache LLM data keyed by experiment ID for reuse (stamped with provider+model+aiMode so switches never reuse stale output)
       // Preserve existing pngDataUrl so pre-conversion captures are not lost
       if (cacheKey) {
         if (!window._previewLLMCache) window._previewLLMCache = {};
         const existingPng = window._previewLLMCache[cacheKey] && window._previewLLMCache[cacheKey].pngDataUrl;
+        const cachedProvider = window.Elab2ArcStore?.getState?.()?.provider || window.Elab2ArcLLM?.getSelectedProvider?.() || '';
+        const cachedModel = window.Elab2ArcStore?.getState?.()?.getActiveModel?.() || window.Elab2ArcLLM?.getSelectedModel?.() || '';
+        const cachedAiMode = window.Elab2ArcStore?.getState?.()?.aiMode || 'auto';
         window._previewLLMCache[cacheKey] = {
           llmData: JSON.parse(JSON.stringify(llmData)),
           assayId: assayId,
           title: title,
+          provider: cachedProvider,
+          model: cachedModel,
+          aiMode: cachedAiMode,
           timestamp: Date.now(),
           pngDataUrl: existingPng || null
         };
@@ -2552,9 +2558,11 @@ CC BY 4.0
     }
 
 
-    async function datahubClone(datahubURL, dir, datahubtoken) {
+    async function datahubClone(datahubURL, dir, datahubtoken, cloneOpts = {}) {
+      const targetFs = cloneOpts.fs || fs;
+      const isSilentClone = Boolean(cloneOpts.silent);
       // Use clean URL without embedded credentials (more secure)
-      console.log('[DataHub Clone] Cloning from:', datahubURL);
+      console.log('[DataHub Clone] Cloning from:', datahubURL, isSilentClone ? '(isolated silent check)' : '');
 
       // Get repo name for display
       const repoName = getRepoName(datahubURL);
@@ -2565,11 +2573,11 @@ CC BY 4.0
       console.log('[DataHub Clone] Proxy strategy:', { useProxy: proxyStrategy.useProxy, initialProxy: initialProxy || '(direct)', cacheKey: proxyStrategy.cacheKey });
 
       // Reset progress throttle tracker for fresh clone operation
-      lastProgressUpdate = 0;
+      if (!isSilentClone) lastProgressUpdate = 0;
 
       const cloneWithProxy = async (proxy, branch) => {
         return git.clone({
-          fs,
+          fs: targetFs,
           http,
           dir,
           corsProxy: proxy,
@@ -2579,7 +2587,7 @@ CC BY 4.0
           depth: 1,                    // Shallow clone - only latest commit
           noCheckout: false,           // Always checkout files to ensure proper git status
           onAuth: () => ({ username: 'oauth2', password: datahubtoken }),
-          onProgress: (event) => {
+          onProgress: isSilentClone ? undefined : (event) => {
             // event.phase: current phase (e.g., "fetching", "checkout")
             // event.loaded: bytes transferred
             // event.total: total bytes (may be undefined)
@@ -2617,14 +2625,16 @@ CC BY 4.0
         await cloneWithProxy(initialProxy, 'main');
         cacheGitProxyResult(proxyStrategy.cacheKey, initialProxy ? 'proxy' : 'direct');
         const arcWebUrl = datahubURL.replace(/\.git$/, '');
-        updateInfo(`✓ Clone complete: ${repoName} (main branch${initialProxy ? '' : ', direct'})`, 1, [{ label: '🔗 View ARC', url: arcWebUrl }]);
+        if (!isSilentClone) {
+          updateInfo(`✓ Clone complete: ${repoName} (main branch${initialProxy ? '' : ', direct'})`, 1, [{ label: '🔗 View ARC', url: arcWebUrl }]);
+          mainOrMaster = "main";
+        }
         reset401RetryCounter('datahub');
-        mainOrMaster = "main";
       } catch (error) {
         console.error('[DataHub Clone] Clone failed:', error.name, error.message);
         // Check for 401 authentication errors
         if (error.message && error.message.includes('401')) {
-          handleUnauthorized401('datahub');
+          if (!isSilentClone) handleUnauthorized401('datahub');
           console.warn('[DataHub Clone] 401 Unauthorized: Token may be expired. Please refresh your token.');
           throw new Error('DataHub token expired - please refresh your token');
         }
@@ -2637,8 +2647,10 @@ CC BY 4.0
           try {
             await cloneWithProxy(getGitProxy(), 'main');
             const arcWebUrl = datahubURL.replace(/\.git$/, '');
-            updateInfo(`✓ Clone complete: ${repoName} (main branch via proxy)`, 1, [{ label: '🔗 View ARC', url: arcWebUrl }]);
-            mainOrMaster = "main";
+            if (!isSilentClone) {
+              updateInfo(`✓ Clone complete: ${repoName} (main branch via proxy)`, 1, [{ label: '🔗 View ARC', url: arcWebUrl }]);
+              mainOrMaster = "main";
+            }
             return;
           } catch (proxyError) {
             console.warn("[DataHub Clone] Proxy also failed for 'main' branch");
@@ -2652,8 +2664,10 @@ CC BY 4.0
             try {
               await cloneWithProxy(getGitProxy(), 'main');
               const arcWebUrl = datahubURL.replace(/\.git$/, '');
-              updateInfo(`✓ Clone complete: ${repoName} (main branch via backup proxy)`, 1, [{ label: '🔗 View ARC', url: arcWebUrl }]);
-              mainOrMaster = "main";
+              if (!isSilentClone) {
+                updateInfo(`✓ Clone complete: ${repoName} (main branch via backup proxy)`, 1, [{ label: '🔗 View ARC', url: arcWebUrl }]);
+                mainOrMaster = "main";
+              }
               return;
             } catch (backupError) {
               console.warn("[DataHub Clone] Backup proxy also failed for 'main' branch");
@@ -2666,31 +2680,37 @@ CC BY 4.0
         try {
           await cloneWithProxy(getGitProxy(), 'master');
           const arcWebUrl = datahubURL.replace(/\.git$/, '');
-          updateInfo(`✓ Clone complete: ${repoName} (master branch)`, 1, [{ label: '🔗 View ARC', url: arcWebUrl }]);
-          mainOrMaster = "master";
+          if (!isSilentClone) {
+            updateInfo(`✓ Clone complete: ${repoName} (master branch)`, 1, [{ label: '🔗 View ARC', url: arcWebUrl }]);
+            mainOrMaster = "master";
+          }
         } catch (masterError) {
           // Try backup proxy for master branch
           if (switchToBackupProxy('git')) {
             await cloneWithProxy(getGitProxy(), 'master');
             const arcWebUrl = datahubURL.replace(/\.git$/, '');
-            updateInfo(`✓ Clone complete: ${repoName} (master branch via backup proxy)`, 1, [{ label: '🔗 View ARC', url: arcWebUrl }]);
-            mainOrMaster = "master";
+            if (!isSilentClone) {
+              updateInfo(`✓ Clone complete: ${repoName} (master branch via backup proxy)`, 1, [{ label: '🔗 View ARC', url: arcWebUrl }]);
+              mainOrMaster = "master";
+            }
           } else {
             throw masterError;
           }
         }
       }
 
+      if (isSilentClone) return;
+
       // Initialize Git LFS support after clone
       try {
         if (window.GitLFSService) {
-          await GitLFSService.initLFS(fs, dir);
-          await git.add({ fs, dir, filepath: '.gitattributes' });
+          await GitLFSService.initLFS(targetFs, dir);
+          await git.add({ fs: targetFs, dir, filepath: '.gitattributes' });
           // Commit only when .gitattributes really changed: previously every clone (i.e. every
           // conversion run) pushed an empty "initialize Git LFS" commit.
-          if (await git.status({ fs, dir, filepath: '.gitattributes' }) !== 'unmodified') {
+          if (await git.status({ fs: targetFs, dir, filepath: '.gitattributes' }) !== 'unmodified') {
             await git.commit({
-              fs,
+              fs: targetFs,
               dir,
               message: 'chore: initialize Git LFS\n\nCo-Authored-By: elab2arc',
               author: { name: 'elab2arc', email: 'elab@dataplan.top' }
@@ -3476,19 +3496,27 @@ Date: ${timestamp}`;
       if (enableSwitch && apiKeyContainer) {
         if (enableSwitch.checked) {
           // Gate on cloud-LLM privacy consent before actually using the service
-          const activeProvider = window.Elab2ArcConsentStore?.getState?.()?.provider || window.localStorage.getItem('llmApiProvider') || 'dataplan';
+          const activeProvider = window.Elab2ArcStore?.getState?.()?.provider || window.Elab2ArcConsentStore?.getState?.()?.provider || window.localStorage.getItem('llmApiProvider') || 'dataplan';
           if (!providerConsentGiven(activeProvider)) {
             // requestCloudLlmConsent() calls store.setConsent() on accept, which
             // the status row's subscription already renders - no manual sync call.
             const accepted = await window.requestCloudLlmConsent(activeProvider);
             if (!accepted) {
               enableSwitch.checked = false;
-              try { window.localStorage.setItem('elab2arc_enable_llm_table', 'false'); } catch (_) {}
+              if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
+                window.Elab2ArcStore.getState().setLlmEnabled(false);
+              } else {
+                try { window.localStorage.setItem('elab2arc_enable_llm_table', 'false'); } catch (_) {}
+              }
               return;
             }
           }
 
-          try { window.localStorage.setItem('elab2arc_enable_llm_table', 'true'); } catch (_) {}
+          if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
+            window.Elab2ArcStore.getState().setLlmEnabled(true);
+          } else {
+            try { window.localStorage.setItem('elab2arc_enable_llm_table', 'true'); } catch (_) {}
+          }
 
           // Show Edit Prompt button when LLM is enabled
           if (editPromptBtn) {
@@ -3496,7 +3524,7 @@ Date: ${timestamp}`;
           }
 
           // Get the selected provider
-          const provider = window.Elab2ArcConsentStore?.getState?.()?.provider || window.localStorage.getItem('llmApiProvider') || 'dataplan';
+          const provider = window.Elab2ArcStore?.getState?.()?.provider || window.Elab2ArcConsentStore?.getState?.()?.provider || window.localStorage.getItem('llmApiProvider') || 'dataplan';
 
           // Show/hide fields based on provider
           if (provider === 'together') {
@@ -3535,7 +3563,11 @@ Date: ${timestamp}`;
             console.log('[LLM] Using DataPlan (free, no API key required)');
           }
         } else {
-          try { window.localStorage.setItem('elab2arc_enable_llm_table', 'false'); } catch (_) {}
+          if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
+            window.Elab2ArcStore.getState().setLlmEnabled(false);
+          } else {
+            try { window.localStorage.setItem('elab2arc_enable_llm_table', 'false'); } catch (_) {}
+          }
           apiKeyContainer.classList.add('d-none');
           customContainer?.classList.add('d-none');
 
@@ -3690,15 +3722,20 @@ Date: ${timestamp}`;
         renderConsentStatusUI();
       }
 
-      // Restore LLM Annotation Table switch from localStorage (only if provider is local or already consented)
+      // Restore LLM Annotation Table switch from unified Zustand store / localStorage (only if provider is local or already consented)
       const enableDatamapSwitch = document.getElementById('enableDatamapSwitch');
       const editPromptBtn = document.getElementById('editPromptBtn');
+      if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
+        window.Elab2ArcStore.getState().hydrateFromStorage();
+      }
 
       if (enableDatamapSwitch) {
         const savedLlmEnabled = window.localStorage.getItem('elab2arc_enable_llm_table') === 'true';
-        const activeProvider = window.Elab2ArcConsentStore?.getState?.()?.provider || window.localStorage.getItem('llmApiProvider') || 'dataplan';
-        if (savedLlmEnabled && providerConsentGiven(activeProvider)) {
-          enableDatamapSwitch.checked = true;
+        const activeProvider = window.Elab2ArcStore?.getState?.()?.provider || window.Elab2ArcConsentStore?.getState?.()?.provider || window.localStorage.getItem('llmApiProvider') || 'dataplan';
+        const shouldEnable = Boolean(savedLlmEnabled && providerConsentGiven(activeProvider));
+        enableDatamapSwitch.checked = shouldEnable;
+        if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
+          window.Elab2ArcStore.getState().setLlmEnabled(shouldEnable, { persist: false });
         }
         if (editPromptBtn) {
           if (enableDatamapSwitch.checked) {
@@ -3715,7 +3752,9 @@ Date: ${timestamp}`;
       // Restore Agentic Mode switch & local inference tip
       const agentSwitch = document.getElementById('enableAgenticModeSwitch');
       if (agentSwitch) {
-        const isAgentic = window.localStorage.getItem('llmAgenticMode') === 'agentic';
+        const isAgentic = window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function'
+          ? window.Elab2ArcStore.getState().aiMode === 'thorough'
+          : window.localStorage.getItem('llmAgenticMode') === 'agentic';
         agentSwitch.checked = isAgentic;
         if (window.updateAgenticLocalHint) {
           window.updateAgenticLocalHint();
@@ -3723,11 +3762,15 @@ Date: ${timestamp}`;
       }
     });
 
-    // Save model selection to localStorage
+    // Save model selection to unified store + localStorage
     window.saveModelSelection = function() {
       const modelSelect = document.getElementById('togetherAIModel');
       if (modelSelect) {
-        window.localStorage.setItem('togetherAIModel', modelSelect.value);
+        if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
+          window.Elab2ArcStore.getState().setModel('together', modelSelect.value, { userInitiated: true });
+        } else {
+          window.localStorage.setItem('togetherAIModel', modelSelect.value);
+        }
         console.log(`[Config] Saved model selection: ${modelSelect.value}`);
       }
     };
@@ -3786,6 +3829,8 @@ Date: ${timestamp}`;
       if (providerSelect) {
         providerSelect.value = provider;
         window.saveApiProvider(true);
+      } else if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
+        window.Elab2ArcStore.getState().setProvider(provider, { userInitiated: true });
       } else {
         window.localStorage.setItem('llmApiProvider', provider);
       }
@@ -3796,16 +3841,20 @@ Date: ${timestamp}`;
       const hint = document.getElementById('agenticLocalHint');
       const switchBtn = document.getElementById('switchToOmlxBtn');
       if (!hint) return;
-      const provider = window.localStorage.getItem('llmApiProvider') || 'dataplan';
+      const provider = window.Elab2ArcStore?.getState?.()?.provider || window.localStorage.getItem('llmApiProvider') || 'dataplan';
       if (switchBtn) {
         switchBtn.classList.toggle('d-none', provider === 'omlx');
       }
     };
 
     window.toggleAgenticMode = function(enabled) {
-      try {
-        window.localStorage.setItem('llmAgenticMode', enabled ? 'agentic' : 'oneshot');
-      } catch (_) {}
+      if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
+        window.Elab2ArcStore.getState().setAiMode(enabled ? 'thorough' : 'fast');
+      } else {
+        try {
+          window.localStorage.setItem('llmAgenticMode', enabled ? 'agentic' : 'oneshot');
+        } catch (_) {}
+      }
       window.updateAgenticLocalHint();
     };
 
@@ -3816,6 +3865,8 @@ Date: ${timestamp}`;
       if (providerSelect) {
         providerSelect.value = 'omlx';
         window.saveApiProvider(true);
+      } else if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
+        window.Elab2ArcStore.getState().setProvider('omlx', { userInitiated: true });
       } else {
         window.localStorage.setItem('llmApiProvider', 'omlx');
       }
@@ -3870,30 +3921,45 @@ Date: ${timestamp}`;
       if (!providerSelect) return;
 
       const provider = providerSelect.value;
+      const unifiedStore = window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function'
+        ? window.Elab2ArcStore
+        : null;
       const consentStore = window.Elab2ArcConsentStore && typeof window.Elab2ArcConsentStore.getState === 'function'
         ? window.Elab2ArcConsentStore
         : null;
-      const previousProvider = consentStore
-        ? consentStore.getState().provider
-        : (window.localStorage.getItem('llmApiProvider') || 'dataplan');
+      const previousProvider = unifiedStore
+        ? unifiedStore.getState().provider
+        : (consentStore
+            ? consentStore.getState().provider
+            : (window.localStorage.getItem('llmApiProvider') || 'dataplan'));
 
-      // Mirror the new selection into the store immediately, synchronously,
-      // *before* the consent gate below. Every subscriber (the status row)
-      // re-renders right away off this - including while the consent-gate
-      // promise is still pending - so the status row never shows a stale
-      // provider's consent state behind an open modal deciding on a new one.
-      if (consentStore) {
+      const isUserChange = userInitiated !== false;
+      const prevChangeSnap = unifiedStore && typeof unifiedStore.getState().getModelChangeSnapshot === 'function'
+        ? unifiedStore.getState().getModelChangeSnapshot()
+        : null;
+
+      // Mirror the new selection into the unified store immediately, synchronously,
+      // *before* the consent gate below. Every subscriber (consent status row,
+      // Step 3 LLM & Already Converted UI, Side-by-Side badges) re-renders right away.
+      if (unifiedStore) {
+        unifiedStore.getState().setProvider(provider, { userInitiated: isUserChange });
+      } else if (consentStore) {
         consentStore.getState().setProvider(provider);
       } else {
         window.localStorage.setItem('llmApiProvider', provider);
       }
 
-      if (userInitiated && !providerConsentGiven(provider)) {
+      if (isUserChange && !providerConsentGiven(provider)) {
         const accepted = await window.requestCloudLlmConsent(provider);
         if (!accepted) {
           console.log(`[Config] Cloud LLM consent declined for "${provider}", reverting to "${previousProvider}"`);
           providerSelect.value = previousProvider;
-          if (consentStore) {
+          if (unifiedStore) {
+            unifiedStore.getState().setProvider(previousProvider, { userInitiated: false });
+            if (prevChangeSnap && typeof unifiedStore.getState().restoreModelChangeSnapshot === 'function') {
+              unifiedStore.getState().restoreModelChangeSnapshot(prevChangeSnap);
+            }
+          } else if (consentStore) {
             consentStore.getState().setProvider(previousProvider);
           } else {
             window.localStorage.setItem('llmApiProvider', previousProvider);
@@ -3968,14 +4034,21 @@ Date: ${timestamp}`;
           return opt;
         }));
 
-        const savedModel = window.localStorage.getItem('omlxModel');
+        const savedModel = window.Elab2ArcStore?.getState?.()?.models?.omlx || window.localStorage.getItem('omlxModel');
         if (savedModel && models.some(m => m.id === savedModel)) {
           modelSelect.value = savedModel;
+          if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
+            window.Elab2ArcStore.getState().setModel('omlx', savedModel, { userInitiated: false });
+          }
           console.log(`[oMLX] Restored saved model: ${savedModel}`);
         } else {
           const preferred = models.find(m => /inkling/i.test(m.id)) || models[0];
           modelSelect.value = preferred.id;
-          window.localStorage.setItem('omlxModel', preferred.id);
+          if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
+            window.Elab2ArcStore.getState().setModel('omlx', preferred.id, { userInitiated: false });
+          } else {
+            window.localStorage.setItem('omlxModel', preferred.id);
+          }
           console.log(`[oMLX] Auto-selected model: ${preferred.id}`);
         }
 
@@ -3991,7 +4064,11 @@ Date: ${timestamp}`;
     window.saveOmlxModel = function() {
       const modelSelect = document.getElementById('omlxModel');
       if (modelSelect) {
-        window.localStorage.setItem('omlxModel', modelSelect.value);
+        if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
+          window.Elab2ArcStore.getState().setModel('omlx', modelSelect.value, { userInitiated: true });
+        } else {
+          window.localStorage.setItem('omlxModel', modelSelect.value);
+        }
         console.log(`[Config] Saved oMLX model: ${modelSelect.value}`);
       }
     };
@@ -4025,15 +4102,22 @@ Date: ${timestamp}`;
         }));
 
         // Restore saved selection if exists
-        const savedModel = window.localStorage.getItem('lmstudioModel');
+        const savedModel = window.Elab2ArcStore?.getState?.()?.models?.lmstudio || window.localStorage.getItem('lmstudioModel');
         if (savedModel && models.some(m => m.id === savedModel)) {
           modelSelect.value = savedModel;
+          if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
+            window.Elab2ArcStore.getState().setModel('lmstudio', savedModel, { userInitiated: false });
+          }
           console.log(`[LM Studio] Restored saved model: ${savedModel}`);
         } else {
           // No saved selection - save the first model as default
           const firstModel = models[0].id;
           modelSelect.value = firstModel;
-          window.localStorage.setItem('lmstudioModel', firstModel);
+          if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
+            window.Elab2ArcStore.getState().setModel('lmstudio', firstModel, { userInitiated: false });
+          } else {
+            window.localStorage.setItem('lmstudioModel', firstModel);
+          }
           console.log(`[LM Studio] Auto-selected first model: ${firstModel}`);
         }
 
@@ -4049,26 +4133,38 @@ Date: ${timestamp}`;
     window.saveLMStudioModel = function() {
       const modelSelect = document.getElementById('lmstudioModel');
       if (modelSelect) {
-        window.localStorage.setItem('lmstudioModel', modelSelect.value);
+        if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
+          window.Elab2ArcStore.getState().setModel('lmstudio', modelSelect.value, { userInitiated: true });
+        } else {
+          window.localStorage.setItem('lmstudioModel', modelSelect.value);
+        }
         console.log(`[Config] Saved LM Studio model: ${modelSelect.value}`);
       }
     };
 
-    // Save custom endpoint URL to localStorage
+    // Save custom endpoint URL to unified store + localStorage
     window.saveCustomEndpoint = function() {
       const endpointInput = document.getElementById('llmCustomEndpoint');
       if (endpointInput) {
-        window.localStorage.setItem('llmCustomEndpoint', endpointInput.value);
+        if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
+          window.Elab2ArcStore.getState().setCustomEndpoint(endpointInput.value);
+        } else {
+          window.localStorage.setItem('llmCustomEndpoint', endpointInput.value);
+        }
         console.log(`[Config] Saved custom endpoint: ${endpointInput.value}`);
       }
     };
 
-    // Save custom model ID to localStorage
+    // Save custom model ID to unified store + localStorage
     window.saveCustomModel = function() {
       const modelInput = document.getElementById('llmCustomModel');
       if (modelInput) {
         const value = modelInput.value.trim();
-        window.localStorage.setItem('llmCustomModel', value);
+        if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
+          window.Elab2ArcStore.getState().setModel('custom', value, { userInitiated: true });
+        } else {
+          window.localStorage.setItem('llmCustomModel', value);
+        }
         console.log(`[Config] Saved custom model: ${value}`);
       }
     };
@@ -4129,11 +4225,15 @@ Date: ${timestamp}`;
           return;
         }
 
-        const current = (modelInput?.value || window.localStorage.getItem('llmCustomModel') || '').trim();
+        const current = (modelInput?.value || window.Elab2ArcStore?.getState?.()?.models?.custom || window.localStorage.getItem('llmCustomModel') || '').trim();
         if (!current || !models.some(m => m.id === current)) {
           const firstId = models[0].id;
           if (modelInput) modelInput.value = firstId;
-          window.localStorage.setItem('llmCustomModel', firstId);
+          if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
+            window.Elab2ArcStore.getState().setModel('custom', firstId, { userInitiated: false });
+          } else {
+            window.localStorage.setItem('llmCustomModel', firstId);
+          }
         } else if (modelInput && !modelInput.value.trim()) {
           modelInput.value = current;
         }
@@ -4259,6 +4359,7 @@ Date: ${timestamp}`;
       });
       fs = vol;
       window.FS.fs = vol; // Keep singleton synchronized
+      window._clonedArcKey = '';
       // const fileList = fs.readdirSync(".");
       // fileList.forEach(file => {
       //   deletePath(file);
@@ -4326,13 +4427,19 @@ Date: ${timestamp}`;
       }
     }
 
-    // Rules on top of the content comparison that both the conversion's skip decision and the
-    // "Check for changes" view apply, so the view predicts exactly what a conversion will do:
-    //  - a body edited in this browser's preview is converted instead of the eLabFTW body, so
-    //    the stored ELN record cannot vouch for it;
-    //  - an entry last converted without asking for LLM annotation is converted again while the
-    //    LLM switch is on (keyed on "requested", so a failing LLM cannot loop).
+    // Rules on top of the content comparison that both the conversion's skip decision and
+    // every UI summary/badge apply through the unified Elab2ArcStore selector, so the UI
+    // predicts 100% identically what conversion execution will do:
+    //  - a body edited in this browser's preview is converted instead of the eLabFTW body;
+    //  - an entry last converted without asking for LLM annotation is converted again while LLM is on;
+    //  - an entry last converted with a different LLM model/provider (or legacy record after model switch)
+    //    is marked 'llm-model-changed' (needsConversion: true) so switching models never silently skips LLM.
     function applyConversionPolicy(result, entryId) {
+      if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
+        return window.Elab2ArcStore.getState().evaluateEntryPolicy(result, entryId, {
+          editedBodies: window.elabEditedBodies
+        });
+      }
       if (window.elabEditedBodies && window.elabEditedBodies[entryId]) {
         return { ...result, status: 'edited', needsConversion: true };
       }
@@ -4344,8 +4451,10 @@ Date: ${timestamp}`;
     }
 
     async function checkIncrementalSync(gitRoot, arcName, instance, entryType, res, users) {
-      const toggle = document.getElementById('incrementalSyncSwitch');
-      if (!toggle || !toggle.checked || !window.Elab2ArcSync) return null;
+      const useIncremental = (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function')
+        ? window.Elab2ArcStore.getState().shouldUseIncrementalSync()
+        : Boolean(document.getElementById('incrementalSyncSwitch')?.checked);
+      if (!useIncremental || !window.Elab2ArcSync) return null;
       try {
         const targetPathInput = document.getElementById("targetPath");
         const targetPath = targetPathInput ? targetPathInput.value.trim() : "";
@@ -4469,6 +4578,10 @@ Date: ${timestamp}`;
     async function processElabEntries(params, users, gitlabURL, arcName) {
       const skippedUnchanged = [];
       const convertedEntries = [];
+      const convertedSyncRecords = [];
+      const canonicalArcKey = window.Elab2ArcStoreFactory?.normalizeArcKey
+        ? window.Elab2ArcStoreFactory.normalizeArcKey(gitlabURL, arcName)
+        : '';
       window._lastConversionResult = null; // set again when this run finishes
       window._lastAgentReports = [];
 
@@ -4498,6 +4611,9 @@ Date: ${timestamp}`;
       };
 
       try {
+        if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
+          window.Elab2ArcStore.getState().setConversionActive(true);
+        }
         updateInfo(`Starting conversion of ${totalEntries} entries (${totalExperiments} experiments, ${totalResources} resources)`, 0);
 
         // ========== 1. INITIALIZE INVESTIGATION FIRST ==========
@@ -4610,9 +4726,10 @@ Date: ${timestamp}`;
           }
           // Process the experiment with progress tracking - pass investigation object
           try {
-            await processExperiment(completedEntries, totalEntries, expId, params, res, users, datahubURL, dir, params.instance, 'experiment', investigation);
+            const pushedRec = await processExperiment(completedEntries, totalEntries, expId, params, res, users, datahubURL, dir, params.instance, 'experiment', investigation);
             assertNotAborted();
             convertedEntries.push(`experiment ${expId}`);
+            if (pushedRec) convertedSyncRecords.push({ record: pushedRec, title: res.title });
           } catch (entryError) {
             if (entryError?.isUserAbort || batchSignal?.aborted) throw entryError;
             console.error(`Failed to process experiment ${expId}:`, entryError);
@@ -4679,9 +4796,10 @@ Date: ${timestamp}`;
           }
           // Process the resource with progress tracking - pass investigation object
           try {
-            await processExperiment(completedEntries, totalEntries, expId, params, res, users, datahubURL, dir, params.instance, 'resource', investigation);
+            const pushedRec = await processExperiment(completedEntries, totalEntries, expId, params, res, users, datahubURL, dir, params.instance, 'resource', investigation);
             assertNotAborted();
             convertedEntries.push(`resource ${expId}`);
+            if (pushedRec) convertedSyncRecords.push({ record: pushedRec, title: res.title });
           } catch (entryError) {
             if (entryError?.isUserAbort || batchSignal?.aborted) throw entryError;
             console.error(`Failed to process resource ${expId}:`, entryError);
@@ -4830,6 +4948,14 @@ Generated by elab2ARC`
         if (pbarLabel) {
           pbarLabel.innerHTML = `<strong style="color: #28a745; font-size: 1.1em;">✓ ${escapeSyncHtml(completionMessage)}</strong>`;
         }
+        // Immediately update unified Zustand sync cache for the converted ARC
+        if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function' && canonicalArcKey) {
+          if (convertedSyncRecords.length > 0 && convertedSyncRecords.length === convertedEntries.length) {
+            window.Elab2ArcStore.getState().recordConvertedEntries(canonicalArcKey, convertedSyncRecords);
+          } else if (convertedEntries.length > 0) {
+            window.Elab2ArcStore.getState().invalidateArcSyncCache(canonicalArcKey);
+          }
+        }
         try {
           window.dispatchEvent(new CustomEvent('elab2arc:conversion-complete', {
             detail: {
@@ -4903,6 +5029,10 @@ Generated by elab2ARC`
         }
 
         console.error("Error processing eLab entries:", error);
+        window._clonedArcKey = '';
+        if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function' && canonicalArcKey) {
+          window.Elab2ArcStore.getState().invalidateArcSyncCache(canonicalArcKey);
+        }
         window._lastConversionResult = {
           finishedAt: new Date().toISOString(), arcName, error: error.message || String(error),
           converted: [...convertedEntries], skippedUnchanged: [...skippedUnchanged], failed: []
@@ -4941,6 +5071,9 @@ Generated by elab2ARC`
         window._activeBatchAbortController = null;
         window._activeBatchContext = null;
         setBatchRunningControls(false);
+        if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
+          window.Elab2ArcStore.getState().setConversionActive(false);
+        }
       }
     }
     
@@ -5094,6 +5227,9 @@ Generated by elab2ARC`
         console.log("Cloning ARC as part of conversion process...");
         deleteAll();
         await cloneARC(gitlabURL, gitRoot);
+        window._clonedArcKey = window.Elab2ArcStoreFactory?.normalizeArcKey
+          ? window.Elab2ArcStoreFactory.normalizeArcKey(gitlabURL, arcName)
+          : '';
         refreshTree("./" + gitRoot);
       } else {
         console.log("ARC already cloned via folder selector, skipping clone step");
@@ -5326,13 +5462,18 @@ Generated by elab2ARC`
     };
 
     // A conversion and a "Check for changes" both replace the in-memory ARC, so only one of
-    // them may run at a time.
+    // them may run at a time. (Silent background sync checks use a private memfs Volume and
+    // never block or corrupt multiConvert.)
     multiConvert = async () => {
+      if (typeof window.cancelPendingArcSyncCheck === 'function') {
+        window.cancelPendingArcSyncCheck();
+      }
       if (window._conversionRunning || syncCheckRunning) {
         showWarningToast('Please wait until the running conversion or check has finished.');
         return;
       }
       window._conversionRunning = true;
+      window._clonedArcKey = '';
       window._conversionAttempts = (window._conversionAttempts || 0) + 1; // lets scripts see a run that ended early
       try {
         return await window.Elab2ArcBackgroundGuard.runWithBackgroundGuard(
@@ -5350,6 +5491,11 @@ Generated by elab2ARC`
         );
       } finally {
         window._conversionRunning = false;
+        if (window._pendingArcSyncCheck && typeof window.scheduleArcSyncCheck === 'function') {
+          const pendingOpts = typeof window._pendingArcSyncCheck === 'object' ? window._pendingArcSyncCheck : {};
+          window._pendingArcSyncCheck = null;
+          setTimeout(() => window.scheduleArcSyncCheck(pendingOpts), 100);
+        }
       }
     };
 
@@ -5368,6 +5514,7 @@ Generated by elab2ARC`
       'invalid-record': ['bg-warning text-dark', 'Its sync record in the ARC is unreadable; it will be converted again'],
       'edited': ['bg-warning text-dark', 'Edited in this browser\'s preview; it will be converted'],
       'llm-requested': ['bg-warning text-dark', 'Converted earlier without LLM annotation; the LLM switch is on'],
+      'llm-model-changed': ['bg-warning text-dark', 'Converted earlier with a different LLM model or provider; will re-run with the active model'],
       'unchanged': ['bg-success', 'Unchanged since the last conversion'],
       'deleted': ['bg-secondary', 'No longer found in eLabFTW (ARC copy kept)'],
       'not-found': ['bg-secondary', 'Not found in eLabFTW'],
@@ -5478,157 +5625,357 @@ Generated by elab2ARC`
     }
 
     let syncCheckRunning = false;
+    let silentSyncCheckRunning = false;
+    let _arcSyncCheckTimer = null;
+
+    window.cancelPendingArcSyncCheck = function () {
+      if (_arcSyncCheckTimer) {
+        clearTimeout(_arcSyncCheckTimer);
+        _arcSyncCheckTimer = null;
+      }
+      window._pendingArcSyncCheck = null;
+    };
+
+    // Debounced, silent background sync check triggered when the user switches ARCs
+    // or changes their selected entries. Runs in a private isolated memfs Volume so it
+    // NEVER touches global `fs`, never wipes workbench edits, and never blocks conversion.
+    window.scheduleArcSyncCheck = function (opts = {}) {
+      if (_arcSyncCheckTimer) {
+        clearTimeout(_arcSyncCheckTimer);
+        _arcSyncCheckTimer = null;
+      }
+      const force = Boolean(opts && opts.force);
+      const immediate = Boolean(opts && opts.immediate);
+      const store = window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function'
+        ? window.Elab2ArcStore
+        : null;
+      if (!store || !window.Elab2ArcSync) return;
+
+      const s = store.getState();
+      const totalSelected = (s.selection?.experiments?.length || 0) + (s.selection?.resources?.length || 0);
+      if (!s.arc?.key || totalSelected === 0) return;
+
+      if (!force) {
+        const cache = s.getArcSyncCache();
+        // Back off on recent error unless the user explicitly clicks Retry
+        if (cache && cache.status === 'error' && cache.failedAt) {
+          return;
+        }
+        const summary = s.getSelectedSyncSummary({ editedBodies: window.elabEditedBodies });
+        if (summary.cacheStatus === 'checked' && summary.uncheckedCount === 0) {
+          return; // Cache hit for this ARC + selection
+        }
+      }
+
+      if (silentSyncCheckRunning || syncCheckRunning || window._conversionRunning) {
+        window._pendingArcSyncCheck = {
+          force: Boolean(force || (window._pendingArcSyncCheck && window._pendingArcSyncCheck.force))
+        };
+        return;
+      }
+
+      // Skip silent background check if credentials are missing and ARC isn't already cloned
+      const datahubToken = (document.getElementById('datahubToken')?.value || '').trim();
+      const elabToken = (document.getElementById('elabToken')?.value || '').trim();
+      const alreadyCloned = Boolean(
+        window._clonedArcKey &&
+        window._clonedArcKey === s.arc.key &&
+        s.arc.name &&
+        fs &&
+        typeof fs.existsSync === 'function' &&
+        fs.existsSync(`./${s.arc.name}/.git`)
+      );
+      if (!elabToken || (!datahubToken && !alreadyCloned)) {
+        return;
+      }
+
+      const delay = immediate ? 0 : 180;
+      _arcSyncCheckTimer = setTimeout(() => {
+        _arcSyncCheckTimer = null;
+        window.checkArcForChanges({ silent: true, force });
+      }, delay);
+    };
 
     window.checkArcForChanges = async function (opts = {}) {
-      // One operation at a time: the check replaces the in-memory ARC a conversion works on.
-      if (syncCheckRunning || window._conversionRunning) {
-        showWarningToast('Please wait until the running conversion or check has finished.');
-        return null;
-      }
-      const inlineWorkbench = Boolean(opts && opts.inlineWorkbench);
-      let gitlabURL = (document.getElementById("gitlabInfo")?.textContent || '').trim();
-      let arcName = '';
+      const silent = Boolean(opts && opts.silent);
+      const force = Boolean(opts && opts.force);
 
-      // Unified ARC target resolution: hydrate from URL (?arc=), sideState, userProjects, cache, or live DataHUB search
-      if (typeof window.resolveActiveArcTarget === 'function') {
-        if (inlineWorkbench && (!gitlabURL || gitlabURL.includes('Please select')) && typeof window.setArcSidePaneLoading === 'function') {
-          const hintName = String(opts?.arcName || '').trim() || (typeof window.parseUrlNavState === 'function' ? window.parseUrlNavState(window.location.href).arc : '');
-          if (hintName) {
-            window.setArcSidePaneLoading(hintName, `Resolving ${hintName} repository URL from DataHUB…`);
-          }
-        }
-        const resolved = await window.resolveActiveArcTarget({
-          arcNameHint: opts?.arcName || '',
-          allowRemoteFetch: true
-        });
-        if (resolved && resolved.ok && resolved.gitUrl) {
-          gitlabURL = resolved.gitUrl;
-          arcName = resolved.arcName;
-        } else if (resolved && !resolved.ok) {
-          if (resolved.reason === 'missing_token') {
-            showWarningToast(resolved.message);
-            if (inlineWorkbench && typeof window.renderSideBySideArcPane === 'function') {
-              window.renderSideBySideArcPane({ arcName: resolved.arcName || '', gitUrl: '' });
-            }
-            return null;
-          }
-          if (resolved.reason === 'not_found') {
-            showWarningToast(resolved.message);
-            if (inlineWorkbench && typeof window.renderSideBySideArcPane === 'function') {
-              window.renderSideBySideArcPane({ arcName: resolved.arcName || '', gitUrl: '', error: resolved.message });
-            }
-            return null;
-          }
-        }
-      }
-
-      if (!gitlabURL || gitlabURL.includes("Please select") || gitlabURL.trim() === '') {
-        if (inlineWorkbench && typeof window.navigateToTab === 'function') {
-          window.navigateToTab('sideBySideTab', { arc: '', path: '' });
-          showWarningToast("Select an ARC repository on the right pane to clone and check for changes.");
+      // Acquire lock synchronously BEFORE any await so concurrent calls cannot race.
+      if (silent) {
+        if (silentSyncCheckRunning || syncCheckRunning || window._conversionRunning) {
+          window._pendingArcSyncCheck = {
+            force: Boolean(force || (window._pendingArcSyncCheck && window._pendingArcSyncCheck.force))
+          };
           return null;
         }
-        showWarningToast("No ARC selected!<br><br>Please select your ARC from the ARC or Side-by-Side tab.");
-        return null;
+        silentSyncCheckRunning = true;
+      } else {
+        if (syncCheckRunning || window._conversionRunning) {
+          showWarningToast('Please wait until the running conversion or check has finished.');
+          return null;
+        }
+        syncCheckRunning = true;
+        window._syncCheckRunning = true;
       }
-      if (!window.Elab2ArcSync) {
-        showErrorToast("Change detection module is not loaded.");
-        return null;
-      }
-      const arcInfo = document.getElementById("arcInfo").textContent;
-      if (!arcName) {
-        arcName = (arcInfo && !arcInfo.includes("Please select"))
-          ? arcInfo.split('/').filter(p => p)[0]
-          : gitlabURL.split("/").slice(-1)[0].replace(".git", "");
-      }
-      const gitRoot = arcName + '/';
 
+      const inlineWorkbench = !silent && Boolean(opts && opts.inlineWorkbench);
+      const store = window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function'
+        ? window.Elab2ArcStore
+        : null;
       const body = document.getElementById('syncCheckBody');
       const modalEl = document.getElementById('syncCheckModal');
       const checkBtn = document.getElementById('syncCheckBtn');
       const inlineCheckBtn = document.getElementById('elabCheckChangesBtn');
-      if (inlineWorkbench && typeof window.navigateToTab === 'function') {
-        const sbsTab = document.getElementById('sideBySideTab');
-        if (sbsTab && sbsTab.classList.contains('d-none')) {
-          window.navigateToTab('sideBySideTab', { arc: arcName, gitUrl: gitlabURL, autoClone: false });
-        }
-      }
-      if (body) body.innerHTML = '<p class="text-muted">Cloning the ARC and comparing it with eLabFTW…</p>';
-      const selectBtn = document.getElementById('syncCheckSelectBtn');
-      if (selectBtn) selectBtn.disabled = true;
-      if (!inlineWorkbench && modalEl && window.bootstrap?.Modal) {
-        bootstrap.Modal.getOrCreateInstance(modalEl).show();
-      }
-      if (inlineWorkbench && typeof window.setArcSidePaneLoading === 'function') {
-        window.setArcSidePaneLoading(arcName, 'Cloning ARC into browser memfs & analyzing previous sync records…');
-      }
-      syncCheckRunning = true;
-      window._syncCheckRunning = true;
-      if (checkBtn) checkBtn.disabled = true;
-      if (inlineCheckBtn) {
-        inlineCheckBtn.disabled = true;
-        inlineCheckBtn.textContent = '⏳ Checking…';
-      }
+
+      let canonicalArcKey = '';
+      let arcName = '';
+      let gitlabURL = '';
+      let checkSeq = 0;
 
       try {
-        // Clone without cloneARC()'s global loading modal: Bootstrap cannot stack two modals.
-        deleteAll();
-        await datahubClone(gitlabURL, arcName, document.getElementById("datahubToken").value);
-        refreshTree("./" + arcName);
-        setViewArcBtnState(true, gitlabURL.replace(/\.git$/, ''));
+        const storeArc = store ? store.getState().arc : null;
+        const requestedArcName = String(opts?.arcName || '').trim();
+        const storeMatchesRequest = Boolean(
+          storeArc?.gitUrl &&
+          (!requestedArcName || (storeArc.name && storeArc.name.toLowerCase() === requestedArcName.toLowerCase()))
+        );
+
+        if (storeMatchesRequest) {
+          gitlabURL = storeArc.gitUrl.trim();
+          arcName = storeArc.name || requestedArcName;
+        } else if (!requestedArcName) {
+          gitlabURL = (document.getElementById("gitlabInfo")?.textContent || '').trim();
+          arcName = '';
+        } else {
+          gitlabURL = '';
+          arcName = requestedArcName;
+        }
+
+        // Unified ARC target resolution when URL is missing or caller explicitly targeted another ARC name
+        if ((!gitlabURL || gitlabURL.includes('Please select')) && typeof window.resolveActiveArcTarget === 'function') {
+          if (inlineWorkbench && typeof window.setArcSidePaneLoading === 'function') {
+            const hintName = requestedArcName || (typeof window.parseUrlNavState === 'function' ? window.parseUrlNavState(window.location.href).arc : '');
+            if (hintName) {
+              window.setArcSidePaneLoading(hintName, `Resolving ${hintName} repository URL from DataHUB…`);
+            }
+          }
+          const resolved = await window.resolveActiveArcTarget({
+            arcNameHint: requestedArcName || arcName || '',
+            allowRemoteFetch: !silent
+          });
+          if (resolved && resolved.ok && resolved.gitUrl) {
+            gitlabURL = resolved.gitUrl;
+            arcName = resolved.arcName;
+          } else if (resolved && !resolved.ok) {
+            if (silent) return null;
+            if (resolved.reason === 'missing_token') {
+              showWarningToast(resolved.message);
+              if (inlineWorkbench && typeof window.renderSideBySideArcPane === 'function') {
+                window.renderSideBySideArcPane({ arcName: resolved.arcName || '', gitUrl: '' });
+              }
+              return null;
+            }
+            if (resolved.reason === 'not_found') {
+              showWarningToast(resolved.message);
+              if (inlineWorkbench && typeof window.renderSideBySideArcPane === 'function') {
+                window.renderSideBySideArcPane({ arcName: resolved.arcName || '', gitUrl: '', error: resolved.message });
+              }
+              return null;
+            }
+          }
+        }
+
+        if (!gitlabURL || gitlabURL.includes("Please select") || gitlabURL.trim() === '') {
+          if (silent) return null;
+          if (inlineWorkbench && typeof window.navigateToTab === 'function') {
+            window.navigateToTab('sideBySideTab', { arc: '', path: '' });
+            showWarningToast("Select an ARC repository on the right pane to clone and check for changes.");
+            return null;
+          }
+          showWarningToast("No ARC selected!<br><br>Please select your ARC from the ARC or Side-by-Side tab.");
+          return null;
+        }
+        if (!window.Elab2ArcSync) {
+          if (!silent) showErrorToast("Change detection module is not loaded.");
+          return null;
+        }
+        const arcInfo = document.getElementById("arcInfo")?.textContent || '';
+        if (!arcName) {
+          arcName = (arcInfo && !arcInfo.includes("Please select"))
+            ? arcInfo.split('/').filter(p => p)[0]
+            : gitlabURL.split("/").slice(-1)[0].replace(".git", "");
+        }
+        const gitRoot = arcName + '/';
+        canonicalArcKey = window.Elab2ArcStoreFactory?.normalizeArcKey
+          ? window.Elab2ArcStoreFactory.normalizeArcKey(gitlabURL, arcName)
+          : '';
+        const targetPathNow = (document.getElementById("targetPath")?.value || storeArc?.targetPath || '').trim();
+        checkSeq = (store && canonicalArcKey)
+          ? store.getState().beginArcSyncCheck(canonicalArcKey, { arcName, gitUrl: gitlabURL, targetPath: targetPathNow })
+          : 0;
+
+        if (!silent && inlineWorkbench && typeof window.navigateToTab === 'function') {
+          const sbsTab = document.getElementById('sideBySideTab');
+          if (sbsTab && sbsTab.classList.contains('d-none')) {
+            window.navigateToTab('sideBySideTab', { arc: arcName, gitUrl: gitlabURL, autoClone: false });
+          }
+        }
+        if (!silent && body) body.innerHTML = '<p class="text-muted">Cloning the ARC and comparing it with eLabFTW…</p>';
+        const selectBtn = document.getElementById('syncCheckSelectBtn');
+        if (!silent && selectBtn) selectBtn.disabled = true;
+        if (!silent && !inlineWorkbench && modalEl && window.bootstrap?.Modal) {
+          bootstrap.Modal.getOrCreateInstance(modalEl).show();
+        }
+        if (!silent && inlineWorkbench && typeof window.setArcSidePaneLoading === 'function') {
+          window.setArcSidePaneLoading(arcName, 'Cloning ARC into browser memfs & analyzing previous sync records…');
+        }
+        if (!silent && checkBtn) checkBtn.disabled = true;
+        if (!silent && inlineCheckBtn) {
+          inlineCheckBtn.disabled = true;
+          inlineCheckBtn.textContent = '⏳ Checking…';
+        }
+
+        const datahubTokenVal = (document.getElementById("datahubToken")?.value || '').trim();
+        let checkFs = fs;
+        if (silent) {
+          // Silent background check NEVER mutates global `fs`: either read already-cloned
+          // memfs read-only or clone into a private throwaway Volume.
+          const canReadExistingMemfs = Boolean(
+            !force &&
+            canonicalArcKey &&
+            window._clonedArcKey === canonicalArcKey &&
+            fs &&
+            typeof fs.existsSync === 'function' &&
+            fs.existsSync(`./${arcName}/.git`)
+          );
+          if (!canReadExistingMemfs) {
+            if (!datahubTokenVal || !window.FS || typeof window.FS.Volume !== 'function') {
+              return null;
+            }
+            checkFs = window.FS.Volume.fromJSON({ '/': null });
+            await datahubClone(gitlabURL, arcName, datahubTokenVal, { fs: checkFs, silent: true });
+          }
+        } else {
+          // Explicit user-triggered check clones into global memfs (as before)
+          deleteAll();
+          await datahubClone(gitlabURL, arcName, datahubTokenVal);
+          window._clonedArcKey = canonicalArcKey;
+          refreshTree("./" + arcName);
+          setViewArcBtnState(true, gitlabURL.replace(/\.git$/, ''));
+        }
+
         const params = await getParameters();
         const targetPathInput = document.getElementById("targetPath");
-        const targetPath = targetPathInput ? targetPathInput.value.trim() : "";
-        let extraEntries = [
-          ...(params.elabidList.elabExperimentid || []).filter(Boolean).map(id => ({ type: 'experiment', id })),
-          ...(params.elabidList.elabResourceid || []).filter(Boolean).map(id => ({ type: 'resource', id }))
-        ];
-        // In side-by-side workbench mode, if no entries are selected yet, compare all currently shown table entries
-        if (inlineWorkbench && extraEntries.length === 0) {
-          const domRows = document.querySelectorAll('#elabTable tr.elab-entry-row');
-          extraEntries = Array.from(domRows).slice(0, 50).map(tr => ({
-            type: String(tr.dataset.entryType || 'experiment').toLowerCase(),
-            id: tr.dataset.entryId
-          })).filter(item => item.id);
+        const targetPath = targetPathInput ? targetPathInput.value.trim() : targetPathNow;
+
+        let extraEntries;
+        if (silent && store) {
+          // Read directly from unified store selection so checkedEntryKeys matches summary 1:1
+          const sel = store.getState().selection || { experiments: [], resources: [] };
+          extraEntries = [
+            ...(sel.experiments || []).filter(Boolean).map(id => ({ type: 'experiment', id })),
+            ...(sel.resources || []).filter(Boolean).map(id => ({ type: 'resource', id }))
+          ];
+        } else {
+          extraEntries = [
+            ...(params.elabidList.elabExperimentid || []).filter(Boolean).map(id => ({ type: 'experiment', id })),
+            ...(params.elabidList.elabResourceid || []).filter(Boolean).map(id => ({ type: 'resource', id }))
+          ];
+          // In side-by-side workbench mode, if no entries are selected yet, compare all currently shown table entries
+          if (inlineWorkbench && extraEntries.length === 0) {
+            const domRows = document.querySelectorAll('#elabTable tr.elab-entry-row');
+            extraEntries = Array.from(domRows).slice(0, 50).map(tr => ({
+              type: String(tr.dataset.entryType || 'experiment').toLowerCase(),
+              id: tr.dataset.entryId
+            })).filter(item => item.id);
+          }
         }
+
         const useOnlySelected = (opts && typeof opts.onlySelected === 'boolean')
           ? opts.onlySelected
           : (!inlineWorkbench && extraEntries.length > 0);
         const result = await Elab2ArcSync.collectStatuses({
-          fs, gitRoot, instance: params.instance,
+          fs: checkFs, gitRoot, instance: params.instance,
           fetchEntry: makeSyncEntryFetcher(params.elabtoken, params.instance),
           extraEntries,
           onlySelected: useOnlySelected,
           expectedTargetFor: (type, entry) => entryTargetInArc(targetPath, arcName, entry.title)
         });
-        result.rows = result.rows.map(row => (row.status === 'other-instance' || row.status === 'error' ||
-          row.status === 'deleted' || row.status === 'not-found') ? row : applyConversionPolicy(row, row.id));
-        window._lastSyncCheck = { arcName, instance: params.instance, ...result };
-        renderSyncCheck(result);
-        if (typeof window.renderSideBySideArcPane === 'function') {
-          await window.renderSideBySideArcPane({ arcName, gitUrl: gitlabURL, syncResult: result, cloned: true });
+        // Preserve RAW rows (before dynamic LLM/model policy) in the unified per-ARC Zustand cache
+        const rawRows = Array.isArray(result.rows) ? result.rows.slice() : [];
+        const checkedEntryKeys = extraEntries.map(e => (
+          window.Elab2ArcStoreFactory?.entryCacheKey
+            ? window.Elab2ArcStoreFactory.entryCacheKey(e.type, e.id)
+            : `${String(e.type || 'experiment').toLowerCase()}:${String(e.id).trim()}`
+        ));
+        const coversFullArc = !useOnlySelected;
+        if (store && canonicalArcKey) {
+          store.getState().setArcSyncCache(canonicalArcKey, {
+            checkSeq,
+            arcName,
+            gitUrl: gitlabURL,
+            instance: params.instance,
+            targetPath,
+            rawRows,
+            coversFullArc,
+            checkedEntryKeys,
+            invalid: Array.isArray(result.invalid) ? result.invalid : []
+          });
         }
-        if (inlineWorkbench) {
-          const changedN = result.rows.filter(r => r.status === 'changed').length;
-          const syncedN = result.rows.filter(r => r.status === 'unchanged').length;
-          const newN = result.rows.filter(r => r.status === 'new').length;
-          showSuccessToast(`ARC analyzed: ${changedN} modified, ${syncedN} synced, ${newN} new.`, 5000);
+
+        result.rawRows = rawRows;
+        result.coversFullArc = coversFullArc;
+        result.checkedEntryKeys = checkedEntryKeys;
+        result.rows = rawRows.map(row => (row.status === 'other-instance' || row.status === 'error' ||
+          row.status === 'deleted' || row.status === 'not-found') ? row : applyConversionPolicy(row, row.id));
+
+        if (!silent) {
+          window._lastSyncCheck = { arcName, instance: params.instance, ...result };
+          renderSyncCheck(result);
+          if (typeof window.renderSideBySideArcPane === 'function') {
+            await window.renderSideBySideArcPane({ arcName, gitUrl: gitlabURL, syncResult: result, cloned: true });
+          }
+          if (inlineWorkbench) {
+            const changedN = result.rows.filter(r => r.status === 'changed' || r.status === 'llm-model-changed' || r.status === 'llm-requested').length;
+            const syncedN = result.rows.filter(r => r.status === 'unchanged').length;
+            const newN = result.rows.filter(r => r.status === 'new').length;
+            showSuccessToast(`ARC analyzed: ${changedN} modified, ${syncedN} synced, ${newN} new.`, 5000);
+          }
         }
         return result;
       } catch (error) {
         console.error('[Sync] Check for changes failed:', error);
-        if (body) body.innerHTML = `<div class="alert alert-danger">Check failed: ${escapeSyncHtml(error.message || error)}</div>`;
-        if (inlineWorkbench && typeof window.renderSideBySideArcPane === 'function') {
-          await window.renderSideBySideArcPane({ arcName, gitUrl: gitlabURL, error: error.message || String(error), cloned: false });
+        if (store && canonicalArcKey) {
+          store.getState().setArcSyncCache(canonicalArcKey, {
+            checkSeq,
+            arcName,
+            gitUrl: gitlabURL,
+            error: error.message || String(error)
+          });
+        }
+        if (!silent) {
+          if (body) body.innerHTML = `<div class="alert alert-danger">Check failed: ${escapeSyncHtml(error.message || error)}</div>`;
+          if (inlineWorkbench && typeof window.renderSideBySideArcPane === 'function') {
+            await window.renderSideBySideArcPane({ arcName, gitUrl: gitlabURL, error: error.message || String(error), cloned: false });
+          }
         }
         return null;
       } finally {
-        syncCheckRunning = false;
-        window._syncCheckRunning = false;
-        if (checkBtn) checkBtn.disabled = false;
-        if (inlineCheckBtn) {
-          inlineCheckBtn.disabled = false;
-          inlineCheckBtn.textContent = '🔄 Check for Changes';
+        if (silent) {
+          silentSyncCheckRunning = false;
+        } else {
+          syncCheckRunning = false;
+          window._syncCheckRunning = false;
+          if (checkBtn) checkBtn.disabled = false;
+          if (inlineCheckBtn) {
+            inlineCheckBtn.disabled = false;
+            inlineCheckBtn.textContent = '🔄 Check for Changes';
+          }
+        }
+        if (window._pendingArcSyncCheck && !window._conversionRunning) {
+          const pendingOpts = typeof window._pendingArcSyncCheck === 'object' ? window._pendingArcSyncCheck : {};
+          window._pendingArcSyncCheck = null;
+          setTimeout(() => window.scheduleArcSyncCheck(pendingOpts), 50);
         }
       }
     };
@@ -7821,6 +8168,20 @@ ${res.uploads && res.uploads.length > 0 ?
       let conversionMetadata = null;
       let llmData = null;
       const datamapSwitch = document.getElementById('enableDatamapSwitch');
+      // Capture ONE immutable LLM execution config snapshot at entry start so the LLM gate,
+      // _previewLLMCache match, aiMode flags, and sync.json record can NEVER diverge mid-run.
+      const llmConfig = (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function' && typeof window.Elab2ArcStore.getState().getLlmExecutionConfig === 'function')
+        ? window.Elab2ArcStore.getState().getLlmExecutionConfig()
+        : (() => {
+            const on = Boolean(datamapSwitch && datamapSwitch.checked);
+            const provider = window.Elab2ArcLLM?.getSelectedProvider?.() || window.localStorage.getItem('llmApiProvider') || 'dataplan';
+            const modelRequested = on ? (window.Elab2ArcLLM?.getSelectedModel?.() || '') : '';
+            const savedPref = (() => { try { return window.localStorage.getItem('llmAgenticMode'); } catch (_) { return null; } })();
+            const explicitAgentOn = Boolean(document.getElementById('enableAgenticModeSwitch')?.checked);
+            const explicitOneShotOff = savedPref === 'oneshot' && !explicitAgentOn;
+            const aiMode = explicitAgentOn ? 'thorough' : (explicitOneShotOff ? 'fast' : 'auto');
+            return { enabled: on, provider, modelRequested, aiMode, aiFlags: { aiMode, explicitAgentOn, explicitOneShotOff } };
+          })();
       const hasProtocolText = Boolean(markdown && markdown.trim());
 
       // ========== EXPERIMENTAL: Generate ISA files with Multi-Protocol Support ==========
@@ -7831,14 +8192,23 @@ ${res.uploads && res.uploads.length > 0 ?
         const protocolInfo = Elab2ArcISA.extractProtocolInfo(protocolPath);
         const datasetInfo = Elab2ArcISA.extractDatasetInfo(datasetPath);
 
-        // Check if LLM datamap is enabled
-        if (datamapSwitch && datamapSwitch.checked) {
+        // Check if LLM datamap is enabled (single consent-gated snapshot)
+        if (llmConfig.enabled) {
           console.log('[ISA Gen] LLM datamap enabled, extracting protocols from markdown...');
 
-          // Check for cached pre-conversion LLM data
+          // Check for cached pre-conversion LLM data (fail closed if unstamped or provider/model/aiMode changed)
           const cacheKey = elabid;
           const cached = window._previewLLMCache && window._previewLLMCache[cacheKey];
-          if (cached && cached.llmData) {
+          const cacheMatchesActiveModel = Boolean(
+            cached &&
+            cached.llmData &&
+            cached.provider &&
+            cached.model &&
+            cached.provider === llmConfig.provider &&
+            String(cached.model).toLowerCase() === String(llmConfig.modelRequested).toLowerCase() &&
+            (!cached.aiMode || cached.aiMode === llmConfig.aiMode)
+          );
+          if (cacheMatchesActiveModel) {
             console.log('[ISA Gen] Using cached pre-conversion LLM data for experiment', cacheKey);
             llmData = JSON.parse(JSON.stringify(cached.llmData));
             updateInfo(`♻️ Reusing cached LLM analysis for: <b>${assayId}</b>`, baseProgress + 0.3);
@@ -7897,13 +8267,9 @@ ${res.uploads && res.uploads.length > 0 ?
               console.warn('[EdgeOCR] Attachment OCR skipped:', ocrErr && ocrErr.message ? ocrErr.message : ocrErr);
             }
 
-            const agentSwitch = document.getElementById('enableAgenticModeSwitch');
-            const savedAgentPref = (() => {
-              try { return window.localStorage.getItem('llmAgenticMode'); } catch (_) { return null; }
-            })();
             const agentAvailable = Boolean(window.Elab2ArcAgent && typeof window.Elab2ArcAgent.runExtractionAgent === 'function');
-            const explicitAgentOn = Boolean(agentSwitch && agentSwitch.checked);
-            const explicitOneShotOff = savedAgentPref === 'oneshot' && !explicitAgentOn;
+            const explicitAgentOn = Boolean(llmConfig.aiFlags && llmConfig.aiFlags.explicitAgentOn);
+            const explicitOneShotOff = Boolean(llmConfig.aiFlags && llmConfig.aiFlags.explicitOneShotOff);
             let autoAgentInfo = null;
             if (agentAvailable && !explicitAgentOn && !explicitOneShotOff && typeof window.Elab2ArcAgent.shouldAutoUseAgentic === 'function') {
               const check = window.Elab2ArcAgent.shouldAutoUseAgentic(protocolTextForLlm);
@@ -8470,6 +8836,12 @@ ${res.uploads && res.uploads.length > 0 ?
       let syncRecord = null;
       if (window.Elab2ArcSync) {
         try {
+          const llmRequestedNow = Boolean(llmConfig.enabled);
+          const syncLlmProvider = llmRequestedNow ? llmConfig.provider : '';
+          const syncLlmModelRequested = llmRequestedNow ? llmConfig.modelRequested : '';
+          const syncLlmModel = llmRequestedNow
+            ? (llmModelUsed || llmModel || llmConfig.modelRequested || '')
+            : '';
           syncRecord = Elab2ArcSync.buildRecord({
             instance: params.instance,
             entryType,
@@ -8477,8 +8849,11 @@ ${res.uploads && res.uploads.length > 0 ?
             targetPath: baseAssayPath.replace(gitRoot, ""),
             isa: currIsaSnapshot,
             tool: `elab2ARC v${version}`,
-            llm: Boolean(datamapSwitch && datamapSwitch.checked && llmData),
-            llmRequested: Boolean(datamapSwitch && datamapSwitch.checked)
+            llm: Boolean(llmRequestedNow && llmData),
+            llmRequested: llmRequestedNow,
+            llmModel: syncLlmModel || undefined,
+            llmModelRequested: syncLlmModelRequested || undefined,
+            llmProvider: syncLlmProvider || undefined
           });
           const syncRecordPath = await Elab2ArcSync.writeRecord(fs, gitRoot, syncRecord);
           await git.add({ fs, dir: gitRoot, filepath: syncRecordPath });
@@ -8512,6 +8887,7 @@ ${res.uploads && res.uploads.length > 0 ?
         specificFileUrl,
         syncRecord
       );
+      return syncRecord;
     }
 
     async function processUploadsAndReplaceUrls(
@@ -8736,6 +9112,9 @@ ${res.uploads && res.uploads.length > 0 ?
 
       const editedHTML = expContentEl.innerHTML;
       window.elabEditedBodies[elabid] = editedHTML;
+      if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
+        window.Elab2ArcStore.getState().markEditedBodiesChanged();
+      }
 
       // Also update the in-memory JSON so LLM preview uses it
       if (window.elabJSON) {
@@ -9988,15 +10367,22 @@ ${res.uploads && res.uploads.length > 0 ?
         }
       }
       if (config.llmMode !== undefined) {
+        const mappedMode = config.llmMode === 'oneshot' ? 'fast' : (config.llmMode === 'agentic' ? 'thorough' : 'auto');
         const agentSwitch = document.getElementById('enableAgenticModeSwitch');
         if (agentSwitch) {
-          agentSwitch.checked = config.llmMode === 'agentic' || config.llmMode === 'auto';
+          agentSwitch.checked = mappedMode === 'thorough';
+        }
+        if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
+          window.Elab2ArcStore.getState().setAiMode(mappedMode, { persist: false });
         }
       }
 
       // 4b. "Only convert new or changed entries" switch (incremental sync)
       if (config.incrementalSync !== undefined) {
         const useIncremental = config.incrementalSync === 'true' || config.incrementalSync === true;
+        if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
+          window.Elab2ArcStore.getState().setUnchangedHandling(useIncremental ? 'skip' : 'all', { userExplicit: true });
+        }
         const syncSwitch = document.getElementById('incrementalSyncSwitch');
         if (syncSwitch) syncSwitch.checked = useIncremental;
         const skipRadio = document.getElementById('skipUnchangedRadio');
@@ -10007,6 +10393,9 @@ ${res.uploads && res.uploads.length > 0 ?
 
       // 5. Trigger conversion
       if (config.autoConvert) {
+        if (typeof window.cancelPendingArcSyncCheck === 'function') {
+          window.cancelPendingArcSyncCheck();
+        }
         console.log('[AutoConvert] Starting conversion immediately...');
         await multiConvert();
       } else {

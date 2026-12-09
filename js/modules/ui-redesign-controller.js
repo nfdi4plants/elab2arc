@@ -47,6 +47,16 @@
       .replace(/'/g, '&#39;');
   }
 
+  function getUnifiedStore() {
+    return (typeof window !== 'undefined' && window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function')
+      ? window.Elab2ArcStore
+      : null;
+  }
+
+  let _renderingFromStore = false;
+  let _renderDirty = false;
+  let _hadStoreArc = false;
+
   function parseIdList(raw) {
     return String(raw || '')
       .split(/[\s,;]+/)
@@ -57,13 +67,26 @@
   function getSelectedIds() {
     const expEl = document.getElementById('elabExperimentid');
     const resEl = document.getElementById('elabResourceid');
-    return {
-      experiments: parseIdList(expEl ? expEl.value : ''),
-      resources: parseIdList(resEl ? resEl.value : '')
-    };
+    if (expEl || resEl) {
+      return {
+        experiments: parseIdList(expEl ? expEl.value : ''),
+        resources: parseIdList(resEl ? resEl.value : '')
+      };
+    }
+    const store = getUnifiedStore();
+    if (store) {
+      const sel = store.getState().selection || {};
+      return {
+        experiments: Array.isArray(sel.experiments) ? sel.experiments.slice() : [],
+        resources: Array.isArray(sel.resources) ? sel.resources.slice() : []
+      };
+    }
+    return { experiments: [], resources: [] };
   }
 
   function hasValidSelectedArc() {
+    const store = getUnifiedStore();
+    if (store && store.getState().arc && store.getState().arc.key) return true;
     if (state.selectedArc && state.selectedArc.name) return true;
     const gitEl = document.getElementById('gitlabInfo');
     const arcEl = document.getElementById('arcInfo');
@@ -75,6 +98,8 @@
   }
 
   function getSelectedArcName() {
+    const store = getUnifiedStore();
+    if (store && store.getState().arc && store.getState().arc.name) return store.getState().arc.name;
     if (state.selectedArc && state.selectedArc.name) return state.selectedArc.name;
     const arcEl = document.getElementById('arcInfo');
     const arcTxt = (arcEl ? arcEl.textContent : '').trim();
@@ -245,6 +270,54 @@
   }
 
   function updateTableInArcStatuses(statusMap, arcSelected) {
+    const store = getUnifiedStore();
+    if (store) {
+      const s = store.getState();
+      const map = {};
+      let cacheStatus = 'unchecked';
+      let checkedSet = null;
+      let coversFullArc = false;
+      if (s.arc && s.arc.key) {
+        const cache = s.getArcSyncCache();
+        cacheStatus = cache ? cache.status : 'unchecked';
+        if (cache && cache.status === 'checked') {
+          coversFullArc = Boolean(cache.coversFullArc);
+          checkedSet = Array.isArray(cache.checkedEntryKeys) ? new Set(cache.checkedEntryKeys) : null;
+          for (const row of s.getEvaluatedArcRows(s.arc.key, { editedBodies: window.elabEditedBodies })) {
+            const k = window.Elab2ArcStoreFactory?.entryCacheKey
+              ? window.Elab2ArcStoreFactory.entryCacheKey(row.type, row.id)
+              : `${String(row.type || 'experiment').toLowerCase()}:${row.id}`;
+            map[k] = row.status;
+          }
+        } else if (cache && (cache.status === 'checking' || cache.status === 'error')) {
+          for (const id of s.selection.experiments) map[`experiment:${id}`] = cache.status;
+          for (const id of s.selection.resources) map[`resource:${id}`] = cache.status;
+        }
+      }
+      state.syncStatusMap = map;
+      const isSelected = arcSelected != null ? Boolean(arcSelected) : hasValidSelectedArc();
+      const renderBadge = window.Elab2ArcTables && window.Elab2ArcTables.renderInArcBadge;
+      if (!renderBadge) return;
+
+      document.querySelectorAll('#elabTable td.elab-col-inarc').forEach(td => {
+        const rawKey = (td.dataset.inarcKey || '').toLowerCase();
+        const parts = rawKey.split(':');
+        const key = (parts.length >= 2 && window.Elab2ArcStoreFactory?.entryCacheKey)
+          ? window.Elab2ArcStoreFactory.entryCacheKey(parts[0], parts.slice(1).join(':'))
+          : rawKey;
+        let status = map[key];
+        if (!status && isSelected) {
+          if (cacheStatus === 'checked') {
+            status = (coversFullArc || (checkedSet && checkedSet.has(key))) ? 'new' : 'unchecked';
+          } else {
+            status = cacheStatus;
+          }
+        }
+        td.innerHTML = renderBadge(status || '', isSelected);
+      });
+      return;
+    }
+
     if (statusMap && typeof statusMap === 'object') {
       state.syncStatusMap = { ...statusMap };
     }
@@ -386,6 +459,10 @@
 
   function updateSelectionUI() {
     const { experiments, resources } = getSelectedIds();
+    const store = getUnifiedStore();
+    if (store && !_renderingFromStore) {
+      store.getState().setSelection({ experiments, resources });
+    }
     const total = experiments.length + resources.length;
 
     // E7: Sticky bottom bar
@@ -550,6 +627,12 @@
     const webUrl = tr.dataset.arcWebUrl || '';
     if (!name) return;
 
+    const store = getUnifiedStore();
+    if (store) {
+      const { experiments, resources } = getSelectedIds();
+      store.getState().setSelection({ experiments, resources });
+    }
+
     state.selectedArc = { name, url, webUrl };
     state.targetMode = 'assays';
 
@@ -576,6 +659,9 @@
         const arcEl = document.getElementById('arcInfo');
         if (gitEl) gitEl.textContent = url;
         if (arcEl) arcEl.textContent = name;
+      }
+      if (store) {
+        store.getState().setArcTarget({ name, gitUrl: url, webUrl, targetPath: target, targetMode: 'assays' });
       }
     }
 
@@ -604,6 +690,8 @@
         if (gitEl) gitEl.textContent = '';
         if (arcEl) arcEl.textContent = 'Please select your ARC';
       }
+      const store = getUnifiedStore();
+      if (store) store.getState().clearArcTarget();
     }
 
     updateArcSelectionUI();
@@ -648,7 +736,8 @@
   function setTargetQuickMode(mode) {
     if (!hasValidSelectedArc()) return;
     const arcName = getSelectedArcName();
-    const gitUrl = (state.selectedArc && state.selectedArc.url) || (document.getElementById('gitlabInfo')?.textContent || '').trim();
+    const store = getUnifiedStore();
+    const gitUrl = (store && store.getState().arc?.gitUrl) || (state.selectedArc && state.selectedArc.url) || (document.getElementById('gitlabInfo')?.textContent || '').trim();
     state.targetMode = mode;
 
     if (mode === 'assays' || mode === 'studies') {
@@ -658,6 +747,9 @@
       if (targetInput) targetInput.value = target;
       if (window.Elab2ArcState && window.Elab2ArcState.defaultState) {
         window.Elab2ArcState.defaultState.setArcTarget({ gitUrl, arcInfo: arcLabel, targetPath: target });
+      }
+      if (store) {
+        store.getState().setArcTarget({ name: arcName, gitUrl, targetPath: target, targetMode: mode });
       }
     } else if (mode === 'existing') {
       if (typeof window.cloneARCWithLoading === 'function' && gitUrl && arcName) {
@@ -676,18 +768,35 @@
   // A4 & A5: LLM Server Summary, Model/Quota Badge, Fallback Event, AI Settings
   // =========================================================================
   function getProviderDisplayInfo() {
+    const store = getUnifiedStore();
+    if (store && typeof store.getState().getProviderDisplayInfo === 'function') {
+      return store.getState().getProviderDisplayInfo();
+    }
     const sel = document.getElementById('llmApiProvider');
     const val = sel ? sel.value : (typeof localStorage !== 'undefined' ? (localStorage.getItem('llmApiProvider') || 'dataplan') : 'dataplan');
     const labels = {
-      dataplan: { provider: 'dataplan', isCommunity: true, server: 'Community Server', model: 'MiniMax-M3.1-Flash' },
-      'dataplan-gemma': { provider: 'dataplan-gemma', isCommunity: true, server: 'Community Server (Gemma)', model: 'gemma' },
-      omlx: { provider: 'omlx', isCommunity: false, server: 'oMLX (Local)', model: (document.getElementById('omlxModel')?.value || 'local model') },
-      lmstudio: { provider: 'lmstudio', isCommunity: false, server: 'LM Studio (Local)', model: (document.getElementById('lmstudioModel')?.value || 'local model') },
-      ollama: { provider: 'ollama', isCommunity: false, server: 'Ollama (Local)', model: 'local model' },
-      together: { provider: 'together', isCommunity: false, server: 'Together.AI', model: (document.getElementById('togetherAIModel')?.value || 'Qwen3-235B') },
-      custom: { provider: 'custom', isCommunity: false, server: 'Custom API', model: (document.getElementById('llmCustomModel')?.value || 'custom model') }
+      dataplan: { provider: 'dataplan', isCommunity: true, server: 'DataPLANT Community Server (h.dataplan.top)', model: 'MiniMax-M3.1-Flash' },
+      'dataplan-gemma': { provider: 'dataplan-gemma', isCommunity: true, server: 'DataPLANT Community Server (h.dataplan.top)', model: 'google/gemma-4-31B-it' },
+      omlx: { provider: 'omlx', isCommunity: false, server: 'oMLX (Local)', model: (document.getElementById('omlxModel')?.value || 'Inkling-2-Mini-MLX-4bit') },
+      lmstudio: { provider: 'lmstudio', isCommunity: false, server: 'LM Studio (Local)', model: (document.getElementById('lmstudioModel')?.value || 'local-model') },
+      ollama: { provider: 'ollama', isCommunity: false, server: 'Ollama (Local)', model: 'llama3' },
+      together: { provider: 'together', isCommunity: false, server: 'Together.AI', model: (document.getElementById('togetherAIModel')?.value || 'Qwen/Qwen3-235B-A22B-Instruct-2507-tput') },
+      custom: { provider: 'custom', isCommunity: false, server: 'Custom API', model: (document.getElementById('llmCustomModel')?.value || 'local-model') }
     };
-    return labels[val] || { provider: val || 'dataplan', isCommunity: !val || val === 'dataplan' || val === 'dataplan-gemma', server: val || 'Community Server', model: 'MiniMax-M3.1-Flash' };
+    return labels[val] || { provider: val || 'dataplan', isCommunity: !val || val === 'dataplan' || val === 'dataplan-gemma', server: val || 'DataPLANT Community Server (h.dataplan.top)', model: 'MiniMax-M3.1-Flash' };
+  }
+
+  function syncAiModeRadiosFromStore() {
+    const store = getUnifiedStore();
+    if (!store) return;
+    const mode = store.getState().aiMode || 'auto';
+    document.querySelectorAll('input[name="aiExtractionMode"]').forEach(radio => {
+      radio.checked = radio.value === mode;
+    });
+    const legacySwitch = document.getElementById('enableAgenticModeSwitch');
+    if (legacySwitch) {
+      legacySwitch.checked = mode === 'thorough';
+    }
   }
 
   function renderCommunityQuotaUI(info, isEnabled) {
@@ -763,7 +872,8 @@
       const totalK = Math.round((defaults.dailyCommunityTokenLimit || 500000) / 1000);
       const ipK = Math.round((defaults.dailyIpTokenLimit || 150000) / 1000);
       const resetUtc = defaults.resetScheduleUtc || '00:00 UTC';
-      const fallbackNotice = `DataPLANT Community Server: model selection is predefined server-side (${defaults.predefinedModel || info.model}). Limits: ${totalK}k total daily community token limit, ${ipK}k single-IP daily limit (resets at ${resetUtc}).`;
+      const activeCommunityModel = info.model || defaults.predefinedModel || 'MiniMax-M3.1-Flash';
+      const fallbackNotice = `DataPLANT Community Server: model selection is predefined server-side (${activeCommunityModel}). Limits: ${totalK}k total daily community token limit, ${ipK}k single-IP daily limit (resets at ${resetUtc}).`;
       if (textEl) {
         if (textEl.textContent !== fallbackNotice) textEl.textContent = fallbackNotice;
         textEl.className = 'text-muted';
@@ -775,7 +885,7 @@
       if (badgeEl && (!state.lastFallback || state.badgeShowsExhausted)) {
         state.badgeShowsExhausted = false;
         badgeEl.className = 'badge bg-success-subtle text-success border border-success-subtle fw-normal';
-        const nextText = `${defaults.predefinedModel || info.model} · predefined (${totalK}k/day, ${ipK}k/IP)`;
+        const nextText = `${activeCommunityModel} · predefined (${totalK}k/day, ${ipK}k/IP)`;
         if (badgeEl.textContent !== nextText) badgeEl.textContent = nextText;
         badgeEl.title = `Predefined server-managed model on ${info.server} (${totalK}k total daily community limit, ${ipK}k single-IP daily limit, resets at ${resetUtc})`;
       }
@@ -786,8 +896,13 @@
     if (!detail || typeof detail !== 'object') return;
     const prevStatus = state.communityQuota ? state.communityQuota.status : null;
     state.communityQuota = detail;
+    const store = getUnifiedStore();
+    if (store && !_renderingFromStore) {
+      store.getState().setCommunityQuota(detail);
+    }
     const llmSwitch = document.getElementById('enableDatamapSwitch');
-    renderCommunityQuotaUI(getProviderDisplayInfo(), Boolean(llmSwitch && llmSwitch.checked));
+    const isEnabled = store ? Boolean(store.getState().llmEnabled) : Boolean(llmSwitch && llmSwitch.checked);
+    renderCommunityQuotaUI(getProviderDisplayInfo(), isEnabled);
     if (detail.status === 'exhausted' && prevStatus !== 'exhausted') {
       const summary = window.Elab2ArcLLM && typeof window.Elab2ArcLLM.formatCommunityQuotaSummary === 'function'
         ? window.Elab2ArcLLM.formatCommunityQuotaSummary(detail)
@@ -796,14 +911,57 @@
     }
   }
 
+  function syncSelectIfOptionExists(el, val) {
+    if (!el || !val || document.activeElement === el) return;
+    if (el.value === val) return;
+    const hasOpt = Array.from(el.options || []).some((o) => o.value === val);
+    if (hasOpt) el.value = val;
+  }
+
+  function syncInputIfNotFocused(el, val) {
+    if (!el || document.activeElement === el) return;
+    const str = String(val || '');
+    if (el.value !== str) el.value = str;
+  }
+
+  function syncLlmControlsFromStore(store) {
+    if (!store) return;
+    const s = store.getState();
+    syncSelectIfOptionExists(document.getElementById('llmApiProvider'), s.provider);
+    if (s.models) {
+      syncSelectIfOptionExists(document.getElementById('togetherAIModel'), s.models.together);
+      syncSelectIfOptionExists(document.getElementById('omlxModel'), s.models.omlx);
+      syncSelectIfOptionExists(document.getElementById('lmstudioModel'), s.models.lmstudio);
+      if (s.models.custom && s.models.custom !== 'local-model') {
+        syncInputIfNotFocused(document.getElementById('llmCustomModel'), s.models.custom);
+      }
+    }
+    if (s.customEndpoint) {
+      syncInputIfNotFocused(document.getElementById('llmCustomEndpoint'), s.customEndpoint);
+    }
+  }
+
   function updateLlmStatusUI() {
     const llmSwitch = document.getElementById('enableDatamapSwitch');
     const serverEl = document.getElementById('llmServerSummary');
     const toggleBtn = document.getElementById('aiSettingsToggleBtn');
     const panel = document.getElementById('aiSettingsPanel');
+    const store = getUnifiedStore();
 
-    const isEnabled = Boolean(llmSwitch && llmSwitch.checked);
+    const isEnabled = store
+      ? Boolean(typeof store.getState().isLlmActive === 'function' ? store.getState().isLlmActive() : store.getState().llmEnabled)
+      : Boolean(llmSwitch && llmSwitch.checked);
+    if (llmSwitch && store && document.activeElement !== llmSwitch && llmSwitch.checked !== isEnabled) {
+      llmSwitch.checked = isEnabled;
+    }
+    if (store) {
+      syncLlmControlsFromStore(store);
+      if (!store.getState().lastFallback) {
+        state.lastFallback = null;
+      }
+    }
     const info = getProviderDisplayInfo();
+    syncAiModeRadiosFromStore();
 
     if (serverEl) {
       serverEl.textContent = `Server: ${info.server}`;
@@ -824,6 +982,8 @@
     if (isEnabled) {
       if (editPromptBtn) editPromptBtn.classList.remove('d-none');
       if (localHint) localHint.classList.remove('d-none');
+    } else if (editPromptBtn) {
+      editPromptBtn.classList.add('d-none');
     }
     if (panel && !isEnabled) {
       panel.classList.add('d-none');
@@ -837,6 +997,10 @@
   function handleModelFallbackEvent(detail) {
     if (!detail || typeof detail !== 'object') return;
     state.lastFallback = detail;
+    const store = getUnifiedStore();
+    if (store && !_renderingFromStore) {
+      store.getState().setLastFallback(detail);
+    }
 
     const badgeEl = document.getElementById('llmModelStatusBadge');
     const reasonLabels = {
@@ -859,38 +1023,104 @@
   }
 
   function applyAiModeRadio(mode) {
+    const store = getUnifiedStore();
     const legacySwitch = document.getElementById('enableAgenticModeSwitch');
+    if (store) {
+      const normalized = store.getState().setAiMode(mode);
+      if (legacySwitch) legacySwitch.checked = normalized === 'thorough';
+      if (typeof window.updateAgenticLocalHint === 'function') {
+        try { window.updateAgenticLocalHint(); } catch (_) {}
+      }
+      return;
+    }
+
     try {
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem('elab2arc_ai_mode', mode);
+        localStorage.setItem('llmAgenticMode', mode === 'fast' ? 'oneshot' : (mode === 'thorough' ? 'agentic' : 'auto'));
       }
     } catch (_) {}
 
     if (legacySwitch) {
-      // 'thorough' forces agentic mode ON; 'fast' forces OFF; 'auto' leaves default auto-upgrade behavior
-      const shouldForceAgentic = mode === 'thorough';
-      legacySwitch.checked = shouldForceAgentic;
-      if (typeof window.toggleAgenticMode === 'function') {
-        try { window.toggleAgenticMode(shouldForceAgentic); } catch (_) {}
-      }
+      legacySwitch.checked = mode === 'thorough';
     }
   }
 
   // =========================================================================
-  // A6: Already Converted Entries Box
+  // A6: Already Converted Entries Box (backed directly by unified Elab2ArcStore)
   // =========================================================================
   function updateAlreadyConvertedUI(opts) {
-    if (opts && typeof opts === 'object') {
-      if (typeof opts.unchangedCount === 'number') state.unchangedCount = opts.unchangedCount;
-      if (typeof opts.arcName === 'string') state.syncCheckedForArc = opts.arcName;
-    }
-
+    const store = getUnifiedStore();
     const statusText = document.getElementById('alreadyConvertedStatusText');
+    const checkStateEl = document.getElementById('alreadyConvertedCheckState');
     const radioGroup = document.getElementById('alreadyConvertedRadioGroup');
+    const skipRadio = document.getElementById('skipUnchangedRadio');
+    const reconvertRadio = document.getElementById('reconvertAllRadio');
     const skipLabel = document.getElementById('skipUnchangedLabel');
     const allLabel = document.getElementById('reconvertAllLabel');
     const incSwitch = document.getElementById('incrementalSyncSwitch');
 
+    if (store) {
+      const summary = store.getState().getSelectedSyncSummary({ editedBodies: window.elabEditedBodies });
+      state.unchangedCount = summary.unchangedCount;
+      state.syncCheckedForArc = summary.arcName;
+
+      // Always keep radio inputs and legacy hidden #incrementalSyncSwitch 100% locked to the store
+      const useSkip = summary.unchangedHandling === 'skip';
+      if (skipRadio) skipRadio.checked = useSkip;
+      if (reconvertRadio) reconvertRadio.checked = !useSkip;
+      if (incSwitch) incSwitch.checked = useSkip;
+
+      if (!statusText || !radioGroup) return;
+
+      if (checkStateEl) {
+        if (!summary.hasArc || summary.totalSelected === 0) {
+          checkStateEl.innerHTML = '';
+        } else if (summary.cacheStatus === 'checking') {
+          checkStateEl.innerHTML = '<span class="spinner-border spinner-border-sm text-primary me-1" role="status" aria-hidden="true"></span><span>Checking…</span>';
+        } else if (summary.cacheStatus === 'checked' && summary.uncheckedCount === 0) {
+          checkStateEl.innerHTML = '<span class="text-success">✓ Checked</span> <button type="button" class="btn btn-link btn-sm p-0 ms-1 text-decoration-none" data-action="recheck-arc-sync" title="Re-check this ARC against eLabFTW">Re-check</button>';
+        } else if (summary.cacheStatus === 'error') {
+          checkStateEl.innerHTML = '<span class="text-warning-emphasis">Check failed</span> <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2 ms-1" data-action="recheck-arc-sync">Retry</button>';
+        } else {
+          checkStateEl.innerHTML = '<button type="button" class="btn btn-outline-primary btn-sm py-0 px-2" data-action="recheck-arc-sync">Check ARC now</button>';
+        }
+      }
+
+      statusText.textContent = summary.statusMessage;
+      statusText.className = summary.statusTone === 'warning'
+        ? 'small text-warning-emphasis mb-0'
+        : (summary.statusTone === 'success' ? 'small text-success mb-0' : 'small text-muted mb-0');
+
+      radioGroup.classList.toggle('d-none', !summary.showRadio);
+
+      if (skipLabel) {
+        if (summary.cacheStatus === 'checked' && summary.uncheckedCount === 0) {
+          if (summary.unchangedCount > 0) {
+            skipLabel.textContent = `Skip the ${summary.unchangedCount} unchanged ${summary.unchangedCount === 1 ? 'entry' : 'entries'} (${summary.willConvertCount} will convert)`;
+          } else if (summary.modelChangedCount > 0) {
+            skipLabel.textContent = `Skip unchanged (0 unchanged — all ${summary.modelChangedCount} will re-run with ${summary.activeModel})`;
+          } else if (summary.llmRequestedCount > 0) {
+            skipLabel.textContent = `Skip unchanged (0 unchanged — all ${summary.llmRequestedCount} will run with AI)`;
+          } else {
+            skipLabel.textContent = `Skip unchanged entries (0 unchanged — all ${summary.willConvertCount} will convert)`;
+          }
+        } else {
+          skipLabel.textContent = 'Skip entries already up to date in this ARC (recommended)';
+        }
+      }
+      if (allLabel) {
+        const count = summary.totalSelected;
+        allLabel.textContent = `Convert & overwrite all ${count} ${count === 1 ? 'entry' : 'entries'} again`;
+      }
+      return;
+    }
+
+    // Legacy fallback when Elab2ArcStore is absent (isolated unit tests)
+    if (opts && typeof opts === 'object') {
+      if (typeof opts.unchangedCount === 'number') state.unchangedCount = opts.unchangedCount;
+      if (typeof opts.arcName === 'string') state.syncCheckedForArc = opts.arcName;
+    }
     if (!statusText || !radioGroup) return;
 
     const arcSelected = hasValidSelectedArc();
@@ -910,7 +1140,6 @@
       if (skipLabel) skipLabel.textContent = `Skip the ${n} unchanged ${n === 1 ? 'entry' : 'entries'} (recommended)`;
       if (allLabel) allLabel.textContent = `Convert all ${Math.max(total, n)} again`;
       if (incSwitch) {
-        const skipRadio = document.getElementById('skipUnchangedRadio');
         incSwitch.checked = skipRadio ? skipRadio.checked : true;
       }
     } else {
@@ -928,7 +1157,8 @@
     if (!startBtn || !reasonEl) return;
 
     const { experiments, resources } = getSelectedIds();
-    const hasEntries = (experiments.length + resources.length) > 0;
+    const total = experiments.length + resources.length;
+    const hasEntries = total > 0;
     const hasArc = hasValidSelectedArc();
 
     if (!hasEntries && !hasArc) {
@@ -945,6 +1175,27 @@
       reasonEl.className = 'small text-muted';
     } else {
       startBtn.disabled = false;
+      const store = getUnifiedStore();
+      if (store) {
+        const summary = store.getState().getSelectedSyncSummary({ editedBodies: window.elabEditedBodies });
+        if (summary.cacheStatus === 'checked' && summary.uncheckedCount === 0) {
+          if (summary.willConvertCount === 0 && summary.willSkipCount > 0) {
+            reasonEl.textContent = `All ${summary.willSkipCount} selected ${summary.willSkipCount === 1 ? 'entry is' : 'entries are'} already up to date — choose "Convert & overwrite all ${summary.totalSelected}" above to run again.`;
+            reasonEl.className = 'small text-warning-emphasis';
+            return;
+          }
+          const modelNote = summary.llmEnabled ? ` with ${summary.activeModel}` : ' (no AI)';
+          const skipNote = summary.willSkipCount > 0 ? `; ${summary.willSkipCount} unchanged skipped` : '';
+          reasonEl.textContent = `Ready: ${summary.willConvertCount} ${summary.willConvertCount === 1 ? 'entry' : 'entries'} will convert${modelNote}${skipNote}.`;
+          reasonEl.className = 'small text-success';
+          return;
+        }
+        if (summary.unchangedHandling === 'all') {
+          reasonEl.textContent = `Ready to convert & overwrite all ${summary.totalSelected} selected ${summary.totalSelected === 1 ? 'entry' : 'entries'} into ${summary.arcName || 'the selected ARC'}.`;
+          reasonEl.className = 'small text-success';
+          return;
+        }
+      }
       reasonEl.textContent = 'Ready to convert into the selected ARC.';
       reasonEl.className = 'small text-success';
     }
@@ -1427,18 +1678,41 @@
     const providerSelect = document.getElementById('llmApiProvider');
     if (providerSelect) {
       providerSelect.addEventListener('change', () => {
-        state.lastFallback = null;
-        updateLlmStatusUI();
+        // When saveApiProvider is not loaded (isolated unit tests), mirror directly into store
+        const store = getUnifiedStore();
+        if (store && typeof window.saveApiProvider !== 'function') {
+          store.getState().setProvider(providerSelect.value, { userInitiated: true });
+        }
       });
     }
 
-    // A6: Already converted entries radio -> incrementalSyncSwitch
+    // A6: Already converted entries radio -> unified Elab2ArcStore + legacy #incrementalSyncSwitch
     document.querySelectorAll('input[name="unchangedHandling"]').forEach(radio => {
       radio.addEventListener('change', () => {
+        if (!radio.checked) return;
+        const store = getUnifiedStore();
+        if (store) {
+          store.getState().setUnchangedHandling(radio.value, { userExplicit: true });
+        }
         const incSwitch = document.getElementById('incrementalSyncSwitch');
         if (incSwitch) incSwitch.checked = radio.value === 'skip';
+        updateStartConversionState();
       });
     });
+
+    // A6: Inline "Check ARC now" / "Re-check" button inside alreadyConvertedCheckState
+    const checkStateEl = document.getElementById('alreadyConvertedCheckState');
+    if (checkStateEl) {
+      checkStateEl.addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-action="recheck-arc-sync"]');
+        if (!btn) return;
+        if (typeof window.scheduleArcSyncCheck === 'function') {
+          window.scheduleArcSyncCheck({ force: true, immediate: true });
+        } else if (typeof window.checkArcForChanges === 'function') {
+          window.checkArcForChanges({ silent: true, force: true });
+        }
+      });
+    }
 
     // A7/A8: Collapsible log button label
     const logCollapse = document.getElementById('arcInlineLogCollapse');
@@ -1481,6 +1755,7 @@
     // A9: Conversion complete custom event
     window.addEventListener('elab2arc:conversion-complete', (e) => {
       showPostConversionSummary(e && e.detail ? e.detail : {});
+      refreshAll();
     });
 
     // README Preview Modal buttons
@@ -1539,18 +1814,88 @@
     }
   }
 
+  function refreshAll() {
+    if (_renderingFromStore) {
+      _renderDirty = true;
+      return;
+    }
+    _renderingFromStore = true;
+    let passes = 0;
+    try {
+      do {
+        _renderDirty = false;
+        const store = getUnifiedStore();
+        if (store) {
+          const s = store.getState();
+          if (s.arc && s.arc.key) {
+            _hadStoreArc = true;
+            state.selectedArc = { name: s.arc.name, url: s.arc.gitUrl, webUrl: s.arc.webUrl };
+            state.targetMode = s.arc.targetMode || 'assays';
+          } else if (_hadStoreArc) {
+            _hadStoreArc = false;
+            state.selectedArc = null;
+          }
+          state.lastFallback = s.lastFallback || null;
+          if (s.communityQuota) state.communityQuota = s.communityQuota;
+          syncSelectedArcRowHighlight(s.arc?.name || '', s.arc?.gitUrl || '');
+        }
+        updateSelectionUI();
+        updateArcSelectionUI();
+        updateLlmStatusUI();
+        updateTableInArcStatuses();
+      } while (_renderDirty && ++passes < 5);
+    } finally {
+      _renderingFromStore = false;
+      _renderDirty = false;
+    }
+  }
+
+  let _storeUnsubscribe = null;
+  let _lastSyncTriggerSig = '';
+
+  function bindStoreSubscription() {
+    const store = getUnifiedStore();
+    if (!store || _storeUnsubscribe) return;
+    const initState = store.getState();
+    _lastSyncTriggerSig = `${initState.arc?.key || ''}|${initState.arc?.targetPath || ''}|${(initState.selection?.experiments || []).join(',')}|${(initState.selection?.resources || []).join(',')}`;
+    _storeUnsubscribe = store.subscribe((nextState) => {
+      refreshAll();
+      // Dedicated sync-check trigger watching ONLY (arc.key, arc.targetPath, selection),
+      // never syncCacheByArc — covers ALL selection/ARC writers with zero retry storms.
+      const nextTriggerSig = `${nextState.arc?.key || ''}|${nextState.arc?.targetPath || ''}|${(nextState.selection?.experiments || []).join(',')}|${(nextState.selection?.resources || []).join(',')}`;
+      if (nextTriggerSig !== _lastSyncTriggerSig) {
+        _lastSyncTriggerSig = nextTriggerSig;
+        const totalSelected = (nextState.selection?.experiments?.length || 0) + (nextState.selection?.resources?.length || 0);
+        if (nextState.arc?.key && totalSelected > 0 && typeof window.scheduleArcSyncCheck === 'function') {
+          window.scheduleArcSyncCheck();
+        }
+      }
+    });
+  }
+
+  let _initialized = false;
+
   function init() {
-    if (typeof document === 'undefined') return;
+    if (typeof document === 'undefined' || _initialized) return;
+    _initialized = true;
+    const store = getUnifiedStore();
+    if (store) {
+      const { experiments, resources } = getSelectedIds();
+      if (experiments.length > 0 || resources.length > 0) {
+        store.getState().setSelection({ experiments, resources });
+      }
+    }
     bindEvents();
     bindObservers();
+    bindStoreSubscription();
     enhanceArcTableRows();
     updateConnectionBar();
-    updateSelectionUI();
-    updateArcSelectionUI();
-    updateLlmStatusUI();
+    refreshAll();
     // Defer wrapping core globals until after elab2arc-core20260504.js executes
     setTimeout(wrapCoreGlobals, 0);
   }
+
+  bindStoreSubscription();
 
   if (typeof document !== 'undefined') {
     if (document.readyState === 'loading') {
@@ -1562,6 +1907,7 @@
 
   return {
     state,
+    refreshAll,
     setActiveSource,
     updateConnectionBar,
     applyTypeFilter,

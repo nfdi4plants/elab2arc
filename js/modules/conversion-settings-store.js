@@ -1,0 +1,1411 @@
+/**
+ * Unified Zustand Vanilla Store for Elab2ARC conversion settings, ARC target,
+ * entry selection, unchanged-entry handling policy, and per-ARC raw sync cache.
+ *
+ * Architectural invariant:
+ *   UI components (Step 3 panel, Side-by-Side workbench, Tokens tab, Consent UI)
+ *   AND conversion execution (checkIncrementalSync, applyConversionPolicy,
+ *   llm-service, processExperiment) read from the EXACT SAME store state and
+ *   evaluate policy with the EXACT SAME pure selector (`evaluateEntryPolicy`).
+ *
+ * Security invariant:
+ *   NEVER stores API keys, GitLab tokens, eLabFTW tokens, or credentials.
+ */
+(function (root, factory) {
+  let zustand = root && root.ZustandVanilla;
+  if (!zustand && typeof require === 'function') {
+    try {
+      const req = require('../vendor/zustand-vanilla.js');
+      zustand = req && typeof req.createStore === 'function' ? req : (root && root.ZustandVanilla);
+    } catch (_) {
+      zustand = null;
+    }
+  }
+  const api = factory(root, zustand);
+  if (typeof module === 'object' && module.exports) {
+    module.exports = api;
+  }
+  if (root) {
+    root.Elab2ArcStoreFactory = api;
+    if (!root.Elab2ArcStore) {
+      root.Elab2ArcStore = api.defaultStore;
+    }
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this), function (root, zustand) {
+  'use strict';
+
+  if (!zustand || typeof zustand.createStore !== 'function') {
+    if (typeof console !== 'undefined' && typeof console.error === 'function') {
+      console.error('[Elab2ArcStore] ZustandVanilla is missing; falling back to minimal store implementation.');
+    }
+  }
+
+  const createStore = zustand && typeof zustand.createStore === 'function'
+    ? zustand.createStore
+    : function minimalCreateStore(createState) {
+        let state;
+        const listeners = new Set();
+        const setState = (partial, replace) => {
+          const next = typeof partial === 'function' ? partial(state) : partial;
+          if (!Object.is(next, state)) {
+            const prev = state;
+            state = (replace != null ? replace : (typeof next !== 'object' || next === null))
+              ? next
+              : Object.assign({}, state, next);
+            listeners.forEach((fn) => fn(state, prev));
+          }
+        };
+        const api = {
+          setState,
+          getState: () => state,
+          getInitialState: () => initialState,
+          subscribe: (fn) => {
+            listeners.add(fn);
+            return () => listeners.delete(fn);
+          }
+        };
+        const initialState = (state = createState(setState, api.getState, api));
+        return api;
+      };
+
+  const DEFAULT_PROVIDER = 'dataplan';
+  const CONSENT_GROUPS = Object.freeze(['together', 'community']);
+  const VALID_PROVIDERS = Object.freeze([
+    'dataplan',
+    'dataplan-gemma',
+    'together',
+    'omlx',
+    'lmstudio',
+    'ollama',
+    'custom'
+  ]);
+  const VALID_TOGETHER_MODELS = Object.freeze([
+    'Qwen/Qwen3-235B-A22B-Instruct-2507-tput',
+    'openai/gpt-oss-120b'
+  ]);
+  const DEFAULT_MODELS = Object.freeze({
+    dataplan: 'MiniMax-M3.1-Flash',
+    'dataplan-gemma': 'google/gemma-4-31B-it',
+    together: 'Qwen/Qwen3-235B-A22B-Instruct-2507-tput',
+    omlx: 'Inkling-2-Mini-MLX-4bit',
+    lmstudio: 'local-model',
+    ollama: 'llama3',
+    custom: 'local-model'
+  });
+  const PREDEFINED_PROVIDER_MODELS = Object.freeze({
+    dataplan: 'MiniMax-M3.1-Flash',
+    'dataplan-gemma': 'google/gemma-4-31B-it'
+  });
+  const PROVIDER_DISPLAY_META = Object.freeze({
+    dataplan: { isCommunity: true, server: 'DataPLANT Community Server (h.dataplan.top)' },
+    'dataplan-gemma': { isCommunity: true, server: 'DataPLANT Community Server (h.dataplan.top)' },
+    omlx: { isCommunity: false, server: 'oMLX (Local)' },
+    lmstudio: { isCommunity: false, server: 'LM Studio (Local)' },
+    ollama: { isCommunity: false, server: 'Ollama (Local)' },
+    together: { isCommunity: false, server: 'Together.AI' },
+    custom: { isCommunity: false, server: 'Custom API' }
+  });
+  const PROVIDER_STORAGE_MODEL_KEY = Object.freeze({
+    together: 'togetherAIModel',
+    omlx: 'omlxModel',
+    lmstudio: 'lmstudioModel',
+    ollama: 'ollamaModel',
+    custom: 'llmCustomModel'
+  });
+  const DEFAULT_CUSTOM_ENDPOINT = 'http://localhost:11434/v1/chat/completions';
+  const TERMINAL_SYNC_STATUSES = Object.freeze(new Set(['other-instance', 'deleted', 'not-found', 'error']));
+  const MAX_CACHED_ARCS = 12;
+
+  function createMemoryStorage() {
+    const map = new Map();
+    return {
+      getItem: (k) => (map.has(String(k)) ? map.get(String(k)) : null),
+      setItem: (k, v) => { map.set(String(k), String(v)); },
+      removeItem: (k) => { map.delete(String(k)); }
+    };
+  }
+
+  function safeStorageGet(storage, key) {
+    if (!storage || typeof storage.getItem !== 'function') return null;
+    try { return storage.getItem(key); } catch (_) { return null; }
+  }
+
+  function safeStorageSet(storage, key, value) {
+    if (!storage || typeof storage.setItem !== 'function') return;
+    try { storage.setItem(key, String(value)); } catch (_) {}
+  }
+
+  function safeStorageRemove(storage, key) {
+    if (!storage || typeof storage.removeItem !== 'function') return;
+    try { storage.removeItem(key); } catch (_) {}
+  }
+
+  function isKnownProvider(provider) {
+    return VALID_PROVIDERS.includes(String(provider || '').trim());
+  }
+
+  function normalizeProvider(provider) {
+    const raw = String(provider || '').trim();
+    return VALID_PROVIDERS.includes(raw) ? raw : DEFAULT_PROVIDER;
+  }
+
+  function getConsentGroup(provider) {
+    const p = String(provider || '').trim();
+    if (!p || !VALID_PROVIDERS.includes(p)) return 'unknown';
+    if (p === 'together') return 'together';
+    if (p === 'dataplan' || p === 'dataplan-gemma') return 'community';
+    return null;
+  }
+
+  function isLocalOrCustomProvider(provider) {
+    return getConsentGroup(provider) === null;
+  }
+
+  function normalizeModelId(model) {
+    return String(model || '').trim().toLowerCase();
+  }
+
+  function stripUrlCredentials(rawUrl) {
+    const s = String(rawUrl || '').trim();
+    if (!s) return '';
+    try {
+      const parsed = new URL(s);
+      if (parsed.username || parsed.password) {
+        parsed.username = '';
+        parsed.password = '';
+        return parsed.href;
+      }
+      return s;
+    } catch (_) {
+      return s.replace(/^(https?:\/\/)[^/@\s]+@/i, '$1');
+    }
+  }
+
+  function normalizeTargetPath(targetPath) {
+    return String(targetPath || '').trim().replace(/^\/+|\/+$/g, '');
+  }
+
+  function normalizeArcKey(gitUrl, arcName) {
+    const rawUrl = stripUrlCredentials(gitUrl);
+    if (rawUrl && !rawUrl.includes('Please select')) {
+      return rawUrl.replace(/\/+$/, '').replace(/\.git$/i, '').toLowerCase();
+    }
+    const rawName = String(arcName || '').trim();
+    if (rawName && !rawName.includes('Please select')) {
+      const rootName = rawName.split('/').filter(Boolean)[0] || rawName;
+      return `name:${rootName.toLowerCase()}`;
+    }
+    return '';
+  }
+
+  function isSameLogicalArcUpgrade(prevArc, nextKey, nextName) {
+    if (!prevArc || !prevArc.key || !nextKey) return false;
+    if (prevArc.key === nextKey) return true;
+    // Upgrading a name-only key (`name:foo`) to its resolved repository URL (`https://.../foo`)
+    if (prevArc.key.startsWith('name:') && !nextKey.startsWith('name:') && nextName) {
+      return prevArc.key === `name:${String(nextName).trim().toLowerCase()}`;
+    }
+    return false;
+  }
+
+  function extractArcName(arcName, gitUrl, targetPath) {
+    const explicit = String(arcName || '').trim();
+    if (explicit && !explicit.includes('Please select')) {
+      return explicit.split('/').filter(Boolean)[0] || explicit;
+    }
+    const fromTarget = normalizeTargetPath(targetPath);
+    if (fromTarget && !fromTarget.includes('Please select')) {
+      return fromTarget.split('/').filter(Boolean)[0] || '';
+    }
+    const rawUrl = stripUrlCredentials(gitUrl);
+    if (rawUrl && !rawUrl.includes('Please select')) {
+      const seg = rawUrl.replace(/\/+$/, '').split('/').pop() || '';
+      return seg.replace(/\.git$/i, '');
+    }
+    return '';
+  }
+
+  function normalizeEntryType(type) {
+    const t = String(type || 'experiment').trim().toLowerCase();
+    if (t === 'resource' || t === 'resources' || t === 'item' || t === 'items') return 'resource';
+    return 'experiment';
+  }
+
+  function entryCacheKey(type, id) {
+    return `${normalizeEntryType(type)}:${String(id).trim()}`;
+  }
+
+  function normalizeIdList(ids) {
+    const arr = Array.isArray(ids)
+      ? ids
+      : (typeof ids === 'string' ? ids.split(/[\s,;]+/) : []);
+    const seen = new Set();
+    const out = [];
+    for (const raw of arr) {
+      const s = String(raw ?? '').trim();
+      if (!s || seen.has(s)) continue;
+      seen.add(s);
+      out.push(s);
+    }
+    return out;
+  }
+
+  function normalizeAiMode(mode) {
+    const raw = String(mode || '').trim().toLowerCase();
+    if (raw === 'fast' || raw === 'oneshot') return 'fast';
+    if (raw === 'thorough' || raw === 'agentic') return 'thorough';
+    return 'auto';
+  }
+
+  function aiModeToAgenticStorageValue(mode) {
+    const m = normalizeAiMode(mode);
+    if (m === 'fast') return 'oneshot';
+    if (m === 'thorough') return 'agentic';
+    return 'auto';
+  }
+
+  function normalizeTargetMode(mode, targetPath, arcName) {
+    const raw = String(mode || '').trim().toLowerCase();
+    if (raw === 'assays' || raw === 'studies' || raw === 'custom' || raw === 'existing') return raw;
+    const tp = normalizeTargetPath(targetPath);
+    const name = String(arcName || '').trim();
+    if (tp && name) {
+      if (tp === `${name}/studies`) return 'studies';
+      if (tp === `${name}/assays`) return 'assays';
+      return 'custom';
+    }
+    return 'assays';
+  }
+
+  function normalizeUnchangedHandling(mode) {
+    return String(mode || '').trim().toLowerCase() === 'all' ? 'all' : 'skip';
+  }
+
+  function pruneArcCache(cacheMap, keepKey) {
+    const keys = Object.keys(cacheMap);
+    if (keys.length <= MAX_CACHED_ARCS) return cacheMap;
+    const candidates = keys
+      .filter((k) => k !== keepKey)
+      .sort((a, b) => (cacheMap[a]?.checkedAt || 0) - (cacheMap[b]?.checkedAt || 0));
+    const next = Object.assign({}, cacheMap);
+    while (Object.keys(next).length > MAX_CACHED_ARCS && candidates.length > 0) {
+      delete next[candidates.shift()];
+    }
+    return next;
+  }
+
+  function readStorageSnapshot(storage) {
+    const rawStoredProvider = (safeStorageGet(storage, 'llmApiProvider') || '').trim();
+    const unknownStoredProvider = Boolean(rawStoredProvider && !isKnownProvider(rawStoredProvider));
+    const provider = rawStoredProvider ? (unknownStoredProvider ? rawStoredProvider : normalizeProvider(rawStoredProvider)) : DEFAULT_PROVIDER;
+
+    const consent = {};
+    for (const group of CONSENT_GROUPS) {
+      consent[group] = safeStorageGet(storage, `llmCloudConsent_${group}`) === 'true';
+    }
+
+    const rawTogether = (safeStorageGet(storage, 'togetherAIModel') || '').trim();
+    const togetherModel = VALID_TOGETHER_MODELS.includes(rawTogether) ? rawTogether : DEFAULT_MODELS.together;
+    if (rawTogether && !VALID_TOGETHER_MODELS.includes(rawTogether)) {
+      safeStorageRemove(storage, 'togetherAIModel');
+    }
+
+    const models = {
+      dataplan: DEFAULT_MODELS.dataplan,
+      'dataplan-gemma': DEFAULT_MODELS['dataplan-gemma'],
+      together: togetherModel,
+      omlx: (safeStorageGet(storage, 'omlxModel') || '').trim() || DEFAULT_MODELS.omlx,
+      lmstudio: (safeStorageGet(storage, 'lmstudioModel') || '').trim() || DEFAULT_MODELS.lmstudio,
+      ollama: (safeStorageGet(storage, 'ollamaModel') || '').trim() || DEFAULT_MODELS.ollama,
+      custom: (safeStorageGet(storage, 'llmCustomModel') || '').trim() || DEFAULT_MODELS.custom
+    };
+
+    const customEndpoint = (safeStorageGet(storage, 'llmCustomEndpoint') || '').trim() || DEFAULT_CUSTOM_ENDPOINT;
+
+    // Derive AI mode: prefer explicit elab2arc_ai_mode, fall back to llmAgenticMode
+    const storedAiMode = safeStorageGet(storage, 'elab2arc_ai_mode');
+    const storedAgentic = safeStorageGet(storage, 'llmAgenticMode');
+    let aiMode = 'auto';
+    if (storedAiMode) {
+      aiMode = normalizeAiMode(storedAiMode);
+    } else if (storedAgentic === 'agentic') {
+      aiMode = 'thorough';
+    } else if (storedAgentic === 'oneshot') {
+      aiMode = 'fast';
+    }
+
+    const consentGroup = getConsentGroup(provider);
+    const consentGranted = consentGroup === null || (consentGroup !== 'unknown' && Boolean(consent[consentGroup]));
+    const savedLlmEnabled = safeStorageGet(storage, 'elab2arc_enable_llm_table') === 'true';
+    const llmEnabled = Boolean(!unknownStoredProvider && savedLlmEnabled && consentGranted);
+
+    const rawChangedAt = Number(safeStorageGet(storage, 'elab2arc_model_changed_at'));
+    const modelChangedAt = Number.isFinite(rawChangedAt) && rawChangedAt > 0 ? rawChangedAt : null;
+
+    let experiments = [];
+    let resources = [];
+    const rawElabId = safeStorageGet(storage, 'elabid');
+    if (rawElabId) {
+      try {
+        const parsed = JSON.parse(rawElabId);
+        if (parsed && typeof parsed === 'object') {
+          experiments = normalizeIdList(parsed.elabExperimentid);
+          resources = normalizeIdList(parsed.elabResourceid);
+        }
+      } catch (_) {}
+    }
+
+    return {
+      provider,
+      consent,
+      models,
+      customEndpoint,
+      aiMode,
+      llmEnabled,
+      modelChangedAt,
+      selection: { experiments, resources }
+    };
+  }
+
+  function resolveActiveModel(state, providerOverride) {
+    const rawP = providerOverride !== undefined ? String(providerOverride || '').trim() : String(state.provider || '').trim();
+    if (rawP && !isKnownProvider(rawP)) return '';
+    const p = normalizeProvider(rawP);
+    if (PREDEFINED_PROVIDER_MODELS[p]) return PREDEFINED_PROVIDER_MODELS[p];
+    const configured = state.models && state.models[p] ? String(state.models[p]).trim() : '';
+    if (p === 'together') {
+      return VALID_TOGETHER_MODELS.includes(configured) ? configured : DEFAULT_MODELS.together;
+    }
+    return configured || DEFAULT_MODELS[p] || 'local-model';
+  }
+
+  function hasProviderConsentFromState(state, providerOverride) {
+    const rawP = providerOverride !== undefined ? providerOverride : state.provider;
+    const group = getConsentGroup(rawP);
+    if (group === null) return true;
+    if (group === 'unknown') return false;
+    return Boolean(state.consent && state.consent[group]);
+  }
+
+  function isLlmActiveFromState(state) {
+    return Boolean(
+      state.llmEnabled &&
+      isKnownProvider(state.provider) &&
+      hasProviderConsentFromState(state)
+    );
+  }
+
+  /**
+   * Pure single-source-of-truth entry conversion policy evaluator.
+   * Used identically by UI summaries (Step 3 radio, badges, button labels)
+   * AND by conversion execution (`applyConversionPolicy` / `checkIncrementalSync`).
+   */
+  function evaluateEntryPolicyFromState(state, rawResult, entryId, opts) {
+    if (!rawResult || typeof rawResult !== 'object') return rawResult;
+    const status = String(rawResult.status || '');
+    if (TERMINAL_SYNC_STATUSES.has(status)) {
+      return rawResult;
+    }
+
+    const editedBodies = opts && opts.editedBodies ? opts.editedBodies : null;
+    const idKey = entryId != null ? entryId : rawResult.id;
+    const isLocallyEdited = Boolean(
+      editedBodies && (
+        editedBodies[idKey] ||
+        editedBodies[String(idKey)]
+      )
+    );
+    if (isLocallyEdited) {
+      return Object.assign({}, rawResult, {
+        status: 'edited',
+        needsConversion: true
+      });
+    }
+
+    if (rawResult.needsConversion) {
+      return rawResult;
+    }
+
+    const llmActive = isLlmActiveFromState(state);
+    if (llmActive && rawResult.record) {
+      const rec = rawResult.record;
+      const activeModel = resolveActiveModel(state);
+      const activeProvider = normalizeProvider(state.provider);
+
+      // 1. Entry was converted earlier without LLM annotation, and LLM is now active
+      if (!rec.llmRequested) {
+        return Object.assign({}, rawResult, {
+          status: 'llm-requested',
+          needsConversion: true,
+          currentModel: activeModel,
+          currentProvider: activeProvider
+        });
+      }
+
+      // 2. Compare against llmModelRequested first (fallback llmModelUsed is for provenance,
+      //    preventing infinite re-conversion loops after a server fallback)
+      const recModel = rec.llmModelRequested
+        ? String(rec.llmModelRequested).trim()
+        : (rec.llmModel ? String(rec.llmModel).trim() : '');
+      const recProvider = rec.llmProvider ? String(rec.llmProvider).trim() : '';
+
+      if (recModel && activeModel && normalizeModelId(recModel) !== normalizeModelId(activeModel)) {
+        return Object.assign({}, rawResult, {
+          status: 'llm-model-changed',
+          needsConversion: true,
+          previousModel: recModel,
+          previousProvider: recProvider || null,
+          currentModel: activeModel,
+          currentProvider: activeProvider
+        });
+      }
+      if (recProvider && activeProvider && normalizeModelId(recProvider) !== normalizeModelId(activeProvider)) {
+        return Object.assign({}, rawResult, {
+          status: 'llm-model-changed',
+          needsConversion: true,
+          previousModel: recModel || recProvider,
+          previousProvider: recProvider,
+          currentModel: activeModel,
+          currentProvider: activeProvider
+        });
+      }
+
+      // 3. Legacy v2 sync.json (predates llmModel/llmModelRequested/llmProvider fields):
+      //    compare record's convertedAt against persisted modelChangedAt so partial pushes
+      //    and page reloads never silently drop remaining legacy entries back to 'unchanged'.
+      if (!recModel && !recProvider && state.modelChangedAt) {
+        const recTime = rec.convertedAt ? Date.parse(rec.convertedAt) : NaN;
+        if (!Number.isFinite(recTime) || recTime < state.modelChangedAt) {
+          return Object.assign({}, rawResult, {
+            status: 'llm-model-changed',
+            needsConversion: true,
+            previousModel: 'earlier model',
+            previousProvider: null,
+            currentModel: activeModel,
+            currentProvider: activeProvider
+          });
+        }
+      }
+    }
+
+    return rawResult;
+  }
+
+  function computeSelectedSyncSummary(state, opts) {
+    const editedBodies = opts && opts.editedBodies ? opts.editedBodies : null;
+    const arcKey = state.arc.key;
+    const arcName = state.arc.name;
+    const hasArc = Boolean(arcKey);
+    const llmActive = isLlmActiveFromState(state);
+    const activeModel = resolveActiveModel(state);
+    const activeProvider = isKnownProvider(state.provider) ? normalizeProvider(state.provider) : String(state.provider || '');
+
+    const selectedEntries = [];
+    for (const id of state.selection.experiments) {
+      selectedEntries.push({ type: 'experiment', id, key: entryCacheKey('experiment', id) });
+    }
+    for (const id of state.selection.resources) {
+      selectedEntries.push({ type: 'resource', id, key: entryCacheKey('resource', id) });
+    }
+    const totalSelected = selectedEntries.length;
+
+    const rawCache = hasArc ? (state.syncCacheByArc[arcKey] || null) : null;
+    const targetMismatch = Boolean(
+      rawCache &&
+      rawCache.targetPath &&
+      state.arc.targetPath &&
+      normalizeTargetPath(rawCache.targetPath) !== normalizeTargetPath(state.arc.targetPath)
+    );
+    const cache = targetMismatch ? null : rawCache;
+    const cacheStatus = cache ? cache.status : 'unchecked';
+    const cacheError = cache ? cache.error : null;
+    const checkedKeySet = cache && Array.isArray(cache.checkedEntryKeys)
+      ? new Set(cache.checkedEntryKeys)
+      : null;
+
+    let unchangedCount = 0;
+    let modelChangedCount = 0;
+    let llmRequestedCount = 0;
+    let changedCount = 0;
+    let newCount = 0;
+    let uncheckedCount = 0;
+    let terminalCount = 0;
+    let alreadyInArcCount = 0;
+    const previousModelsSet = new Set();
+    const entryResults = {};
+
+    for (const entry of selectedEntries) {
+      const rawRow = cache && cache.rowsByEntryKey ? cache.rowsByEntryKey[entry.key] : null;
+      const isVerifiedInCache = Boolean(
+        cache &&
+        cache.status === 'checked' &&
+        (rawRow || cache.coversFullArc || (checkedKeySet && checkedKeySet.has(entry.key)))
+      );
+
+      if (!isVerifiedInCache) {
+        uncheckedCount++;
+        entryResults[entry.key] = {
+          type: entry.type,
+          id: entry.id,
+          status: cacheStatus === 'checking' ? 'checking' : (cacheStatus === 'error' ? 'error' : 'unchecked'),
+          needsConversion: true
+        };
+        continue;
+      }
+
+      if (!rawRow) {
+        newCount++;
+        entryResults[entry.key] = {
+          type: entry.type,
+          id: entry.id,
+          status: 'new',
+          needsConversion: true
+        };
+        continue;
+      }
+
+      if (rawRow.record) {
+        alreadyInArcCount++;
+      }
+
+      const evaluated = evaluateEntryPolicyFromState(state, rawRow, entry.id, { editedBodies });
+      entryResults[entry.key] = evaluated;
+
+      if (evaluated.status === 'unchanged') {
+        unchangedCount++;
+      } else if (evaluated.status === 'llm-model-changed') {
+        modelChangedCount++;
+        if (evaluated.previousModel) previousModelsSet.add(evaluated.previousModel);
+      } else if (evaluated.status === 'llm-requested') {
+        llmRequestedCount++;
+      } else if (evaluated.status === 'new') {
+        newCount++;
+      } else if (evaluated.needsConversion) {
+        changedCount++;
+      } else {
+        terminalCount++;
+      }
+    }
+
+    const handling = state.unchangedHandling;
+    const willSkipCount = handling === 'skip' ? unchangedCount : 0;
+    const convertibleCount = Math.max(0, totalSelected - terminalCount);
+    const willConvertCount = handling === 'all'
+      ? convertibleCount
+      : Math.max(0, convertibleCount - unchangedCount);
+
+    // Core UI/execution safety invariant:
+    // ONLY hide the Skip/Re-convert radio when we have PROVEN that zero selected
+    // entries exist in the currently selected ARC. Otherwise, ALWAYS show the radio.
+    const provenNoneInArc = hasArc &&
+      totalSelected > 0 &&
+      cacheStatus === 'checked' &&
+      uncheckedCount === 0 &&
+      alreadyInArcCount === 0;
+
+    const showRadio = hasArc && totalSelected > 0 && !provenNoneInArc;
+
+    const previousModels = Array.from(previousModelsSet);
+    let statusTone = 'muted';
+    let statusMessage = '';
+
+    if (!hasArc) {
+      statusMessage = 'Select an ARC to check whether entries were already converted.';
+    } else if (totalSelected === 0) {
+      statusMessage = 'Select one or more entries to compare with this ARC.';
+    } else if (cacheStatus === 'checking') {
+      statusTone = 'info';
+      statusMessage = `Checking ${totalSelected} selected ${totalSelected === 1 ? 'entry' : 'entries'} against ${arcName || 'this ARC'}…`;
+    } else if (cacheStatus === 'error') {
+      statusTone = 'warning';
+      statusMessage = `Could not verify ${arcName || 'this ARC'} yet (${cacheError || 'check failed'}). Choose how to handle entries that may already exist.`;
+    } else if (cacheStatus === 'unchecked' || uncheckedCount > 0) {
+      statusTone = 'info';
+      statusMessage = uncheckedCount === totalSelected
+        ? `Not checked against ${arcName || 'this ARC'} yet — choose whether to skip unchanged entries or re-convert all ${totalSelected}.`
+        : `${uncheckedCount} of ${totalSelected} selected ${totalSelected === 1 ? 'entry has' : 'entries have'} not been checked against ${arcName || 'this ARC'} yet.`;
+    } else if (provenNoneInArc) {
+      statusTone = 'success';
+      statusMessage = `None of the ${totalSelected} selected ${totalSelected === 1 ? 'entry is' : 'entries are'} in ${arcName || 'this ARC'} yet — all ${totalSelected} will be converted.`;
+    } else if (modelChangedCount > 0 && unchangedCount === 0) {
+      statusTone = 'warning';
+      const prevLabel = previousModels.length > 0 ? previousModels.join(', ') : 'an earlier model';
+      statusMessage = `${modelChangedCount} of ${totalSelected} selected ${modelChangedCount === 1 ? 'entry was' : 'entries were'} converted with ${prevLabel} and will be re-converted with ${activeModel}.`;
+    } else if (llmRequestedCount > 0 && unchangedCount === 0) {
+      statusTone = 'warning';
+      statusMessage = `${llmRequestedCount} of ${totalSelected} selected ${llmRequestedCount === 1 ? 'entry was' : 'entries were'} converted without AI annotation and will be re-converted with ${activeModel}.`;
+    } else if (unchangedCount > 0) {
+      statusTone = 'warning';
+      const extras = [];
+      if (modelChangedCount > 0) extras.push(`${modelChangedCount} model-changed`);
+      if (llmRequestedCount > 0) extras.push(`${llmRequestedCount} newly needing AI`);
+      if (changedCount > 0) extras.push(`${changedCount} modified`);
+      if (newCount > 0) extras.push(`${newCount} new`);
+      const extraSuffix = extras.length > 0 ? ` (${extras.join(', ')} will still convert)` : '';
+      statusMessage = `${unchangedCount} of ${totalSelected} selected ${unchangedCount === 1 ? 'entry is' : 'entries are'} already up to date in ${arcName || 'this ARC'}${extraSuffix}.`;
+    } else {
+      statusTone = 'info';
+      statusMessage = `${alreadyInArcCount} of ${totalSelected} selected ${alreadyInArcCount === 1 ? 'entry exists' : 'entries exist'} in ${arcName || 'this ARC'} and will be updated.`;
+    }
+
+    return {
+      hasArc,
+      arcKey,
+      arcName,
+      totalSelected,
+      cacheStatus,
+      cacheError,
+      alreadyInArcCount,
+      unchangedCount,
+      modelChangedCount,
+      llmRequestedCount,
+      changedCount,
+      newCount,
+      uncheckedCount,
+      terminalCount,
+      previousModels,
+      activeProvider,
+      activeModel,
+      llmEnabled: llmActive,
+      llmActive,
+      unchangedHandling: handling,
+      willConvertCount,
+      willSkipCount,
+      provenNoneInArc,
+      showRadio,
+      statusTone,
+      statusMessage,
+      entryResults
+    };
+  }
+
+  function createConversionStore(opts) {
+    const options = opts || {};
+    const storage = options.storage !== undefined
+      ? options.storage
+      : (typeof window !== 'undefined' && window.localStorage ? window.localStorage : createMemoryStorage());
+
+    const initial = readStorageSnapshot(storage);
+    let _hydratedOnce = false;
+
+    const store = createStore((set, get) => ({
+      // Settings slice (NO secrets/tokens)
+      llmEnabled: initial.llmEnabled,
+      provider: initial.provider,
+      models: initial.models,
+      customEndpoint: initial.customEndpoint,
+      aiMode: initial.aiMode,
+      consent: initial.consent,
+      modelChangedAt: initial.modelChangedAt,
+      sessionModelChanges: 0,
+      lastFallback: null,
+      communityQuota: null,
+      editedBodiesVersion: 0,
+
+      // Target ARC & entry selection slice
+      arc: {
+        key: '',
+        name: '',
+        gitUrl: '',
+        webUrl: '',
+        targetPath: '',
+        targetMode: 'assays'
+      },
+      selection: initial.selection,
+
+      // Unchanged-entry handling policy (shared by UI radio + execution path)
+      unchangedHandling: 'skip',
+      unchangedHandlingUserExplicit: false,
+
+      // Per-ARC raw sync cache (stores raw Elab2ArcSync results BEFORE dynamic policy)
+      syncCacheByArc: {},
+      latestCheckSeqByArc: {},
+      activeCheckSeq: 0,
+      conversionActive: false,
+
+      // ----- Pure read helpers / selectors on store state -----
+
+      getActiveModel(providerOverride) {
+        return resolveActiveModel(get(), providerOverride);
+      },
+
+      getProviderDisplayInfo() {
+        const s = get();
+        const known = isKnownProvider(s.provider);
+        const p = known ? normalizeProvider(s.provider) : String(s.provider || '');
+        const meta = PROVIDER_DISPLAY_META[p] || { isCommunity: false, server: p || 'Unknown Provider' };
+        return {
+          provider: p,
+          isCommunity: meta.isCommunity,
+          server: meta.server,
+          model: resolveActiveModel(s, p) || 'unconfigured',
+          llmEnabled: isLlmActiveFromState(s)
+        };
+      },
+
+      hasProviderConsent(providerOverride) {
+        return hasProviderConsentFromState(get(), providerOverride);
+      },
+
+      isLlmActive() {
+        return isLlmActiveFromState(get());
+      },
+
+      getLlmExecutionConfig() {
+        const s = get();
+        const enabled = isLlmActiveFromState(s);
+        const provider = isKnownProvider(s.provider) ? normalizeProvider(s.provider) : String(s.provider || '');
+        const modelRequested = enabled ? resolveActiveModel(s, provider) : '';
+        const aiMode = s.aiMode;
+        return {
+          enabled,
+          provider,
+          modelRequested,
+          aiMode,
+          aiFlags: {
+            aiMode,
+            explicitAgentOn: aiMode === 'thorough',
+            explicitOneShotOff: aiMode === 'fast'
+          }
+        };
+      },
+
+      shouldUseIncrementalSync() {
+        return get().unchangedHandling === 'skip';
+      },
+
+      getAiExecutionFlags() {
+        const mode = get().aiMode;
+        return {
+          aiMode: mode,
+          explicitAgentOn: mode === 'thorough',
+          explicitOneShotOff: mode === 'fast'
+        };
+      },
+
+      evaluateEntryPolicy(rawResult, entryId, policyOpts) {
+        return evaluateEntryPolicyFromState(get(), rawResult, entryId, policyOpts);
+      },
+
+      getArcSyncCache(arcKeyOverride) {
+        const s = get();
+        const key = arcKeyOverride !== undefined ? String(arcKeyOverride || '') : s.arc.key;
+        if (!key) return null;
+        return s.syncCacheByArc[key] || null;
+      },
+
+      getEvaluatedArcRows(arcKeyOverride, policyOpts) {
+        const s = get();
+        const key = arcKeyOverride !== undefined ? String(arcKeyOverride || '') : s.arc.key;
+        const cache = key ? s.syncCacheByArc[key] : null;
+        if (!cache || !Array.isArray(cache.allRows)) return [];
+        return cache.allRows.map((row) => evaluateEntryPolicyFromState(s, row, row.id, policyOpts));
+      },
+
+      getSelectedSyncSummary(policyOpts) {
+        return computeSelectedSyncSummary(get(), policyOpts);
+      },
+
+      getModelChangeSnapshot() {
+        const s = get();
+        return {
+          modelChangedAt: s.modelChangedAt,
+          sessionModelChanges: s.sessionModelChanges
+        };
+      },
+
+      // ----- Actions (single write path for state + localStorage persistence) -----
+
+      hydrateFromStorage(force) {
+        if (_hydratedOnce && !force) return;
+        _hydratedOnce = true;
+        const snap = readStorageSnapshot(storage);
+        set({
+          provider: snap.provider,
+          consent: snap.consent,
+          models: snap.models,
+          customEndpoint: snap.customEndpoint,
+          aiMode: snap.aiMode,
+          llmEnabled: snap.llmEnabled,
+          modelChangedAt: snap.modelChangedAt
+        });
+      },
+
+      setLlmEnabled(enabled, actionOpts) {
+        const s = get();
+        const wantOn = Boolean(enabled);
+        const allowed = !wantOn || (isKnownProvider(s.provider) && hasProviderConsentFromState(s));
+        const next = wantOn && allowed;
+        const persist = !(actionOpts && actionOpts.persist === false);
+        if (persist) {
+          safeStorageSet(storage, 'elab2arc_enable_llm_table', next ? 'true' : 'false');
+        }
+        if (s.llmEnabled !== next) {
+          set({ llmEnabled: next });
+        }
+        return next;
+      },
+
+      setProvider(provider, actionOpts) {
+        const raw = String(provider || '').trim();
+        const known = isKnownProvider(raw);
+        const nextProvider = raw ? (known ? normalizeProvider(raw) : raw) : DEFAULT_PROVIDER;
+        const prevState = get();
+        const prevProvider = prevState.provider;
+        const prevModel = resolveActiveModel(prevState, prevProvider);
+        const nextModel = resolveActiveModel(prevState, nextProvider);
+        const userInitiated = actionOpts && actionOpts.userInitiated === true;
+        const persist = !(actionOpts && actionOpts.persist === false);
+
+        if (persist && known) {
+          safeStorageSet(storage, 'llmApiProvider', nextProvider);
+        }
+
+        const changed = prevProvider !== nextProvider || normalizeModelId(prevModel) !== normalizeModelId(nextModel);
+        let nextModelChangedAt = prevState.modelChangedAt;
+        let nextSessionChanges = prevState.sessionModelChanges;
+        if (userInitiated && changed) {
+          nextModelChangedAt = Date.now();
+          nextSessionChanges = prevState.sessionModelChanges + 1;
+          if (persist) {
+            safeStorageSet(storage, 'elab2arc_model_changed_at', String(nextModelChangedAt));
+          }
+        }
+
+        const nextLlmEnabled = !known
+          ? false
+          : prevState.llmEnabled;
+
+        set({
+          provider: nextProvider,
+          llmEnabled: nextLlmEnabled,
+          modelChangedAt: nextModelChangedAt,
+          sessionModelChanges: nextSessionChanges,
+          lastFallback: changed ? null : prevState.lastFallback
+        });
+      },
+
+      restoreModelChangeSnapshot(snap) {
+        if (!snap || typeof snap !== 'object') return;
+        const nextAt = Number.isFinite(Number(snap.modelChangedAt)) && Number(snap.modelChangedAt) > 0
+          ? Number(snap.modelChangedAt)
+          : null;
+        if (nextAt) {
+          safeStorageSet(storage, 'elab2arc_model_changed_at', String(nextAt));
+        } else {
+          safeStorageRemove(storage, 'elab2arc_model_changed_at');
+        }
+        set({
+          modelChangedAt: nextAt,
+          sessionModelChanges: Number(snap.sessionModelChanges) || 0
+        });
+      },
+
+      setModel(providerOrModel, maybeModel, actionOpts) {
+        let targetProvider;
+        let modelVal;
+        let optsObj;
+        if (arguments.length >= 2 && isKnownProvider(providerOrModel)) {
+          targetProvider = normalizeProvider(providerOrModel);
+          modelVal = maybeModel == null ? '' : String(maybeModel).trim();
+          optsObj = actionOpts || {};
+        } else {
+          targetProvider = normalizeProvider(get().provider);
+          modelVal = providerOrModel == null ? '' : String(providerOrModel).trim();
+          optsObj = (maybeModel && typeof maybeModel === 'object') ? maybeModel : (actionOpts || {});
+        }
+
+        if (PREDEFINED_PROVIDER_MODELS[targetProvider]) {
+          return resolveActiveModel(get(), targetProvider);
+        }
+
+        const prevState = get();
+        const prevActiveModel = resolveActiveModel(prevState);
+        let nextModel = modelVal || DEFAULT_MODELS[targetProvider] || 'local-model';
+        if (targetProvider === 'together' && !VALID_TOGETHER_MODELS.includes(nextModel)) {
+          nextModel = DEFAULT_MODELS.together;
+        }
+
+        const persist = optsObj.persist !== false;
+        const storageKey = PROVIDER_STORAGE_MODEL_KEY[targetProvider];
+        if (persist && storageKey) {
+          if (targetProvider === 'custom' && !modelVal) {
+            safeStorageRemove(storage, storageKey);
+          } else {
+            safeStorageSet(storage, storageKey, nextModel);
+          }
+        }
+
+        const userInitiated = optsObj.userInitiated === true;
+        const nextModels = Object.assign({}, prevState.models, { [targetProvider]: nextModel });
+        const nextActiveModel = resolveActiveModel({ provider: prevState.provider, models: nextModels });
+        const activeModelChanged = normalizeModelId(prevActiveModel) !== normalizeModelId(nextActiveModel);
+
+        let nextModelChangedAt = prevState.modelChangedAt;
+        let nextSessionChanges = prevState.sessionModelChanges;
+        if (userInitiated && activeModelChanged) {
+          nextModelChangedAt = Date.now();
+          nextSessionChanges = prevState.sessionModelChanges + 1;
+          if (persist) {
+            safeStorageSet(storage, 'elab2arc_model_changed_at', String(nextModelChangedAt));
+          }
+        }
+
+        set({
+          models: nextModels,
+          modelChangedAt: nextModelChangedAt,
+          sessionModelChanges: nextSessionChanges,
+          lastFallback: activeModelChanged ? null : prevState.lastFallback
+        });
+
+        return nextModel;
+      },
+
+      setCustomEndpoint(endpoint, actionOpts) {
+        const val = String(endpoint || '').trim() || DEFAULT_CUSTOM_ENDPOINT;
+        const persist = !(actionOpts && actionOpts.persist === false);
+        if (persist) {
+          safeStorageSet(storage, 'llmCustomEndpoint', val);
+        }
+        if (get().customEndpoint !== val) {
+          set({ customEndpoint: val });
+        }
+      },
+
+      setAiMode(mode, actionOpts) {
+        const nextMode = normalizeAiMode(mode);
+        const persist = !(actionOpts && actionOpts.persist === false);
+        if (persist) {
+          safeStorageSet(storage, 'elab2arc_ai_mode', nextMode);
+          safeStorageSet(storage, 'llmAgenticMode', aiModeToAgenticStorageValue(nextMode));
+        }
+        if (get().aiMode !== nextMode) {
+          set({ aiMode: nextMode });
+        }
+        return nextMode;
+      },
+
+      setConsent(group, granted) {
+        if (!CONSENT_GROUPS.includes(group)) return;
+        const val = Boolean(granted);
+        safeStorageSet(storage, `llmCloudConsent_${group}`, val ? 'true' : 'false');
+        const prev = get();
+        const nextConsent = Object.assign({}, prev.consent, { [group]: val });
+        const activeGroup = getConsentGroup(prev.provider);
+        const shouldDisableLlm = !val && activeGroup === group && prev.llmEnabled;
+        if (shouldDisableLlm) {
+          safeStorageSet(storage, 'elab2arc_enable_llm_table', 'false');
+        }
+        set({
+          consent: nextConsent,
+          llmEnabled: shouldDisableLlm ? false : prev.llmEnabled
+        });
+      },
+
+      setLastFallback(detail) {
+        set({ lastFallback: detail || null });
+      },
+
+      setCommunityQuota(detail) {
+        set({ communityQuota: detail || null });
+      },
+
+      markEditedBodiesChanged() {
+        set((s) => ({ editedBodiesVersion: s.editedBodiesVersion + 1 }));
+      },
+
+      setArcTarget(params) {
+        const p = params || {};
+        const prev = get();
+        const rawGitUrl = p.gitUrl !== undefined ? stripUrlCredentials(p.gitUrl) : '';
+        const cleanGitUrl = rawGitUrl.includes('Please select') ? '' : rawGitUrl;
+        const cleanName = extractArcName(p.name, cleanGitUrl, p.targetPath);
+        const nextKey = normalizeArcKey(cleanGitUrl, cleanName);
+
+        if (!nextKey) {
+          get().clearArcTarget();
+          return;
+        }
+
+        const sameLogicalArc = isSameLogicalArcUpgrade(prev.arc, nextKey, cleanName);
+        const switchingBetweenTwoArcs = Boolean(prev.arc.key && !sameLogicalArc);
+        const arcChanged = prev.arc.key !== nextKey;
+
+        const nextTargetPath = p.targetPath !== undefined && normalizeTargetPath(p.targetPath)
+          ? normalizeTargetPath(p.targetPath)
+          : (switchingBetweenTwoArcs
+              ? (cleanName ? `${cleanName}/assays` : '')
+              : (normalizeTargetPath(prev.arc.targetPath) || (cleanName ? `${cleanName}/assays` : '')));
+        const nextTargetMode = normalizeTargetMode(p.targetMode, nextTargetPath, cleanName);
+        const nextGitUrl = cleanGitUrl || (switchingBetweenTwoArcs ? '' : prev.arc.gitUrl);
+        const nextWebUrl = p.webUrl !== undefined
+          ? stripUrlCredentials(p.webUrl)
+          : (nextGitUrl ? nextGitUrl.replace(/\.git$/i, '') : (switchingBetweenTwoArcs ? '' : prev.arc.webUrl));
+
+        // Pure no-op if ARC identity & target fields are unchanged (prevents redundant renders & resets)
+        if (
+          !arcChanged &&
+          prev.arc.name === cleanName &&
+          prev.arc.gitUrl === nextGitUrl &&
+          prev.arc.webUrl === nextWebUrl &&
+          normalizeTargetPath(prev.arc.targetPath) === nextTargetPath &&
+          prev.arc.targetMode === nextTargetMode
+        ) {
+          return;
+        }
+
+        // If targetPath changed on the SAME ARC (e.g. assays -> studies), bump monotonic
+        // checkSeq so any in-flight check for the old targetPath is rejected when it settles.
+        let nextSyncCache = prev.syncCacheByArc;
+        let nextLatestSeq = prev.latestCheckSeqByArc;
+        let nextActiveSeq = prev.activeCheckSeq;
+        const existingCache = prev.syncCacheByArc[nextKey];
+        if (!switchingBetweenTwoArcs && existingCache && existingCache.targetPath && nextTargetPath &&
+            normalizeTargetPath(existingCache.targetPath) !== nextTargetPath) {
+          nextActiveSeq = prev.activeCheckSeq + 1;
+          nextLatestSeq = Object.assign({}, prev.latestCheckSeqByArc, { [nextKey]: nextActiveSeq });
+          nextSyncCache = Object.assign({}, prev.syncCacheByArc);
+          delete nextSyncCache[nextKey];
+        }
+
+        // Only reset unchangedHandling when switching from one non-empty ARC to a DIFFERENT ARC
+        // (preserving explicit 'all' during initial selection or name->URL hydration).
+        const preserveHandling = Boolean(p.preserveHandling);
+        const shouldResetHandling = switchingBetweenTwoArcs && !preserveHandling;
+
+        set({
+          arc: {
+            key: nextKey,
+            name: cleanName,
+            gitUrl: nextGitUrl,
+            webUrl: nextWebUrl,
+            targetPath: nextTargetPath,
+            targetMode: nextTargetMode
+          },
+          unchangedHandling: shouldResetHandling ? 'skip' : prev.unchangedHandling,
+          unchangedHandlingUserExplicit: shouldResetHandling ? false : prev.unchangedHandlingUserExplicit,
+          syncCacheByArc: nextSyncCache,
+          latestCheckSeqByArc: nextLatestSeq,
+          activeCheckSeq: nextActiveSeq
+        });
+      },
+
+      clearArcTarget() {
+        const prev = get();
+        if (!prev.arc.key && !prev.arc.name && !prev.arc.gitUrl && prev.unchangedHandling === 'skip') {
+          return;
+        }
+        set({
+          arc: {
+            key: '',
+            name: '',
+            gitUrl: '',
+            webUrl: '',
+            targetPath: '',
+            targetMode: 'assays'
+          },
+          unchangedHandling: 'skip',
+          unchangedHandlingUserExplicit: false
+        });
+      },
+
+      clearAllCachesForAccountSwitch() {
+        const nextSeq = get().activeCheckSeq + 1;
+        set({
+          arc: { key: '', name: '', gitUrl: '', webUrl: '', targetPath: '', targetMode: 'assays' },
+          syncCacheByArc: {},
+          latestCheckSeqByArc: {},
+          activeCheckSeq: nextSeq,
+          unchangedHandling: 'skip',
+          unchangedHandlingUserExplicit: false
+        });
+      },
+
+      setSelection(sel) {
+        const nextExp = normalizeIdList(sel && (sel.experiments !== undefined ? sel.experiments : sel.elabExperimentid));
+        const nextRes = normalizeIdList(sel && (sel.resources !== undefined ? sel.resources : sel.elabResourceid));
+        const prev = get().selection;
+        if (
+          prev.experiments.length === nextExp.length &&
+          prev.resources.length === nextRes.length &&
+          prev.experiments.every((v, i) => v === nextExp[i]) &&
+          prev.resources.every((v, i) => v === nextRes[i])
+        ) {
+          return;
+        }
+        set({ selection: { experiments: nextExp, resources: nextRes } });
+      },
+
+      setUnchangedHandling(mode, actionOpts) {
+        const next = normalizeUnchangedHandling(mode);
+        const userExplicit = !(actionOpts && actionOpts.userExplicit === false);
+        const prev = get();
+        if (prev.unchangedHandling === next && prev.unchangedHandlingUserExplicit === userExplicit) {
+          return;
+        }
+        set({
+          unchangedHandling: next,
+          unchangedHandlingUserExplicit: userExplicit
+        });
+      },
+
+      beginArcSyncCheck(arcKeyOverride, meta) {
+        const s = get();
+        const key = String(arcKeyOverride || s.arc.key || '').trim();
+        if (!key) return 0;
+        const nextSeq = s.activeCheckSeq + 1;
+        const prevEntry = s.syncCacheByArc[key] || null;
+        const m = meta || {};
+        const nextTargetPath = normalizeTargetPath(m.targetPath || (prevEntry && prevEntry.targetPath) || (key === s.arc.key ? s.arc.targetPath : ''));
+        const nextCacheEntry = {
+          arcKey: key,
+          arcName: m.arcName || (prevEntry && prevEntry.arcName) || (key === s.arc.key ? s.arc.name : ''),
+          gitUrl: stripUrlCredentials(m.gitUrl || (prevEntry && prevEntry.gitUrl) || (key === s.arc.key ? s.arc.gitUrl : '')),
+          instance: m.instance || (prevEntry && prevEntry.instance) || '',
+          targetPath: nextTargetPath,
+          status: 'checking',
+          checkedAt: prevEntry ? prevEntry.checkedAt : null,
+          failedAt: null,
+          checkSeq: nextSeq,
+          coversFullArc: prevEntry ? prevEntry.coversFullArc : false,
+          checkedEntryKeys: prevEntry ? prevEntry.checkedEntryKeys : [],
+          rowsByEntryKey: prevEntry ? prevEntry.rowsByEntryKey : {},
+          allRows: prevEntry ? prevEntry.allRows : [],
+          invalid: prevEntry ? prevEntry.invalid : [],
+          error: null
+        };
+        set({
+          activeCheckSeq: nextSeq,
+          latestCheckSeqByArc: Object.assign({}, s.latestCheckSeqByArc, { [key]: nextSeq }),
+          syncCacheByArc: pruneArcCache(Object.assign({}, s.syncCacheByArc, { [key]: nextCacheEntry }), s.arc.key)
+        });
+        return nextSeq;
+      },
+
+      setArcSyncCache(arcKeyOverride, payload) {
+        const s = get();
+        const p = payload || {};
+        const key = String(arcKeyOverride || normalizeArcKey(p.gitUrl, p.arcName) || s.arc.key || '').trim();
+        if (!key) return false;
+
+        const existing = s.syncCacheByArc[key] || null;
+        const latestSeq = Math.max(
+          s.latestCheckSeqByArc[key] || 0,
+          existing && existing.checkSeq ? existing.checkSeq : 0
+        );
+        // Monotonic guard: survives cache entry deletion/invalidation
+        if (p.checkSeq != null && latestSeq > 0 && p.checkSeq < latestSeq) {
+          return false;
+        }
+
+        // Reject stale targetPath result for the active ARC
+        const payloadTarget = normalizeTargetPath(p.targetPath);
+        if (key === s.arc.key && payloadTarget && s.arc.targetPath && payloadTarget !== normalizeTargetPath(s.arc.targetPath)) {
+          return false;
+        }
+
+        const effectiveSeq = p.checkSeq != null ? Math.max(p.checkSeq, latestSeq) : Math.max(latestSeq, s.activeCheckSeq);
+        const nextLatestSeq = Object.assign({}, s.latestCheckSeqByArc, { [key]: effectiveSeq });
+
+        if (p.error) {
+          const errEntry = Object.assign({}, existing || {}, {
+            arcKey: key,
+            arcName: p.arcName || (existing && existing.arcName) || (key === s.arc.key ? s.arc.name : ''),
+            gitUrl: stripUrlCredentials(p.gitUrl || (existing && existing.gitUrl) || (key === s.arc.key ? s.arc.gitUrl : '')),
+            targetPath: payloadTarget || (existing && existing.targetPath) || (key === s.arc.key ? s.arc.targetPath : ''),
+            status: 'error',
+            failedAt: Date.now(),
+            checkSeq: effectiveSeq,
+            error: String(p.error)
+          });
+          set({
+            latestCheckSeqByArc: nextLatestSeq,
+            syncCacheByArc: pruneArcCache(Object.assign({}, s.syncCacheByArc, { [key]: errEntry }), s.arc.key)
+          });
+          return true;
+        }
+
+        const rawRows = Array.isArray(p.rawRows) ? p.rawRows : (Array.isArray(p.rows) ? p.rows : []);
+        const coversFullArc = Boolean(p.coversFullArc);
+        const rowsByEntryKey = coversFullArc ? {} : Object.assign({}, (existing && existing.rowsByEntryKey) || {});
+        const checkedSet = new Set(coversFullArc ? [] : ((existing && existing.checkedEntryKeys) || []));
+
+        // Normalize incoming checkedEntryKeys and delete stale rows for checked keys absent from rawRows
+        const normalizedIncomingChecked = [];
+        if (Array.isArray(p.checkedEntryKeys)) {
+          for (const rawKey of p.checkedEntryKeys) {
+            const parts = String(rawKey || '').split(':');
+            const normKey = parts.length >= 2 ? entryCacheKey(parts[0], parts.slice(1).join(':')) : String(rawKey || '');
+            if (!normKey) continue;
+            normalizedIncomingChecked.push(normKey);
+            checkedSet.add(normKey);
+          }
+        }
+        const presentInRaw = new Set();
+        for (const row of rawRows) {
+          if (!row || row.id == null) continue;
+          const k = entryCacheKey(row.type, row.id);
+          rowsByEntryKey[k] = row;
+          checkedSet.add(k);
+          presentInRaw.add(k);
+        }
+        if (!coversFullArc) {
+          for (const k of normalizedIncomingChecked) {
+            if (!presentInRaw.has(k)) {
+              delete rowsByEntryKey[k];
+            }
+          }
+        }
+
+        const allRows = coversFullArc ? rawRows.slice() : Object.values(rowsByEntryKey);
+        const nextEntry = {
+          arcKey: key,
+          arcName: p.arcName || (existing && existing.arcName) || (key === s.arc.key ? s.arc.name : ''),
+          gitUrl: stripUrlCredentials(p.gitUrl || (existing && existing.gitUrl) || (key === s.arc.key ? s.arc.gitUrl : '')),
+          instance: p.instance || (existing && existing.instance) || '',
+          targetPath: payloadTarget || (existing && existing.targetPath) || (key === s.arc.key ? s.arc.targetPath : ''),
+          status: 'checked',
+          checkedAt: Date.now(),
+          failedAt: null,
+          checkSeq: effectiveSeq,
+          coversFullArc: coversFullArc || Boolean(existing && existing.coversFullArc),
+          checkedEntryKeys: Array.from(checkedSet),
+          rowsByEntryKey,
+          allRows,
+          invalid: Array.isArray(p.invalid) ? p.invalid.slice() : [],
+          error: null
+        };
+
+        set({
+          latestCheckSeqByArc: nextLatestSeq,
+          syncCacheByArc: pruneArcCache(Object.assign({}, s.syncCacheByArc, { [key]: nextEntry }), s.arc.key)
+        });
+        return true;
+      },
+
+      invalidateArcSyncCache(arcKeyOverride) {
+        const s = get();
+        const nextSeq = s.activeCheckSeq + 1;
+        if (arcKeyOverride === '*') {
+          const bumped = {};
+          for (const k of Object.keys(s.latestCheckSeqByArc)) bumped[k] = nextSeq;
+          for (const k of Object.keys(s.syncCacheByArc)) bumped[k] = nextSeq;
+          set({
+            activeCheckSeq: nextSeq,
+            latestCheckSeqByArc: bumped,
+            syncCacheByArc: {}
+          });
+          return;
+        }
+        const key = String(arcKeyOverride || s.arc.key || '').trim();
+        if (!key) return;
+        const next = Object.assign({}, s.syncCacheByArc);
+        delete next[key];
+        set({
+          activeCheckSeq: nextSeq,
+          latestCheckSeqByArc: Object.assign({}, s.latestCheckSeqByArc, { [key]: nextSeq }),
+          syncCacheByArc: next
+        });
+      },
+
+      recordConvertedEntries(arcKeyOverride, convertedEntries) {
+        const s = get();
+        const key = String(arcKeyOverride || s.arc.key || '').trim();
+        if (!key || !Array.isArray(convertedEntries) || convertedEntries.length === 0) return;
+        const nextSeq = s.activeCheckSeq + 1;
+        const existing = s.syncCacheByArc[key] || {
+          arcKey: key,
+          arcName: key === s.arc.key ? s.arc.name : '',
+          gitUrl: key === s.arc.key ? s.arc.gitUrl : '',
+          instance: '',
+          targetPath: key === s.arc.key ? s.arc.targetPath : '',
+          status: 'checked',
+          checkedAt: Date.now(),
+          failedAt: null,
+          checkSeq: nextSeq,
+          coversFullArc: false,
+          checkedEntryKeys: [],
+          rowsByEntryKey: {},
+          allRows: [],
+          invalid: [],
+          error: null
+        };
+        const rowsByEntryKey = Object.assign({}, existing.rowsByEntryKey);
+        const checkedSet = new Set(existing.checkedEntryKeys || []);
+        for (const item of convertedEntries) {
+          if (!item || !item.record || !item.record.source) continue;
+          const type = normalizeEntryType(item.record.source.type);
+          const id = item.record.source.id;
+          const k = entryCacheKey(type, id);
+          rowsByEntryKey[k] = {
+            type,
+            id,
+            title: (item.record.entry && item.record.entry.title) || item.title || '',
+            status: 'unchanged',
+            needsConversion: false,
+            record: item.record,
+            changes: [],
+            expectedTarget: item.record.target || null
+          };
+          checkedSet.add(k);
+        }
+        const nextEntry = Object.assign({}, existing, {
+          status: 'checked',
+          checkedAt: Date.now(),
+          failedAt: null,
+          checkSeq: nextSeq,
+          checkedEntryKeys: Array.from(checkedSet),
+          rowsByEntryKey,
+          allRows: Object.values(rowsByEntryKey),
+          error: null
+        });
+        // Note: intentionally does NOT clear modelChangedAt globally — newly pushed records
+        // carry llmModel/llmModelRequested/llmProvider (and fresh convertedAt) so they drop
+        // out of the legacy rule automatically, while untouched legacy entries remain flagged.
+        set({
+          activeCheckSeq: nextSeq,
+          latestCheckSeqByArc: Object.assign({}, s.latestCheckSeqByArc, { [key]: nextSeq }),
+          syncCacheByArc: pruneArcCache(Object.assign({}, s.syncCacheByArc, { [key]: nextEntry }), s.arc.key)
+        });
+      },
+
+      setConversionActive(active) {
+        const next = Boolean(active);
+        if (get().conversionActive !== next) {
+          set({ conversionActive: next });
+        }
+      }
+    }));
+
+    return store;
+  }
+
+  const defaultStore = createConversionStore();
+
+  return {
+    createConversionStore,
+    defaultStore,
+    normalizeArcKey,
+    normalizeTargetPath,
+    normalizeModelId,
+    normalizeProvider,
+    isKnownProvider,
+    normalizeAiMode,
+    normalizeEntryType,
+    aiModeToAgenticStorageValue,
+    entryCacheKey,
+    getConsentGroup,
+    isLocalOrCustomProvider,
+    isLlmActiveFromState,
+    resolveActiveModel,
+    evaluateEntryPolicyFromState,
+    computeSelectedSyncSummary,
+    DEFAULT_PROVIDER,
+    DEFAULT_MODELS,
+    PREDEFINED_PROVIDER_MODELS,
+    VALID_PROVIDERS,
+    VALID_TOGETHER_MODELS,
+    DEFAULT_CUSTOM_ENDPOINT,
+    CONSENT_GROUPS
+  };
+});

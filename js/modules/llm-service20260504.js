@@ -136,6 +136,10 @@
    * @returns {string} - Provider identifier ('dataplan', 'together', 'custom')
    */
   function getSelectedProvider() {
+    if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
+      const p = window.Elab2ArcStore.getState().provider;
+      if (p) return p;
+    }
     return window.localStorage.getItem('llmApiProvider') || DEFAULT_PROVIDER;
   }
 
@@ -148,7 +152,10 @@
     console.log(`[LLM] getApiEndpoint called - provider: "${provider}"`);
 
     if (provider === 'custom') {
-      const customEndpoint = window.localStorage.getItem('llmCustomEndpoint') || 'http://localhost:11434/v1/chat/completions';
+      const storeEndpoint = window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function'
+        ? window.Elab2ArcStore.getState().customEndpoint
+        : '';
+      const customEndpoint = storeEndpoint || window.localStorage.getItem('llmCustomEndpoint') || 'http://localhost:11434/v1/chat/completions';
       console.log(`[LLM] Returning custom endpoint: ${customEndpoint}`);
       return customEndpoint;
     }
@@ -205,6 +212,13 @@
    * @returns {string} - Model identifier
    */
   function getSelectedModel() {
+    if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
+      const storeState = window.Elab2ArcStore.getState();
+      if (typeof storeState.getActiveModel === 'function') {
+        const active = storeState.getActiveModel();
+        if (active) return active;
+      }
+    }
     const provider = getSelectedProvider();
 
     // For oMLX (local Apple Silicon MLX server with KV prefix caching)

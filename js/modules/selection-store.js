@@ -89,14 +89,27 @@
       };
     }
 
+    function mirrorToUnifiedStore() {
+      if (opts.document || opts.storage !== undefined) return;
+      if (typeof globalThis !== 'undefined' && globalThis.Elab2ArcStore && typeof globalThis.Elab2ArcStore.getState === 'function') {
+        const snap = snapshot();
+        globalThis.Elab2ArcStore.getState().setSelection({
+          experiments: snap.elabExperimentid,
+          resources: snap.elabResourceid
+        });
+      }
+    }
+
     function persist() {
       const storage = getStorage();
-      if (!storage) return;
-      try {
-        storage.setItem(STORAGE_KEY, JSON.stringify(snapshot()));
-      } catch (_) {
-        // Ignore quota/private-mode storage errors
+      if (storage) {
+        try {
+          storage.setItem(STORAGE_KEY, JSON.stringify(snapshot()));
+        } catch (_) {
+          // Ignore quota/private-mode storage errors
+        }
       }
+      mirrorToUnifiedStore();
     }
 
     function loadFromStorage() {
@@ -113,6 +126,7 @@
       } catch (_) {
         // Ignore malformed localStorage value
       }
+      mirrorToUnifiedStore();
       return snapshot();
     }
 

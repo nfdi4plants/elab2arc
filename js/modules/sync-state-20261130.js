@@ -586,7 +586,7 @@
   // Sync records
   // ---------------------------------------------------------------------------
 
-  function buildRecord({ instance, entryType, entry, targetPath, isa, tool, llm, llmRequested, convertedAt }) {
+  function buildRecord({ instance, entryType, entry, targetPath, isa, tool, llm, llmRequested, llmModel, llmModelRequested, llmProvider, convertedAt }) {
     const type = normalizeEntryType(entryType);
     let id;
     try {
@@ -594,7 +594,7 @@
     } catch (_) {
       throw new Error(`Cannot record eLabFTW ${type} without a numeric id: ${entry && entry.id}`);
     }
-    return {
+    const record = {
       schema: RECORD_SCHEMA,
       source: {
         instance: instanceBaseUrl(instance),
@@ -612,6 +612,13 @@
       llm: Boolean(llm),
       llmRequested: Boolean(llmRequested)
     };
+    const cleanModel = llmModel != null ? String(llmModel).trim() : '';
+    const cleanModelReq = llmModelRequested != null ? String(llmModelRequested).trim() : '';
+    const cleanProvider = llmProvider != null ? String(llmProvider).trim() : '';
+    if (cleanModel) record.llmModel = cleanModel;
+    if (cleanModelReq) record.llmModelRequested = cleanModelReq;
+    if (cleanProvider) record.llmProvider = cleanProvider;
+    return record;
   }
 
   // Returns JSON text from `record.entry` without extra spaces for canonical compare,

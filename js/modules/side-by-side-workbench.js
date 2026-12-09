@@ -398,6 +398,15 @@
       if (arcEl) arcEl.textContent = resolvedLabel || 'Please select your ARC';
     }
 
+    if (root.Elab2ArcStore && typeof root.Elab2ArcStore.getState === 'function') {
+      root.Elab2ArcStore.getState().setArcTarget({
+        name: canonicalName,
+        gitUrl: resolvedGitUrl,
+        webUrl: resolvedWebUrl,
+        targetPath: resolvedTarget
+      });
+    }
+
     if (root.Elab2ArcRedesign && canonicalName) {
       root.Elab2ArcRedesign.state.selectedArc = { name: canonicalName, url: resolvedGitUrl, webUrl: resolvedWebUrl };
       if (typeof root.Elab2ArcRedesign.syncSelectedArcRowHighlight === 'function') {
@@ -427,6 +436,9 @@
       const arcEl = document.getElementById('arcInfo');
       if (gitEl) gitEl.textContent = '';
       if (arcEl) arcEl.textContent = 'Please select your ARC';
+    }
+    if (root.Elab2ArcStore && typeof root.Elab2ArcStore.getState === 'function') {
+      root.Elab2ArcStore.getState().clearArcTarget();
     }
     if (sideState.view === 'explorer') setSidePaneView('list');
     renderSideBySideArcRepoList();
@@ -806,22 +818,41 @@
       badgeEl.textContent = isCloned ? (inspected.commitSha ? `HEAD ${inspected.commitSha}` : 'Cloned') : 'Not cloned';
     }
 
-    const rows = Array.isArray(effectiveSync?.rows) ? effectiveSync.rows : [];
+    // Pure read-only evaluation from unified Zustand sync cache so model/LLM switches
+    // immediately update badges & stats without mutating store state inside render.
+    const storeApi = root.Elab2ArcStore && typeof root.Elab2ArcStore.getState === 'function' ? root.Elab2ArcStore : null;
+    const normArcKey = root.Elab2ArcStoreFactory && typeof root.Elab2ArcStoreFactory.normalizeArcKey === 'function'
+      ? root.Elab2ArcStoreFactory.normalizeArcKey(gitUrl || sideState.gitUrl, arcName)
+      : '';
+    const evaluatedFromStore = (storeApi && normArcKey)
+      ? storeApi.getState().getEvaluatedArcRows(normArcKey, { editedBodies: root.elabEditedBodies })
+      : [];
+    const fallbackRows = Array.isArray(effectiveSync?.rawRows)
+      ? effectiveSync.rawRows
+      : (Array.isArray(effectiveSync?.rows) ? effectiveSync.rows : []);
+    const rows = evaluatedFromStore.length > 0
+      ? evaluatedFromStore
+      : (storeApi
+          ? fallbackRows.map((r) => storeApi.getState().evaluateEntryPolicy(r, r.id, { editedBodies: root.elabEditedBodies }))
+          : fallbackRows);
     const statusMap = {};
     const rowByTarget = {};
     let modCount = 0, syncedCount = 0, newCount = 0;
 
     for (const r of rows) {
-      statusMap[`${String(r.type || 'experiment').toLowerCase()}:${r.id}`] = r.status;
+      const normKey = root.Elab2ArcStoreFactory?.entryCacheKey
+        ? root.Elab2ArcStoreFactory.entryCacheKey(r.type, r.id)
+        : `${String(r.type || 'experiment').toLowerCase()}:${r.id}`;
+      statusMap[normKey] = r.status;
       if (r.record?.target) rowByTarget[String(r.record.target).replace(/^\/+/, '')] = r;
-      if (r.status === 'changed') modCount++;
-      else if (r.status === 'unchanged') syncedCount++;
+      if (r.status === 'unchanged') syncedCount++;
       else if (r.status === 'new') newCount++;
+      else if (r.needsConversion || r.status === 'changed' || r.status === 'llm-model-changed' || r.status === 'llm-requested' || r.status === 'edited' || r.status === 'missing' || r.status === 'retargeted' || r.status === 'invalid-record') modCount++;
     }
 
     if (rows.length > 0) {
       applyInlineSyncBadges(statusMap);
-      if (root.Elab2ArcRedesign?.updateAlreadyConvertedUI) {
+      if (!storeApi && root.Elab2ArcRedesign?.updateAlreadyConvertedUI) {
         root.Elab2ArcRedesign.updateAlreadyConvertedUI({ unchangedCount: syncedCount, arcName });
       }
     }
@@ -1086,6 +1117,25 @@
       root.addEventListener('popstate', () => {
         const nav = parseUrlNavState(root.location.href);
         navigateToTab(nav.tabId, { arc: nav.arc, path: nav.path, fromPopState: true, autoClone: false });
+      });
+    }
+
+    if (root.Elab2ArcStore && typeof root.Elab2ArcStore.subscribe === 'function' && !root.__elab2arcSideStoreSub) {
+      root.__elab2arcSideStoreSub = true;
+      let prevSig = '';
+      let prevCacheRef = null;
+      root.Elab2ArcStore.subscribe((st) => {
+        const curCacheRef = st.arc.key ? (st.syncCacheByArc[st.arc.key] || null) : null;
+        const sig = `${st.arc.key}|${st.provider}|${st.getActiveModel()}|${st.isLlmActive ? st.isLlmActive() : st.llmEnabled}|${st.modelChangedAt || ''}|${st.editedBodiesVersion || 0}`;
+        if (sig === prevSig && curCacheRef === prevCacheRef) return;
+        prevSig = sig;
+        prevCacheRef = curCacheRef;
+        const sideKey = root.Elab2ArcStoreFactory?.normalizeArcKey
+          ? root.Elab2ArcStoreFactory.normalizeArcKey(sideState.gitUrl, sideState.arcName)
+          : '';
+        if (sideState.view === 'explorer' && sideKey && st.arc.key && sideKey === st.arc.key) {
+          renderSideBySideArcPane({ arcName: sideState.arcName, gitUrl: sideState.gitUrl || st.arc.gitUrl });
+        }
       });
     }
 

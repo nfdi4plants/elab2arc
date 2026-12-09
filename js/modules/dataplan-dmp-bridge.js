@@ -2011,16 +2011,45 @@
           if (!targetPath && arcName && doc.getElementById('targetPath')) {
             doc.getElementById('targetPath').value = `${arcName}/assays`;
           }
+          if (root.Elab2ArcStore && typeof root.Elab2ArcStore.getState === 'function') {
+            root.Elab2ArcStore.getState().setArcTarget({
+              name: arcName,
+              gitUrl: resolvedArc,
+              targetPath: targetPath || (arcName ? `${arcName}/assays` : '')
+            });
+          }
         }
         if (targetPath && doc.getElementById('targetPath')) {
           doc.getElementById('targetPath').value = String(targetPath);
         }
+        if (typeof root.cancelPendingArcSyncCheck === 'function') {
+          root.cancelPendingArcSyncCheck();
+        }
+        const effectiveOnlyChanged = onlyChanged === false ? false : true;
+        const mappedAiMode = llmMode === 'oneshot' ? 'fast' : (llmMode === 'agentic' ? 'thorough' : 'auto');
+        let effectiveLlm = Boolean(llm);
+        if (effectiveLlm && root.Elab2ArcStore && typeof root.Elab2ArcStore.getState === 'function') {
+          const st = root.Elab2ArcStore.getState();
+          if (!st.hasProviderConsent()) {
+            if (typeof root.requestCloudLlmConsent === 'function') {
+              effectiveLlm = Boolean(await root.requestCloudLlmConsent(st.provider));
+            } else {
+              effectiveLlm = false;
+            }
+          }
+        }
         const incEl = doc.getElementById('incrementalSyncSwitch');
-        if (incEl) incEl.checked = Boolean(onlyChanged);
+        if (incEl) incEl.checked = effectiveOnlyChanged;
         const llmEl = doc.getElementById('enableDatamapSwitch');
-        if (llmEl) llmEl.checked = Boolean(llm);
+        if (llmEl) llmEl.checked = effectiveLlm;
         const agentEl = doc.getElementById('enableAgenticModeSwitch');
-        if (agentEl) agentEl.checked = Boolean(llm && llmMode !== 'oneshot');
+        if (agentEl) agentEl.checked = Boolean(effectiveLlm && mappedAiMode === 'thorough');
+        if (root.Elab2ArcStore && typeof root.Elab2ArcStore.getState === 'function') {
+          const st = root.Elab2ArcStore.getState();
+          st.setUnchangedHandling(effectiveOnlyChanged ? 'skip' : 'all', { userExplicit: true });
+          st.setLlmEnabled(effectiveLlm, { persist: false });
+          st.setAiMode(mappedAiMode, { persist: false });
+        }
 
         // Apply requested selection via single-source-of-truth SelectionStore (updates localStorage, textareas & checkboxes)
         const expList = Array.isArray(experiments) ? experiments : [];
@@ -2036,6 +2065,9 @@
             const resInput = doc.getElementById('elabResourceid');
             if (expInput) expInput.value = expList.join(',');
             if (resInput) resInput.value = resList.join(',');
+          }
+          if (root.Elab2ArcStore && typeof root.Elab2ArcStore.getState === 'function') {
+            root.Elab2ArcStore.getState().setSelection({ experiments: expList, resources: resList });
           }
         }
 
