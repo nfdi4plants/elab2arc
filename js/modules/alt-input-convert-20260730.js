@@ -29,12 +29,10 @@
   };
 
   function escapeHtml(text) {
-    return String(text ?? '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
+    if (window.Elab2ArcTables && typeof window.Elab2ArcTables.escapeHtml === 'function') {
+      return window.Elab2ArcTables.escapeHtml(text);
+    }
+    return String(text ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
 
   function log(message) {
@@ -499,7 +497,7 @@
     }
 
     // Store sync record exclusively inside assays/<name>/elab2arc-metadata/sync.json
-    // (do not create top-level .elab2arc/sync/<source>/<id>.json for .eln / alt-input imports)
+    // Sync record is stored inside <target>/elab2arc-metadata/sync.json (never a top-level dotfolder)
     const metaSyncDir = memfsJoin(baseAssayPath, 'elab2arc-metadata');
     ensureDir(fs, metaSyncDir);
     await fs.promises.writeFile(

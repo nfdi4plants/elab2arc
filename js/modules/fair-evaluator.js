@@ -430,9 +430,9 @@
       }
       // Check conversion provenance metadata file(s)
       const metaCandidates = [
+        `${assayDir}/elab2arc-metadata/latest.json`,
         `${assayDir}/conversion_metadata.json`,
-        `${assayDir}/protocols/conversion_metadata.json`,
-        `${assayDir}/.elab2arc_metadata.json`
+        `${assayDir}/protocols/conversion_metadata.json`
       ];
       for (const mp of metaCandidates) {
         if (!safeExists(fsImpl, mp)) continue;
@@ -461,27 +461,28 @@
       }
     }
 
-    // Check .elab2arc/sync-state.json for provenance & source detection
+    // Check per-folder <assays|studies|resources>/*/elab2arc-metadata/sync.json for provenance & source detection
     let syncRecordCount = 0;
-    const syncStatePath = `${rootDir}/.elab2arc/sync-state.json`;
-    if (safeExists(fsImpl, syncStatePath)) {
-      try {
-        const parsed = JSON.parse(safeReadText(fsImpl, syncStatePath));
-        const recs = parsed && parsed.records && typeof parsed.records === 'object'
-          ? Object.values(parsed.records)
-          : [];
-        syncRecordCount = recs.length;
-        if (syncRecordCount > 0 && metadataRecordCount === 0) {
-          metadataRecordCount = syncRecordCount;
-        }
-        for (const rec of recs) {
-          if (rec && rec.llm) llmUsedAny = true;
-          const inst = String((rec && rec.instance) || '').toLowerCase();
+    for (const section of ['assays', 'studies', 'resources']) {
+      const sectionDir = `${rootDir}/${section}`;
+      for (const entry of safeReaddir(fsImpl, sectionDir)) {
+        if (!entry || entry.startsWith('.')) continue;
+        const syncJsonPath = `${sectionDir}/${entry}/elab2arc-metadata/sync.json`;
+        if (!safeExists(fsImpl, syncJsonPath)) continue;
+        try {
+          const rec = JSON.parse(safeReadText(fsImpl, syncJsonPath));
+          if (!rec || typeof rec !== 'object') continue;
+          syncRecordCount++;
+          if (rec.llm) llmUsedAny = true;
+          const inst = String((rec.source && rec.source.instance) || '').toLowerCase();
           if (inst && !detectedSource) detectedSource = inst;
+        } catch (_) {
+          // ignore parse failure
         }
-      } catch (_) {
-        // ignore parse failure
       }
+    }
+    if (syncRecordCount > 0 && metadataRecordCount === 0) {
+      metadataRecordCount = syncRecordCount;
     }
 
     const effectiveAssayCount = Math.max(assayXlsxCount, statsAssayCount);

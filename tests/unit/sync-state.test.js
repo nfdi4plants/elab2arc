@@ -246,14 +246,21 @@ test('instance keys never collide and never escape the sync folder', () => {
   for (const key of pairs.flat().map(Sync.instanceKey)) assert.match(key, /^[A-Za-z0-9._~-]+$/);
 });
 
-test('record path per entry', () => {
-  assert.strictEqual(Sync.recordRelativePath(INSTANCE, 'experiment', 40), '.elab2arc/sync/elab.dataplan.top/experiment-40.json');
-  assert.strictEqual(Sync.recordRelativePath(INSTANCE, 'items', '7'), '.elab2arc/sync/elab.dataplan.top/resource-7.json');
-  assert.throws(() => Sync.recordRelativePath(INSTANCE, 'experiment', '../40'), /Invalid eLabFTW id/);
-  for (const bad of ['040', '4e1', '-1', '0', '1.5', '', null, 2 ** 60]) {
-    assert.throws(() => Sync.recordRelativePath(INSTANCE, 'experiment', bad), /Invalid eLabFTW id/, String(bad));
+test('record path per target (never uses .elab2arc/sync)', () => {
+  assert.strictEqual(Sync.LEGACY_SYNC_DIR, undefined);
+  assert.strictEqual(Sync.legacyRecordRelativePath, undefined);
+  assert.strictEqual(
+    Sync.recordRelativePath('/assays/Experiment_1_Bacterial_Cultivation/'),
+    'assays/Experiment_1_Bacterial_Cultivation/elab2arc-metadata/sync.json'
+  );
+  assert.strictEqual(
+    Sync.syncRecordPathForTarget('studies/Study_A'),
+    'studies/Study_A/elab2arc-metadata/sync.json'
+  );
+  for (const bad of ['', null, undefined, '../escape', 'assays/../etc', 'assays\\foo']) {
+    assert.throws(() => Sync.recordRelativePath(bad), /Invalid ARC target path/, String(bad));
   }
-  assert.throws(() => Sync.recordRelativePath(INSTANCE, 'template', 1), /Unknown eLabFTW entry type/);
+  assert.throws(() => Sync.normalizeEntryType('template'), /Unknown eLabFTW entry type/);
 });
 
 test('entry URL', () => {
@@ -308,12 +315,14 @@ async function storageSuite(label, fsImpl, gitRoot) {
 
   const other = makeRecord({ ...ENTRY, id: 5 }, { entryType: 'resource', targetPath: 'studies/S' });
   await Sync.writeRecord(fsImpl, gitRoot, { ...other, source: { ...other.source, instance: 'http://localhost:8443/' } });
+  await fsImpl.promises.mkdir(`${gitRoot}/assays/Broken_Assay/elab2arc-metadata`, { recursive: true });
+  await fsImpl.promises.writeFile(`${gitRoot}/assays/Broken_Assay/elab2arc-metadata/sync.json`, '{not json');
+  // Legacy .elab2arc/sync directory must be completely ignored if ever present
   await fsImpl.promises.mkdir(`${gitRoot}/.elab2arc/sync/elab.dataplan.top`, { recursive: true });
-  await fsImpl.promises.writeFile(`${gitRoot}/.elab2arc/sync/elab.dataplan.top/broken.json`, '{not json');
-  await fsImpl.promises.writeFile(`${gitRoot}/.elab2arc/sync/elab.dataplan.top/notes.txt`, 'ignored');
+  await fsImpl.promises.writeFile(`${gitRoot}/.elab2arc/sync/elab.dataplan.top/experiment-99.json`, Sync.serializeRecord(makeRecord({ ...ENTRY, id: 99 }, { targetPath: 'assays/Ghost' })));
   const all = await Sync.readAllRecords(fsImpl, gitRoot);
   assert.deepStrictEqual(all.records.map(r => `${r.source.type}-${r.source.id}`).sort(), ['experiment-40', 'resource-5']);
-  assert.deepStrictEqual(all.invalid.map(i => i.path), ['.elab2arc/sync/elab.dataplan.top/broken.json']);
+  assert.deepStrictEqual(all.invalid.map(i => i.path), ['assays/Broken_Assay/elab2arc-metadata/sync.json']);
 
   // Directory already exists because writeRecord created assays/Experiment_1_Bacterial_Cultivation/elab2arc-metadata/
   const unchanged = await Sync.checkEntry(fsImpl, gitRoot, INSTANCE, 'experiment', clone(ENTRY));
@@ -335,24 +344,26 @@ async function storageSuite(label, fsImpl, gitRoot) {
   assert.strictEqual(changed.changes[0].newValue, '<p>changed</p>');
 
   assert.strictEqual((await Sync.checkEntry(fsImpl, gitRoot, INSTANCE, 'experiment', { ...ENTRY, id: 41 })).status, 'new');
+  // Entry 99 only present in ignored .elab2arc/sync must be treated as new
+  assert.strictEqual((await Sync.checkEntry(fsImpl, gitRoot, INSTANCE, 'experiment', { ...ENTRY, id: 99 })).status, 'new');
 
-  await fsImpl.promises.writeFile(`${gitRoot}/.elab2arc/sync/elab.dataplan.top/experiment-41.json`, '<<<<<<< HEAD\n{}\n=======\n');
-  const corrupt = await Sync.checkEntry(fsImpl, gitRoot, INSTANCE, 'experiment', { ...ENTRY, id: 41 });
+  // Corrupt sync.json inside target's elab2arc-metadata/ marks entry invalid-record
+  await fsImpl.promises.mkdir(`${gitRoot}/assays/Conflict_41/elab2arc-metadata`, { recursive: true });
+  await fsImpl.promises.writeFile(`${gitRoot}/assays/Conflict_41/elab2arc-metadata/sync.json`, '<<<<<<< HEAD\n{}\n=======\n');
+  const corrupt = await Sync.checkEntry(fsImpl, gitRoot, INSTANCE, 'experiment', { ...ENTRY, id: 41 }, 'assays/Conflict_41');
   assert.strictEqual(corrupt.status, 'invalid-record');
   assert.strictEqual(corrupt.needsConversion, true);
 
-  const genuine44 = makeRecord({ ...ENTRY, id: 44 }, { targetPath: 'assays/Experiment_1_Bacterial_Cultivation' });
-  await fsImpl.promises.writeFile(`${gitRoot}/.elab2arc/sync/elab.dataplan.top/experiment-45.json`, Sync.serializeRecord(genuine44));
-  assert.strictEqual((await Sync.checkEntry(fsImpl, gitRoot, INSTANCE, 'experiment', { ...ENTRY, id: 45 })).status, 'invalid-record');
-
+  // Target folder that points to a regular file (recorded elsewhere) marks entry missing
   const fileTarget = makeRecord({ ...ENTRY, id: 43 }, { targetPath: 'assays/not_a_dir' });
-  await fsImpl.promises.writeFile(`${gitRoot}/.elab2arc/sync/elab.dataplan.top/experiment-43.json`, Sync.serializeRecord(fileTarget));
+  await fsImpl.promises.mkdir(`${gitRoot}/assays/Holder_43/elab2arc-metadata`, { recursive: true });
+  await fsImpl.promises.writeFile(`${gitRoot}/assays/Holder_43/elab2arc-metadata/sync.json`, Sync.serializeRecord(fileTarget));
   await fsImpl.promises.writeFile(`${gitRoot}/assays/not_a_dir`, 'x');
   assert.strictEqual((await Sync.checkEntry(fsImpl, gitRoot, INSTANCE, 'experiment', { ...ENTRY, id: 43 })).status, 'missing');
 
+  // writeRecord must reject escaping/unsafe target paths instead of falling back to .elab2arc/sync
   const escaping = makeRecord({ ...ENTRY, id: 42 }, { targetPath: '../../etc' });
-  await Sync.writeRecord(fsImpl, gitRoot, escaping);
-  assert.strictEqual((await Sync.checkEntry(fsImpl, gitRoot, INSTANCE, 'experiment', { ...ENTRY, id: 42 })).status, 'missing');
+  await assert.rejects(() => Sync.writeRecord(fsImpl, gitRoot, escaping), /Invalid ARC target path/);
 }
 
 test('storage on node:fs', async () => {
@@ -374,14 +385,14 @@ test('collectStatuses: recorded + extra entries, field changes, other instances,
     await Sync.writeRecord(mfs, root, Sync.buildRecord({ instance: INSTANCE, entryType: 'experiment', entry: e(id), targetPath: `assays/A${id}` }));
   }
   await Sync.writeRecord(mfs, root, Sync.buildRecord({ instance: 'https://other.example/api/v2/', entryType: 'experiment', entry: e(9), targetPath: 'assays/A9' }));
-  await mfs.promises.mkdir(`${root}/.elab2arc/sync/elab.dataplan.top`, { recursive: true });
-  await mfs.promises.writeFile(`${root}/.elab2arc/sync/elab.dataplan.top/resource-7.json`, '{broken');
+  await mfs.promises.mkdir(`${root}/assays/A7/elab2arc-metadata`, { recursive: true });
+  await mfs.promises.writeFile(`${root}/assays/A7/elab2arc-metadata/sync.json`, '{broken');
   const live = { 1: e(1), 2: { ...e(2), body: 'edited' }, 5: e(5), 7: { ...e(7) } };
   const fetched = [];
   const { rows, invalid } = await Sync.collectStatuses({
     fs: mfs, gitRoot: root, instance: INSTANCE,
     fetchEntry: async (type, id) => { fetched.push(`${type}-${id}`); if (id === 4) throw new Error('HTTP 500'); return live[id] ?? null; },
-    extraEntries: [{ type: 'experiment', id: 1 }, { type: 'experiment', id: 5 }, { type: 'experiment', id: 4 }],
+    extraEntries: [{ type: 'experiment', id: 1 }, { type: 'experiment', id: 5 }, { type: 'experiment', id: 4 }, { type: 'resource', id: 7 }],
     expectedTargetFor: (type, entry) => entry.id === 1 ? 'studies/A1' : `assays/A${entry.id}`
   });
   const byEntry = Object.fromEntries(rows.map(r => [`${r.type} ${r.id}`, r.status]));
@@ -393,7 +404,7 @@ test('collectStatuses: recorded + extra entries, field changes, other instances,
   assert.strictEqual(changedRow.changes[0].path, 'body');
   assert.ok(!fetched.includes('experiment-9'));
   assert.strictEqual(fetched.filter(f => f === 'experiment-1').length, 1);
-  assert.deepStrictEqual(invalid.map(i => i.path), ['.elab2arc/sync/elab.dataplan.top/resource-7.json']);
+  assert.deepStrictEqual(invalid.map(i => i.path), ['assays/A7/elab2arc-metadata/sync.json']);
   assert.deepStrictEqual(rows.filter(r => r.needsConversion).map(r => `${r.type} ${r.id}`).sort(),
     ['experiment 1', 'experiment 2', 'experiment 5', 'resource 7']);
 });

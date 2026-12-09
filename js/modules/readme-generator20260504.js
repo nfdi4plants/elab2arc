@@ -93,22 +93,16 @@
   }
 
   function memfsPathJoin(...segments) {
+    if (window.Elab2ArcFsService && typeof window.Elab2ArcFsService.memfsPathJoin === 'function') {
+      return window.Elab2ArcFsService.memfsPathJoin(...segments);
+    }
     const joined = segments.filter(s => s != null && s !== '').join('/');
     const stack = [];
-    joined.split('/').forEach(segment => {
-      if (segment === '.' || segment === '') return;
-      if (segment === '..') {
-        if (stack.length > 0 && stack[stack.length - 1] !== '') stack.pop();
-      } else {
-        stack.push(segment);
-      }
-    });
-    let normalized = stack.join('/');
-    if (normalized.endsWith('/') && normalized !== '') {
-      normalized = normalized.slice(0, -1);
+    for (const seg of joined.split('/')) {
+      if (!seg || seg === '.') continue;
+      if (seg === '..') { if (stack.length) stack.pop(); } else stack.push(seg);
     }
-    const isAbsolute = joined.startsWith('/');
-    return isAbsolute ? `/${normalized}` : normalized || '.';
+    return (joined.startsWith('/') ? '/' : '') + stack.join('/') || '.';
   }
 
   function getMemfs() {

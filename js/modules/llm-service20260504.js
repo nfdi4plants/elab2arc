@@ -6,33 +6,12 @@
 (function(window) {
   'use strict';
 
-  // Note: This module loads before elab2arc-core1006c.js, so we need a local implementation
-  // Helper function for path joining (used in generateDatamapFromLLM)
   function memfsPathJoin(...segments) {
-    // Filter out empty/null segments and join with '/'
-    const joined = segments.filter(s => s != null && s !== '').join('/');
-
-    // Split into components and normalize
-    const stack = [];
-    joined.split('/').forEach(segment => {
-      if (segment === '.' || segment === '') return; // Skip no-ops
-      if (segment === '..') {
-        // Handle parent directory (if not at root)
-        if (stack.length > 0 && stack[stack.length - 1] !== '') stack.pop();
-      } else {
-        stack.push(segment);
-      }
-    });
-
-    // Rebuild path and remove trailing slash (except for root)
-    let normalized = stack.join('/');
-    if (normalized.endsWith('/') && normalized !== '') {
-      normalized = normalized.slice(0, -1);
+    if (window.Elab2ArcFsService && typeof window.Elab2ArcFsService.memfsPathJoin === 'function') {
+      return window.Elab2ArcFsService.memfsPathJoin(...segments);
     }
-
-    // Handle absolute paths
-    const isAbsolute = joined.startsWith('/');
-    return isAbsolute ? `/${normalized}` : normalized || '.';
+    const joined = segments.filter(s => s != null && s !== '').join('/');
+    return joined.replace(/\/+/g, '/').replace(/(?!^)\/$/, '') || '.';
   }
 
   // Valid model IDs available in Together AI
@@ -2000,8 +1979,6 @@ Return ONLY valid JSON, no additional text.`;
 
           content = '';
           reasoningChars = 0;
-          let sawReasoningHeader = false;
-          let sawContentHeader = false;
           lastFinishReason = null;
           let streamTimedOut = false;
           let streamTimeoutError = null;
@@ -2066,83 +2043,18 @@ Return ONLY valid JSON, no additional text.`;
 
             const externalSignal = (options && options.signal)
               || (typeof window !== 'undefined' && window._activeBatchAbortController ? window._activeBatchAbortController.signal : null);
-            const makeUserAbortError = () => {
-              const err = new Error('Conversion stopped by user');
-              err.name = 'AbortError';
-              err.isUserAbort = true;
-              return err;
-            };
-            if (externalSignal && externalSignal.aborted) {
-              throw makeUserAbortError();
-            }
-
-            const REQUEST_TIMEOUT_MS = isLocalOrCustom ? 900000 : 180000;
-            const sendRequest = async (bodyObj) => {
-              if (externalSignal && externalSignal.aborted) {
-                throw makeUserAbortError();
-              }
-              const abortController = new AbortController();
-              const onExternalAbort = () => abortController.abort();
-              if (externalSignal) {
-                externalSignal.addEventListener('abort', onExternalAbort, { once: true });
-              }
-              const timeoutId = setTimeout(() => abortController.abort(), REQUEST_TIMEOUT_MS);
-              try {
-                return await fetch(endpoint, {
-                  method: 'POST',
-                  headers: headers,
-                  body: JSON.stringify(bodyObj),
-                  signal: abortController.signal
-                });
-              } catch (fetchError) {
-                if (externalSignal && externalSignal.aborted) {
-                  throw makeUserAbortError();
-                }
-                if (fetchError.name === 'AbortError') {
-                  throw new Error(`Request to ${new URL(endpoint).host} timed out after ${REQUEST_TIMEOUT_MS / 1000}s - the server may be unreachable`);
-                }
-                throw fetchError;
-              } finally {
-                clearTimeout(timeoutId);
-                if (externalSignal) {
-                  externalSignal.removeEventListener('abort', onExternalAbort);
-                }
-              }
-            };
-
-            let fetchResponse = await sendRequest(requestBody);
-            if (fetchResponse && (fetchResponse.status === 400 || fetchResponse.status === 422) && (useJsonResponseFormat || requestBody.reasoning_effort)) {
-              const errClone = typeof fetchResponse.clone === 'function' ? fetchResponse.clone() : null;
-              const errText = errClone ? await errClone.text().catch(() => '') : '';
-              let errParam = '';
-              try { errParam = String(JSON.parse(errText)?.error?.param || '').toLowerCase(); } catch (_) {}
-              let retried = false;
-              let pendingCap = null;
-              if (requestBody.reasoning_effort && (errParam === 'reasoning_effort' || /reasoning[_ ]?effort/i.test(errText))) {
-                const capKey = getReasoningEffortCapKey(provider, model);
-                if (requestBody.reasoning_effort === 'minimal') {
-                  pendingCap = { key: capKey, val: 'low' };
-                  requestBody.reasoning_effort = 'low';
-                } else {
-                  pendingCap = { key: capKey, val: 'none' };
-                  delete requestBody.reasoning_effort;
-                }
-                retried = true;
-              }
-              if (useJsonResponseFormat && (!retried || errParam === 'response_format' || /response_format|json_object/i.test(errText))) {
-                console.warn(`[Datamap LLM] Provider rejected response_format (HTTP ${fetchResponse.status}), retrying without response_format`);
-                useJsonResponseFormat = false;
-                delete requestBody.response_format;
-                retried = true;
-              }
-              if (retried) {
-                fetchResponse = await sendRequest(requestBody);
-                if (fetchResponse && fetchResponse.ok && pendingCap) {
-                  providerReasoningEffortCaps.set(pendingCap.key, pendingCap.val);
-                }
-              }
-            }
-            return fetchResponse;
+            return await sendOpenAIChatWithFallback({
+              endpoint,
+              headers,
+              requestBody,
+              provider,
+              model,
+              requestTimeoutMs: isLocalOrCustom ? 900000 : 180000,
+              signal: externalSignal,
+              abortMessage: 'Conversion stopped by user',
+              dropUnmatchedResponseFormat: useJsonResponseFormat,
+              onDropResponseFormat: () => { useJsonResponseFormat = false; }
+            });
           }, selectedModel, 3, 2000); // Start with selected model, 3 retries, 2s delay
 
           if (!response.ok) {
@@ -2156,168 +2068,27 @@ Return ONLY valid JSON, no additional text.`;
           // Display stream header
           appendToLLMStream(`\n${'='.repeat(80)}\n[Chunk ${i + 1}/${chunks.length}] Model: ${usedModel} (Streaming)\n${'='.repeat(80)}\n`);
 
-          // Read streaming response with per-chunk inactivity timeout + immediate user abort
           const streamExternalSignal = (options && options.signal)
             || (typeof window !== 'undefined' && window._activeBatchAbortController ? window._activeBatchAbortController.signal : null);
-          const reader = response.body.getReader();
-          const safeCancelReader = () => {
-            try { Promise.resolve(reader.cancel()).catch(() => {}); } catch (_) {}
-          };
-          const onStreamAbort = () => { safeCancelReader(); };
-          if (streamExternalSignal) {
-            if (streamExternalSignal.aborted) {
-              onStreamAbort();
-              const abortErr = new Error('Conversion stopped by user');
-              abortErr.name = 'AbortError';
-              abortErr.isUserAbort = true;
-              throw abortErr;
-            }
-            streamExternalSignal.addEventListener('abort', onStreamAbort, { once: true });
-          }
-          const decoder = new TextDecoder('utf-8');
-          const streamStartMs = Date.now();
-          const streamGuard = createStreamLoopGuard({
-            maxTotalChars: options.maxStreamTotalChars,
-            maxTokens: options.maxTokens || getDefaultMaxTokens(usedModel)
+          const streamRes = await consumeOpenAISseStream(response, {
+            provider,
+            maxTokens: options.maxTokens || getDefaultMaxTokens(usedModel),
+            maxStreamTotalChars: options.maxStreamTotalChars,
+            idleTimeoutMs: STREAM_IDLE_TIMEOUT_MS,
+            maxWallMs: MAX_STREAM_WALL_MS,
+            signal: streamExternalSignal,
+            abortMessage: 'Conversion stopped by user',
+            throwOnAbort: true,
+            showReasoningHeaders: true,
+            collectToolCalls: false,
+            logPrefix: '[Datamap LLM]'
           });
-          let streamGuardTripped = null;
-          let buffer = '';
-
-          try {
-          while (true) {
-            if (streamExternalSignal && streamExternalSignal.aborted) {
-              const abortErr = new Error('Conversion stopped by user');
-              abortErr.name = 'AbortError';
-              abortErr.isUserAbort = true;
-              throw abortErr;
-            }
-            const remainingWallMs = MAX_STREAM_WALL_MS - (Date.now() - streamStartMs);
-            if (remainingWallMs <= 0) {
-              safeCancelReader();
-              streamTimedOut = true;
-              streamTimeoutError = `Stream wall-clock limit (${Math.round(MAX_STREAM_WALL_MS / 1000)}s) exceeded`;
-              lastFinishReason = lastFinishReason || 'timeout';
-              console.warn(`[Datamap LLM] ${streamTimeoutError}`);
-              appendToLLMStream(`\n\n[warning] ${streamTimeoutError}\n`);
-              break;
-            }
-            const stepTimeoutMs = Math.min(STREAM_IDLE_TIMEOUT_MS, remainingWallMs);
-            let idleTimer = null;
-            let readResult;
-            try {
-              readResult = await Promise.race([
-                reader.read(),
-                new Promise((_, reject) => {
-                  idleTimer = setTimeout(() => {
-                    safeCancelReader();
-                    reject(new Error(`Stream inactivity timeout after ${Math.round(stepTimeoutMs / 1000)}s`));
-                  }, stepTimeoutMs);
-                })
-              ]);
-            } catch (streamErr) {
-              if (idleTimer) clearTimeout(idleTimer);
-              if (streamExternalSignal && streamExternalSignal.aborted) {
-                const abortErr = new Error('Conversion stopped by user');
-                abortErr.name = 'AbortError';
-                abortErr.isUserAbort = true;
-                throw abortErr;
-              }
-              streamTimedOut = true;
-              streamTimeoutError = String(streamErr?.message || streamErr);
-              lastFinishReason = lastFinishReason || 'timeout';
-              console.warn(`[Datamap LLM] ${streamTimeoutError}`);
-              appendToLLMStream(`\n\n[warning] ${streamTimeoutError}\n`);
-              break;
-            }
-            if (idleTimer) clearTimeout(idleTimer);
-
-            const { done, value } = readResult;
-            if (done) break;
-
-            buffer += decoder.decode(value, { stream: true });
-            const lines = buffer.split('\n');
-            buffer = lines.pop() || ''; // Keep incomplete line
-
-            for (const line of lines) {
-              const trimmedLine = line.trim();
-              if (!trimmedLine) continue;
-              if (trimmedLine.startsWith(':')) {
-                parseCommunityQuotaSseComment(trimmedLine, provider);
-                continue;
-              }
-              if (!trimmedLine.startsWith('data:')) continue;
-              const dataPayload = trimmedLine.slice(5).trim();
-              if (!dataPayload || dataPayload === '[DONE]') continue;
-
-              try {
-                const data = JSON.parse(dataPayload);
-                const choice = data.choices?.[0];
-                const delta = choice?.delta || {};
-                if (choice?.finish_reason) {
-                  lastFinishReason = choice.finish_reason;
-                }
-
-                // Reasoning models (DeepSeek, gpt-oss) stream a separate
-                // reasoning_content field BEFORE any real content - often the
-                // large majority of the response (observed ~90% of chunks on a
-                // real extraction). Without showing it, the debug panel looks
-                // completely empty/stuck for the whole reasoning phase, which
-                // reads as "no output" even though the model is working
-                // normally. Never mixed into `content` (used for JSON parsing).
-                if (delta.reasoning_content) {
-                  if (!sawReasoningHeader) {
-                    appendToLLMStream('[thinking...]\n');
-                    sawReasoningHeader = true;
-                  }
-                  reasoningChars += delta.reasoning_content.length;
-                  appendToLLMStream(delta.reasoning_content);
-                  streamGuardTripped = streamGuard.feed('reasoning', delta.reasoning_content);
-                } else if (Array.isArray(delta.reasoning_details) && delta.reasoning_details.length) {
-                  const rdTxt = delta.reasoning_details.map(d => String(d?.text || '')).join('');
-                  if (rdTxt) {
-                    if (!sawReasoningHeader) {
-                      appendToLLMStream('[thinking...]\n');
-                      sawReasoningHeader = true;
-                    }
-                    reasoningChars += rdTxt.length;
-                    appendToLLMStream(rdTxt);
-                    streamGuardTripped = streamGuard.feed('reasoning', rdTxt);
-                  }
-                }
-
-                if (delta.content && !streamGuardTripped) {
-                  if (sawReasoningHeader && !sawContentHeader) {
-                    appendToLLMStream('\n\n[response]\n');
-                  }
-                  sawContentHeader = true;
-                  content += delta.content;
-                  appendToLLMStream(delta.content); // Real-time display in UI
-                  streamGuardTripped = streamGuard.feed('content', delta.content);
-                }
-                if (streamGuardTripped) {
-                  safeCancelReader();
-                  streamTimedOut = true;
-                  streamTimeoutError = streamGuardTripped.message;
-                  lastFinishReason = lastFinishReason || streamGuardTripped.reason;
-                  console.warn(`[Datamap LLM] ${streamTimeoutError}`);
-                  appendToLLMStream(`\n\n[warning] ${streamTimeoutError}\n`);
-                  break;
-                }
-              } catch (err) {
-                console.error('[Datamap LLM] Streaming parse error:', err, 'Line:', line);
-              }
-            }
-            if (streamGuardTripped) break;
-          }
-          } finally {
-            flushLLMStream();
-            if (streamExternalSignal) {
-              streamExternalSignal.removeEventListener('abort', onStreamAbort);
-            }
-          }
-          if (buffer && buffer.trim().startsWith(':')) {
-            parseCommunityQuotaSseComment(buffer.trim(), provider);
-          }
+          content = streamRes.content;
+          reasoningChars = streamRes.reasoningChars;
+          lastFinishReason = streamRes.finishReason;
+          streamTimedOut = streamRes.timedOut;
+          streamTimeoutError = streamRes.timeoutError;
+          const streamGuardTripped = streamRes.streamGuardTripped;
 
           console.log(`[Datamap LLM] Raw response${chunkInfo} (length: ${content.length}):`, content.length > 600 ? `${content.slice(0, 600)}…` : content);
           console.log(`[Datamap LLM] Reasoning chars: ${reasoningChars}, finish_reason: ${lastFinishReason}`);
@@ -2732,6 +2503,321 @@ Return ONLY valid JSON, no additional text.`;
     };
   }
 
+  function safeCancelReader(reader) {
+    if (!reader) return;
+    try { Promise.resolve(reader.cancel()).catch(() => {}); } catch (_) {}
+  }
+
+  function makeStreamAbortError(message = 'Conversion stopped by user') {
+    const err = new Error(message);
+    err.name = 'AbortError';
+    err.isUserAbort = true;
+    return err;
+  }
+
+  /**
+   * Shared OpenAI-compatible POST helper with timeout, external AbortSignal forwarding,
+   * and provider 400/422 compatibility downgrade (reasoning_effort / stream_options / response_format).
+   */
+  async function sendOpenAIChatWithFallback({
+    endpoint,
+    headers,
+    requestBody,
+    provider,
+    model,
+    requestTimeoutMs,
+    signal,
+    abortMessage = 'Request cancelled by user',
+    dropUnmatchedResponseFormat = false,
+    onDropResponseFormat = null
+  }) {
+    if (signal && signal.aborted) throw makeStreamAbortError(abortMessage);
+
+    const sendOnce = async (bodyObj) => {
+      if (signal && signal.aborted) throw makeStreamAbortError(abortMessage);
+      const abortController = new AbortController();
+      const timeoutId = setTimeout(() => abortController.abort(), requestTimeoutMs);
+      const onExternalAbort = () => abortController.abort();
+      if (signal) signal.addEventListener('abort', onExternalAbort, { once: true });
+      try {
+        return await fetch(endpoint, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(bodyObj),
+          signal: abortController.signal
+        });
+      } catch (fetchError) {
+        if (signal && signal.aborted) throw makeStreamAbortError(abortMessage);
+        if (fetchError.name === 'AbortError') {
+          throw new Error(`Request to ${new URL(endpoint).host} timed out after ${requestTimeoutMs / 1000}s`);
+        }
+        throw fetchError;
+      } finally {
+        clearTimeout(timeoutId);
+        if (signal) signal.removeEventListener('abort', onExternalAbort);
+      }
+    };
+
+    let resp = await sendOnce(requestBody);
+    const hasOptionalParams = Boolean(requestBody.reasoning_effort || requestBody.response_format || requestBody.stream_options);
+    if (resp && (resp.status === 400 || resp.status === 422) && hasOptionalParams) {
+      const errClone = typeof resp.clone === 'function' ? resp.clone() : null;
+      const errPreview = errClone ? await errClone.text().catch(() => '') : '';
+      let errParam = '';
+      try { errParam = String(JSON.parse(errPreview)?.error?.param || '').toLowerCase(); } catch (_) {}
+      let retried = false;
+      let pendingCap = null;
+      if (requestBody.reasoning_effort && (errParam === 'reasoning_effort' || /reasoning[_ ]?effort/i.test(errPreview))) {
+        const capKey = getReasoningEffortCapKey(provider, model);
+        if (requestBody.reasoning_effort === 'minimal') {
+          pendingCap = { key: capKey, val: 'low' };
+          requestBody.reasoning_effort = 'low';
+        } else {
+          pendingCap = { key: capKey, val: 'none' };
+          delete requestBody.reasoning_effort;
+        }
+        retried = true;
+      }
+      if (requestBody.stream_options && (errParam === 'stream_options' || /stream_options|include_usage/i.test(errPreview))) {
+        delete requestBody.stream_options;
+        retried = true;
+      }
+      if (requestBody.response_format && (
+        (dropUnmatchedResponseFormat && !retried) ||
+        errParam === 'response_format' ||
+        /response_format|json_object/i.test(errPreview)
+      )) {
+        if (typeof onDropResponseFormat === 'function') onDropResponseFormat();
+        delete requestBody.response_format;
+        retried = true;
+      }
+      if (retried) {
+        resp = await sendOnce(requestBody);
+        if (resp && resp.ok && pendingCap) {
+          providerReasoningEffortCaps.set(pendingCap.key, pendingCap.val);
+        }
+      }
+    }
+    return resp;
+  }
+
+  /**
+   * Shared OpenAI SSE response consumer for both one-shot (callTogetherAI) and agentic (chatCompletion).
+   * Handles idle timeouts, wall-clock caps, AbortSignal racing, quota SSE comments, reasoning channels,
+   * tool_call delta assembly, and the degenerate repetition / size-cap circuit breaker.
+   */
+  async function consumeOpenAISseStream(response, {
+    provider,
+    maxTokens,
+    maxStreamTotalChars,
+    idleTimeoutMs,
+    maxWallMs,
+    signal = null,
+    abortMessage = 'Request cancelled by user',
+    throwOnAbort = false,
+    showReasoningHeaders = false,
+    collectToolCalls = false,
+    onStreamDelta = null,
+    logPrefix = '[Datamap LLM]'
+  }) {
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    const streamStartMs = Date.now();
+    const streamGuard = createStreamLoopGuard({ maxTotalChars: maxStreamTotalChars, maxTokens });
+    const toolCallMap = new Map();
+
+    let content = '';
+    let reasoningChars = 0;
+    let finishReason = null;
+    let usage = null;
+    let buffer = '';
+    let sawReasoningHeader = false;
+    let sawContentHeader = false;
+    let timedOut = false;
+    let timeoutError = null;
+    let aborted = false;
+    let streamGuardTripped = null;
+
+    const emitDelta = (kind, delta) => {
+      if (typeof onStreamDelta === 'function') {
+        try { onStreamDelta({ kind, delta }); } catch (_) {}
+      }
+    };
+    const orderedToolCalls = () => Array.from(toolCallMap.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([, v]) => v);
+
+    const handleReasoningText = (txt) => {
+      if (!txt) return null;
+      if (showReasoningHeaders && !sawReasoningHeader) {
+        appendToLLMStream('[thinking...]\n');
+        sawReasoningHeader = true;
+      }
+      reasoningChars += txt.length;
+      appendToLLMStream(txt);
+      emitDelta('reasoning', txt);
+      return streamGuard.feed('reasoning', txt);
+    };
+
+    try {
+      while (true) {
+        if (signal && signal.aborted) {
+          safeCancelReader(reader);
+          if (throwOnAbort) throw makeStreamAbortError(abortMessage);
+          aborted = true;
+          timeoutError = abortMessage;
+          finishReason = 'aborted';
+          break;
+        }
+        const remainingWallMs = maxWallMs - (Date.now() - streamStartMs);
+        if (remainingWallMs <= 0) {
+          safeCancelReader(reader);
+          timedOut = true;
+          timeoutError = `Stream wall-clock limit (${Math.round(maxWallMs / 1000)}s) exceeded`;
+          finishReason = finishReason || 'timeout';
+          console.warn(`${logPrefix} ${timeoutError}`);
+          appendToLLMStream(`\n\n[warning] ${timeoutError}\n`);
+          break;
+        }
+
+        const stepTimeoutMs = Math.min(idleTimeoutMs, remainingWallMs);
+        let idleTimer = null;
+        let onAbort = null;
+        let readResult;
+        try {
+          const racers = [
+            reader.read(),
+            new Promise((_, reject) => {
+              idleTimer = setTimeout(() => {
+                safeCancelReader(reader);
+                reject(new Error(`Stream inactivity timeout after ${Math.round(stepTimeoutMs / 1000)}s`));
+              }, stepTimeoutMs);
+            })
+          ];
+          if (signal) {
+            racers.push(new Promise((_, reject) => {
+              onAbort = () => {
+                safeCancelReader(reader);
+                reject(makeStreamAbortError(abortMessage));
+              };
+              signal.addEventListener('abort', onAbort, { once: true });
+            }));
+          }
+          readResult = await Promise.race(racers);
+        } catch (streamErr) {
+          if (idleTimer) clearTimeout(idleTimer);
+          if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+          const isAbort = Boolean(streamErr?.isUserAbort || (signal && signal.aborted));
+          if (isAbort) {
+            if (throwOnAbort) throw makeStreamAbortError(abortMessage);
+            aborted = true;
+            timeoutError = String(streamErr?.message || abortMessage);
+            finishReason = 'aborted';
+            break;
+          }
+          timedOut = true;
+          timeoutError = String(streamErr?.message || streamErr);
+          finishReason = finishReason || 'timeout';
+          console.warn(`${logPrefix} ${timeoutError}`);
+          appendToLLMStream(`\n\n[warning] ${timeoutError}\n`);
+          break;
+        }
+        if (idleTimer) clearTimeout(idleTimer);
+        if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+
+        const { done, value } = readResult;
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed) continue;
+          if (trimmed.startsWith(':')) {
+            parseCommunityQuotaSseComment(trimmed, provider);
+            continue;
+          }
+          if (!trimmed.startsWith('data:')) continue;
+          const dataPayload = trimmed.slice(5).trim();
+          if (!dataPayload || dataPayload === '[DONE]') continue;
+
+          try {
+            const data = JSON.parse(dataPayload);
+            if (data.usage && typeof data.usage === 'object') usage = data.usage;
+            const choice = data.choices?.[0];
+            const delta = choice?.delta || (collectToolCalls ? choice?.message : null) || {};
+            if (choice?.finish_reason) finishReason = choice.finish_reason;
+
+            if (delta.reasoning_content) {
+              streamGuardTripped = handleReasoningText(delta.reasoning_content);
+            } else if (Array.isArray(delta.reasoning_details) && delta.reasoning_details.length) {
+              const rdTxt = delta.reasoning_details.map(d => String(d?.text || '')).join('');
+              streamGuardTripped = handleReasoningText(rdTxt);
+            }
+
+            if (delta.content && !streamGuardTripped) {
+              if (showReasoningHeaders && sawReasoningHeader && !sawContentHeader) {
+                appendToLLMStream('\n\n[response]\n');
+              }
+              sawContentHeader = true;
+              content += delta.content;
+              appendToLLMStream(delta.content);
+              emitDelta('content', delta.content);
+              streamGuardTripped = streamGuard.feed('content', delta.content);
+            }
+
+            if (collectToolCalls && Array.isArray(delta.tool_calls) && !streamGuardTripped) {
+              for (const tc of delta.tool_calls) {
+                const key = tc.index !== undefined ? tc.index : toolCallMap.size;
+                if (!toolCallMap.has(key)) toolCallMap.set(key, { id: '', name: '', argumentsText: '' });
+                const acc = toolCallMap.get(key);
+                if (tc.id && !acc.id) acc.id = tc.id;
+                if (tc.function?.name) acc.name += tc.function.name;
+                if (typeof tc.function?.arguments === 'string') {
+                  acc.argumentsText += tc.function.arguments;
+                  streamGuardTripped = streamGuard.feed('tools', tc.function.arguments);
+                  if (streamGuardTripped) break;
+                }
+              }
+            }
+
+            if (streamGuardTripped) {
+              safeCancelReader(reader);
+              timedOut = true;
+              timeoutError = streamGuardTripped.message;
+              finishReason = finishReason || streamGuardTripped.reason;
+              console.warn(`${logPrefix} ${timeoutError}`);
+              appendToLLMStream(`\n\n[warning] ${timeoutError}\n`);
+              break;
+            }
+          } catch (err) {
+            console.error(`${logPrefix} Streaming parse error:`, err);
+          }
+        }
+        if (streamGuardTripped) break;
+      }
+    } finally {
+      flushLLMStream();
+    }
+    if (buffer && buffer.trim().startsWith(':')) {
+      parseCommunityQuotaSseComment(buffer.trim(), provider);
+    }
+
+    return {
+      content,
+      reasoningChars,
+      finishReason,
+      usage,
+      rawToolCalls: orderedToolCalls(),
+      timedOut,
+      timeoutError,
+      aborted,
+      streamGuardTripped
+    };
+  }
+
   function hasPendingLLMStream(containerId) {
     const id = containerId || currentStreamContainerId;
     const state = streamDisplayBuffers.get(id);
@@ -3002,73 +3088,16 @@ Return ONLY valid JSON, no additional text.`;
           requestBody.response_format = responseFormat;
         }
 
-        const sendOnce = async (bodyObj) => {
-          const abortController = new AbortController();
-          const timeoutId = setTimeout(() => abortController.abort(), REQUEST_TIMEOUT_MS);
-          const onExternalAbort = () => abortController.abort();
-          if (signal) {
-            if (signal.aborted) abortController.abort();
-            else signal.addEventListener('abort', onExternalAbort, { once: true });
-          }
-          try {
-            return await fetch(endpoint, {
-              method: 'POST',
-              headers: headers,
-              body: JSON.stringify(bodyObj),
-              signal: abortController.signal
-            });
-          } catch (fetchError) {
-            if (fetchError.name === 'AbortError' || signal?.aborted) {
-              const err = new Error(signal?.aborted
-                ? 'Agent request cancelled by user'
-                : `Request to ${new URL(endpoint).host} timed out after ${REQUEST_TIMEOUT_MS / 1000}s`);
-              if (signal?.aborted) err.isUserAbort = true;
-              throw err;
-            }
-            throw fetchError;
-          } finally {
-            clearTimeout(timeoutId);
-            if (signal) signal.removeEventListener('abort', onExternalAbort);
-          }
-        };
-
-        let resp = await sendOnce(requestBody);
-        // Provider compatibility 400 fallback: downgrade reasoning_effort ('minimal' -> 'low' -> omitted),
-        // drop stream_options or response_format ONLY when explicitly named in the error, and cache capability ONLY after retry succeeds.
-        if (resp && (resp.status === 400 || resp.status === 422) && (requestBody.reasoning_effort || requestBody.response_format || requestBody.stream_options)) {
-          const errClone = typeof resp.clone === 'function' ? resp.clone() : null;
-          const errPreview = errClone ? await errClone.text().catch(() => '') : '';
-          let errParam = '';
-          try { errParam = String(JSON.parse(errPreview)?.error?.param || '').toLowerCase(); } catch (_) {}
-          let retried = false;
-          let pendingCap = null;
-          if (requestBody.reasoning_effort && (errParam === 'reasoning_effort' || /reasoning[_ ]?effort/i.test(errPreview))) {
-            const capKey = getReasoningEffortCapKey(provider, model);
-            if (requestBody.reasoning_effort === 'minimal') {
-              pendingCap = { key: capKey, val: 'low' };
-              requestBody.reasoning_effort = 'low';
-            } else {
-              pendingCap = { key: capKey, val: 'none' };
-              delete requestBody.reasoning_effort;
-            }
-            retried = true;
-          }
-          if (requestBody.stream_options && (errParam === 'stream_options' || /stream_options|include_usage/i.test(errPreview))) {
-            delete requestBody.stream_options;
-            retried = true;
-          }
-          if (requestBody.response_format && (errParam === 'response_format' || /response_format|json_object/i.test(errPreview))) {
-            delete requestBody.response_format;
-            retried = true;
-          }
-          if (retried) {
-            resp = await sendOnce(requestBody);
-            if (resp && resp.ok && pendingCap) {
-              providerReasoningEffortCaps.set(pendingCap.key, pendingCap.val);
-            }
-          }
-        }
-        return resp;
+        return await sendOpenAIChatWithFallback({
+          endpoint,
+          headers,
+          requestBody,
+          provider,
+          model,
+          requestTimeoutMs: REQUEST_TIMEOUT_MS,
+          signal,
+          abortMessage: 'Agent request cancelled by user'
+        });
       }, selectedModel, 2, 2000);
       response = resObj.response;
       usedModel = resObj.model;
@@ -3115,7 +3144,6 @@ Return ONLY valid JSON, no additional text.`;
     let reasoningChars = 0;
     let finishReason = null;
     let usage = null;
-    const toolCallMap = new Map();
 
     const finalizeToolCalls = (rawList) => {
       return rawList.map((tc, idx) => {
@@ -3181,207 +3209,68 @@ Return ONLY valid JSON, no additional text.`;
       };
     }
 
-    // Standard SSE stream (with per-chunk idle timeout + per-turn wall-clock cap so runaway loops cannot hang forever)
-    const STREAM_IDLE_TIMEOUT_MS = params.streamIdleTimeoutMs || (isLocalOrCustom ? 300000 : 120000);
-    const MAX_TURN_WALL_MS = params.maxTurnWallMs || (isLocalOrCustom ? 420000 : 300000);
-    const streamStartMs = Date.now();
-    const streamGuard = createStreamLoopGuard({
-      maxTotalChars: params.maxStreamTotalChars,
-      maxTokens: maxTokens || getDefaultMaxTokens(usedModel)
+    // Standard SSE stream via shared consumer (idle timeout + wall-clock cap + loop guard)
+    const streamRes = await consumeOpenAISseStream(response, {
+      provider,
+      maxTokens: maxTokens || getDefaultMaxTokens(usedModel),
+      maxStreamTotalChars: params.maxStreamTotalChars,
+      idleTimeoutMs: params.streamIdleTimeoutMs || (isLocalOrCustom ? 300000 : 120000),
+      maxWallMs: params.maxTurnWallMs || (isLocalOrCustom ? 420000 : 300000),
+      signal,
+      abortMessage: 'Agent request cancelled by user',
+      throwOnAbort: false,
+      showReasoningHeaders: false,
+      collectToolCalls: true,
+      onStreamDelta,
+      logPrefix: '[Datamap LLM] Agent'
     });
-    let streamGuardTripped = null;
-    const reader = response.body.getReader();
-    const safeCancelReader = () => {
-      try { Promise.resolve(reader.cancel()).catch(() => {}); } catch (_) {}
-    };
-    const decoder = new TextDecoder('utf-8');
-    let buffer = '';
-    const collectPartialToolCalls = () => finalizeToolCalls(
-      Array.from(toolCallMap.entries())
-        .sort((a, b) => a[0] - b[0])
-        .map(([, v]) => v)
-    );
-    try {
-    while (true) {
-      const remainingWallMs = MAX_TURN_WALL_MS - (Date.now() - streamStartMs);
-      if (remainingWallMs <= 0) {
-        safeCancelReader();
-        lastLLMError = `Turn wall-clock limit (${MAX_TURN_WALL_MS / 1000}s) exceeded during streaming`;
-        return {
-          content,
-          reasoningChars,
-          toolCalls: collectPartialToolCalls(),
-          finishReason: finishReason || 'timeout',
-          model: usedModel,
-          toolsUnsupported: false,
-          error: lastLLMError
-        };
-      }
-      const stepTimeoutMs = Math.min(STREAM_IDLE_TIMEOUT_MS, remainingWallMs);
-      let idleTimer = null;
-      let onStreamAbort = null;
-      let readResult;
-      try {
-        if (signal?.aborted) {
-          safeCancelReader();
-          return {
-            content,
-            reasoningChars,
-            toolCalls: [],
-            finishReason: 'aborted',
-            model: usedModel,
-            toolsUnsupported: false,
-            aborted: true,
-            error: 'Agent request cancelled by user'
-          };
-        }
-        const racers = [
-          reader.read(),
-          new Promise((_, reject) => {
-            idleTimer = setTimeout(() => {
-              safeCancelReader();
-              reject(new Error(`Stream timeout after ${Math.round(stepTimeoutMs / 1000)}s`));
-            }, stepTimeoutMs);
-          })
-        ];
-        if (signal) {
-          racers.push(new Promise((_, reject) => {
-            onStreamAbort = () => {
-              const err = new Error('Agent request cancelled by user');
-              err.isUserAbort = true;
-              reject(err);
-              safeCancelReader();
-            };
-            signal.addEventListener('abort', onStreamAbort, { once: true });
-          }));
-        }
-        readResult = await Promise.race(racers);
-      } catch (streamErr) {
-        if (idleTimer) clearTimeout(idleTimer);
-        if (signal && onStreamAbort) signal.removeEventListener('abort', onStreamAbort);
-        const isAbort = Boolean(streamErr?.isUserAbort || signal?.aborted);
-        lastLLMError = String(streamErr.message || streamErr);
-        return {
-          content,
-          reasoningChars,
-          toolCalls: isAbort ? [] : collectPartialToolCalls(),
-          finishReason: isAbort ? 'aborted' : (finishReason || 'timeout'),
-          model: usedModel,
-          toolsUnsupported: false,
-          aborted: isAbort,
-          error: lastLLMError
-        };
-      }
-      if (idleTimer) clearTimeout(idleTimer);
-      if (signal && onStreamAbort) signal.removeEventListener('abort', onStreamAbort);
-      if (signal?.aborted) {
-        safeCancelReader();
-        return {
-          content,
-          reasoningChars,
-          toolCalls: [],
-          finishReason: 'aborted',
-          model: usedModel,
-          toolsUnsupported: false,
-          aborted: true,
-          error: 'Agent request cancelled by user'
-        };
-      }
-      const { done, value } = readResult;
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() || '';
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed) continue;
-        if (trimmed.startsWith(':')) {
-          parseCommunityQuotaSseComment(trimmed, provider);
-          continue;
-        }
-        if (!trimmed.startsWith('data:')) continue;
-        const dataPayload = trimmed.slice(5).trim();
-        if (!dataPayload || dataPayload === '[DONE]') continue;
-        try {
-          const data = JSON.parse(dataPayload);
-          if (data.usage && typeof data.usage === 'object') usage = data.usage;
-          const choice = data.choices?.[0];
-          const delta = choice?.delta || choice?.message || {};
-          if (choice?.finish_reason) finishReason = choice.finish_reason;
-          if (delta.reasoning_content) {
-            reasoningChars += delta.reasoning_content.length;
-            appendToLLMStream(delta.reasoning_content);
-            if (typeof onStreamDelta === 'function') {
-              try { onStreamDelta({ kind: 'reasoning', delta: delta.reasoning_content }); } catch (_) {}
-            }
-            streamGuardTripped = streamGuard.feed('reasoning', delta.reasoning_content);
-          } else if (Array.isArray(delta.reasoning_details) && delta.reasoning_details.length) {
-            const rdTxt = delta.reasoning_details.map(d => String(d?.text || '')).join('');
-            if (rdTxt) {
-              reasoningChars += rdTxt.length;
-              appendToLLMStream(rdTxt);
-              if (typeof onStreamDelta === 'function') {
-                try { onStreamDelta({ kind: 'reasoning', delta: rdTxt }); } catch (_) {}
-              }
-              streamGuardTripped = streamGuard.feed('reasoning', rdTxt);
-            }
-          }
-          if (delta.content && !streamGuardTripped) {
-            content += delta.content;
-            appendToLLMStream(delta.content);
-            if (typeof onStreamDelta === 'function') {
-              try { onStreamDelta({ kind: 'content', delta: delta.content }); } catch (_) {}
-            }
-            streamGuardTripped = streamGuard.feed('content', delta.content);
-          }
-          if (Array.isArray(delta.tool_calls) && !streamGuardTripped) {
-            for (const tc of delta.tool_calls) {
-              const key = tc.index !== undefined ? tc.index : toolCallMap.size;
-              if (!toolCallMap.has(key)) {
-                toolCallMap.set(key, { id: '', name: '', argumentsText: '' });
-              }
-              const acc = toolCallMap.get(key);
-              if (tc.id && !acc.id) acc.id = tc.id;
-              if (tc.function?.name) acc.name += tc.function.name;
-              if (typeof tc.function?.arguments === 'string') {
-                acc.argumentsText += tc.function.arguments;
-                streamGuardTripped = streamGuard.feed('tools', tc.function.arguments);
-                if (streamGuardTripped) break;
-              }
-            }
-          }
-          if (streamGuardTripped) {
-            safeCancelReader();
-            lastLLMError = streamGuardTripped.message;
-            console.warn(`[Datamap LLM] Agent stream halted: ${lastLLMError}`);
-            appendToLLMStream(`\n\n[warning] ${lastLLMError}\n`);
-            return {
-              content,
-              reasoningChars,
-              toolCalls: streamGuardTripped.reason === 'repetition_loop' ? [] : collectPartialToolCalls(),
-              finishReason: finishReason || streamGuardTripped.reason,
-              streamGuardTripped: streamGuardTripped.reason,
-              model: usedModel,
-              usage,
-              toolsUnsupported: false,
-              error: lastLLMError
-            };
-          }
-        } catch (err) {
-          console.error('[Datamap LLM] Agent stream parse error:', err);
-        }
-      }
+    content = streamRes.content;
+    reasoningChars = streamRes.reasoningChars;
+    finishReason = streamRes.finishReason;
+    usage = streamRes.usage;
+
+    if (streamRes.aborted) {
+      lastLLMError = streamRes.timeoutError || 'Agent request cancelled by user';
+      return {
+        content,
+        reasoningChars,
+        toolCalls: [],
+        finishReason: 'aborted',
+        model: usedModel,
+        toolsUnsupported: false,
+        aborted: true,
+        error: lastLLMError
+      };
     }
-    } finally {
-      flushLLMStream();
+    if (streamRes.streamGuardTripped) {
+      lastLLMError = streamRes.timeoutError;
+      return {
+        content,
+        reasoningChars,
+        toolCalls: streamRes.streamGuardTripped.reason === 'repetition_loop' ? [] : finalizeToolCalls(streamRes.rawToolCalls),
+        finishReason: finishReason || streamRes.streamGuardTripped.reason,
+        streamGuardTripped: streamRes.streamGuardTripped.reason,
+        model: usedModel,
+        usage,
+        toolsUnsupported: false,
+        error: lastLLMError
+      };
     }
-    if (buffer && buffer.trim().startsWith(':')) {
-      parseCommunityQuotaSseComment(buffer.trim(), provider);
+    if (streamRes.timedOut) {
+      lastLLMError = streamRes.timeoutError;
+      return {
+        content,
+        reasoningChars,
+        toolCalls: finalizeToolCalls(streamRes.rawToolCalls),
+        finishReason: finishReason || 'timeout',
+        model: usedModel,
+        usage,
+        toolsUnsupported: false,
+        error: lastLLMError
+      };
     }
 
-    const orderedCalls = Array.from(toolCallMap.entries())
-      .sort((a, b) => a[0] - b[0])
-      .map(([, v]) => v);
+    const orderedCalls = streamRes.rawToolCalls;
 
     // Fallback for local runtimes (e.g. LM Studio MLX with Inkling-2) that emit inline
     // `<|content_invoke_tool_json|>{"name":"...","args":{...}}<|end_message|>` in `content`

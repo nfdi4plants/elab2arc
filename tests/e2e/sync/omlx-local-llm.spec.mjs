@@ -6,7 +6,7 @@
 //   * Obtains live eLabFTW demo credentials strictly in memory via e2a.dataplan.top (never written/logged).
 //   * Routes all Git pushes exclusively to a local bare repo (git_http_server.py) - never touches live DataHUB.
 //   * Blocks all cloud LLM hosts (h.dataplan.top, api.together.xyz) and third-party hosts except required CDNs.
-//   * Verifies every converted entry in Git (.elab2arc/sync/* v2 snapshots, ISA spreadsheets, trailers, LLM JSON),
+//   * Verifies every converted entry in Git (<target>/elab2arc-metadata/sync.json v2 snapshots, ISA spreadsheets, trailers, LLM JSON),
 //     verifies incremental skip on re-run, and validates generated ISA-JSON with official isatools.isajson.validate.
 //
 // Run: cd tests/e2e && npx playwright test sync/omlx-local-llm.spec.mjs --reporter=line
@@ -79,10 +79,6 @@ function findSyncRecordInRepo(bare, tree, elabHost, type, id) {
   if (matches.length > 0) {
     matches.sort((a, b) => String(b.record?.convertedAt || '').localeCompare(String(a.record?.convertedAt || '')));
     return matches[0];
-  }
-  const legacy = `.elab2arc/sync/${elabHost}/${type}-${id}.json`;
-  if (tree.includes(legacy)) {
-    return { syncPath: legacy, record: JSON.parse(sh('git', ['-C', bare, 'show', `main:${legacy}`])) };
   }
   return null;
 }

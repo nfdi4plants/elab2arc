@@ -89,12 +89,7 @@
     if (root.Elab2ArcTables && typeof root.Elab2ArcTables.escapeHtml === 'function') {
       return root.Elab2ArcTables.escapeHtml(value);
     }
-    return String(value ?? '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
+    return String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
 
   function formatParamValue(param) {

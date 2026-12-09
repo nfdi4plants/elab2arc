@@ -734,3 +734,31 @@ test('P0-15: core processExperiment rethrows AbortError, respects study resource
   assert.ok(coreSrc.includes('cacheEntry.pngDataUrl = null;'), 'must release multi-MB pngDataUrl after writing to memfs');
   assert.match(INDEX_HTML, /vis-network@\d+\.\d+\.\d+\/standalone\/umd\/vis-network\.min\.js"[^>]*integrity="sha384-/, 'index.html must pin vis-network version with SRI');
 });
+
+test('P0-16: saveExperimentMetadataAndSyncRecord scopes llmModelUsed for sync records & dead core functions stay removed', () => {
+  const coreSrc = fs.readFileSync(path.join(ROOT, 'js', 'elab2arc-core20260504.js'), 'utf8');
+  // llmModel + llmModelUsed must be declared in saveExperimentMetadataAndSyncRecord BEFORE Elab2ArcMetadata/Elab2ArcSync
+  const fnIdx = coreSrc.indexOf('async function saveExperimentMetadataAndSyncRecord(');
+  assert.ok(fnIdx > 0, 'saveExperimentMetadataAndSyncRecord helper must exist');
+  const fnSlice = coreSrc.slice(fnIdx, fnIdx + 4500);
+  const modelDeclIdx = fnSlice.indexOf('const llmModelUsed =');
+  const metaIdx = fnSlice.indexOf('if (window.Elab2ArcMetadata)');
+  const syncIdx = fnSlice.indexOf('if (window.Elab2ArcSync)');
+  assert.ok(modelDeclIdx > 0 && metaIdx > modelDeclIdx && syncIdx > metaIdx,
+    'llmModelUsed must be scoped above both Elab2ArcMetadata and Elab2ArcSync blocks');
+
+  // Verify deleted dead functions & shadowing global stay gone
+  for (const deadSymbol of [
+    'window.manualGitCommitPush',
+    'window.fullAssay2',
+    'window.generateARCReadmesUI',
+    'window.addInvestigationPerformers',
+    'function isFileTrackedByGit',
+    'window.ARC2JSON',
+    'function setArcRepoCache',
+    'const PATH_CONFIG',
+    'function getDirectoryStructure'
+  ]) {
+    assert.equal(coreSrc.includes(deadSymbol), false, `dead/shadowing symbol "${deadSymbol}" must not exist in elab2arc-core`);
+  }
+});

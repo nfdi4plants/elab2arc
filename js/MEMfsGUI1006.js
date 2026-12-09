@@ -2598,66 +2598,34 @@ function getFileIcon(extension) {
 // FILE SYSTEM PATH UTILITIES
 // =============================================================================
 
-// Note: MEMfsGUI1006.js loads before elab2arc-core1006c.js, so we need local definitions
-// Normalize path separators to forward slashes
+// Path helpers delegate to Elab2ArcFsService when available (single source of truth).
 function normalizePathSeparators(str) {
-    const path = require('path');
-    const normalizedPath = path.normalize(str);
-    return normalizedPath.replace(/\\/g, '/');
+    if (typeof window !== 'undefined' && window.Elab2ArcFsService && typeof window.Elab2ArcFsService.normalizePathSeparators === 'function') {
+        return window.Elab2ArcFsService.normalizePathSeparators(str);
+    }
+    return String(str ?? '').replace(/\\/g, '/').replace(/\/+/g, '/');
 }
 
-// Get directory name from path (like path.dirname)
 function memfsPathDirname(filePath) {
-    if (typeof filePath !== 'string') filePath = String(filePath);
-    if (filePath === '') return '.';
-
-    // Remove trailing slashes (except if path is all slashes)
-    let len = filePath.length;
-    while (len > 0 && filePath[len - 1] === '/') len--;
-    if (len === 0) return '/'; // Handle root path
-
-    const normalized = filePath.slice(0, len);
-    const lastSlashIndex = normalized.lastIndexOf('/');
-
-    if (lastSlashIndex === -1) {
-        // No directory separators found
-        return (normalized === '.' || normalized === '..') ? normalized : '.';
+    if (typeof window !== 'undefined' && window.Elab2ArcFsService && typeof window.Elab2ArcFsService.memfsPathDirname === 'function') {
+        return window.Elab2ArcFsService.memfsPathDirname(filePath);
     }
-
-    // Slice to last slash and remove trailing slashes from the result
-    let result = normalized.slice(0, lastSlashIndex);
-    len = result.length;
-    while (len > 0 && result[len - 1] === '/') len--;
-
-    return len === 0 ? '/' : result.slice(0, len);
+    const s = String(filePath ?? '').replace(/\/+$/, '');
+    const idx = s.lastIndexOf('/');
+    return idx < 0 ? '.' : (idx === 0 ? '/' : s.slice(0, idx));
 }
 
-// Join path segments (like path.join)
 function memfsPathJoin(...segments) {
-    // Filter out empty/null segments and join with '/'
-    const joined = segments.filter(s => s != null && s !== '').join('/');
-
-    // Split into components and normalize
-    const stack = [];
-    joined.split('/').forEach(segment => {
-        if (segment === '.' || segment === '') return; // Skip no-ops
-        if (segment === '..') {
-            // Handle parent directory (if not at root)
-            if (stack.length > 0 && stack[stack.length - 1] !== '') stack.pop();
-        } else {
-            stack.push(segment);
-        }
-    });
-
-    // Rebuild path and remove trailing slash (except for root)
-    let normalized = stack.join('/');
-    if (normalized.endsWith('/') && normalized !== '') {
-        normalized = normalized.slice(0, -1);
+    if (typeof window !== 'undefined' && window.Elab2ArcFsService && typeof window.Elab2ArcFsService.memfsPathJoin === 'function') {
+        return window.Elab2ArcFsService.memfsPathJoin(...segments);
     }
-
-    // Handle absolute paths
-    const isAbsolute = joined.startsWith('/');
-    return isAbsolute ? `/${normalized}` : normalized || '.';
+    const joined = segments.filter(s => s != null && s !== '').join('/');
+    const stack = [];
+    for (const seg of joined.split('/')) {
+        if (!seg || seg === '.') continue;
+        if (seg === '..') { if (stack.length) stack.pop(); } else stack.push(seg);
+    }
+    return (joined.startsWith('/') ? '/' : '') + stack.join('/') || '.';
 }
 
 // Read directory contents (async)

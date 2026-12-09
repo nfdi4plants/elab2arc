@@ -2805,979 +2805,16 @@ CC BY 4.0
     window.addEventListener('DOMContentLoaded', initRevisionBanner);
 
     // =============================================================================
-    // CLOUD LLM PRIVACY CONSENT
-    // Non-local providers (Together.AI, DataPLANT Community Server) send protocol
-    // text off the user's machine. Local providers (LM Studio, Ollama, Custom) do
-    // not require consent since data never leaves the browser/host machine.
-    //
-    // State (current provider + per-group consent) lives in a single Zustand
-    // vanilla store (window.Elab2ArcConsentStore, js/modules/llm-consent-store.js)
-    // instead of being read/written ad hoc from localStorage at each call site.
-    // Every piece of UI that reflects this state (the status checkbox next to the
-    // provider dropdown; the review modal) renders off the store, either via the
-    // subscription set up below or by reading getState() fresh when it opens - so
-    // no call site can change provider/consent without every other piece of UI
-    // picking it up.
+    // CLOUD LLM PRIVACY CONSENT & PROVIDER/MODEL SETTINGS UI
+    // Delegated to js/modules/llm-settings-ui.js
     // =============================================================================
-    const CLOUD_LLM_PROVIDERS = {
-      together: { group: 'together', serviceName: 'Together.AI', endpointHost: 'api.together.xyz' },
-      dataplan: { group: 'community', serviceName: 'the DataPLANT Community Server', endpointHost: 'h.dataplan.top' },
-      'dataplan-gemma': { group: 'community', serviceName: 'the DataPLANT Community Server', endpointHost: 'h.dataplan.top' }
-    };
-
-    function providerConsentGiven(provider) {
-      const info = CLOUD_LLM_PROVIDERS[provider];
-      if (!info) return true; // local providers need no consent
-      return !!window.Elab2ArcConsentStore.getState().consent[info.group];
-    }
-
-    // The status row's only render path. Registered as a store subscriber (see
-    // the DOMContentLoaded handler below) so it re-renders on *any* provider or
-    // consent change, regardless of which function triggered it.
-    function renderConsentStatusUI() {
-      const row = document.getElementById('llmConsentStatusRow');
-      const checkbox = document.getElementById('llmConsentStatusCheckbox');
-      const label = document.getElementById('llmConsentStatusLabel');
-      if (!row || !checkbox || !window.Elab2ArcConsentStore || typeof window.Elab2ArcConsentStore.getState !== 'function') return;
-      const { provider, consent } = window.Elab2ArcConsentStore.getState();
-      const info = CLOUD_LLM_PROVIDERS[provider];
-      if (!info) {
-        row.classList.add('d-none');
-        return;
-      }
-      row.classList.remove('d-none');
-      checkbox.checked = !!consent[info.group];
-      if (label) {
-        label.textContent = `Cloud LLM privacy consent (${info.serviceName})`;
-      }
-    }
-
-    // The status checkbox is a real, directly-toggleable checkbox (same pattern
-    // as #enableDatamapSwitch: onchange, not onclick+preventDefault) - the
-    // browser flips its checked state immediately on click in *either*
-    // direction, and this handler validates/reacts after the fact, reverting
-    // the DOM checkbox if the action needs to be rejected. This replaces the
-    // previous design where the checkbox never actually toggled at all (every
-    // click was intercepted and just reopened the review modal), which meant
-    // there was no way to revoke a previously-granted consent - "checked" was
-    // a one-way trap with no path back to unchecked, and the stale
-    // localStorage flag from a granted consent had no way to be cleared short
-    // of clearing site data by hand.
-    window.handleConsentStatusCheckboxChange = async function() {
-      const checkbox = document.getElementById('llmConsentStatusCheckbox');
-      const { provider } = window.Elab2ArcConsentStore.getState();
-      const info = CLOUD_LLM_PROVIDERS[provider];
-      if (!info) return; // row is hidden for local providers, shouldn't fire
-
-      if (checkbox.checked) {
-        // Ticking it on is a request to grant - still gated behind reading the
-        // full notice, so route through the same modal used elsewhere.
-        // requestCloudLlmConsent() calls store.setConsent() on accept, which
-        // the store subscription already re-renders this checkbox from - no
-        // manual sync needed here on success.
-        const accepted = await window.requestCloudLlmConsent(provider);
-        if (!accepted) {
-          checkbox.checked = false; // revert the browser's optimistic toggle
-        }
-      } else {
-        // Unticking it is a direct revoke - withdrawing consent doesn't need
-        // re-reading the notice. setConsent() persists the 'false' through to
-        // localStorage as part of the same write, so nothing stale survives.
-        window.Elab2ArcConsentStore.getState().setConsent(info.group, false);
-        console.log(`[LLM Consent] Consent revoked for "${info.group}" (${info.serviceName})`);
-
-        // If LLM annotation is actively using the now-unconsented provider,
-        // turn it off rather than leaving it silently running unconsented.
-        const enableSwitch = document.getElementById('enableDatamapSwitch');
-        if (enableSwitch && enableSwitch.checked) {
-          enableSwitch.checked = false;
-          if (typeof toggleTogetherAPIKeyField === 'function') {
-            toggleTogetherAPIKeyField();
-          }
-        }
-      }
-    };
-
-    // Shows the privacy consent modal for a cloud provider and resolves once the
-    // user decides. Resolves true only if they check the box and click Accept.
-    window.requestCloudLlmConsent = function(provider) {
-      const info = CLOUD_LLM_PROVIDERS[provider];
-      if (!info) return Promise.resolve(true);
-
-      const modalEl = document.getElementById('llmConsentModal');
-      if (!modalEl) return Promise.resolve(true);
-
-      return new Promise((resolve) => {
-        modalEl.querySelectorAll('.llm-consent-service-name').forEach(el => el.textContent = info.serviceName);
-        modalEl.querySelectorAll('.llm-consent-endpoint').forEach(el => el.textContent = info.endpointHost);
-
-        const checkbox = document.getElementById('llmConsentModalCheckbox');
-        const acceptBtn = document.getElementById('llmConsentAcceptBtn');
-        const cancelBtn = document.getElementById('llmConsentCancelBtn');
-        // Reflect any existing consent (e.g. reopened via "click to view" for review)
-        // instead of always presenting as unconsented.
-        const alreadyConsented = providerConsentGiven(provider);
-        checkbox.checked = alreadyConsented;
-        acceptBtn.disabled = !alreadyConsented;
-
-        const modal = bootstrap.Modal.getOrCreateInstance(modalEl, { backdrop: 'static', keyboard: false });
-        let decided = false;
-
-        function onCheckboxChange() {
-          acceptBtn.disabled = !checkbox.checked;
-        }
-        function finish(accepted) {
-          if (decided) return;
-          decided = true;
-          checkbox.removeEventListener('change', onCheckboxChange);
-          acceptBtn.removeEventListener('click', onAccept);
-          cancelBtn.removeEventListener('click', onCancel);
-          modalEl.removeEventListener('hidden.bs.modal', onHidden);
-          if (accepted) {
-            window.Elab2ArcConsentStore.getState().setConsent(info.group, true);
-            console.log(`[LLM Consent] Consent granted for "${info.group}" (${info.serviceName})`);
-          } else {
-            console.log(`[LLM Consent] Consent declined for "${info.group}" (${info.serviceName})`);
-          }
-          resolve(accepted);
-        }
-        // finish() *before* hide(): this modal has no "fade" class, so Bootstrap
-        // treats it as unanimated and dispatches 'hidden.bs.modal' synchronously
-        // from inside hide() (Modal._isAnimated() checks classList.contains
-        // ("fade"); unanimated modals skip the transitionend wait entirely -
-        // confirmed in bootstrap.bundle.min.js). Calling hide() first used to mean
-        // that synchronous event fired onHidden() -> finish(false) *before* the
-        // following finish(true) line ever ran, and the `decided` guard let that
-        // first (false) call win the race - so clicking Accept always silently
-        // recorded a decline. finish() now runs first and removes the onHidden
-        // listener as part of its own cleanup, so the same synchronous event
-        // finds nothing left to call.
-        function onAccept() { finish(true); modal.hide(); }
-        function onCancel() { finish(false); modal.hide(); }
-        function onHidden() { finish(false); } // safety net: any other close path counts as decline
-
-        checkbox.addEventListener('change', onCheckboxChange);
-        acceptBtn.addEventListener('click', onAccept);
-        cancelBtn.addEventListener('click', onCancel);
-        modalEl.addEventListener('hidden.bs.modal', onHidden);
-
-        modal.show();
+    if (window.Elab2ArcLlmSettingsUI && typeof window.Elab2ArcLlmSettingsUI.init === 'function') {
+      window.Elab2ArcLlmSettingsUI.init({
+        showWarningToast,
+        showTab: typeof showTab === 'function' ? showTab : null
       });
-    };
-
-    // Re-opens the consent modal to let the user review/re-confirm at any time.
-    // Does not change anything if they cancel out of a review. Reads the
-    // provider from the store (not the <select> DOM element) - saveApiProvider()
-    // always mirrors the dropdown into the store synchronously, so the store is
-    // the authoritative current value and there's no second source to drift
-    // out of sync with.
-    window.showCloudLlmPrivacyNotice = function() {
-      const { provider } = window.Elab2ArcConsentStore.getState();
-      if (!CLOUD_LLM_PROVIDERS[provider]) return;
-      window.requestCloudLlmConsent(provider);
-      // No follow-up render call needed: requestCloudLlmConsent() only ever
-      // changes state via store.setConsent() on Accept, which the status row's
-      // subscription (set up in the DOMContentLoaded handler) already renders.
-    };
-
-    // Toggle Together.AI API key field visibility and validate API key
-    async function toggleTogetherAPIKeyField() {
-      const enableSwitch = document.getElementById('enableDatamapSwitch');
-      const apiKeyContainer = document.getElementById('togetherAPIKeyContainer');
-      const editPromptBtn = document.getElementById('editPromptBtn');
-      const customContainer = document.getElementById('customEndpointContainer');
-
-      if (enableSwitch && apiKeyContainer) {
-        if (enableSwitch.checked) {
-          // Gate on cloud-LLM privacy consent before actually using the service
-          const activeProvider = window.Elab2ArcStore?.getState?.()?.provider || window.Elab2ArcConsentStore?.getState?.()?.provider || window.localStorage.getItem('llmApiProvider') || 'dataplan';
-          if (!providerConsentGiven(activeProvider)) {
-            // requestCloudLlmConsent() calls store.setConsent() on accept, which
-            // the status row's subscription already renders - no manual sync call.
-            const accepted = await window.requestCloudLlmConsent(activeProvider);
-            if (!accepted) {
-              enableSwitch.checked = false;
-              if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
-                window.Elab2ArcStore.getState().setLlmEnabled(false);
-              } else {
-                try { window.localStorage.setItem('elab2arc_enable_llm_table', 'false'); } catch (_) {}
-              }
-              return;
-            }
-          }
-
-          if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
-            window.Elab2ArcStore.getState().setLlmEnabled(true);
-          } else {
-            try { window.localStorage.setItem('elab2arc_enable_llm_table', 'true'); } catch (_) {}
-          }
-
-          // Show Edit Prompt button when LLM is enabled
-          if (editPromptBtn) {
-            editPromptBtn.classList.remove('d-none');
-          }
-
-          // Get the selected provider
-          const provider = window.Elab2ArcStore?.getState?.()?.provider || window.Elab2ArcConsentStore?.getState?.()?.provider || window.localStorage.getItem('llmApiProvider') || 'dataplan';
-
-          // Show/hide fields based on provider
-          if (provider === 'together') {
-            apiKeyContainer.classList.remove('d-none');
-            customContainer?.classList.add('d-none');
-
-            // Validate API key only for Together.AI
-            const togetherAPIKey = window.localStorage.getItem('togetherAPIKey');
-
-            if (!togetherAPIKey || togetherAPIKey.trim() === '') {
-              showWarningToast("Together.AI API Key Required!<br><br>To use LLM Datamap Generation with Together.AI, you need to provide an API key.<br><br>Please enter your API key in the field below, or switch to DataPlan (free, no API key).");
-              return;
-            }
-
-            // Validate API key with a test request
-            console.log('🔑 Validating Together.AI API key...');
-            const isValid = await validateTogetherAPIKeyAsync(togetherAPIKey);
-
-            if (!isValid) {
-              showWarningToast("Together.AI API Key Invalid!<br><br>The API key you provided is not valid or has expired.<br><br>Please update your API key in the field below, or switch to DataPlan (free, no API key).<br><br>Get a free key at: https://api.together.xyz/");
-              if (confirm("Would you like to go to the Token page now to update your API key?")) {
-                if (typeof showTab === 'function') showTab('tokenTab');
-                else window.location.hash = '#token';
-              }
-            } else {
-              console.log('✅ Together.AI API key validated successfully');
-            }
-          } else if (provider === 'custom') {
-            apiKeyContainer.classList.add('d-none');
-            customContainer?.classList.remove('d-none');
-            console.log('[LLM] Using custom API endpoint');
-          } else {
-            // DataPlan - hide both containers
-            apiKeyContainer.classList.add('d-none');
-            customContainer?.classList.add('d-none');
-            console.log('[LLM] Using DataPlan (free, no API key required)');
-          }
-        } else {
-          if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
-            window.Elab2ArcStore.getState().setLlmEnabled(false);
-          } else {
-            try { window.localStorage.setItem('elab2arc_enable_llm_table', 'false'); } catch (_) {}
-          }
-          apiKeyContainer.classList.add('d-none');
-          customContainer?.classList.add('d-none');
-
-          // Hide Edit Prompt button when LLM is disabled
-          if (editPromptBtn) {
-            editPromptBtn.classList.add('d-none');
-          }
-        }
-      }
     }
-
-    // Validate Together.AI API key with a test request
-    async function validateTogetherAPIKeyAsync(apiKey) {
-      try {
-        const testResponse = await fetch('https://api.together.xyz/v1/chat/completions', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${apiKey}`
-          },
-          body: JSON.stringify({
-            model: 'Qwen/Qwen3-235B-A22B-Instruct-2507-tput',
-            messages: [{
-              role: 'user',
-              content: 'test'
-            }],
-            max_tokens: 1  // Minimal request to test auth
-          })
-        });
-
-        // Accept both 200 (success) and other non-auth errors
-        // 401 = invalid key, anything else means key is valid but might be rate limited etc
-        if (testResponse.status === 401) {
-          console.error('❌ API key validation failed: 401 Unauthorized');
-          return false;
-        }
-
-        if (testResponse.ok) {
-          console.log('✅ API key validation successful');
-          return true;
-        }
-
-        // Other errors (rate limit, etc.) - assume key is valid
-        console.warn(`⚠️ API returned status ${testResponse.status}, assuming key is valid`);
-        return true;
-
-      } catch (error) {
-        console.error('❌ Error validating API key:', error);
-        // Network errors - assume key might be valid, let user proceed
-        console.warn('⚠️ Network error during validation, allowing user to proceed');
-        return true;
-      }
-    }
-
-    // Load saved Together.AI API key and model on page load
-    window.addEventListener('DOMContentLoaded', function() {
-      // Force-reset LLM settings on first run (only once per browser)
-      if (!window.localStorage.getItem('llm-refreshed')) {
-        const llmKeys = [
-          'llmApiProvider',
-          'togetherAIModel',
-          'togetherAPIKey',
-          'togetherAIFallbackModels',
-          'omlxModel',
-          'lmstudioModel',
-          'ollamaModel',
-          'llmCustomEndpoint',
-          'llmCustomModel',
-          'customLLMPrompt'
-        ];
-        llmKeys.forEach(key => window.localStorage.removeItem(key));
-
-        window.localStorage.setItem('llmApiProvider', 'dataplan');
-        window.localStorage.setItem('togetherAIModel', 'Qwen/Qwen3-235B-A22B-Instruct-2507-tput');
-
-        window.localStorage.setItem('llm-refreshed', 'true');
-        console.log('[LLM Init] Reset LLM settings to Community Server defaults');
-      }
-
-      const savedAPIKey = window.localStorage.getItem('togetherAPIKey');
-      const apiKeyInput = document.getElementById('togetherAPIKey');
-
-      if (savedAPIKey && apiKeyInput) {
-        apiKeyInput.value = savedAPIKey;
-      }
-
-      // Load saved model selection with validation
-      const savedModel = window.localStorage.getItem('togetherAIModel');
-      const modelSelect = document.getElementById('togetherAIModel');
-
-      if (savedModel && modelSelect) {
-        // Check if savedModel exists in dropdown options
-        const optionExists = Array.from(modelSelect.options).some(option => option.value === savedModel);
-
-        if (optionExists) {
-          modelSelect.value = savedModel;
-          console.log(`[Config] Loaded saved model: ${savedModel}`);
-        } else {
-          // Invalid model - clear localStorage and use dropdown default
-          console.warn(`[Config] Invalid saved model "${savedModel}" - not found in dropdown. Clearing localStorage.`);
-          window.localStorage.removeItem('togetherAIModel');
-          // Dropdown will use its default selected value from HTML
-        }
-      }
-
-      // Load saved fallback models selection with validation
-      const savedFallbackModels = window.localStorage.getItem('togetherAIFallbackModels');
-      const fallbackSelect = document.getElementById('togetherAIFallbackModels');
-
-      if (savedFallbackModels && fallbackSelect) {
-        try {
-          const fallbackModelsList = JSON.parse(savedFallbackModels);
-
-          // Get valid options from dropdown
-          const validOptions = Array.from(fallbackSelect.options).map(opt => opt.value);
-
-          // Filter out any invalid models
-          const validFallbackModels = fallbackModelsList.filter(model => validOptions.includes(model));
-
-          // If some models were invalid, log warning and update localStorage
-          if (validFallbackModels.length !== fallbackModelsList.length) {
-            const invalidModels = fallbackModelsList.filter(model => !validOptions.includes(model));
-            console.warn(`[Config] Removed invalid fallback models from localStorage: ${invalidModels.join(', ')}`);
-            window.localStorage.setItem('togetherAIFallbackModels', JSON.stringify(validFallbackModels));
-          }
-
-          // Select the valid saved options
-          Array.from(fallbackSelect.options).forEach(option => {
-            option.selected = validFallbackModels.includes(option.value);
-          });
-
-          if (validFallbackModels.length > 0) {
-            console.log(`[Config] Loaded ${validFallbackModels.length} fallback model(s): ${validFallbackModels.join(', ')}`);
-          }
-        } catch (e) {
-          console.warn('[Config] Could not parse saved fallback models:', e);
-          window.localStorage.removeItem('togetherAIFallbackModels');
-        }
-      }
-
-      // Load saved API provider settings first so consent check knows the active provider
-      if (window.loadApiProvider) {
-        window.loadApiProvider();
-      }
-
-      // Consent status row: one reactive render path, subscribed to the store
-      // instead of relying on every provider/consent-changing call site to
-      // remember to call a manual sync function. Render once immediately for
-      // the initial state, then on every subsequent store change.
-      if (window.Elab2ArcConsentStore && typeof window.Elab2ArcConsentStore.subscribe === 'function') {
-        window.Elab2ArcConsentStore.subscribe(renderConsentStatusUI);
-        renderConsentStatusUI();
-      }
-
-      // Restore LLM Annotation Table switch from unified Zustand store / localStorage (only if provider is local or already consented)
-      const enableDatamapSwitch = document.getElementById('enableDatamapSwitch');
-      const editPromptBtn = document.getElementById('editPromptBtn');
-      if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
-        window.Elab2ArcStore.getState().hydrateFromStorage();
-      }
-
-      if (enableDatamapSwitch) {
-        const savedLlmEnabled = window.localStorage.getItem('elab2arc_enable_llm_table') === 'true';
-        const activeProvider = window.Elab2ArcStore?.getState?.()?.provider || window.Elab2ArcConsentStore?.getState?.()?.provider || window.localStorage.getItem('llmApiProvider') || 'dataplan';
-        const shouldEnable = Boolean(savedLlmEnabled && providerConsentGiven(activeProvider));
-        enableDatamapSwitch.checked = shouldEnable;
-        if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
-          window.Elab2ArcStore.getState().setLlmEnabled(shouldEnable, { persist: false });
-        }
-        if (editPromptBtn) {
-          if (enableDatamapSwitch.checked) {
-            editPromptBtn.classList.remove('d-none');
-          } else {
-            editPromptBtn.classList.add('d-none');
-          }
-        }
-        if (window.Elab2ArcRedesign && typeof window.Elab2ArcRedesign.refreshAll === 'function') {
-          window.Elab2ArcRedesign.refreshAll();
-        }
-      }
-
-      // Restore Agentic Mode switch & local inference tip
-      const agentSwitch = document.getElementById('enableAgenticModeSwitch');
-      if (agentSwitch) {
-        const isAgentic = window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function'
-          ? window.Elab2ArcStore.getState().aiMode === 'thorough'
-          : window.localStorage.getItem('llmAgenticMode') === 'agentic';
-        agentSwitch.checked = isAgentic;
-        if (window.updateAgenticLocalHint) {
-          window.updateAgenticLocalHint();
-        }
-      }
-    });
-
-    // Save model selection to unified store + localStorage
-    window.saveModelSelection = function() {
-      const modelSelect = document.getElementById('togetherAIModel');
-      if (modelSelect) {
-        if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
-          window.Elab2ArcStore.getState().setModel('together', modelSelect.value, { userInitiated: true });
-        } else {
-          window.localStorage.setItem('togetherAIModel', modelSelect.value);
-        }
-        console.log(`[Config] Saved model selection: ${modelSelect.value}`);
-      }
-    };
-
-    function ensureOmlxProviderOption(present) {
-      const sel = document.getElementById('llmApiProvider');
-      if (!sel) return null;
-      let opt = document.getElementById('omlxProviderOption') || sel.querySelector('option[value="omlx"]');
-      if (present) {
-        if (!opt) {
-          opt = document.createElement('option');
-          opt.id = 'omlxProviderOption';
-          opt.value = 'omlx';
-          opt.textContent = 'oMLX (Local — Apple Silicon MLX)';
-          const customOpt = sel.querySelector('option[value="custom"]');
-          if (customOpt) sel.insertBefore(opt, customOpt);
-          else sel.appendChild(opt);
-        }
-        opt.hidden = false;
-        opt.disabled = false;
-        return opt;
-      } else if (opt && sel.value !== 'omlx') {
-        opt.remove();
-        return null;
-      }
-      return opt;
-    }
-
-    window.toggleLocalModelsSection = function(forceOpen) {
-      const panel = document.getElementById('localModelsPanel');
-      const btn = document.getElementById('localModelsToggleBtn');
-      const chevron = document.getElementById('localModelsToggleChevron');
-      if (!panel) return;
-      const shouldOpen = typeof forceOpen === 'boolean' ? forceOpen : panel.classList.contains('d-none');
-      panel.classList.toggle('d-none', !shouldOpen);
-      if (btn) btn.setAttribute('aria-expanded', shouldOpen ? 'true' : 'false');
-      if (chevron) chevron.textContent = shouldOpen ? '▴' : '▾';
-      ensureOmlxProviderOption(shouldOpen);
-    };
-
-    window.toggleArcLocalModelsPanel = function(forceOpen) {
-      const panel = document.getElementById('arcLocalModelsPanel');
-      const btn = document.getElementById('arcLocalModelsToggleBtn');
-      if (!panel) return;
-      const shouldOpen = typeof forceOpen === 'boolean' ? forceOpen : panel.classList.contains('d-none');
-      panel.classList.toggle('d-none', !shouldOpen);
-      if (btn) {
-        btn.setAttribute('aria-expanded', shouldOpen ? 'true' : 'false');
-        btn.textContent = shouldOpen ? 'Local Models ▴' : 'Local Models ▾';
-      }
-    };
-
-    window.selectLocalProvider = function(provider) {
-      window.toggleLocalModelsSection(true);
-      const providerSelect = document.getElementById('llmApiProvider');
-      if (providerSelect) {
-        providerSelect.value = provider;
-        window.saveApiProvider(true);
-      } else if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
-        window.Elab2ArcStore.getState().setProvider(provider, { userInitiated: true });
-      } else {
-        window.localStorage.setItem('llmApiProvider', provider);
-      }
-      window.updateAgenticLocalHint();
-    };
-
-    window.updateAgenticLocalHint = function() {
-      const hint = document.getElementById('agenticLocalHint');
-      const switchBtn = document.getElementById('switchToOmlxBtn');
-      if (!hint) return;
-      const provider = window.Elab2ArcStore?.getState?.()?.provider || window.localStorage.getItem('llmApiProvider') || 'dataplan';
-      if (switchBtn) {
-        switchBtn.classList.toggle('d-none', provider === 'omlx');
-      }
-    };
-
-    window.toggleAgenticMode = function(enabled) {
-      if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
-        window.Elab2ArcStore.getState().setAiMode(enabled ? 'thorough' : 'fast');
-      } else {
-        try {
-          window.localStorage.setItem('llmAgenticMode', enabled ? 'agentic' : 'oneshot');
-        } catch (_) {}
-      }
-      window.updateAgenticLocalHint();
-    };
-
-    window.selectOmlxProvider = function() {
-      window.toggleLocalModelsSection(true);
-      ensureOmlxProviderOption(true);
-      const providerSelect = document.getElementById('llmApiProvider');
-      if (providerSelect) {
-        providerSelect.value = 'omlx';
-        window.saveApiProvider(true);
-      } else if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
-        window.Elab2ArcStore.getState().setProvider('omlx', { userInitiated: true });
-      } else {
-        window.localStorage.setItem('llmApiProvider', 'omlx');
-      }
-      window.updateAgenticLocalHint();
-    };
-
-    // Show/hide provider-specific fields (NOT the consent status row - that
-    // renders off the store via its own subscription, see renderConsentStatusUI).
-    // Pure UI sync - no localStorage writes, no consent gating.
-    window.updateProviderVisibility = function(provider) {
-      const togetherContainer = document.getElementById('togetherAPIKeyContainer');
-      const customContainer = document.getElementById('customEndpointContainer');
-      const omlxContainer = document.getElementById('omlxContainer');
-      const lmstudioContainer = document.getElementById('lmstudioContainer');
-      const communityInfoBox = document.getElementById('communityServerInfoBox');
-
-      // Hide all first
-      togetherContainer?.classList.add('d-none');
-      customContainer?.classList.add('d-none');
-      omlxContainer?.classList.add('d-none');
-      lmstudioContainer?.classList.add('d-none');
-
-      const isCommunity = !provider || provider === 'dataplan' || provider === 'dataplan-gemma';
-      if (communityInfoBox) {
-        communityInfoBox.classList.toggle('d-none', !isCommunity);
-      }
-
-      // Show relevant container
-      if (provider === 'together') {
-        togetherContainer?.classList.remove('d-none');
-      } else if (provider === 'omlx') {
-        // oMLX is only visible when Local Models is active/expanded
-        window.toggleLocalModelsSection(true);
-        omlxContainer?.classList.remove('d-none');
-        window.fetchOmlxModels();
-      } else if (provider === 'lmstudio') {
-        lmstudioContainer?.classList.remove('d-none');
-        window.fetchLMStudioModels();
-      } else if (provider === 'custom') {
-        customContainer?.classList.remove('d-none');
-      }
-      window.updateAgenticLocalHint();
-    };
-
-    // Save API provider selection.
-    // userInitiated=true (default, e.g. dropdown onchange) gates cloud providers
-    // behind the privacy consent modal; pass false to just resync the UI (e.g.
-    // restoring the saved provider on page load) without re-prompting.
-    window.saveApiProvider = async function(userInitiated) {
-      if (userInitiated === undefined) userInitiated = true;
-      const providerSelect = document.getElementById('llmApiProvider');
-      if (!providerSelect) return;
-
-      const provider = providerSelect.value;
-      const unifiedStore = window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function'
-        ? window.Elab2ArcStore
-        : null;
-      const consentStore = window.Elab2ArcConsentStore && typeof window.Elab2ArcConsentStore.getState === 'function'
-        ? window.Elab2ArcConsentStore
-        : null;
-      const previousProvider = unifiedStore
-        ? unifiedStore.getState().provider
-        : (consentStore
-            ? consentStore.getState().provider
-            : (window.localStorage.getItem('llmApiProvider') || 'dataplan'));
-
-      const isUserChange = userInitiated !== false;
-      const prevChangeSnap = unifiedStore && typeof unifiedStore.getState().getModelChangeSnapshot === 'function'
-        ? unifiedStore.getState().getModelChangeSnapshot()
-        : null;
-
-      // Mirror the new selection into the unified store immediately, synchronously,
-      // *before* the consent gate below. Every subscriber (consent status row,
-      // Step 3 LLM & Already Converted UI, Side-by-Side badges) re-renders right away.
-      if (unifiedStore) {
-        unifiedStore.getState().setProvider(provider, { userInitiated: isUserChange });
-      } else if (consentStore) {
-        consentStore.getState().setProvider(provider);
-      } else {
-        window.localStorage.setItem('llmApiProvider', provider);
-      }
-
-      if (isUserChange && !providerConsentGiven(provider)) {
-        const accepted = await window.requestCloudLlmConsent(provider);
-        if (!accepted) {
-          console.log(`[Config] Cloud LLM consent declined for "${provider}", reverting to "${previousProvider}"`);
-          providerSelect.value = previousProvider;
-          if (unifiedStore) {
-            unifiedStore.getState().setProvider(previousProvider, { userInitiated: false });
-            if (prevChangeSnap && typeof unifiedStore.getState().restoreModelChangeSnapshot === 'function') {
-              unifiedStore.getState().restoreModelChangeSnapshot(prevChangeSnap);
-            }
-          } else if (consentStore) {
-            consentStore.getState().setProvider(previousProvider);
-          } else {
-            window.localStorage.setItem('llmApiProvider', previousProvider);
-          }
-          window.updateProviderVisibility(previousProvider);
-          return;
-        }
-      }
-
-      console.log(`%c[Config] Saving API provider: "${provider}"`, 'color: blue; font-weight: bold');
-      window.updateProviderVisibility(provider);
-    };
-
-    function setSingleSelectOption(selectEl, text) {
-      const opt = document.createElement('option');
-      opt.value = '';
-      opt.textContent = text;
-      selectEl.replaceChildren(opt);
-    }
-
-    async function fetchLocalModelsJson(url, onSlowHint, timeoutMs = 30000) {
-      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      const isHttps = typeof window !== 'undefined' && window.location && window.location.protocol === 'https:';
-      const slowTimer = isHttps && typeof onSlowHint === 'function'
-        ? setTimeout(() => onSlowHint(), 1500)
-        : null;
-      const abortTimer = controller
-        ? setTimeout(() => controller.abort(), timeoutMs)
-        : null;
-      try {
-        // Simple GET without Content-Type avoids unnecessary CORS OPTIONS preflights
-        const response = await fetch(url, {
-          method: 'GET',
-          signal: controller ? controller.signal : undefined
-        });
-        if (!response.ok) {
-          throw new Error(`HTTP ${response.status}`);
-        }
-        return await response.json();
-      } finally {
-        if (slowTimer) clearTimeout(slowTimer);
-        if (abortTimer) clearTimeout(abortTimer);
-      }
-    }
-
-    // Fetch available models from oMLX (local Apple Silicon MLX server)
-    window.fetchOmlxModels = async function() {
-      const modelSelect = document.getElementById('omlxModel');
-      if (!modelSelect) return;
-
-      const isHttps = window.location?.protocol === 'https:';
-      setSingleSelectOption(modelSelect, 'Loading...');
-
-      try {
-        const data = await fetchLocalModelsJson(
-          'http://127.0.0.1:8082/v1/models',
-          () => setSingleSelectOption(modelSelect, 'Waiting for oMLX… click "Allow" if browser asks for Local Network Access')
-        );
-        const allModels = Array.isArray(data?.data) ? data.data : [];
-        const chatModels = allModels.filter(m => m && m.id && m.model_type !== 'embedding');
-        const models = chatModels.length > 0 ? chatModels : allModels.filter(m => m && m.id);
-
-        if (models.length === 0) {
-          setSingleSelectOption(modelSelect, 'No models found. Load a model in oMLX first.');
-          return;
-        }
-
-        modelSelect.replaceChildren(...models.map(m => {
-          const opt = document.createElement('option');
-          opt.value = m.id;
-          opt.textContent = m.id;
-          return opt;
-        }));
-
-        const savedModel = window.Elab2ArcStore?.getState?.()?.models?.omlx || window.localStorage.getItem('omlxModel');
-        if (savedModel && models.some(m => m.id === savedModel)) {
-          modelSelect.value = savedModel;
-          if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
-            window.Elab2ArcStore.getState().setModel('omlx', savedModel, { userInitiated: false });
-          }
-          console.log(`[oMLX] Restored saved model: ${savedModel}`);
-        } else {
-          const preferred = models.find(m => /inkling/i.test(m.id)) || models[0];
-          modelSelect.value = preferred.id;
-          if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
-            window.Elab2ArcStore.getState().setModel('omlx', preferred.id, { userInitiated: false });
-          } else {
-            window.localStorage.setItem('omlxModel', preferred.id);
-          }
-          console.log(`[oMLX] Auto-selected model: ${preferred.id}`);
-        }
-
-        console.log(`[oMLX] Found ${models.length} model(s):`, models.map(m => m.id).join(', '));
-      } catch (error) {
-        const lnaHint = isHttps ? ' If on HTTPS, allow Local Network Access in your browser address bar and click Refresh.' : '';
-        setSingleSelectOption(modelSelect, `Could not connect to oMLX (http://127.0.0.1:8082). Is oMLX running?${lnaHint}`);
-        console.error('[oMLX] Error fetching models:', error);
-      }
-    };
-
-    // Save oMLX model selection
-    window.saveOmlxModel = function() {
-      const modelSelect = document.getElementById('omlxModel');
-      if (modelSelect) {
-        if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
-          window.Elab2ArcStore.getState().setModel('omlx', modelSelect.value, { userInitiated: true });
-        } else {
-          window.localStorage.setItem('omlxModel', modelSelect.value);
-        }
-        console.log(`[Config] Saved oMLX model: ${modelSelect.value}`);
-      }
-    };
-
-    // Fetch available models from LM Studio
-    window.fetchLMStudioModels = async function() {
-      const modelSelect = document.getElementById('lmstudioModel');
-      if (!modelSelect) return;
-
-      const isHttps = window.location?.protocol === 'https:';
-      setSingleSelectOption(modelSelect, 'Loading...');
-
-      try {
-        const data = await fetchLocalModelsJson(
-          'http://localhost:1234/v1/models',
-          () => setSingleSelectOption(modelSelect, 'Waiting for LM Studio… click "Allow" if browser asks for Local Network Access')
-        );
-        const models = data.data || [];
-
-        if (models.length === 0) {
-          setSingleSelectOption(modelSelect, 'No models found. Load a model in LM Studio first.');
-          return;
-        }
-
-        // Populate dropdown via DOM nodes so untrusted model IDs never enter HTML
-        modelSelect.replaceChildren(...models.map(m => {
-          const opt = document.createElement('option');
-          opt.value = m.id;
-          opt.textContent = m.id;
-          return opt;
-        }));
-
-        // Restore saved selection if exists
-        const savedModel = window.Elab2ArcStore?.getState?.()?.models?.lmstudio || window.localStorage.getItem('lmstudioModel');
-        if (savedModel && models.some(m => m.id === savedModel)) {
-          modelSelect.value = savedModel;
-          if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
-            window.Elab2ArcStore.getState().setModel('lmstudio', savedModel, { userInitiated: false });
-          }
-          console.log(`[LM Studio] Restored saved model: ${savedModel}`);
-        } else {
-          // No saved selection - save the first model as default
-          const firstModel = models[0].id;
-          modelSelect.value = firstModel;
-          if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
-            window.Elab2ArcStore.getState().setModel('lmstudio', firstModel, { userInitiated: false });
-          } else {
-            window.localStorage.setItem('lmstudioModel', firstModel);
-          }
-          console.log(`[LM Studio] Auto-selected first model: ${firstModel}`);
-        }
-
-        console.log(`[LM Studio] Found ${models.length} model(s):`, models.map(m => m.id).join(', '));
-      } catch (error) {
-        const lnaHint = isHttps ? ' If on HTTPS, allow Local Network Access in your browser address bar and click Refresh.' : '';
-        setSingleSelectOption(modelSelect, `Could not connect to LM Studio. Is it running?${lnaHint}`);
-        console.error('[LM Studio] Error fetching models:', error);
-      }
-    };
-
-    // Save LM Studio model selection
-    window.saveLMStudioModel = function() {
-      const modelSelect = document.getElementById('lmstudioModel');
-      if (modelSelect) {
-        if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
-          window.Elab2ArcStore.getState().setModel('lmstudio', modelSelect.value, { userInitiated: true });
-        } else {
-          window.localStorage.setItem('lmstudioModel', modelSelect.value);
-        }
-        console.log(`[Config] Saved LM Studio model: ${modelSelect.value}`);
-      }
-    };
-
-    // Save custom endpoint URL to unified store + localStorage
-    window.saveCustomEndpoint = function() {
-      const endpointInput = document.getElementById('llmCustomEndpoint');
-      if (endpointInput) {
-        if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
-          window.Elab2ArcStore.getState().setCustomEndpoint(endpointInput.value);
-        } else {
-          window.localStorage.setItem('llmCustomEndpoint', endpointInput.value);
-        }
-        console.log(`[Config] Saved custom endpoint: ${endpointInput.value}`);
-      }
-    };
-
-    // Save custom model ID to unified store + localStorage
-    window.saveCustomModel = function() {
-      const modelInput = document.getElementById('llmCustomModel');
-      if (modelInput) {
-        const value = modelInput.value.trim();
-        if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
-          window.Elab2ArcStore.getState().setModel('custom', value, { userInitiated: true });
-        } else {
-          window.localStorage.setItem('llmCustomModel', value);
-        }
-        console.log(`[Config] Saved custom model: ${value}`);
-      }
-    };
-
-    function resolveCustomModelsUrl(endpoint) {
-      const raw = String(endpoint || '').trim();
-      if (!raw) return '';
-      if (/\/chat\/completions\/?$/.test(raw)) {
-        return raw.replace(/\/chat\/completions\/?$/, '/models');
-      }
-      if (/\/v1\/?$/.test(raw)) {
-        return raw.replace(/\/?$/, '/models');
-      }
-      return `${new URL(raw).origin}/v1/models`;
-    }
-
-    // Discover available models from an OpenAI-compatible custom endpoint (e.g., oMLX, vLLM, Ollama)
-    window.fetchCustomModels = async function() {
-      const endpointInput = document.getElementById('llmCustomEndpoint');
-      const modelInput = document.getElementById('llmCustomModel');
-      const listEl = document.getElementById('llmCustomModelList');
-      const statusEl = document.getElementById('customModelStatus');
-      const rawEndpoint = (endpointInput?.value || window.localStorage.getItem('llmCustomEndpoint') || '').trim();
-
-      let modelsUrl = '';
-      try {
-        modelsUrl = resolveCustomModelsUrl(rawEndpoint);
-      } catch (err) {
-        if (statusEl) statusEl.textContent = `Invalid custom endpoint URL: ${err.message}`;
-        return;
-      }
-      if (!modelsUrl) {
-        if (statusEl) statusEl.textContent = 'Enter a Custom API Endpoint URL first.';
-        return;
-      }
-
-      if (statusEl) statusEl.textContent = `Fetching models from ${modelsUrl}...`;
-      try {
-        const data = await fetchLocalModelsJson(
-          modelsUrl,
-          () => { if (statusEl) statusEl.textContent = `Waiting for ${modelsUrl}… click "Allow" if browser asks for Local Network Access.`; }
-        );
-        const allModels = Array.isArray(data?.data) ? data.data : [];
-        const chatModels = allModels.filter(m => m && m.id && m.model_type !== 'embedding');
-        const models = chatModels.length > 0 ? chatModels : allModels.filter(m => m && m.id);
-
-        if (listEl) {
-          listEl.replaceChildren(...models.map(m => {
-            const opt = document.createElement('option');
-            opt.value = m.id;
-            opt.textContent = m.id;
-            return opt;
-          }));
-        }
-
-        if (models.length === 0) {
-          if (statusEl) statusEl.textContent = `No models returned by ${modelsUrl}.`;
-          return;
-        }
-
-        const current = (modelInput?.value || window.Elab2ArcStore?.getState?.()?.models?.custom || window.localStorage.getItem('llmCustomModel') || '').trim();
-        if (!current || !models.some(m => m.id === current)) {
-          const firstId = models[0].id;
-          if (modelInput) modelInput.value = firstId;
-          if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
-            window.Elab2ArcStore.getState().setModel('custom', firstId, { userInitiated: false });
-          } else {
-            window.localStorage.setItem('llmCustomModel', firstId);
-          }
-        } else if (modelInput && !modelInput.value.trim()) {
-          modelInput.value = current;
-        }
-
-        if (statusEl) {
-          statusEl.textContent = `Found ${models.length} model(s): ${models.map(m => m.id).join(', ')}`;
-        }
-        console.log(`[Custom LLM] Found ${models.length} model(s):`, models.map(m => m.id).join(', '));
-      } catch (error) {
-        if (statusEl) {
-          statusEl.textContent = `Could not fetch models from ${modelsUrl}: ${error.message || error}`;
-        }
-        console.error('[Custom LLM] Error fetching models:', error);
-      }
-    };
-
-    // Load saved API provider and endpoint on page load
-    window.loadApiProvider = function() {
-      const savedProvider = window.localStorage.getItem('llmApiProvider') || 'dataplan';
-      console.log(`[Config] Loading API provider from localStorage: "${savedProvider}"`);
-      const providerSelect = document.getElementById('llmApiProvider');
-
-      if (providerSelect) {
-        // Set the value
-        providerSelect.value = savedProvider;
-
-        // Verify the value was set correctly
-        if (providerSelect.value !== savedProvider) {
-          console.warn(`[Config] Failed to set provider to "${savedProvider}", current value is "${providerSelect.value}"`);
-        } else {
-          console.log(`[Config] Successfully set provider dropdown to: "${savedProvider}"`);
-        }
-
-        // Trigger visibility update (not a user-initiated change, skip consent gate)
-        window.saveApiProvider(false);
-      }
-
-      const savedEndpoint = window.localStorage.getItem('llmCustomEndpoint');
-      const endpointInput = document.getElementById('llmCustomEndpoint');
-
-      if (endpointInput && savedEndpoint) {
-        endpointInput.value = savedEndpoint;
-      }
-
-      const savedCustomModel = window.localStorage.getItem('llmCustomModel');
-      const customModelInput = document.getElementById('llmCustomModel');
-      if (customModelInput && savedCustomModel) {
-        customModelInput.value = savedCustomModel;
-      }
-    };
+    const toggleTogetherAPIKeyField = (...args) => window.Elab2ArcLlmSettingsUI?.toggleTogetherAPIKeyField(...args);
 
     /**
      * Saves the two tokens and the eLabFTW instance.
@@ -4049,6 +3086,292 @@ CC BY 4.0
       }
     };
 
+    function recordBatchHistoryEntry({ statusHTML, entryCount, success, arcName }) {
+      const endTime = Date.now();
+      conversionHistory.push({
+        timestamp: endTime,
+        statusHTML,
+        entryCount,
+        duration: endTime - conversionStartTime,
+        success,
+        arcName: arcName || 'Unknown'
+      });
+      if (conversionHistory.length > 5) conversionHistory.shift();
+      renderConversionHistory();
+    }
+
+    async function ensureBatchSkeletonAndInvestigation(gitRoot, arcName) {
+      if (window.ArcSkeletonService && ArcSkeletonService.isSelfHealEnabled()) {
+        try {
+          const skeletonResult = await ArcSkeletonService.ensureArcSkeleton(fs, git, gitRoot);
+          if (skeletonResult.created.length > 0) {
+            console.log(`[ArcSkeleton] Created missing top-level folder(s): ${skeletonResult.created.join(', ')}`);
+          }
+          if (skeletonResult.errors.length > 0) {
+            console.warn('[ArcSkeleton] Some folders could not be checked/created:', skeletonResult.errors);
+          }
+        } catch (skeletonError) {
+          console.warn('[ArcSkeleton] Skeleton check failed, continuing conversion:', skeletonError);
+        }
+      } else if (!window.ArcSkeletonService) {
+        console.warn('[ArcSkeleton] ArcSkeletonService module not loaded - skipping skeleton check');
+      }
+
+      const gitlabName = window.userId?.name || '';
+      const nameParts = gitlabName.split(' ');
+      const investigationMetadata = {
+        title: arcName,
+        description: `eLabFTW to ARC conversion for ${arcName}`,
+        lastName: nameParts.slice(1).join(' ') || nameParts[0] || '',
+        firstName: nameParts[0] || '',
+        email: window.userId?.commit_email || '',
+        affiliation: ''
+      };
+
+      try {
+        const investigation = await Elab2ArcISA.readOrCreateInvestigation(gitRoot, arcName, investigationMetadata);
+        console.log(`[ISA Gen] Investigation initialized: ${investigation ? 'loaded' : 'created'}`);
+        if (investigation) Elab2ArcISA.completeInvestigationMetadata(investigation, investigationMetadata);
+        return investigation;
+      } catch (invError) {
+        console.warn('[ISA Gen] Could not initialize investigation:', invError);
+        return null;
+      }
+    }
+
+    async function saveAndPushBatchInvestigation({ gitRoot, investigation, convertedCount, datahubtoken }) {
+      if (!investigation) return;
+      if (convertedCount === 0) {
+        console.log('[ISA Gen] No entry converted in this run - investigation left as is');
+        return;
+      }
+      try {
+        console.log('[ISA Gen] Saving investigation with registered studies/assays...');
+        const prevInvBytes = await readHeadFileBytes(gitRoot, 'isa.investigation.xlsx');
+        const invIsaPath = await Elab2ArcISA.saveInvestigation(gitRoot, investigation);
+        if (!invIsaPath) return;
+
+        const relativeInvPath = invIsaPath.replace(gitRoot, '');
+        if (prevInvBytes && window.Elab2ArcSync) {
+          const prevInvSnap = await extractIsaSnapshotSafe(null, prevInvBytes, 'investigation');
+          const currInvSnap = await extractIsaSnapshotSafe(invIsaPath, null, 'investigation');
+          if (prevInvSnap && currInvSnap && !Elab2ArcSync.diffIsa(prevInvSnap, currInvSnap).changed) {
+            fs.writeFileSync(invIsaPath, prevInvBytes);
+            console.log('[ISA Gen] isa.investigation.xlsx semantically unchanged vs. HEAD — skipped binary rewrite');
+          }
+        }
+        await git.add({ fs, dir: gitRoot, filepath: relativeInvPath });
+
+        const invStatus = await git.status({ fs, dir: gitRoot, filepath: relativeInvPath });
+        if (invStatus === 'unmodified') {
+          console.log('[ISA Gen] Investigation unchanged - no investigation commit needed');
+          return;
+        }
+
+        const author = {
+          name: window.userId?.name || 'elab2arc',
+          email: window.userId?.commit_email || 'elab@dataplan.top'
+        };
+        const invCommitSha = await git.commit({
+          fs,
+          dir: gitRoot,
+          author,
+          message: `chore: Update isa.investigation.xlsx with study/assay linkages\n\nInvestigation updated with proper ARCtrl linkages to studies and assays\nGenerated by elab2ARC`
+        });
+        console.log(`[ISA Gen] Committed investigation: ${invCommitSha}`);
+
+        if (!datahubtoken) {
+          console.warn('[ISA Gen] No datahub token - investigation committed but not pushed');
+          return;
+        }
+        try {
+          const isaPushStrategy = getGitProxyStrategy();
+          const isaBranch = await git.currentBranch({ fs, dir: gitRoot });
+          await safePushToRemote({
+            dir: gitRoot,
+            ref: isaBranch,
+            corsProxy: isaPushStrategy.useProxy ? getGitProxy() : undefined,
+            datahubtoken,
+            author
+          });
+          console.log('[ISA Gen] Pushed investigation to remote');
+        } catch (pushError) {
+          console.warn('[ISA Gen] Could not push investigation:', pushError);
+        }
+      } catch (invError) {
+        console.warn('[ISA Gen] Could not save/commit investigation:', invError);
+      }
+    }
+
+    async function finalizeBatchSuccess({
+      params, gitlabURL, arcName, gitRoot, canonicalArcKey,
+      totalEntries, completedEntries, convertedEntries, skippedUnchanged, convertedSyncRecords
+    }) {
+      const arcWebUrl = (gitlabURL || '').replace(/\.git$/, '');
+      const finalFileUrl = window._lastConversionFileUrl || arcWebUrl;
+      const traceChangesUrl = deriveTraceChangesUrl(arcWebUrl || finalFileUrl);
+      const successLinks = [
+        ...(finalFileUrl ? [{ label: '🔗 View ARC', url: finalFileUrl }] : []),
+        ...(traceChangesUrl ? [{ label: '🕒 Trace Changes', url: traceChangesUrl }] : [])
+      ];
+
+      const requestedEntries = [
+        ...(params.elabidList.elabExperimentid || []).filter(Boolean).map(id => `experiment ${id}`),
+        ...(params.elabidList.elabResourceid || []).filter(Boolean).map(id => `resource ${id}`)
+      ];
+      window._lastConversionResult = {
+        finishedAt: new Date().toISOString(),
+        arcName,
+        converted: convertedEntries,
+        skippedUnchanged: [...skippedUnchanged],
+        failed: requestedEntries.filter(e => !convertedEntries.includes(e) && !skippedUnchanged.includes(e)),
+        ...(Array.isArray(window._lastAgentReports) && window._lastAgentReports.length ? { agentReports: [...window._lastAgentReports] } : {})
+      };
+
+      if (typeof emitAgentFeedback === 'function') {
+        let profileSummary = null;
+        try {
+          if (window.Elab2ArcDmpBridge && typeof window.Elab2ArcDmpBridge.buildArcIsaProfileFromMemfs === 'function') {
+            const p = await window.Elab2ArcDmpBridge.buildArcIsaProfileFromMemfs({ fsImpl: fs, repoRoot: gitRoot });
+            profileSummary = {
+              title: p.title, studies: p.studies.length, assays: p.assays.length,
+              terms: p.terms.length, declared_ontologies: p.declared_ontologies, has_license: p.has_license
+            };
+          }
+        } catch (_) {}
+        const statusFeedbackEl = document.getElementById('statusAgentFeedbackNotice');
+        if (statusFeedbackEl) statusFeedbackEl.replaceChildren();
+        await emitAgentFeedback('convert_entries', {
+          ok: window._lastConversionResult.failed.length === 0,
+          ...window._lastConversionResult,
+          ...(profileSummary ? { arc_isa_profile_summary: profileSummary } : {})
+        }, statusFeedbackEl).catch(() => {});
+      }
+
+      const completionMessage = formatConversionCompletionMessage({
+        convertedCount: convertedEntries.length,
+        skippedCount: skippedUnchanged.length,
+        failedCount: window._lastConversionResult.failed.length,
+        totalEntries
+      });
+      window._lastConversionResult.message = completionMessage;
+      updateInfo(`✓ ${completionMessage}`, 100, successLinks);
+      const pbarLabel = document.getElementById('pbarLabel');
+      if (pbarLabel) {
+        pbarLabel.innerHTML = `<strong style="color: #28a745; font-size: 1.1em;">✓ ${escapeSyncHtml(completionMessage)}</strong>`;
+      }
+
+      if (window.Elab2ArcConversionRunner && typeof window.Elab2ArcConversionRunner.reconcilePostPushCache === 'function') {
+        await window.Elab2ArcConversionRunner.reconcilePostPushCache({
+          store: window.Elab2ArcStore,
+          workspaceManager: getWorkspaceManager(),
+          arcKey: canonicalArcKey,
+          arcName,
+          fs,
+          git,
+          convertedSyncRecords,
+          convertedCount: convertedEntries.length
+        });
+      }
+      if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
+        const st = window.Elab2ArcStore.getState();
+        if (typeof st.finishConversionJob === 'function') {
+          st.finishConversionJob({
+            phase: 'completed',
+            completedEntries,
+            convertedCount: convertedEntries.length,
+            skippedCount: skippedUnchanged.length,
+            failedCount: window._lastConversionResult.failed.length
+          });
+        }
+      }
+      try {
+        window.dispatchEvent(new CustomEvent('elab2arc:conversion-complete', {
+          detail: { ...window._lastConversionResult, arcWebUrl, finalFileUrl }
+        }));
+      } catch (_) {}
+
+      setViewArcBtnState(true, finalFileUrl);
+      recordBatchHistoryEntry({ statusHTML: statusInfo, entryCount: totalEntries, success: true, arcName });
+
+      setTimeout(() => {
+        showSuccessToast(
+          convertedEntries.length === 0 && skippedUnchanged.length > 0
+            ? completionMessage
+            : (skippedUnchanged.length
+              ? `Success! ${convertedEntries.length} of ${totalEntries} eLabFTW entries converted and pushed to ${getShortHostLabel()}; ${skippedUnchanged.length} unchanged ${skippedUnchanged.length === 1 ? 'entry was' : 'entries were'} skipped.`
+              : `Success! All ${totalEntries} eLabFTW entries have been converted to ARC format and pushed to ${getShortHostLabel()}.`),
+          10000
+        );
+      }, 500);
+    }
+
+    async function handleBatchAbortOrFailure({
+      error, batchSignal, arcName, canonicalArcKey, totalEntries, completedEntries, convertedEntries, skippedUnchanged
+    }) {
+      const store = window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function' ? window.Elab2ArcStore : null;
+
+      if (error?.isUserAbort || batchSignal?.aborted || window._activeBatchContext?.aborted) {
+        const ctx = window._activeBatchContext || {};
+        console.info('[Conversion] Batch stopped immediately by user:', ctx);
+        const abortReason = ctx.abortReason || error?.message || 'Stopped by user';
+        store?.getState().finishConversionJob?.({
+          phase: 'aborted',
+          completedEntries: convertedEntries.length + skippedUnchanged.length,
+          convertedCount: convertedEntries.length,
+          skippedCount: skippedUnchanged.length,
+          abortReason
+        });
+        window._lastConversionResult = {
+          finishedAt: new Date().toISOString(),
+          arcName,
+          aborted: true,
+          converted: [...convertedEntries],
+          skippedUnchanged: [...skippedUnchanged],
+          failed: []
+        };
+        showConversionInterruptedUI({
+          completedCount: convertedEntries.length + skippedUnchanged.length,
+          totalEntries,
+          currentEntryLabel: ctx.currentEntryLabel || '',
+          reason: abortReason
+        });
+        updateInfo(`⏹ Conversion stopped immediately (${convertedEntries.length} converted, ${skippedUnchanged.length} skipped of ${totalEntries}). Click "Restart Current Batch" to resume.`);
+        showWarningToast('⏹ Conversion stopped immediately. Your selection is preserved — click "Restart Current Batch" to resume.', 8000);
+        return;
+      }
+
+      console.error('Error processing eLab entries:', error);
+      window._clonedArcKey = '';
+      if (store) {
+        const stErr = store.getState();
+        if (canonicalArcKey) stErr.invalidateArcSyncCache(canonicalArcKey);
+        stErr.finishConversionJob?.({
+          phase: 'failed',
+          completedEntries,
+          convertedCount: convertedEntries.length,
+          skippedCount: skippedUnchanged.length,
+          error: error?.message || String(error)
+        });
+      }
+      window._lastConversionResult = {
+        finishedAt: new Date().toISOString(), arcName, error: error.message || String(error),
+        converted: [...convertedEntries], skippedUnchanged: [...skippedUnchanged], failed: []
+      };
+      if (typeof emitAgentFeedback === 'function') {
+        const statusFeedbackEl = document.getElementById('statusAgentFeedbackNotice');
+        if (statusFeedbackEl) statusFeedbackEl.replaceChildren();
+        await emitAgentFeedback('convert_entries', { ok: false, ...window._lastConversionResult }, statusFeedbackEl).catch(() => {});
+      }
+      recordBatchHistoryEntry({
+        statusHTML: statusInfo + `<div style="margin-bottom: 8px; padding: 6px; border-left: 3px solid #dc3545; background-color: rgba(220,53,69,0.1);"><span style="color: #dc3545; font-weight: bold;">✗ Error:</span> ${escapeSyncHtml(error.message || 'An unexpected error occurred')}</div>`,
+        entryCount: 0,
+        success: false,
+        arcName
+      });
+      showErrorToast('An unexpected error occurred while processing eLabFTW entries.');
+    }
+
     async function processElabEntries(params, users, gitlabURL, arcName) {
       const skippedUnchanged = [];
       const convertedEntries = [];
@@ -4056,24 +3379,19 @@ CC BY 4.0
       const canonicalArcKey = window.Elab2ArcStoreFactory?.normalizeArcKey
         ? window.Elab2ArcStoreFactory.normalizeArcKey(gitlabURL, arcName)
         : '';
-      window._lastConversionResult = null; // set again when this run finishes
+      window._lastConversionResult = null;
       window._lastAgentReports = [];
 
       const batchAbortController = typeof AbortController !== 'undefined' ? new AbortController() : null;
       const batchSignal = batchAbortController ? batchAbortController.signal : null;
-      const totalExperiments = (params.elabidList.elabExperimentid || []).filter(id => id).length;
-      const totalResources = (params.elabidList.elabResourceid || []).filter(id => id).length;
-      const totalEntries = totalExperiments + totalResources;
+      const expIds = Object.values(params.elabidList.elabExperimentid || []).filter(Boolean);
+      const resIds = Object.values(params.elabidList.elabResourceid || []).filter(Boolean);
+      const totalEntries = expIds.length + resIds.length;
       let completedEntries = 0;
 
       window._activeBatchAbortController = batchAbortController;
       window._activeBatchContext = {
-        totalEntries,
-        completedEntries: 0,
-        currentEntryLabel: '',
-        arcName,
-        aborted: false,
-        abortReason: ''
+        totalEntries, completedEntries: 0, currentEntryLabel: '', arcName, aborted: false, abortReason: ''
       };
       hideConversionInterruptedUI();
       setBatchRunningControls(true);
@@ -4084,6 +3402,17 @@ CC BY 4.0
         }
       };
 
+      const indexUsersByFullname = (list) => {
+        const map = new Map();
+        if (Array.isArray(list)) {
+          for (const u of list) {
+            if (u && u.fullname && !map.has(u.fullname)) map.set(u.fullname, u);
+          }
+        }
+        return map;
+      };
+      let usersByFullname = indexUsersByFullname(users);
+
       try {
         if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
           const st = window.Elab2ArcStore.getState();
@@ -4093,68 +3422,14 @@ CC BY 4.0
             st.setConversionActive(true);
           }
         }
-        updateInfo(`Starting conversion of ${totalEntries} entries (${totalExperiments} experiments, ${totalResources} resources)`, 0);
+        updateInfo(`Starting conversion of ${totalEntries} entries (${expIds.length} experiments, ${resIds.length} resources)`, 0);
 
-        // ========== 1. INITIALIZE INVESTIGATION FIRST ==========
-        // Get git root from arcName
         const gitRoot = arcName.endsWith('/') ? arcName : arcName + '/';
+        const investigation = await ensureBatchSkeletonAndInvestigation(gitRoot, arcName);
 
-        // Ensure the target ARC has its canonical top-level skeleton (assays/studies/
-        // workflows/runs) before anything is written into it - the ARC may have been
-        // created outside this app's own "Create new ARC" flow (which gets this for
-        // free from ARCtrl) and never got it. Isolated in
-        // js/modules/arc-skeleton-service.js; user-toggleable in the Token tab. Guarded
-        // on both sides (module presence, try/catch) so this can never abort a real
-        // conversion even if something here goes wrong.
-        if (window.ArcSkeletonService && ArcSkeletonService.isSelfHealEnabled()) {
-          try {
-            const skeletonResult = await ArcSkeletonService.ensureArcSkeleton(fs, git, gitRoot);
-            if (skeletonResult.created.length > 0) {
-              console.log(`[ArcSkeleton] Created missing top-level folder(s): ${skeletonResult.created.join(', ')}`);
-            }
-            if (skeletonResult.errors.length > 0) {
-              console.warn('[ArcSkeleton] Some folders could not be checked/created:', skeletonResult.errors);
-            }
-          } catch (skeletonError) {
-            console.warn('[ArcSkeleton] Skeleton check failed, continuing conversion:', skeletonError);
-          }
-        } else if (!window.ArcSkeletonService) {
-          console.warn('[ArcSkeleton] ArcSkeletonService module not loaded - skipping skeleton check');
-        }
-
-        // Get GitLab account info for investigation metadata
-        const gitlabName = window.userId?.name || '';
-        const nameParts = gitlabName.split(' ');
-        const gitlabFirstName = nameParts[0] || '';
-        const gitlabLastName = nameParts.slice(1).join(' ') || nameParts[0] || '';
-
-        const investigationMetadata = {
-          title: arcName,
-          description: `eLabFTW to ARC conversion for ${arcName}`,
-          lastName: gitlabLastName,
-          firstName: gitlabFirstName,
-          email: window.userId?.commit_email || '',
-          affiliation: ''
-        };
-
-        // Try to read existing investigation or create new one
-        let investigation = null;
-        try {
-          investigation = await Elab2ArcISA.readOrCreateInvestigation(gitRoot, arcName, investigationMetadata);
-          console.log(`[ISA Gen] Investigation initialized: ${investigation ? 'loaded' : 'created'}`);
-          if (investigation) Elab2ArcISA.completeInvestigationMetadata(investigation, investigationMetadata);
-        } catch (invError) {
-          console.warn('[ISA Gen] Could not initialize investigation:', invError);
-        }
-
-        // ========== 2. PROCESS EXPERIMENTS & RESOURCES (unified loop, registers to investigation) ==========
         const batchQueue = [
-          ...Object.values(params.elabidList.elabExperimentid || [])
-            .filter(Boolean)
-            .map(id => ({ entryType: 'experiment', endpoint: 'experiments', id })),
-          ...Object.values(params.elabidList.elabResourceid || [])
-            .filter(Boolean)
-            .map(id => ({ entryType: 'resource', endpoint: 'items', id }))
+          ...expIds.map(id => ({ entryType: 'experiment', endpoint: 'experiments', id })),
+          ...resIds.map(id => ({ entryType: 'resource', endpoint: 'items', id }))
         ];
 
         for (const { entryType, endpoint, id: entryId } of batchQueue) {
@@ -4166,7 +3441,6 @@ CC BY 4.0
           const res = await fetchElabJSON(params.elabtoken, `${endpoint}/${entryId}`, params.instance);
           assertNotAborted();
 
-          // Authorization error
           if (res.code === 403) {
             handleUnauthorized401('elabftw');
             showErrorToast(`Authorization failed on eLabFTW ${entryType} id ${entryId}, please check your Elab2ARC account or credentials`);
@@ -4174,19 +3448,18 @@ CC BY 4.0
             continue;
           }
 
-          // If users not passed, fetch them once
           if (!users) {
-            users = await fetchElabJSON(params.elabtoken, "users", params.instance);
+            users = await fetchElabJSON(params.elabtoken, 'users', params.instance);
             assertNotAborted();
             if (users.code >= 400) {
-              console.error("Failed to fetch users:", users);
-              showErrorToast("Failed to fetch user data from eLabFTW.");
+              console.error('Failed to fetch users:', users);
+              showErrorToast('Failed to fetch user data from eLabFTW.');
               completedEntries++;
               continue;
             }
+            usersByFullname = indexUsersByFullname(users);
           }
 
-          // Determine URLs
           const extraFields = gitlabURL || res.metadata_decoded?.extra_fields;
           const datahubURL = gitlabURL || gitUrlCheck(extraFields?.datahub_url?.value);
           if (!datahubURL) {
@@ -4195,15 +3468,16 @@ CC BY 4.0
             continue;
           }
 
-          const dir = arcName;
           if (investigation) {
-            // eLabFTW owner as investigation contact (e-mail, ORCID, affiliation as far as eLabFTW knows them)
             Elab2ArcISA.addInvestigationContact(investigation, {
-              firstName: res.firstname, lastName: res.lastname,
-              email: users.find(e => e.fullname === res.fullname)?.email || '',
-              orcid: res.orcid || '', affiliation: res.team_name || ''
+              firstName: res.firstname,
+              lastName: res.lastname,
+              email: usersByFullname.get(res.fullname)?.email || '',
+              orcid: res.orcid || '',
+              affiliation: res.team_name || ''
             });
           }
+
           const syncCheck = await checkIncrementalSync(gitRoot, arcName, params.instance, entryType, res, users);
           assertNotAborted();
           if (syncCheck && !syncCheck.needsConversion) {
@@ -4212,9 +3486,9 @@ CC BY 4.0
             updateInfo(`⏭️ Skipped ${entryType} <b>${entryId}</b> (${res.title}): unchanged in eLabFTW since its last conversion into this ARC`, (completedEntries / totalEntries) * 90);
             continue;
           }
-          // Process the entry with progress tracking - pass investigation object
+
           try {
-            const pushedRec = await processExperiment(completedEntries, totalEntries, entryId, params, res, users, datahubURL, dir, params.instance, entryType, investigation);
+            const pushedRec = await processExperiment(completedEntries, totalEntries, entryId, params, res, users, datahubURL, arcName, params.instance, entryType, investigation);
             assertNotAborted();
             convertedEntries.push(`${entryType} ${entryId}`);
             if (pushedRec) convertedSyncRecords.push({ record: pushedRec, title: res.title });
@@ -4228,299 +3502,22 @@ CC BY 4.0
         }
         assertNotAborted();
 
-        // ========== 3. SAVE AND COMMIT INVESTIGATION ==========
-        // The investigation object was created at the start and has all studies/assays registered.
-        // Not rewritten when no entry was converted (e.g. all skipped as unchanged): the workbook is
-        // re-zipped on every save, so it would never compare as unmodified and every no-op run
-        // would push a content-free investigation commit.
-        if (investigation && convertedEntries.length === 0) {
-          console.log('[ISA Gen] No entry converted in this run - investigation left as is');
-        } else if (investigation) {
-          try {
-            console.log('[ISA Gen] Saving investigation with registered studies/assays...');
-
-            // Save investigation to file, but restore HEAD bytes when zero semantic
-            // metadata/cell changes occurred (avoids committing re-zipped .xlsx noise).
-            const prevInvBytes = await readHeadFileBytes(gitRoot, 'isa.investigation.xlsx');
-            const invIsaPath = await Elab2ArcISA.saveInvestigation(gitRoot, investigation);
-
-            if (invIsaPath) {
-              const relativeInvPath = invIsaPath.replace(gitRoot, '');
-              if (prevInvBytes && window.Elab2ArcSync) {
-                const prevInvSnap = await extractIsaSnapshotSafe(null, prevInvBytes, 'investigation');
-                const currInvSnap = await extractIsaSnapshotSafe(invIsaPath, null, 'investigation');
-                if (prevInvSnap && currInvSnap && !Elab2ArcSync.diffIsa(prevInvSnap, currInvSnap).changed) {
-                  fs.writeFileSync(invIsaPath, prevInvBytes);
-                  console.log('[ISA Gen] isa.investigation.xlsx semantically unchanged vs. HEAD — skipped binary rewrite');
-                }
-              }
-              await git.add({ fs, dir: gitRoot, filepath: relativeInvPath });
-              console.log(`[ISA Gen] Added investigation ISA to git: ${relativeInvPath}`);
-
-              // Nothing to record (e.g. every entry was skipped as unchanged): no empty commit.
-              const invStatus = await git.status({ fs, dir: gitRoot, filepath: relativeInvPath });
-              if (invStatus === 'unmodified') {
-                console.log('[ISA Gen] Investigation unchanged - no investigation commit needed');
-              } else {
-                // Commit the investigation
-                const invCommitSha = await git.commit({
-                  fs,
-                  dir: gitRoot,
-                  author: {
-                    name: window.userId?.name || 'elab2arc',
-                    email: window.userId?.commit_email || 'elab@dataplan.top',
-                  },
-                  message: `chore: Update isa.investigation.xlsx with study/assay linkages
-
-Investigation updated with proper ARCtrl linkages to studies and assays
-Generated by elab2ARC`
-                });
-                console.log(`[ISA Gen] Committed investigation: ${invCommitSha}`);
-
-                // Push the investigation commit to remote
-                if (params.datahubtoken) {
-                  try {
-                    const isaPushStrategy = getGitProxyStrategy();
-                    // The investigation commit is on the branch that is checked out.
-                    const isaBranch = await git.currentBranch({ fs, dir: gitRoot });
-                    await safePushToRemote({
-                      dir: gitRoot,
-                      ref: isaBranch,
-                      corsProxy: isaPushStrategy.useProxy ? getGitProxy() : undefined,
-                      datahubtoken: params.datahubtoken,
-                      author: {
-                        name: window.userId?.name || 'elab2arc',
-                        email: window.userId?.commit_email || 'elab@dataplan.top',
-                      },
-                    });
-                    console.log(`[ISA Gen] Pushed investigation to remote`);
-                  } catch (pushError) {
-                    console.warn('[ISA Gen] Could not push investigation:', pushError);
-                  }
-                } else {
-                  console.warn('[ISA Gen] No datahub token - investigation committed but not pushed');
-                }
-              }
-            }
-          } catch (invError) {
-            console.warn('[ISA Gen] Could not save/commit investigation:', invError);
-          }
-        }
-        // ========== END INVESTIGATION HANDLING ==========
-
-        // All conversions complete - set progress to 100%
-        const arcWebUrl = (gitlabURL || '').replace(/\.git$/, '');
-        const finalFileUrl = window._lastConversionFileUrl || arcWebUrl;
-        const traceChangesUrl = deriveTraceChangesUrl(arcWebUrl || finalFileUrl);
-        const successLinks = [
-          ...(finalFileUrl ? [{ label: '🔗 View ARC', url: finalFileUrl }] : []),
-          ...(traceChangesUrl ? [{ label: '🕒 Trace Changes', url: traceChangesUrl }] : [])
-        ];
-        // Machine-readable outcome (for scripted/agent use, e.g. the MCP server in mcp/):
-        // every requested entry is in exactly one of converted / skipped / failed.
-        const requestedEntries = [
-          ...(params.elabidList.elabExperimentid || []).filter(Boolean).map(id => `experiment ${id}`),
-          ...(params.elabidList.elabResourceid || []).filter(Boolean).map(id => `resource ${id}`)
-        ];
-        window._lastConversionResult = {
-          finishedAt: new Date().toISOString(),
-          arcName,
-          converted: convertedEntries,
-          skippedUnchanged: [...skippedUnchanged],
-          failed: requestedEntries.filter(e => !convertedEntries.includes(e) && !skippedUnchanged.includes(e)),
-          ...(Array.isArray(window._lastAgentReports) && window._lastAgentReports.length ? { agentReports: [...window._lastAgentReports] } : {})
-        };
-        if (typeof emitAgentFeedback === 'function') {
-          let profileSummary = null;
-          try {
-            if (window.Elab2ArcDmpBridge && typeof window.Elab2ArcDmpBridge.buildArcIsaProfileFromMemfs === 'function') {
-              const p = await window.Elab2ArcDmpBridge.buildArcIsaProfileFromMemfs({ fsImpl: fs, repoRoot: gitRoot });
-              profileSummary = {
-                title: p.title,
-                studies: p.studies.length,
-                assays: p.assays.length,
-                terms: p.terms.length,
-                declared_ontologies: p.declared_ontologies,
-                has_license: p.has_license
-              };
-            }
-          } catch (_) {}
-          const statusFeedbackEl = document.getElementById('statusAgentFeedbackNotice');
-          if (statusFeedbackEl) statusFeedbackEl.replaceChildren();
-          await emitAgentFeedback('convert_entries', {
-            ok: window._lastConversionResult.failed.length === 0,
-            ...window._lastConversionResult,
-            ...(profileSummary ? { arc_isa_profile_summary: profileSummary } : {})
-          }, statusFeedbackEl).catch(() => {});
-        }
-
-        const completionMessage = formatConversionCompletionMessage({
+        await saveAndPushBatchInvestigation({
+          gitRoot,
+          investigation,
           convertedCount: convertedEntries.length,
-          skippedCount: skippedUnchanged.length,
-          failedCount: window._lastConversionResult.failed.length,
-          totalEntries
+          datahubtoken: params.datahubtoken
         });
-        window._lastConversionResult.message = completionMessage;
-        updateInfo(`✓ ${completionMessage}`, 100, successLinks);
-        const pbarLabel = document.getElementById("pbarLabel");
-        if (pbarLabel) {
-          pbarLabel.innerHTML = `<strong style="color: #28a745; font-size: 1.1em;">✓ ${escapeSyncHtml(completionMessage)}</strong>`;
-        }
-        // Immediately reconcile private workspace cache + unified Zustand sync cache via pure runner
-        if (window.Elab2ArcConversionRunner && typeof window.Elab2ArcConversionRunner.reconcilePostPushCache === 'function') {
-          await window.Elab2ArcConversionRunner.reconcilePostPushCache({
-            store: window.Elab2ArcStore,
-            workspaceManager: getWorkspaceManager(),
-            arcKey: canonicalArcKey,
-            arcName,
-            fs,
-            git,
-            convertedSyncRecords,
-            convertedCount: convertedEntries.length
-          });
-        }
-        if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
-          const st = window.Elab2ArcStore.getState();
-          if (typeof st.finishConversionJob === 'function') {
-            st.finishConversionJob({
-              phase: 'completed',
-              completedEntries,
-              convertedCount: convertedEntries.length,
-              skippedCount: skippedUnchanged.length,
-              failedCount: window._lastConversionResult.failed.length
-            });
-          }
-        }
-        try {
-          window.dispatchEvent(new CustomEvent('elab2arc:conversion-complete', {
-            detail: {
-              ...window._lastConversionResult,
-              arcWebUrl,
-              finalFileUrl
-            }
-          }));
-        } catch (_) {}
 
-        // Enable "View ARC" button with specific file URL
-        setViewArcBtnState(true, finalFileUrl);
-
-        // Save conversion to history
-        const conversionEndTime = Date.now();
-        const duration = conversionEndTime - conversionStartTime;
-        const historyEntry = {
-          timestamp: conversionEndTime,
-          statusHTML: statusInfo,
-          entryCount: totalEntries,
-          duration: duration,
-          success: true,
-          arcName: arcName
-        };
-
-        // Add to history array
-        conversionHistory.push(historyEntry);
-
-        // Keep only last 5 conversions
-        if (conversionHistory.length > 5) {
-          conversionHistory.shift();
-        }
-
-        // Render the updated history
-        renderConversionHistory();
-
-        // Show success notification after a brief delay to ensure modal is visible
-        setTimeout(() => {
-          showSuccessToast(
-            convertedEntries.length === 0 && skippedUnchanged.length > 0
-              ? completionMessage
-              : (skippedUnchanged.length
-                ? `Success! ${convertedEntries.length} of ${totalEntries} eLabFTW entries converted and pushed to ${getShortHostLabel()}; ${skippedUnchanged.length} unchanged ${skippedUnchanged.length === 1 ? 'entry was' : 'entries were'} skipped.`
-                : `Success! All ${totalEntries} eLabFTW entries have been converted to ARC format and pushed to ${getShortHostLabel()}.`),
-            10000
-          );
-        }, 500);
-
-        console.log(users);
+        await finalizeBatchSuccess({
+          params, gitlabURL, arcName, gitRoot, canonicalArcKey,
+          totalEntries, completedEntries, convertedEntries, skippedUnchanged, convertedSyncRecords
+        });
       } catch (error) {
-        if (error?.isUserAbort || batchSignal?.aborted || window._activeBatchContext?.aborted) {
-          const ctx = window._activeBatchContext || {};
-          console.info('[Conversion] Batch stopped immediately by user:', ctx);
-          if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function' && typeof window.Elab2ArcStore.getState().finishConversionJob === 'function') {
-            window.Elab2ArcStore.getState().finishConversionJob({
-              phase: 'aborted',
-              completedEntries: convertedEntries.length + skippedUnchanged.length,
-              convertedCount: convertedEntries.length,
-              skippedCount: skippedUnchanged.length,
-              abortReason: ctx.abortReason || error?.message || 'Stopped by user'
-            });
-          }
-          window._lastConversionResult = {
-            finishedAt: new Date().toISOString(),
-            arcName,
-            aborted: true,
-            converted: [...convertedEntries],
-            skippedUnchanged: [...skippedUnchanged],
-            failed: []
-          };
-          showConversionInterruptedUI({
-            completedCount: convertedEntries.length + skippedUnchanged.length,
-            totalEntries,
-            currentEntryLabel: ctx.currentEntryLabel || '',
-            reason: ctx.abortReason || error?.message || 'Stopped by user'
-          });
-          updateInfo(`⏹ Conversion stopped immediately (${convertedEntries.length} converted, ${skippedUnchanged.length} skipped of ${totalEntries}). Click "Restart Current Batch" to resume.`);
-          showWarningToast('⏹ Conversion stopped immediately. Your selection is preserved — click "Restart Current Batch" to resume.', 8000);
-          return;
-        }
-
-        console.error("Error processing eLab entries:", error);
-        window._clonedArcKey = '';
-        if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
-          const stErr = window.Elab2ArcStore.getState();
-          if (canonicalArcKey) stErr.invalidateArcSyncCache(canonicalArcKey);
-          if (typeof stErr.finishConversionJob === 'function') {
-            stErr.finishConversionJob({
-              phase: 'failed',
-              completedEntries,
-              convertedCount: convertedEntries.length,
-              skippedCount: skippedUnchanged.length,
-              error: error?.message || String(error)
-            });
-          }
-        }
-        window._lastConversionResult = {
-          finishedAt: new Date().toISOString(), arcName, error: error.message || String(error),
-          converted: [...convertedEntries], skippedUnchanged: [...skippedUnchanged], failed: []
-        };
-        if (typeof emitAgentFeedback === 'function') {
-          const statusFeedbackEl = document.getElementById('statusAgentFeedbackNotice');
-          if (statusFeedbackEl) statusFeedbackEl.replaceChildren();
-          await emitAgentFeedback('convert_entries', { ok: false, ...window._lastConversionResult }, statusFeedbackEl).catch(() => {});
-        }
-
-        // Save failed conversion to history
-        const conversionEndTime = Date.now();
-        const duration = conversionEndTime - conversionStartTime;
-        const historyEntry = {
-          timestamp: conversionEndTime,
-          statusHTML: statusInfo + `<div style="margin-bottom: 8px; padding: 6px; border-left: 3px solid #dc3545; background-color: rgba(220,53,69,0.1);"><span style="color: #dc3545; font-weight: bold;">✗ Error:</span> ${escapeSyncHtml(error.message || 'An unexpected error occurred')}</div>`,
-          entryCount: 0,
-          duration: duration,
-          success: false,
-          arcName: arcName || 'Unknown'
-        };
-
-        // Add to history array
-        conversionHistory.push(historyEntry);
-
-        // Keep only last 5 conversions
-        if (conversionHistory.length > 5) {
-          conversionHistory.shift();
-        }
-
-        // Render the updated history
-        renderConversionHistory();
-
-        showErrorToast("An unexpected error occurred while processing eLabFTW entries.");
+        await handleBatchAbortOrFailure({
+          error, batchSignal, arcName, canonicalArcKey,
+          totalEntries, completedEntries, convertedEntries, skippedUnchanged
+        });
       } finally {
         window._activeBatchAbortController = null;
         window._activeBatchContext = null;
@@ -4961,7 +3958,7 @@ Generated by elab2ARC`
     // =============================================================================
     // INCREMENTAL SYNC: "Check for changes"
     // =============================================================================
-    // Clones the selected ARC, reads its sync records (.elab2arc/sync/...) and compares
+    // Clones the selected ARC, reads its sync records (<assays|studies>/<folder>/elab2arc-metadata/sync.json) and compares
     // every recorded entry, plus the currently selected entry IDs, with the live eLabFTW
     // instance. Read-only: nothing is written to the ARC or to eLabFTW.
 
@@ -5099,11 +4096,6 @@ Generated by elab2ARC`
       return mgr ? mgr.getCached(arcKey) : null;
     }
 
-    function setArcRepoCache(arcKey, entry) {
-      const mgr = getWorkspaceManager();
-      if (mgr) mgr.setCached(arcKey, entry);
-    }
-
     function evictArcRepoCache(arcKey) {
       const mgr = getWorkspaceManager();
       if (mgr) mgr.evict(arcKey);
@@ -5223,6 +4215,116 @@ Generated by elab2ARC`
       }, delay);
     };
 
+    async function resolveCheckArcTarget({ opts, store, silent, inlineWorkbench }) {
+      const storeArc = store ? store.getState().arc : null;
+      const requestedArcName = String(opts?.arcName || '').trim();
+      const storeMatchesRequest = Boolean(
+        storeArc?.gitUrl &&
+        (!requestedArcName || (storeArc.name && storeArc.name.toLowerCase() === requestedArcName.toLowerCase()))
+      );
+
+      let gitlabURL = storeMatchesRequest
+        ? storeArc.gitUrl.trim()
+        : (!requestedArcName ? (document.getElementById('gitlabInfo')?.textContent || '').trim() : '');
+      let arcName = storeMatchesRequest ? (storeArc.name || requestedArcName) : requestedArcName;
+
+      if ((!gitlabURL || gitlabURL.includes('Please select')) && typeof window.resolveActiveArcTarget === 'function') {
+        if (inlineWorkbench && typeof window.setArcSidePaneLoading === 'function') {
+          const hintName = requestedArcName || (typeof window.parseUrlNavState === 'function' ? window.parseUrlNavState(window.location.href).arc : '');
+          if (hintName) window.setArcSidePaneLoading(hintName, `Resolving ${hintName} repository URL from DataHUB…`);
+        }
+        const resolved = await window.resolveActiveArcTarget({
+          arcNameHint: requestedArcName || arcName || '',
+          allowRemoteFetch: !silent
+        });
+        if (resolved && resolved.ok && resolved.gitUrl) {
+          gitlabURL = resolved.gitUrl;
+          arcName = resolved.arcName;
+        } else if (resolved && !resolved.ok) {
+          if (silent) return null;
+          if (resolved.reason === 'missing_token' || resolved.reason === 'not_found') {
+            showWarningToast(resolved.message);
+            if (inlineWorkbench && typeof window.renderSideBySideArcPane === 'function') {
+              window.renderSideBySideArcPane({
+                arcName: resolved.arcName || '',
+                gitUrl: '',
+                ...(resolved.reason === 'not_found' ? { error: resolved.message } : {})
+              });
+            }
+            return null;
+          }
+        }
+      }
+
+      if (!gitlabURL || gitlabURL.includes('Please select') || gitlabURL.trim() === '') {
+        if (silent) return null;
+        if (inlineWorkbench && typeof window.navigateToTab === 'function') {
+          window.navigateToTab('sideBySideTab', { arc: '', path: '' });
+          showWarningToast('Select an ARC repository on the right pane to clone and check for changes.');
+          return null;
+        }
+        showWarningToast('No ARC selected!<br><br>Please select your ARC from the ARC or Side-by-Side tab.');
+        return null;
+      }
+
+      if (!arcName) {
+        const arcInfo = document.getElementById('arcInfo')?.textContent || '';
+        arcName = (arcInfo && !arcInfo.includes('Please select'))
+          ? arcInfo.split('/').filter(Boolean)[0]
+          : gitlabURL.split('/').slice(-1)[0].replace('.git', '');
+      }
+      const canonicalArcKey = window.Elab2ArcStoreFactory?.normalizeArcKey
+        ? window.Elab2ArcStoreFactory.normalizeArcKey(gitlabURL, arcName)
+        : '';
+      const targetPathNow = (document.getElementById('targetPath')?.value || storeArc?.targetPath || '').trim();
+      return { gitlabURL, arcName, canonicalArcKey, targetPathNow };
+    }
+
+    function collectSyncCheckEntries({ silent, inlineWorkbench, store, params }) {
+      if (silent && store) {
+        const sel = store.getState().selection || { experiments: [], resources: [] };
+        return [
+          ...(sel.experiments || []).filter(Boolean).map(id => ({ type: 'experiment', id })),
+          ...(sel.resources || []).filter(Boolean).map(id => ({ type: 'resource', id }))
+        ];
+      }
+      const extraEntries = [
+        ...(params.elabidList.elabExperimentid || []).filter(Boolean).map(id => ({ type: 'experiment', id })),
+        ...(params.elabidList.elabResourceid || []).filter(Boolean).map(id => ({ type: 'resource', id }))
+      ];
+      if (inlineWorkbench && extraEntries.length === 0) {
+        const domRows = document.querySelectorAll('#elabTable tr.elab-entry-row');
+        return Array.from(domRows).slice(0, 50).map(tr => ({
+          type: String(tr.dataset.entryType || 'experiment').toLowerCase(),
+          id: tr.dataset.entryId
+        })).filter(item => item.id);
+      }
+      return extraEntries;
+    }
+
+    function setSyncCheckUiBusy({ inlineWorkbench, arcName, gitlabURL, body, modalEl, checkBtn, inlineCheckBtn }) {
+      if (inlineWorkbench && typeof window.navigateToTab === 'function') {
+        const sbsTab = document.getElementById('sideBySideTab');
+        if (sbsTab && sbsTab.classList.contains('d-none')) {
+          window.navigateToTab('sideBySideTab', { arc: arcName, gitUrl: gitlabURL, autoClone: false });
+        }
+      }
+      if (body) body.innerHTML = '<p class="text-muted">Cloning the ARC and comparing it with eLabFTW…</p>';
+      const selectBtn = document.getElementById('syncCheckSelectBtn');
+      if (selectBtn) selectBtn.disabled = true;
+      if (!inlineWorkbench && modalEl && window.bootstrap?.Modal) {
+        bootstrap.Modal.getOrCreateInstance(modalEl).show();
+      }
+      if (inlineWorkbench && typeof window.setArcSidePaneLoading === 'function') {
+        window.setArcSidePaneLoading(arcName, 'Cloning ARC into browser memfs & analyzing previous sync records…');
+      }
+      if (checkBtn) checkBtn.disabled = true;
+      if (inlineCheckBtn) {
+        inlineCheckBtn.disabled = true;
+        inlineCheckBtn.textContent = '⏳ Checking…';
+      }
+    }
+
     window.checkArcForChanges = async function (opts = {}) {
       const silent = Boolean(opts && opts.silent);
       const force = Boolean(opts && (opts.force || opts.forceRefresh));
@@ -5246,9 +4348,7 @@ Generated by elab2ARC`
       }
 
       const inlineWorkbench = !silent && Boolean(opts && opts.inlineWorkbench);
-      const store = window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function'
-        ? window.Elab2ArcStore
-        : null;
+      const store = window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function' ? window.Elab2ArcStore : null;
       const body = document.getElementById('syncCheckBody');
       const modalEl = document.getElementById('syncCheckModal');
       const checkBtn = document.getElementById('syncCheckBtn');
@@ -5258,131 +4358,26 @@ Generated by elab2ARC`
       let gitlabURL = '';
 
       try {
-        const storeArc = store ? store.getState().arc : null;
-        const requestedArcName = String(opts?.arcName || '').trim();
-        const storeMatchesRequest = Boolean(
-          storeArc?.gitUrl &&
-          (!requestedArcName || (storeArc.name && storeArc.name.toLowerCase() === requestedArcName.toLowerCase()))
-        );
+        const target = await resolveCheckArcTarget({ opts, store, silent, inlineWorkbench });
+        if (!target) return null;
+        ({ gitlabURL, arcName } = target);
+        const { canonicalArcKey, targetPathNow } = target;
 
-        if (storeMatchesRequest) {
-          gitlabURL = storeArc.gitUrl.trim();
-          arcName = storeArc.name || requestedArcName;
-        } else if (!requestedArcName) {
-          gitlabURL = (document.getElementById("gitlabInfo")?.textContent || '').trim();
-          arcName = '';
-        } else {
-          gitlabURL = '';
-          arcName = requestedArcName;
-        }
-
-        // Unified ARC target resolution when URL is missing or caller explicitly targeted another ARC name
-        if ((!gitlabURL || gitlabURL.includes('Please select')) && typeof window.resolveActiveArcTarget === 'function') {
-          if (inlineWorkbench && typeof window.setArcSidePaneLoading === 'function') {
-            const hintName = requestedArcName || (typeof window.parseUrlNavState === 'function' ? window.parseUrlNavState(window.location.href).arc : '');
-            if (hintName) {
-              window.setArcSidePaneLoading(hintName, `Resolving ${hintName} repository URL from DataHUB…`);
-            }
-          }
-          const resolved = await window.resolveActiveArcTarget({
-            arcNameHint: requestedArcName || arcName || '',
-            allowRemoteFetch: !silent
-          });
-          if (resolved && resolved.ok && resolved.gitUrl) {
-            gitlabURL = resolved.gitUrl;
-            arcName = resolved.arcName;
-          } else if (resolved && !resolved.ok) {
-            if (silent) return null;
-            if (resolved.reason === 'missing_token') {
-              showWarningToast(resolved.message);
-              if (inlineWorkbench && typeof window.renderSideBySideArcPane === 'function') {
-                window.renderSideBySideArcPane({ arcName: resolved.arcName || '', gitUrl: '' });
-              }
-              return null;
-            }
-            if (resolved.reason === 'not_found') {
-              showWarningToast(resolved.message);
-              if (inlineWorkbench && typeof window.renderSideBySideArcPane === 'function') {
-                window.renderSideBySideArcPane({ arcName: resolved.arcName || '', gitUrl: '', error: resolved.message });
-              }
-              return null;
-            }
-          }
-        }
-
-        if (!gitlabURL || gitlabURL.includes("Please select") || gitlabURL.trim() === '') {
-          if (silent) return null;
-          if (inlineWorkbench && typeof window.navigateToTab === 'function') {
-            window.navigateToTab('sideBySideTab', { arc: '', path: '' });
-            showWarningToast("Select an ARC repository on the right pane to clone and check for changes.");
-            return null;
-          }
-          showWarningToast("No ARC selected!<br><br>Please select your ARC from the ARC or Side-by-Side tab.");
-          return null;
-        }
         if (!window.Elab2ArcSync) {
-          if (!silent) showErrorToast("Change detection module is not loaded.");
+          if (!silent) showErrorToast('Change detection module is not loaded.');
           return null;
         }
-        const arcInfo = document.getElementById("arcInfo")?.textContent || '';
-        if (!arcName) {
-          arcName = (arcInfo && !arcInfo.includes("Please select"))
-            ? arcInfo.split('/').filter(p => p)[0]
-            : gitlabURL.split("/").slice(-1)[0].replace(".git", "");
-        }
-        const canonicalArcKey = window.Elab2ArcStoreFactory?.normalizeArcKey
-          ? window.Elab2ArcStoreFactory.normalizeArcKey(gitlabURL, arcName)
-          : '';
-        const targetPathNow = (document.getElementById("targetPath")?.value || storeArc?.targetPath || '').trim();
 
-        if (!silent && inlineWorkbench && typeof window.navigateToTab === 'function') {
-          const sbsTab = document.getElementById('sideBySideTab');
-          if (sbsTab && sbsTab.classList.contains('d-none')) {
-            window.navigateToTab('sideBySideTab', { arc: arcName, gitUrl: gitlabURL, autoClone: false });
-          }
-        }
-        if (!silent && body) body.innerHTML = '<p class="text-muted">Cloning the ARC and comparing it with eLabFTW…</p>';
-        const selectBtn = document.getElementById('syncCheckSelectBtn');
-        if (!silent && selectBtn) selectBtn.disabled = true;
-        if (!silent && !inlineWorkbench && modalEl && window.bootstrap?.Modal) {
-          bootstrap.Modal.getOrCreateInstance(modalEl).show();
-        }
-        if (!silent && inlineWorkbench && typeof window.setArcSidePaneLoading === 'function') {
-          window.setArcSidePaneLoading(arcName, 'Cloning ARC into browser memfs & analyzing previous sync records…');
-        }
-        if (!silent && checkBtn) checkBtn.disabled = true;
-        if (!silent && inlineCheckBtn) {
-          inlineCheckBtn.disabled = true;
-          inlineCheckBtn.textContent = '⏳ Checking…';
+        if (!silent) {
+          setSyncCheckUiBusy({ inlineWorkbench, arcName, gitlabURL, body, modalEl, checkBtn, inlineCheckBtn });
         }
 
         const params = await getParameters();
-        const datahubTokenVal = (params.datahubtoken || document.getElementById("datahubToken")?.value || TokenStore.get('datahubtoken') || '').trim();
-        const targetPathInput = document.getElementById("targetPath");
+        const datahubTokenVal = (params.datahubtoken || document.getElementById('datahubToken')?.value || TokenStore.get('datahubtoken') || '').trim();
+        const targetPathInput = document.getElementById('targetPath');
         const targetPath = targetPathInput ? targetPathInput.value.trim() : targetPathNow;
+        const extraEntries = collectSyncCheckEntries({ silent, inlineWorkbench, store, params });
 
-        let extraEntries;
-        if (silent && store) {
-          const sel = store.getState().selection || { experiments: [], resources: [] };
-          extraEntries = [
-            ...(sel.experiments || []).filter(Boolean).map(id => ({ type: 'experiment', id })),
-            ...(sel.resources || []).filter(Boolean).map(id => ({ type: 'resource', id }))
-          ];
-        } else {
-          extraEntries = [
-            ...(params.elabidList.elabExperimentid || []).filter(Boolean).map(id => ({ type: 'experiment', id })),
-            ...(params.elabidList.elabResourceid || []).filter(Boolean).map(id => ({ type: 'resource', id }))
-          ];
-          if (inlineWorkbench && extraEntries.length === 0) {
-            const domRows = document.querySelectorAll('#elabTable tr.elab-entry-row');
-            extraEntries = Array.from(domRows).slice(0, 50).map(tr => ({
-              type: String(tr.dataset.entryType || 'experiment').toLowerCase(),
-              id: tr.dataset.entryId
-            })).filter(item => item.id);
-          }
-        }
-
-        // Delegate sync FSM, HEAD-SHA fast paths, and isolated repo caching to pure Elab2ArcSyncRunner
         const outcome = await window.Elab2ArcSyncRunner.runSyncCheck({
           silent,
           force,
@@ -5403,7 +4398,7 @@ Generated by elab2ARC`
           clonedArcKey: window._clonedArcKey || '',
           onGlobalCloned: () => {
             window._clonedArcKey = canonicalArcKey;
-            refreshTree("./" + arcName);
+            refreshTree('./' + arcName);
           },
           probeRemoteHead: (url, tok) => probeRemoteArcHead(url, tok),
           cloneRepo: ({ fs: cloneFs, gitUrl: u, dir: d, token: t, silent: sFlag, allowEmptyRepo }) =>
@@ -5466,667 +4461,26 @@ Generated by elab2ARC`
     };
 
     // -------------------------------------------------------------------------
-    // DataPLAN DMP & FAIR Audit Browser UI (Zero Remote Docker; CORS to mcp.dataplan.top)
+    // DataPLAN DMP & FAIR Audit Browser UI (delegated to js/modules/dmp-fair-ui.js)
     // -------------------------------------------------------------------------
-    let lastDmpSyncContext = null;
-
-    window.commitAndPushArcDmp = async function ({ arcName, repoRoot, writtenFiles = [], templateId = 'horizon_europe' } = {}) {
-      const datahubtoken = document.getElementById('datahubToken')?.value || '';
-      const dir = String(repoRoot || (arcName ? `./${arcName}` : '')).replace(/\/+$/, '');
-      if (!dir || !fs.existsSync(dir)) {
-        throw new Error('ARC repository is not cloned in memfs.');
-      }
-      if (!datahubtoken) {
-        throw new Error('DataHUB token is required to commit and push resources/dmp/ files.');
-      }
-      const filesToAdd = writtenFiles.length > 0
-        ? writtenFiles
-        : ['resources/dmp/dataplan.json', 'resources/dmp/madmp.json', 'resources/dmp/dmp-report.md'];
-      const staged = [];
-      for (const rel of filesToAdd) {
-        const cleanRel = String(rel).replace(/^\/+/, '');
-        if (fs.existsSync(`${dir}/${cleanRel}`)) {
-          await git.add({ fs, dir, filepath: cleanRel });
-          staged.push(cleanRel);
-        }
-      }
-      if (staged.length === 0) {
-        throw new Error('No DMP files found in resources/dmp/ to commit.');
-      }
-      const author = { name: 'elab2arc', email: 'elab@dataplan.top' };
-      const sha = await git.commit({
-        fs,
-        dir,
-        author,
-        message: `docs(dmp): sync DataPLAN DMP (${templateId})\n\nFiles: ${staged.join(', ')}\nTool: elab2ARC + DataPLAN MCP`
+    if (window.Elab2ArcDmpFairUI && typeof window.Elab2ArcDmpFairUI.init === 'function') {
+      window.Elab2ArcDmpFairUI.init({
+        getFs: () => fs,
+        getGit: () => git,
+        getGitProxyStrategy,
+        getGitProxy,
+        safePushToRemote,
+        showSuccessToast,
+        showErrorToast,
+        cleanArcDirectory,
+        cloneARC,
+        refreshTree,
+        readArc: read,
+        buildIsaJsonDirectly
       });
-      const pushStrategy = typeof getGitProxyStrategy === 'function' ? getGitProxyStrategy() : { useProxy: false };
-      const pushProxy = pushStrategy.useProxy && typeof getGitProxy === 'function' ? getGitProxy() : undefined;
-      const pushResult = await safePushToRemote({
-        dir,
-        ref: 'main',
-        corsProxy: pushProxy,
-        datahubtoken,
-        author
-      });
-      return { ok: true, commit: sha, staged, pushResult };
-    };
-
-    function dmpEl(tag, cls, text) {
-      const node = document.createElement(tag);
-      if (cls) node.className = cls;
-      if (text !== undefined && text !== null) node.textContent = String(text);
-      return node;
     }
-
-    function renderDmpSyncOutput(container, payload) {
-      if (!container) return;
-      container.replaceChildren();
-      const box = dmpEl('div', 'alert alert-success py-2 small mb-2');
-      const written = (payload.written_files || []).join(', ');
-      box.appendChild(dmpEl('strong', '', 'DMP written to memfs: '));
-      box.appendChild(document.createTextNode(written || 'none'));
-      if (payload.merge_changes && payload.merge_changes.merged) {
-        box.appendChild(dmpEl('div', 'mt-1',
-          `Non-destructive merge preserved ${payload.merge_changes.preserved_user_fields_count} existing field(s) and added ${payload.merge_changes.added_flags.length} ARC flag(s).`));
-      }
-      if (payload.madmp_validation) {
-        box.appendChild(dmpEl('div', 'mt-1',
-          `RDA maDMP 1.2 schema valid: ${payload.madmp_validation.valid ? 'YES' : 'NO'} · FAIR score: ${payload.fair_audit?.score_pct ?? '-'}% (${payload.fair_audit?.grade ?? '-'})`));
-      }
-      container.appendChild(box);
-      if (payload.warnings && payload.warnings.length > 0) {
-        container.appendChild(dmpEl('div', 'alert alert-warning py-1 small', payload.warnings.join(' | ')));
-      }
-      if (payload.rendered_dmp && payload.rendered_dmp.content) {
-        const pre = dmpEl('pre', 'border rounded p-2 bg-light small', payload.rendered_dmp.content.slice(0, 4000));
-        pre.style.maxHeight = '260px';
-        pre.style.overflow = 'auto';
-        container.appendChild(pre);
-      }
-    }
-
-    async function emitAgentFeedback(eventType, result, uiContainer) {
-      if (!window.Elab2ArcDmpBridge) return null;
-      const status = window.Elab2ArcMCP ? window.Elab2ArcMCP.getStatus() : null;
-      const envelope = window.Elab2ArcDmpBridge.buildAgentFeedbackEnvelope({ eventType, result, status });
-      window._lastAgentFeedback = envelope;
-      const copyBtn = document.getElementById('dmpCopyFeedbackBtn');
-      if (copyBtn) copyBtn.disabled = false;
-      const statusCopyBtn = document.getElementById('statusCopyFeedbackBtn');
-      if (statusCopyBtn) {
-        statusCopyBtn.disabled = false;
-        statusCopyBtn.classList.remove('d-none');
-      }
-
-      const cb = window._pendingAgentCallback;
-      if (cb && cb.callbackUrl) {
-        const postRes = await window.Elab2ArcDmpBridge.postLocalAgentFeedback({
-          callbackUrl: cb.callbackUrl,
-          nonce: cb.nonce,
-          eventType,
-          payload: result
-        });
-        if (uiContainer) {
-          const noteCls = postRes.ok ? 'alert alert-success py-1 px-2 small mt-2 mb-0' : 'alert alert-warning py-1 px-2 small mt-2 mb-0';
-          const noteText = postRes.ok
-            ? `✅ Feedback sent to local agent (${cb.callbackUrl})`
-            : `⚠️ Local agent callback unreachable (${postRes.error || 'failed'}) — use "Copy Feedback JSON" below.`;
-          uiContainer.appendChild(dmpEl('div', noteCls, noteText));
-        }
-        return { envelope, callback: postRes };
-      }
-      return { envelope, callback: null };
-    }
-
-    let lastFairEvalInput = null;
-    let fairEvalInFlight = false;
-    window._lastFairEvaluation = null;
-
-    function fmtFairScoreBadge(val) {
-      const n = Number(val || 0);
-      const cls = n >= 1.0 ? 'bg-success' : (n >= 0.5 ? 'bg-warning text-dark' : 'bg-secondary');
-      return dmpEl('span', `badge ${cls}`, n.toFixed(1));
-    }
-
-    function fmtFairDeltaBadge(delta) {
-      const n = Number(delta || 0);
-      if (n > 0) return dmpEl('span', 'badge bg-success-subtle text-success border border-success-subtle', `+${n.toFixed(1)}`);
-      if (n < 0) return dmpEl('span', 'badge bg-danger-subtle text-danger border border-danger-subtle', n.toFixed(1));
-      return dmpEl('span', 'text-muted small', '—');
-    }
-
-    function buildStackedFairProgress(beforePct, afterPct) {
-      const b = Math.max(0, Math.min(100, Number(beforePct || 0)));
-      const a = Math.max(0, Math.min(100, Number(afterPct || 0)));
-      const gain = Math.max(0, Math.min(100 - b, a - b));
-      const wrap = dmpEl('div', 'progress');
-      wrap.style.height = '10px';
-      wrap.setAttribute('role', 'progressbar');
-      wrap.setAttribute('aria-label', `FAIR score improved from ${b}% to ${a}%`);
-      wrap.setAttribute('aria-valuenow', String(a));
-      wrap.setAttribute('aria-valuemin', '0');
-      wrap.setAttribute('aria-valuemax', '100');
-
-      const baseBar = dmpEl('div', 'progress-bar bg-secondary');
-      baseBar.style.width = `${b}%`;
-      baseBar.title = `Before (Raw): ${b.toFixed(1)}%`;
-
-      const gainBar = dmpEl('div', 'progress-bar bg-success');
-      gainBar.style.width = `${gain}%`;
-      gainBar.title = `Improvement from elab2ARC: +${(a - b).toFixed(1)}%`;
-
-      wrap.append(baseBar, gainBar);
-      return wrap;
-    }
-
-    function renderFairEvaluationOutput(container, report) {
-      if (!container) return;
-      container.replaceChildren();
-      if (!report || !report.ok) {
-        const box = dmpEl('div', 'alert alert-warning mb-0');
-        box.appendChild(dmpEl('div', 'fw-semibold',
-          (report && report.error) ? String(report.error) : 'Could not evaluate FAIR maturity for this ARC.'));
-        if (report && report.guidance) {
-          box.appendChild(dmpEl('div', 'small mt-1', String(report.guidance)));
-        }
-        container.appendChild(box);
-        return;
-      }
-
-      const beforePct = report.before.overallPct;
-      const afterPct = report.after.overallPct;
-      const deltaPct = report.improvement.overallDeltaPct;
-      const modeLabel = report.conversionMode === 'llm_assisted' ? 'LLM-Assisted ARC' : 'Deterministic ARC';
-
-      // 1. Hero Before -> After Improvement Card
-      const hero = dmpEl('div', 'card border-success-subtle bg-light mb-3');
-      const heroBody = dmpEl('div', 'card-body py-3');
-
-      const topRow = dmpEl('div', 'd-flex flex-wrap justify-content-between align-items-center gap-2 mb-2');
-      const titleGroup = dmpEl('div', 'd-flex flex-wrap align-items-center gap-2');
-      titleGroup.appendChild(dmpEl('span', 'fw-semibold', `ARC: ${report.arcName}`));
-      titleGroup.appendChild(dmpEl('span',
-        report.conversionMode === 'llm_assisted' ? 'badge bg-primary' : 'badge bg-info text-dark',
-        modeLabel));
-      titleGroup.appendChild(dmpEl('span', 'badge bg-white text-dark border',
-        `Baseline: ${report.baseline.label}`));
-
-      const gainPill = dmpEl('span',
-        deltaPct > 0 ? 'badge bg-success fs-6' : 'badge bg-secondary fs-6',
-        `${deltaPct >= 0 ? '+' : ''}${deltaPct.toFixed(1)}% FAIR Improvement`);
-      topRow.append(titleGroup, gainPill);
-      heroBody.appendChild(topRow);
-
-      const scoreRow = dmpEl('div', 'd-flex flex-wrap align-items-baseline gap-3 mb-2');
-      const beforeBlock = dmpEl('div', 'small');
-      beforeBlock.appendChild(dmpEl('span', 'text-muted', 'Before (Raw Input): '));
-      beforeBlock.appendChild(dmpEl('strong', 'text-secondary fs-5', `${beforePct.toFixed(1)}%`));
-
-      const arrow = dmpEl('span', 'text-muted fw-bold', '→');
-
-      const afterBlock = dmpEl('div', 'small');
-      afterBlock.appendChild(dmpEl('span', 'text-muted', 'After (Converted ARC): '));
-      afterBlock.appendChild(dmpEl('strong', 'text-success fs-4', `${afterPct.toFixed(1)}%`));
-
-      const indSummary = dmpEl('div', 'small text-muted ms-auto',
-        `${report.improvement.improvedIndicators}/${report.improvement.totalIndicators} indicators improved · ${report.improvement.passingIndicators} full pass · ${report.improvement.partialIndicators} partial`);
-      scoreRow.append(beforeBlock, arrow, afterBlock, indSummary);
-      heroBody.appendChild(scoreRow);
-
-      heroBody.appendChild(buildStackedFairProgress(beforePct, afterPct));
-      const legend = dmpEl('div', 'd-flex flex-wrap gap-3 mt-1 small text-muted');
-      legend.appendChild(dmpEl('span', '', `■ Gray: Raw baseline (${beforePct.toFixed(1)}%)`));
-      legend.appendChild(dmpEl('span', 'text-success', `■ Green: elab2ARC FAIR gain (+${Math.max(0, deltaPct).toFixed(1)}%)`));
-      heroBody.appendChild(legend);
-
-      hero.appendChild(heroBody);
-      container.appendChild(hero);
-
-      // 2. 4 FAIR Pillars Grid (F, A, I, R)
-      const pillarRow = dmpEl('div', 'row g-2 mb-3');
-      for (const p of (report.pillars || [])) {
-        const col = dmpEl('div', 'col-12 col-sm-6 col-lg-3');
-        const card = dmpEl('div', 'card h-100');
-        const cb = dmpEl('div', 'card-body p-2');
-        const head = dmpEl('div', 'd-flex justify-content-between align-items-center mb-1');
-        head.appendChild(dmpEl('span', 'fw-semibold small', p.name));
-        head.appendChild(dmpEl('span',
-          p.deltaPct > 0 ? 'badge bg-success-subtle text-success border border-success-subtle' : 'badge bg-light text-muted border',
-          `${p.deltaPct >= 0 ? '+' : ''}${p.deltaPct.toFixed(1)}%`));
-        cb.appendChild(head);
-        cb.appendChild(dmpEl('div', 'small text-muted mb-1',
-          `${p.beforePct.toFixed(1)}% → ${p.afterPct.toFixed(1)}%`));
-        cb.appendChild(buildStackedFairProgress(p.beforePct, p.afterPct));
-        card.appendChild(cb);
-        col.appendChild(card);
-        pillarRow.appendChild(col);
-      }
-      container.appendChild(pillarRow);
-
-      // 3. Layer 1 (ISA Structure) + Layer 2 (ARC 2.0 & invenio@3.2.0 Readiness)
-      const layerRow = dmpEl('div', 'row g-2 mb-3');
-
-      const l1Col = dmpEl('div', 'col-12 col-lg-6');
-      const l1Card = dmpEl('div', 'card h-100');
-      const l1Body = dmpEl('div', 'card-body p-2');
-      const l1Head = dmpEl('div', 'd-flex justify-content-between align-items-center mb-2');
-      l1Head.appendChild(dmpEl('h6', 'mb-0 small fw-semibold', 'Layer 1 — ISA-JSON Structural & Semantic Profile'));
-      l1Head.appendChild(dmpEl('span',
-        report.isa.errors === 0 ? 'badge bg-success' : 'badge bg-danger',
-        `${report.isa.errors} ISA error${report.isa.errors === 1 ? '' : 's'}`));
-      l1Body.appendChild(l1Head);
-
-      const metricsGrid = dmpEl('div', 'row g-1 small');
-      const isaMetrics = [
-        ['Assays', report.isa.assays],
-        ['Protocols', report.isa.protocols],
-        ['Processes', report.isa.processes],
-        ['Samples', report.isa.samples],
-        ['Parameters', report.isa.parameter_values],
-        ['Units', report.isa.unit_annotations],
-        ['Ontology Terms', report.isa.term_annotations],
-        ['Ontology Sources', report.isa.ontology_sources]
-      ];
-      for (const [label, val] of isaMetrics) {
-        const mc = dmpEl('div', 'col-6 col-sm-3');
-        const box = dmpEl('div', 'border rounded px-2 py-1 bg-light text-center');
-        box.appendChild(dmpEl('div', 'fw-semibold', String(val ?? 0)));
-        box.appendChild(dmpEl('div', 'text-muted', label));
-        box.lastChild.style.fontSize = '0.72rem';
-        mc.appendChild(box);
-        metricsGrid.appendChild(mc);
-      }
-      l1Body.appendChild(metricsGrid);
-      if (Array.isArray(report.isa.ontology_source_names) && report.isa.ontology_source_names.length > 0) {
-        l1Body.appendChild(dmpEl('div', 'small text-muted mt-2',
-          `Declared ontologies: ${report.isa.ontology_source_names.join(', ')}`));
-      }
-      l1Card.appendChild(l1Body);
-      l1Col.appendChild(l1Card);
-
-      const l2Col = dmpEl('div', 'col-12 col-lg-6');
-      const l2Card = dmpEl('div', 'card h-100');
-      const l2Body = dmpEl('div', 'card-body p-2');
-      const inv = report.invenio || { checks: {}, automated_passed: 0, automated_total: 7 };
-      const l2Head = dmpEl('div', 'd-flex justify-content-between align-items-center mb-2');
-      l2Head.appendChild(dmpEl('h6', 'mb-0 small fw-semibold', 'Layer 2 — DataPLANT ARC 2.0 & invenio@3.2.0 Readiness'));
-      l2Head.appendChild(dmpEl('span',
-        inv.automated_passed === inv.automated_total ? 'badge bg-success' : 'badge bg-warning text-dark',
-        `${inv.automated_passed}/${inv.automated_total} automated checks`));
-      l2Body.appendChild(l2Head);
-
-      const checkList = dmpEl('ul', 'list-unstyled mb-0 small');
-      const checkLabels = [
-        ['arc_skeleton', 'Canonical ARC skeleton (assays/, studies/, workflows/, runs/)', false],
-        ['validation_packages_yml', '.arc/validation_packages.yml (invenio 3.2.0)', false],
-        ['arc_summary_yml', '.arc/arc_summary.yml present', false],
-        ['investigation_title', 'Investigation Title populated', false],
-        ['investigation_description', 'Investigation Description populated', false],
-        ['complete_contact_with_orcid', 'Investigation Contact with Email, Affiliation & ORCID', false],
-        ['assay_xlsx_and_protocols', 'Assay isa.assay.xlsx + linked protocol files', false],
-        ['license_file_present', 'Root LICENSE file (researcher-selected before DOI release)', true]
-      ];
-      for (const [key, label, isOptionalBoundary] of checkLabels) {
-        const ok = Boolean(inv.checks && inv.checks[key]);
-        const li = dmpEl('li', 'd-flex justify-content-between align-items-center py-1 border-bottom');
-        li.appendChild(dmpEl('span', '', label));
-        const badge = ok
-          ? dmpEl('span', 'badge bg-success', 'Pass')
-          : (isOptionalBoundary
-            ? dmpEl('span', 'badge bg-light text-dark border', 'User action')
-            : dmpEl('span', 'badge bg-warning text-dark', 'Missing'));
-        li.appendChild(badge);
-        checkList.appendChild(li);
-      }
-      l2Body.appendChild(checkList);
-      l2Card.appendChild(l2Body);
-      l2Col.appendChild(l2Card);
-
-      layerRow.append(l1Col, l2Col);
-      container.appendChild(layerRow);
-
-      // 4. Layer 3 — 15-Indicator RDA FAIR Data Maturity Table
-      container.appendChild(dmpEl('h6', 'small fw-semibold mt-1 mb-2',
-        'Layer 3 — 15-Indicator RDA FAIR Data Maturity Breakdown (0.0 = Fail, 0.5 = Partial, 1.0 = Pass)'));
-      const wrap = dmpEl('div', 'table-responsive');
-      const tbl = dmpEl('table', 'table table-sm table-bordered small mb-2 mobile-card-table fair-indicators-table');
-      const thead = document.createElement('thead');
-      const htr = document.createElement('tr');
-      for (const h of ['Indicator', 'Description', 'Before', 'After', 'Gain', 'Evidence / Next Step']) {
-        htr.appendChild(dmpEl('th', '', h));
-      }
-      thead.appendChild(htr);
-      tbl.appendChild(thead);
-
-      const tbody = document.createElement('tbody');
-      for (const ind of (report.indicators || [])) {
-        const tr = document.createElement('tr');
-
-        const codeTd = dmpEl('td', 'fw-semibold text-nowrap');
-        codeTd.setAttribute('data-label', 'Indicator');
-        codeTd.textContent = ind.code;
-
-        const descTd = dmpEl('td', '');
-        descTd.setAttribute('data-label', 'Description');
-        descTd.textContent = ind.label;
-
-        const beforeTd = dmpEl('td', 'text-nowrap');
-        beforeTd.setAttribute('data-label', 'Before');
-        beforeTd.appendChild(fmtFairScoreBadge(ind.before));
-
-        const afterTd = dmpEl('td', 'text-nowrap');
-        afterTd.setAttribute('data-label', 'After');
-        afterTd.appendChild(fmtFairScoreBadge(ind.after));
-
-        const gainTd = dmpEl('td', 'text-nowrap');
-        gainTd.setAttribute('data-label', 'Gain');
-        gainTd.appendChild(fmtFairDeltaBadge(ind.delta));
-
-        const noteTd = dmpEl('td', 'text-muted fair-col-note');
-        noteTd.setAttribute('data-label', 'Evidence / Next Step');
-        noteTd.textContent = ind.note || '';
-
-        tr.append(codeTd, descTd, beforeTd, afterTd, gainTd, noteTd);
-        tbody.appendChild(tr);
-      }
-      tbl.appendChild(tbody);
-      wrap.appendChild(tbl);
-      container.appendChild(wrap);
-
-      // 5. Reference to the 20-ARC Benchmark + Honest Boundaries
-      const bm = report.benchmark20Arc;
-      if (bm) {
-        const note = dmpEl('div', 'alert alert-light border small text-muted py-2 mb-0');
-        note.appendChild(dmpEl('strong', 'text-dark', `${bm.distinctArcs}-ARC (${bm.uniqueAssays}-assay) Benchmark Reference: `));
-        note.appendChild(document.createTextNode(
-          `Raw input ${bm.rawPct}% → Deterministic ARC ${bm.deterministicPct}% → LLM-assisted ARC ${bm.llmAssistedPct}% (corpus mean ${bm.corpusMeanPct}%). Honest boundaries: F1 reaches 1.0 when a DOI is minted on PLANTdataHUB/Invenio release; R1.1 reaches 1.0 when you add a root LICENSE file.`
-        ));
-        container.appendChild(note);
-      }
-    }
-
-    function resolveSelectedArcForFairEval() {
-      const arcInfoEl = document.getElementById('arcInfo');
-      const arcInfo = arcInfoEl ? arcInfoEl.textContent : '';
-      let gitRoot = '';
-      if (arcInfo && !arcInfo.includes('Please select')) {
-        const parts = arcInfo.split('/').filter(Boolean);
-        if (parts.length > 0) gitRoot = parts[0];
-      }
-      if (!gitRoot) {
-        const tp = document.getElementById('targetPath')?.value || '';
-        const parts = tp.split('/').filter(Boolean);
-        if (parts.length > 0) gitRoot = parts[0];
-      }
-      const gitlabEl = document.getElementById('gitlabInfo');
-      const gitlabURL = gitlabEl ? gitlabEl.textContent : '';
-      return { gitRoot, gitlabURL };
-    }
-
-    function reevaluateFairWithCurrentBaseline() {
-      if (!lastFairEvalInput || !window.Elab2ArcFairEval) return null;
-      const body = document.getElementById('dmpAuditBody');
-      const baseSel = document.getElementById('fairBaselineSelect');
-      const selected = baseSel ? baseSel.value : 'auto';
-      const report = window.Elab2ArcFairEval.evaluateArcFair({
-        arcName: lastFairEvalInput.arcName,
-        fsImpl: fs,
-        repoRoot: `./${lastFairEvalInput.arcName}`,
-        isaJson: lastFairEvalInput.isaJson,
-        baselineId: selected === 'auto' ? undefined : selected
-      });
-      const isOk = Boolean(report && report.ok);
-      window._lastFairEvaluation = isOk ? report : null;
-      const copyBtn = document.getElementById('dmpCopyFeedbackBtn');
-      if (copyBtn) copyBtn.disabled = !isOk;
-      const dlBtn = document.getElementById('fairDownloadJsonBtn');
-      if (dlBtn) dlBtn.disabled = !isOk;
-      renderFairEvaluationOutput(body, report);
-      return report;
-    }
-
-    window.downloadFairReportJson = function () {
-      const rep = window._lastFairEvaluation;
-      if (!rep) return false;
-      const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(rep, null, 2));
-      const dl = document.createElement('a');
-      dl.setAttribute('href', dataStr);
-      dl.setAttribute('download', `${String(rep.arcName || 'arc').replace(/[^a-zA-Z0-9_-]/g, '_')}_fair_evaluation.json`);
-      document.body.appendChild(dl);
-      dl.click();
-      dl.remove();
-      return true;
-    };
-
-    window.copyAgentFeedbackJson = async function () {
-      const fb = window._lastFairEvaluation || window._lastAgentFeedback || (window.Elab2ArcMCP ? window.Elab2ArcMCP.getAgentState() : null);
-      if (!fb) return false;
-      const text = JSON.stringify(fb, null, 2);
-      try {
-        if (!(navigator.clipboard && typeof navigator.clipboard.writeText === 'function')) {
-          throw new Error('Clipboard API unavailable');
-        }
-        await navigator.clipboard.writeText(text);
-        showSuccessToast(
-          window._lastFairEvaluation ? 'Copied FAIR evaluation report JSON to clipboard.' : 'Copied redacted Agent Feedback JSON to clipboard.',
-          4000
-        );
-        return true;
-      } catch (_) {
-        const body = document.getElementById('dmpAuditBody');
-        if (body) {
-          const pre = dmpEl('pre', 'border rounded p-2 bg-light small mt-2', text.slice(0, 6000));
-          pre.style.maxHeight = '200px';
-          pre.style.overflow = 'auto';
-          body.appendChild(pre);
-        }
-        return false;
-      }
-    };
-
-    window.openDmpAuditModal = function (opts = {}) {
-      const modalEl = document.getElementById('dmpAuditModal');
-      if (!modalEl) return;
-      const baseSel = document.getElementById('fairBaselineSelect');
-      if (baseSel && !baseSel.dataset.fairBound) {
-        baseSel.dataset.fairBound = '1';
-        baseSel.addEventListener('change', () => {
-          if (lastFairEvalInput) reevaluateFairWithCurrentBaseline();
-        });
-      }
-      const { gitRoot } = resolveSelectedArcForFairEval();
-      const switchedArc = !gitRoot || (lastFairEvalInput && lastFairEvalInput.arcName !== gitRoot);
-      if (switchedArc) {
-        lastFairEvalInput = null;
-        window._lastFairEvaluation = null;
-      }
-      const copyBtn = document.getElementById('dmpCopyFeedbackBtn');
-      if (copyBtn) copyBtn.disabled = !(window._lastFairEvaluation && window._lastFairEvaluation.ok);
-      const dlBtn = document.getElementById('fairDownloadJsonBtn');
-      if (dlBtn) dlBtn.disabled = !(window._lastFairEvaluation && window._lastFairEvaluation.ok);
-      if (!gitRoot) {
-        const body = document.getElementById('dmpAuditBody');
-        if (body) {
-          body.replaceChildren(dmpEl('div', 'alert alert-info mb-0 small',
-            'Please select a target ARC first (from the ARC dropdown or ARCs tab), then click "Run FAIR Evaluation" to inspect ISA structure, ARC 2.0 / Invenio readiness, and the Before → After FAIR improvement.'));
-        }
-      }
-      bootstrap.Modal.getOrCreateInstance(modalEl).show();
-
-      if (opts.autoRun !== false && gitRoot && window.Elab2ArcFairEval && !fairEvalInFlight) {
-        window.runDmpFairAudit();
-      }
-    };
-    window.openFairEvaluationModal = window.openDmpAuditModal;
-
-    function hasNonEmptyArcDir(gitRoot) {
-      if (!gitRoot || typeof fs === 'undefined' || !fs || typeof fs.existsSync !== 'function') return false;
-      const dir = `./${gitRoot}`;
-      if (!fs.existsSync(dir)) return false;
-      try {
-        const entries = fs.readdirSync(dir);
-        return Array.isArray(entries) && entries.length > 0;
-      } catch (_) {
-        return false;
-      }
-    }
-
-    function hasAssayXlsxFiles(gitRoot) {
-      if (!gitRoot || typeof fs === 'undefined' || !fs || typeof fs.existsSync !== 'function') return false;
-      const assaysBase = `./${gitRoot}/assays`;
-      if (!fs.existsSync(assaysBase)) return false;
-      try {
-        const dirs = fs.readdirSync(assaysBase) || [];
-        return dirs.some(name => fs.existsSync(`${assaysBase}/${name}/isa.assay.xlsx`));
-      } catch (_) {
-        return false;
-      }
-    }
-
-    window.runDmpFairAudit = async function () {
-      if (fairEvalInFlight) return null;
-      const body = document.getElementById('dmpAuditBody');
-      const runBtn = document.getElementById('dmpRunAuditBtn');
-      if (!window.Elab2ArcFairEval) {
-        showErrorToast('FAIR Evaluator module is not loaded.');
-        return null;
-      }
-      const { gitRoot, gitlabURL } = resolveSelectedArcForFairEval();
-      if (!gitRoot) {
-        lastFairEvalInput = null;
-        window._lastFairEvaluation = null;
-        const copyBtn = document.getElementById('dmpCopyFeedbackBtn');
-        if (copyBtn) copyBtn.disabled = true;
-        const dlBtn = document.getElementById('fairDownloadJsonBtn');
-        if (dlBtn) dlBtn.disabled = true;
-        if (body) {
-          body.replaceChildren(dmpEl('div', 'alert alert-info mb-0',
-            'Please select a target ARC first in the ARC tab, then run the FAIR evaluation to inspect the Before → After FAIR improvement.'));
-        }
-        return null;
-      }
-      fairEvalInFlight = true;
-      if (body) {
-        body.replaceChildren(dmpEl('p', 'text-muted small mb-0',
-          `Inspecting ARC "${gitRoot}" and computing 3-layer RDA FAIR evaluation…`));
-      }
-      if (runBtn) runBtn.disabled = true;
-      try {
-        if (!hasNonEmptyArcDir(gitRoot)) {
-          if (!gitlabURL || gitlabURL.includes('Please select')) {
-            throw new Error(`ARC "${gitRoot}" is not cloned locally and no DataHUB URL is available. Please reselect the ARC.`);
-          }
-          if (body) {
-            body.replaceChildren(dmpEl('p', 'text-muted small mb-0', `Cloning ARC "${gitRoot}" locally to inspect ISA & ARC files…`));
-          }
-          cleanArcDirectory(fs, gitRoot);
-          await cloneARC(gitlabURL, gitRoot);
-          refreshTree('./' + gitRoot);
-        }
-
-        let isaJson = null;
-        try {
-          let jsonString = '';
-          try {
-            const arc = await read(gitRoot);
-            jsonString = arctrl.JsonController.Investigation.toISAJsonString(arc.ISA, void 0, true);
-          } catch (serErr) {
-            console.warn('[FAIR Eval] arc.ISA serialization fallback:', serErr.message);
-            jsonString = await buildIsaJsonDirectly(gitRoot);
-          }
-          let parsed = JSON.parse(jsonString);
-          const hasStudiesWithAssays = Array.isArray(parsed?.studies) &&
-            parsed.studies.some(s => Array.isArray(s?.assays) && s.assays.length > 0);
-          if (!hasStudiesWithAssays && hasAssayXlsxFiles(gitRoot)) {
-            console.info('[FAIR Eval] Standalone assays detected in assays/*/isa.assay.xlsx — falling back to buildIsaJsonDirectly()');
-            const directJsonString = await buildIsaJsonDirectly(gitRoot);
-            parsed = JSON.parse(directJsonString);
-          }
-          isaJson = (window.Elab2ArcEnrich && typeof window.Elab2ArcEnrich.enrichIsaJson === 'function')
-            ? window.Elab2ArcEnrich.enrichIsaJson(parsed)
-            : parsed;
-        } catch (isaErr) {
-          console.warn('[FAIR Eval] Could not build ISA-JSON:', isaErr.message);
-          isaJson = null;
-        }
-
-        lastFairEvalInput = { arcName: gitRoot, isaJson };
-        const report = reevaluateFairWithCurrentBaseline();
-        await emitAgentFeedback('fair_evaluation', report, null);
-        return report;
-      } catch (err) {
-        if (body) {
-          body.replaceChildren(dmpEl('div', 'alert alert-danger mb-0', `FAIR evaluation failed: ${err.message || err}`));
-        }
-        return null;
-      } finally {
-        fairEvalInFlight = false;
-        if (runBtn) runBtn.disabled = false;
-      }
-    };
-    window.runArcFairEvaluation = window.runDmpFairAudit;
-
-    window.syncDmpIntoArc = async function () {
-      if (!window.Elab2ArcMCP) {
-        showErrorToast('DataPLAN DMP Bridge module is not loaded.');
-        return null;
-      }
-      const body = document.getElementById('dmpAuditBody');
-      const urlInput = document.getElementById('dmpMcpUrlInput');
-      const tplSel = document.getElementById('dmpTemplateSelect');
-      const syncBtn = document.getElementById('dmpSyncBtn');
-      const pushBtn = document.getElementById('dmpCommitPushBtn');
-      const templateId = tplSel ? tplSel.value : 'horizon_europe';
-      if (body) body.replaceChildren(dmpEl('p', 'text-muted', `Drafting / merging ${templateId} DMP into ARC resources/dmp/…`));
-      if (syncBtn) syncBtn.disabled = true;
-      try {
-        const mcpUrl = urlInput && urlInput.value.trim() ? window.Elab2ArcMCP.setMcpUrl(urlInput.value.trim()) : undefined;
-        const res = await window.Elab2ArcMCP.syncDmpToArc({
-          templateId,
-          mcpUrl,
-          existingDataplan: window._pendingLaunchDmp || undefined,
-          writeFiles: true,
-          commitAndPush: false
-        });
-        const st = window.Elab2ArcMCP.getStatus();
-        lastDmpSyncContext = {
-          arcName: st.selected_arc,
-          repoRoot: st.selected_arc ? `./${st.selected_arc}` : '',
-          writtenFiles: res.written_files || [],
-          templateId
-        };
-        if (pushBtn) pushBtn.disabled = !(lastDmpSyncContext.repoRoot && res.written_files && res.written_files.length);
-        renderDmpSyncOutput(body, res);
-        await emitAgentFeedback('sync_dmp', res, body);
-        return res;
-      } catch (err) {
-        if (body) body.replaceChildren(dmpEl('div', 'alert alert-danger', `DMP sync failed: ${err.message || err}`));
-        return null;
-      } finally {
-        if (syncBtn) syncBtn.disabled = false;
-      }
-    };
-
-    window.pushSyncedDmpToArc = async function () {
-      if (!lastDmpSyncContext) return null;
-      const body = document.getElementById('dmpAuditBody');
-      const pushBtn = document.getElementById('dmpCommitPushBtn');
-      if (pushBtn) pushBtn.disabled = true;
-      try {
-        const res = await window.commitAndPushArcDmp(lastDmpSyncContext);
-        const note = dmpEl('div', 'alert alert-info py-2 small mt-2',
-          `Committed & pushed ${res.staged.join(', ')} (commit ${String(res.commit || '').slice(0, 8)}).`);
-        if (body) body.prepend(note);
-        lastDmpSyncContext = null;
-        await emitAgentFeedback('push_dmp', res, body);
-        return res;
-      } catch (err) {
-        if (body) body.prepend(dmpEl('div', 'alert alert-danger py-2 small mt-2', `Push failed: ${err.message || err}`));
-        if (pushBtn) pushBtn.disabled = false;
-        return null;
-      }
-    };
+    const dmpEl = (...args) => window.Elab2ArcDmpFairUI.dmpEl(...args);
+    const emitAgentFeedback = (...args) => window.Elab2ArcDmpFairUI.emitAgentFeedback(...args);
 
     function formatSyncEntryChanges(changes) {
       if (!Array.isArray(changes) || changes.length === 0) return '';
@@ -6170,389 +4524,24 @@ Generated by elab2ARC`
     };
 
     // =============================================================================
+    // README GENERATOR UI (delegated to js/modules/readme-ui-controller.js)
     // =============================================================================
-    // README GENERATOR UI (Local Preview First -> Explicit Confirm to Commit & Push)
-    // =============================================================================
-
-    window._pendingReadmePreview = null;
-
-    function presentReadmePreview(preview) {
-      window._pendingReadmePreview = preview;
-      try {
-        window.dispatchEvent(new CustomEvent('elab2arc:readme-preview-ready', { detail: preview }));
-      } catch (_) {}
-
-      if (typeof window.openReadmePreviewModal === 'function') {
-        window.openReadmePreviewModal(preview);
-        return;
-      }
-
-      // Fallback modal hydration if #readmePreviewModal exists in DOM without a custom handler
-      const modalEl = document.getElementById('readmePreviewModal');
-      if (modalEl && window.bootstrap && window.bootstrap.Modal) {
-        const rootEl = modalEl.querySelector('#readmePreviewRootContent, [data-readme-root]');
-        if (rootEl) {
-          if (rootEl.tagName === 'TEXTAREA') rootEl.value = preview.rootReadme || '';
-          else rootEl.textContent = preview.rootReadme || '';
-        }
-        window.bootstrap.Modal.getOrCreateInstance(modalEl).show();
-      }
-    }
-
-    /**
-     * Explicit confirmation handler: writes the previewed READMEs to memfs,
-     * stages, commits, and pushes to the DataHUB. Never runs automatically.
-     */
-    window.confirmAndPushReadmePreview = async function(previewOverride) {
-      const preview = previewOverride || window._pendingReadmePreview;
-      if (!preview || !preview.gitRoot) {
-        showWarningToast('No README preview available to push.');
-        return { pushed: false, error: 'No README preview available' };
-      }
-      if (!window.Elab2ArcReadmeGen || typeof window.Elab2ArcReadmeGen.applyARCReadmesPreview !== 'function') {
-        showErrorToast('README generator module not loaded.');
-        return { pushed: false, error: 'README generator module not loaded' };
-      }
-
-      const gitRoot = preview.gitRoot;
-      const summary = await window.Elab2ArcReadmeGen.applyARCReadmesPreview(gitRoot, preview, {
-        stageGit: true,
-        onProgress: (msg) => updateInfo(msg, 85)
+    if (window.Elab2ArcReadmeUI && typeof window.Elab2ArcReadmeUI.init === 'function') {
+      window.Elab2ArcReadmeUI.init({
+        getFs: () => fs,
+        getBranch: () => mainOrMaster,
+        resetStatusInfo: () => { statusInfo = ''; },
+        updateInfo,
+        refreshTree,
+        commitPush,
+        buildRepoFileUrl,
+        updateGitLabProjectDescription,
+        showToast,
+        showWarningToast,
+        showErrorToast
       });
-
-      refreshTree(gitRoot);
-
-      if (summary.writtenPaths.length > 0) {
-        updateInfo('⬆️ Committing and pushing README files...', 95);
-        const gitlabURL = document.getElementById('gitlabInfo')?.textContent || '';
-        const datahubtoken = document.getElementById('datahubToken')?.value || '';
-        if (gitlabURL && datahubtoken && gitlabURL !== 'GitLab URL' && !gitlabURL.includes('Please select')) {
-          await commitPush(
-            datahubtoken,
-            gitlabURL.endsWith('.git') ? gitlabURL : gitlabURL + '.git',
-            window.userId?.name || 'elab2arc',
-            window.userId?.commit_email || '',
-            gitRoot,
-            gitRoot + '/',
-            'N/A',
-            'README Generation',
-            'N/A',
-            gitRoot,
-            false,
-            summary.writtenPaths.length,
-            '',
-            'README.md',
-            '',
-            '',
-            0,
-            1,
-            null,
-            buildRepoFileUrl(gitlabURL, mainOrMaster, 'README.md')
-          );
-          updateInfo('✓ README files committed and pushed!', 100);
-          showToast(`Committed and pushed ${summary.writtenPaths.length} README.md file(s)`, 'success', 5000);
-
-          if (summary.abstract) {
-            try {
-              const projectPath = gitlabURL.replace(/^https?:\/\//, '').replace(/\.git$/, '').replace(/^.*?\//, '');
-              await updateGitLabProjectDescription(projectPath, summary.abstract, datahubtoken);
-            } catch (descError) {
-              console.warn('[ReadmeGen] Could not update GitLab description:', descError);
-            }
-          }
-          window._pendingReadmePreview = null;
-          try {
-            window.dispatchEvent(new CustomEvent('elab2arc:readme-pushed', { detail: summary }));
-          } catch (_) {}
-          return { pushed: true, summary };
-        }
-        showWarningToast('READMEs written locally but not pushed: ARC URL or token missing.');
-        return { pushed: false, summary };
-      }
-      return { pushed: false, summary };
-    };
-
-    function isAdvancedReadmeEnabled() {
-      return Boolean(window.Elab2ArcReadme && window.Elab2ArcReadme.isEnabled());
     }
-    window.isAdvancedReadmeEnabled = isAdvancedReadmeEnabled;
-
-    function syncAdvancedReadmeUI() {
-      const enabled = isAdvancedReadmeEnabled();
-      const gatedIds = [
-        'arcToolsGenerateReadmesBtn',
-        'postConvUpdateReadmesBtn',
-        'generateReadmesModalBtn',
-        'commitPushReadmesModalBtn',
-        'readmeRegenerateBtn'
-      ];
-      gatedIds.forEach(id => {
-        const el = document.getElementById(id);
-        if (!el) return;
-        el.disabled = !enabled;
-        el.setAttribute('aria-disabled', enabled ? 'false' : 'true');
-        el.classList.toggle('disabled', !enabled);
-      });
-      const disabledNotice = document.getElementById('readmeAdvancedDisabledNotice');
-      if (disabledNotice) disabledNotice.classList.toggle('d-none', enabled);
-      const modalBadge = document.getElementById('readmeModalFeatureBadge');
-      if (modalBadge) {
-        modalBadge.textContent = enabled
-          ? 'Advanced (Experimental) — enabled'
-          : 'Advanced (Experimental) — currently disabled';
-      }
-      const postBadge = document.getElementById('postConvReadmeBadge');
-      if (postBadge) postBadge.textContent = enabled ? 'Advanced · Enabled' : 'Advanced — disabled';
-      const postBtn = document.getElementById('postConvUpdateReadmesBtn');
-      if (postBtn) postBtn.textContent = enabled ? 'Preview READMEs' : 'Preview READMEs (Disabled)';
-      const toolsBadge = document.getElementById('arcToolsReadmeBadge');
-      if (toolsBadge) toolsBadge.textContent = enabled ? 'Advanced · Enabled' : 'Advanced — currently disabled';
-    }
-    window.syncAdvancedReadmeUI = syncAdvancedReadmeUI;
-
-    function getReadmeModule() {
-      return window.Elab2ArcReadme || window.Elab2ArcReadmeGen || null;
-    }
-
-    async function runReadmePreviewFlow(gitRoot, extraOpts = {}) {
-      const mod = getReadmeModule();
-      if (!mod || typeof mod.generateARCReadmesPreview !== 'function') {
-        showErrorToast("README generator module not loaded. Please refresh the page.");
-        return null;
-      }
-      if (!isAdvancedReadmeEnabled() && !extraOpts.forceEnable) {
-        showWarningToast('README generation is an Advanced (Experimental) feature and is currently disabled by default.');
-        return { disabled: true, reason: 'Advanced README generation is disabled by default.' };
-      }
-
-      const streamPanel = document.getElementById('readmeStreamPanel');
-      const streamStepEl = document.getElementById('readmeStreamStep');
-      const streamOutEl = document.getElementById('readmeStreamOutput');
-      if (streamPanel) streamPanel.classList.remove('d-none');
-      if (streamStepEl) streamStepEl.textContent = 'Building compact ARC index…';
-      if (streamOutEl) streamOutEl.textContent = '';
-
-      updateInfo('📝 Generating local README preview (streaming compact ARC index)...', 10);
-      const preview = await mod.generateARCReadmesPreview(gitRoot, {
-        forceEnable: Boolean(extraOpts.forceEnable),
-        streamContainerId: 'readmeStreamOutput',
-        onStep: (stepInfo) => {
-          if (streamStepEl && stepInfo) {
-            const label = stepInfo.title || stepInfo.step || 'Working…';
-            streamStepEl.textContent = stepInfo.detail ? `${label}: ${stepInfo.detail}` : label;
-          }
-        },
-        onStreamDelta: (evt) => {
-          if (streamStepEl && evt && evt.phase) {
-            streamStepEl.textContent = `Streaming ${evt.phase} (${evt.accumulatedChars || 0} chars)…`;
-          }
-        },
-        onProgress: (msg, pct) => updateInfo(msg, typeof pct === 'number' ? pct : 50)
-      });
-
-      if (preview && preview.disabled) {
-        showWarningToast(preview.reason || 'Advanced README generation is currently disabled.');
-        return preview;
-      }
-
-      const studyList = preview.studyReadmes.length > 0 ? preview.studyReadmes.map(s => s.name).join(', ') : 'none';
-      const assayList = preview.assayReadmes.length > 0 ? preview.assayReadmes.map(a => a.name).join(', ') : 'none';
-      const totalFiles = 1 + preview.studyReadmes.length + preview.assayReadmes.length;
-      if (streamStepEl) streamStepEl.textContent = `Done (${totalFiles} README file${totalFiles === 1 ? '' : 's'})`;
-      updateInfo(`✓ Local README preview ready (${totalFiles} files: Root + Studies: ${studyList} | Assays: ${assayList}). Review and confirm before pushing.`, 100);
-      showToast(`Preview ready for ${totalFiles} README.md file(s). Nothing pushed yet.`, 'info', 5000);
-
-      presentReadmePreview(preview);
-      return preview;
-    }
-
-    window.generateARCReadmesUI = async function() {
-      try {
-        if (!isAdvancedReadmeEnabled()) {
-          showWarningToast('README generation is an Advanced (Experimental) feature and is currently disabled by default.');
-          return null;
-        }
-        const gitRoot = resolveGitRootFromArcInfo();
-        if (!gitRoot || gitRoot.includes("Please select")) {
-          showWarningToast("Please select or clone an ARC first.");
-          return null;
-        }
-        if (!fs || !fs.existsSync(`./${gitRoot}`)) {
-          showWarningToast("ARC not found in workspace. Please clone it first.");
-          return null;
-        }
-
-        const statusModalEl = document.getElementById('statusModal');
-        if (statusModalEl && window.bootstrap?.Modal) {
-          bootstrap.Modal.getOrCreateInstance(statusModalEl).show();
-        }
-        return await runReadmePreviewFlow(gitRoot);
-      } catch (error) {
-        console.error('[ReadmeGen UI] Error:', error);
-        showErrorToast('README preview failed: ' + (error.message || error));
-        updateInfo('❌ README preview failed: ' + (error.message || error), 0);
-        return null;
-      }
-    };
-
-    // Helper to resolve gitRoot from Elab2ArcState (with DOM #arcInfo mirror fallback)
-    function resolveGitRootFromArcInfo() {
-      if (window.Elab2ArcState && window.Elab2ArcState.defaultState) {
-        return window.Elab2ArcState.defaultState.getGitRoot();
-      }
-      const arcInfo = document.getElementById("arcInfo")?.textContent || '';
-      let gitRoot;
-      if (arcInfo && !arcInfo.includes("Please select")) {
-        const pathParts = arcInfo.split('/').filter(p => p);
-        gitRoot = pathParts.length > 0 ? pathParts[0] : '';
-      }
-      return gitRoot;
-    }
-
-    // Aliases for UI Redesign controller (A2/A9 README Preview Modal)
-    window.previewARCReadmes = async function(gitRootOverride, opts = {}) {
-      if (!isAdvancedReadmeEnabled() && !opts.forceEnable) {
-        throw new Error('README generation is an Advanced (Experimental) feature and is currently disabled by default.');
-      }
-      const gitRoot = gitRootOverride || resolveGitRootFromArcInfo();
-      if (!gitRoot || gitRoot.includes('Please select')) {
-        throw new Error('Please select or clone an ARC first.');
-      }
-      const mod = getReadmeModule();
-      if (!mod || typeof mod.generateARCReadmesPreview !== 'function') {
-        throw new Error('README generator module not loaded.');
-      }
-      const streamPanel = document.getElementById('readmeStreamPanel');
-      const streamStepEl = document.getElementById('readmeStreamStep');
-      const streamOutEl = document.getElementById('readmeStreamOutput');
-      if (streamPanel) streamPanel.classList.remove('d-none');
-      if (streamStepEl) streamStepEl.textContent = 'Building compact ARC index…';
-      if (streamOutEl) streamOutEl.textContent = '';
-
-      const preview = await mod.generateARCReadmesPreview(gitRoot, {
-        forceEnable: Boolean(opts.forceEnable),
-        streamContainerId: 'readmeStreamOutput',
-        onStep: (stepInfo) => {
-          if (streamStepEl && stepInfo) {
-            streamStepEl.textContent = stepInfo.detail
-              ? `${stepInfo.title || stepInfo.step}: ${stepInfo.detail}`
-              : (stepInfo.title || stepInfo.step || 'Working…');
-          }
-        },
-        onStreamDelta: (evt) => {
-          if (streamStepEl && evt && evt.phase) {
-            streamStepEl.textContent = `Streaming ${evt.phase} (${evt.accumulatedChars || 0} chars)…`;
-          }
-        },
-        onProgress: (msg, pct) => updateInfo(msg, typeof pct === 'number' ? pct : 50)
-      });
-      if (preview && preview.disabled) {
-        throw new Error(preview.reason || 'README generation is disabled by default.');
-      }
-      window._pendingReadmePreview = preview;
-      try {
-        window.dispatchEvent(new CustomEvent('elab2arc:readme-preview-ready', { detail: preview }));
-      } catch (_) {}
-      return preview;
-    };
-
-    window.commitPushARCReadmes = async function(previewOverride) {
-      return window.confirmAndPushReadmePreview(previewOverride);
-    };
-
-    window.generateARCReadmesFromModal = async function() {
-      try {
-        if (!isAdvancedReadmeEnabled()) {
-          showWarningToast('README generation is an Advanced (Experimental) feature and is currently disabled by default.');
-          return null;
-        }
-        const gitRoot = resolveGitRootFromArcInfo();
-        if (!gitRoot || gitRoot.includes("Please select")) {
-          showWarningToast("Please select or clone an ARC first.");
-          return null;
-        }
-        if (!fs || !fs.existsSync(`./${gitRoot}`)) {
-          showWarningToast("ARC not found in workspace. Please clone it first.");
-          return null;
-        }
-
-        const folderModalEl = document.getElementById('folderModal');
-        const folderModal = folderModalEl && window.bootstrap?.Modal ? bootstrap.Modal.getInstance(folderModalEl) : null;
-        if (folderModal) folderModal.hide();
-
-        statusInfo = "";
-        const detailedInfo = document.getElementById("detailedStatus");
-        if (detailedInfo) detailedInfo.innerHTML = "";
-
-        return await runReadmePreviewFlow(gitRoot);
-      } catch (error) {
-        console.error('[ReadmeGen Modal] Error:', error);
-        showErrorToast('README preview failed: ' + (error.message || error));
-        updateInfo('❌ README preview failed: ' + (error.message || error), 0);
-        return null;
-      }
-    };
-
-    window.commitPushReadmesFromModal = async function() {
-      try {
-        const gitRoot = resolveGitRootFromArcInfo();
-        if (!gitRoot || gitRoot.includes("Please select")) {
-          showWarningToast("Please select or clone an ARC first.");
-          return;
-        }
-        if (!fs || !fs.existsSync(`./${gitRoot}`)) {
-          showWarningToast("ARC not found in workspace. Please clone it first.");
-          return;
-        }
-
-        const gitlabURL = document.getElementById('gitlabInfo').textContent;
-        const datahubtoken = document.getElementById('datahubToken').value;
-        if (!gitlabURL || !datahubtoken || gitlabURL === 'GitLab URL') {
-          showWarningToast('Please ensure ARC URL and token are set before pushing.');
-          return;
-        }
-
-        // Close folder modal, open status modal
-        const folderModal = bootstrap.Modal.getInstance(document.getElementById('folderModal'));
-        if (folderModal) folderModal.hide();
-        const statusModal = bootstrap.Modal.getOrCreateInstance(document.getElementById('statusModal'));
-        statusModal.show();
-
-        statusInfo = "";
-        const detailedInfo = document.getElementById("detailedStatus");
-        if (detailedInfo) detailedInfo.innerHTML = "";
-        updateInfo('⬆️ Committing and pushing README files...', 1);
-
-        await commitPush(
-          datahubtoken,
-          gitlabURL + '.git',
-          window.userId?.name || 'elab2arc',
-          window.userId?.commit_email || '',
-          gitRoot,
-          gitRoot + '/',
-          'N/A',
-          'Update README files',
-          gitRoot,
-          false,
-          0,
-          '',
-          'README.md',
-          '',
-          '',
-          0,
-          1,
-          null,
-          buildRepoFileUrl(gitlabURL, 'main', 'README.md')
-        );
-
-        updateInfo('✓ README files committed and pushed!', 100);
-        showToast('README files committed and pushed successfully!', 'success', 5000);
-      } catch (error) {
-        console.error('[ReadmeGen Commit] Error:', error);
-        showErrorToast('Commit failed: ' + (error.message || error));
-        updateInfo('❌ Commit failed: ' + (error.message || error), 0);
-      }
-    };
+    const syncAdvancedReadmeUI = (...args) => window.Elab2ArcReadmeUI?.syncAdvancedReadmeUI(...args);
 
     /**
      * Show a simple conversion notification
@@ -6632,233 +4621,14 @@ Generated by elab2ARC`
       statusInfo = "";
     }
 
-    // Load persisted conversion-*.json history from elab2arc-metadata/ folders inside the cloned ARC in memfs
-    function loadArcMetadataHistory(limit = 5) {
-      try {
-        const mfs = window.FS && window.FS.fs;
-        if (!mfs) return { arcName: '', arcWebUrl: '', records: [] };
-
-        // Resolve active ARC name from last conversion, targetPath input, or first ARC dir in memfs
-        let arcName = (window._lastConversionResult && window._lastConversionResult.arcName) || '';
-        if (!arcName) {
-          const tp = (document.getElementById('targetPath')?.value || '').replace(/^\/+/, '');
-          if (tp) arcName = tp.split('/')[0];
-        }
-        if (!arcName || !mfs.existsSync(`/${arcName}`)) {
-          try {
-            const roots = mfs.readdirSync('/');
-            arcName = roots.find(d => d && d !== '.git' && (mfs.existsSync(`/${d}/assays`) || mfs.existsSync(`/${d}/studies`))) || '';
-          } catch (_) { arcName = ''; }
-        }
-        if (!arcName) return { arcName: '', arcWebUrl: '', records: [] };
-
-        // Derive repo web URL for clickable metadata / commit links
-        const rawArcUrl = (document.getElementById('arcURL')?.value || document.getElementById('viewArcBtn')?.dataset?.url || '').trim();
-        const arcWebUrl = rawArcUrl
-          ? rawArcUrl.replace(/\.git$/, '').replace(/\/(-\/)?(tree|blob|commits?)\/.*$/, '').replace(/\/+$/, '')
-          : '';
-        const isGitHub = /^https?:\/\/(www\.)?github\.com\//i.test(arcWebUrl);
-
-        const records = [];
-        for (const section of ['assays', 'studies']) {
-          const sectionPath = `/${arcName}/${section}`;
-          if (!mfs.existsSync(sectionPath)) continue;
-          let folders = [];
-          try { folders = mfs.readdirSync(sectionPath); } catch (_) { continue; }
-          for (const folder of folders) {
-            const metaDir = `${sectionPath}/${folder}/elab2arc-metadata`;
-            if (!mfs.existsSync(metaDir)) continue;
-            let files = [];
-            try { files = mfs.readdirSync(metaDir); } catch (_) { continue; }
-            for (const fname of files) {
-              if (!/^conversion-.*\.json$/i.test(fname)) continue;
-              try {
-                const raw = mfs.readFileSync(`${metaDir}/${fname}`, 'utf8');
-                const meta = JSON.parse(raw);
-                const tsStr = meta?.timestamp?.end || meta?.timestamp?.start || '';
-                const tsMs = tsStr ? Date.parse(tsStr) : 0;
-                const folderRel = `${section}/${folder}`;
-                const fileRel = `${folderRel}/elab2arc-metadata/${fname}`;
-                const dirRel = `${folderRel}/elab2arc-metadata`;
-                records.push({
-                  source: 'arc-metadata',
-                  conversionId: meta.conversionId || fname,
-                  timestamp: Number.isFinite(tsMs) && tsMs > 0 ? tsMs : 0,
-                  duration: Number(meta?.timestamp?.duration) || 0,
-                  success: meta?.results?.status !== 'error' && meta?.results?.status !== 'failed',
-                  statusLabel: meta?.results?.status || 'success',
-                  arcName,
-                  folderRel,
-                  fileName: fname,
-                  experimentId: meta?.source?.elabftw?.experimentId || '',
-                  entryType: meta?.source?.elabftw?.type || 'experiment',
-                  title: meta?.source?.elabftw?.title || folder,
-                  author: meta?.source?.elabftw?.author || '',
-                  llmEnabled: Boolean(meta?.llm?.enabled),
-                  modelUsed: meta?.llm?.modelUsed || meta?.llm?.model || '',
-                  samplesExtracted: Number(meta?.results?.samplesExtracted) || 0,
-                  protocolsExtracted: Number(meta?.results?.protocolsExtracted) || 0,
-                  errors: Array.isArray(meta?.results?.errors) ? meta.results.errors : [],
-                  warnings: Array.isArray(meta?.results?.warnings) ? meta.results.warnings : [],
-                  isaPath: meta?.files?.isaPath || '',
-                  protocolPath: meta?.files?.protocolPath || '',
-                  fileWebUrl: arcWebUrl ? (isGitHub ? `${arcWebUrl}/blob/main/${fileRel}` : `${arcWebUrl}/-/blob/main/${fileRel}`) : '',
-                  dirWebUrl: arcWebUrl ? (isGitHub ? `${arcWebUrl}/tree/main/${dirRel}` : `${arcWebUrl}/-/tree/main/${dirRel}?ref_type=heads`) : '',
-                });
-              } catch (_) { /* ignore malformed metadata json */ }
-            }
-          }
-        }
-
-        records.sort((a, b) => b.timestamp - a.timestamp);
-        return { arcName, arcWebUrl, records: records.slice(0, limit) };
-      } catch (e) {
-        console.warn('[History] Could not read elab2arc-metadata from memfs:', e);
-        return { arcName: '', arcWebUrl: '', records: [] };
-      }
+    // Conversion Metadata History & Viewer UI (delegated to js/modules/metadata-history-ui.js)
+    if (window.Elab2ArcMetadataUI && typeof window.Elab2ArcMetadataUI.init === 'function') {
+      window.Elab2ArcMetadataUI.init({
+        deriveTraceChangesUrl,
+        getSessionHistory: () => conversionHistory
+      });
     }
-
-    // Render conversion history in the History tab (prefers persisted ARC elab2arc-metadata/*.json, falls back to in-session history)
-    function renderConversionHistory() {
-      const historyContainer = document.getElementById("conversionHistoryContainer");
-      if (!historyContainer) return;
-
-      const arcHist = loadArcMetadataHistory(5);
-
-      if (arcHist.records.length > 0) {
-        const traceUrl = deriveTraceChangesUrl(arcHist.arcWebUrl);
-        let historyHTML = `
-          <div class="d-flex justify-content-between align-items-center mb-2 small text-muted">
-            <span>Loaded from <code>${escapeSyncHtml(arcHist.arcName)}/.../elab2arc-metadata/</code> (last ${arcHist.records.length})</span>
-            ${traceUrl ? `<a href="${escapeSyncHtml(traceUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-outline-primary btn-sm py-0 px-2"><i class="bi bi-clock-history"></i> Trace Changes</a>` : ''}
-          </div>
-          <div class="accordion" id="historyAccordion">
-        `;
-
-        arcHist.records.forEach((rec, idx) => {
-          const formattedDate = rec.timestamp
-            ? new Date(rec.timestamp).toLocaleString('en-US', {
-                year: 'numeric', month: 'short', day: 'numeric',
-                hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
-              })
-            : 'Unknown time';
-          const durationSeconds = Math.floor((rec.duration || 0) / 1000);
-          const minutes = Math.floor(durationSeconds / 60);
-          const seconds = durationSeconds % 60;
-          const durationStr = minutes > 0 ? `${minutes}m ${seconds}s` : `${seconds}s`;
-          const statusColor = rec.success ? '#28a745' : '#dc3545';
-          const statusIcon = rec.success ? '✓' : '✗';
-          const statusText = rec.success ? 'Success' : 'Failed';
-          const llmBadge = rec.llmEnabled
-            ? `<span class="badge bg-info text-dark">${escapeSyncHtml(rec.modelUsed || 'LLM')}</span>`
-            : `<span class="badge bg-light text-dark border">Deterministic</span>`;
-
-          historyHTML += `
-            <div class="card mb-2">
-              <div class="card-header" id="historyHeading${idx}">
-                <div class="d-flex justify-content-between align-items-center flex-wrap gap-1">
-                  <div>
-                    <button class="btn btn-link text-start text-decoration-none p-0" type="button" data-bs-toggle="collapse"
-                            data-bs-target="#historyCollapse${idx}" aria-expanded="false" aria-controls="historyCollapse${idx}">
-                      <span style="color: ${statusColor}; font-weight: bold; font-size: 1.1em;">${statusIcon}</span>
-                      <strong>${escapeSyncHtml(formattedDate)}</strong>
-                      <span class="ms-1 text-dark">${escapeSyncHtml(rec.title)}${rec.experimentId ? ` (#${escapeSyncHtml(String(rec.experimentId))})` : ''}</span>
-                    </button>
-                  </div>
-                  <div class="text-end d-flex align-items-center gap-1 flex-wrap">
-                    ${llmBadge}
-                    <span class="badge bg-secondary">${escapeSyncHtml(durationStr)}</span>
-                    <span class="badge" style="background-color: ${statusColor};">${statusText}</span>
-                  </div>
-                </div>
-                <div class="small text-muted mt-1">
-                  Folder: <code>${escapeSyncHtml(rec.folderRel)}</code>
-                  ${rec.samplesExtracted || rec.protocolsExtracted ? ` · ${rec.samplesExtracted} samples, ${rec.protocolsExtracted} protocols` : ''}
-                </div>
-              </div>
-              <div id="historyCollapse${idx}" class="collapse" aria-labelledby="historyHeading${idx}" data-bs-parent="#historyAccordion">
-                <div class="card-body small">
-                  <div><strong>Metadata JSON:</strong> <code>${escapeSyncHtml(rec.fileName)}</code>
-                    ${rec.fileWebUrl ? ` <a href="${escapeSyncHtml(rec.fileWebUrl)}" target="_blank" rel="noopener noreferrer" class="ms-2">View JSON</a>` : ''}
-                    ${rec.dirWebUrl ? ` · <a href="${escapeSyncHtml(rec.dirWebUrl)}" target="_blank" rel="noopener noreferrer">Browse elab2arc-metadata/</a>` : ''}
-                  </div>
-                  ${rec.author ? `<div><strong>Author:</strong> ${escapeSyncHtml(rec.author)}</div>` : ''}
-                  ${rec.isaPath ? `<div><strong>ISA file:</strong> <code>${escapeSyncHtml(rec.isaPath)}</code></div>` : ''}
-                  ${rec.protocolPath ? `<div><strong>Protocol:</strong> <code>${escapeSyncHtml(rec.protocolPath)}</code></div>` : ''}
-                  ${rec.warnings.length ? `<div class="text-warning mt-1"><strong>Warnings:</strong> ${escapeSyncHtml(rec.warnings.join('; '))}</div>` : ''}
-                  ${rec.errors.length ? `<div class="text-danger mt-1"><strong>Errors:</strong> ${escapeSyncHtml(rec.errors.join('; '))}</div>` : ''}
-                </div>
-              </div>
-            </div>
-          `;
-        });
-
-        historyHTML += '</div>';
-        historyContainer.innerHTML = historyHTML;
-        return;
-      }
-
-      // Fallback: in-session conversionHistory when no cloned ARC metadata is in memfs yet
-      if (conversionHistory.length === 0) {
-        historyContainer.innerHTML = '<p class="text-muted text-center py-4">No conversion history yet. Convert or clone an ARC to load the last 5 records from <code>elab2arc-metadata/</code>.</p>';
-        return;
-      }
-
-      let historyHTML = '<div class="accordion" id="historyAccordion">';
-      for (let i = conversionHistory.length - 1; i >= 0; i--) {
-        const entry = conversionHistory[i];
-        const date = new Date(entry.timestamp);
-        const formattedDate = date.toLocaleString('en-US', {
-          year: 'numeric', month: 'short', day: 'numeric',
-          hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
-        });
-        const durationSeconds = Math.floor(entry.duration / 1000);
-        const minutes = Math.floor(durationSeconds / 60);
-        const seconds = durationSeconds % 60;
-        const durationStr = minutes > 0 ? `${minutes}m ${seconds}s` : `${seconds}s`;
-        const statusColor = entry.success ? '#28a745' : '#dc3545';
-        const statusIcon = entry.success ? '✓' : '✗';
-        const statusText = entry.success ? 'Success' : 'Failed';
-
-        historyHTML += `
-          <div class="card mb-2">
-            <div class="card-header" id="historyHeading${i}">
-              <div class="d-flex justify-content-between align-items-center">
-                <div>
-                  <button class="btn btn-link text-start text-decoration-none p-0" type="button" data-bs-toggle="collapse"
-                          data-bs-target="#historyCollapse${i}" aria-expanded="false" aria-controls="historyCollapse${i}">
-                    <span style="color: ${statusColor}; font-weight: bold; font-size: 1.1em;">${statusIcon}</span>
-                    <strong>${formattedDate}</strong>
-                  </button>
-                </div>
-                <div class="text-end">
-                  <span class="badge bg-primary">${entry.entryCount} entries</span>
-                  <span class="badge bg-secondary">${durationStr}</span>
-                  <span class="badge" style="background-color: ${statusColor};">${statusText}</span>
-                </div>
-              </div>
-              ${entry.arcName ? `<div class="small text-muted mt-1">ARC: ${escapeSyncHtml(entry.arcName)}</div>` : ''}
-            </div>
-            <div id="historyCollapse${i}" class="collapse" aria-labelledby="historyHeading${i}" data-bs-parent="#historyAccordion">
-              <div class="card-body">
-                <div style="max-height: 400px; overflow-y: auto; background-color: #f8f9fa; border: 1px solid #dee2e6; border-radius: 4px; padding: 10px;">
-                  ${entry.statusHTML}
-                </div>
-              </div>
-            </div>
-          </div>
-        `;
-      }
-      historyHTML += '</div>';
-      historyContainer.innerHTML = historyHTML;
-    }
-
-    // Refresh History (Last 5) from ARC elab2arc-metadata/*.json whenever the tab is opened
-    document.getElementById('history-tab')?.addEventListener('shown.bs.tab', function () {
-      renderConversionHistory();
-    });
-    window.renderConversionHistory = renderConversionHistory;
-    window.loadArcMetadataHistory = loadArcMetadataHistory;
+    const renderConversionHistory = () => window.Elab2ArcMetadataUI?.renderConversionHistory();
 
 
     /**
@@ -6929,65 +4699,6 @@ Generated by elab2ARC`
         instance
       };
     }
-    const PATH_CONFIG = {
-      default: {
-        baseDir: 'assays',
-        baseDir2: "assays",
-        subDirs: {
-          protocols: 'protocols',
-          datasets: 'dataset'
-        },
-        slash: "/",
-        createNewStructure: true,
-        generateISA: true
-      },
-      studies: {
-        baseDir: 'studies',
-        baseDir2: "",
-        subDirs: {
-          protocols: 'protocols',
-          resources: 'resources'
-        },
-        slash: "",
-        createNewStructure: true,
-        generateISA: false
-      },
-      existing_study: {
-        baseDir: 'studies',
-        baseDir2: "",
-        subDirs: {
-          protocols: 'protocols',
-          resources: 'resources'
-        },
-        slash: "",
-        createNewStructure: false,
-        generateISA: false,
-        useExistingStructure: true
-      },
-      existing_assay: {
-        baseDir: 'assays',
-        baseDir2: "assays",
-        subDirs: {
-          protocols: 'protocols',
-          datasets: 'dataset'
-        },
-        slash: "/",
-        createNewStructure: false,
-        generateISA: false,
-        useExistingStructure: true
-      },
-      new_assay_in_assays: {
-        baseDir: 'assays',
-        baseDir2: "assays",
-        subDirs: {
-          protocols: 'protocols',
-          datasets: 'dataset'
-        },
-        slash: "/",
-        createNewStructure: true,
-        generateISA: true
-      }
-    };
 
     async function createAssay(assayId, targetPath, useExistingStructure, subDirs, gitRoot) {
       console.log(`createAssay called with: assayId=${assayId}, targetPath=${targetPath}, useExisting=${useExistingStructure}`);
@@ -7053,84 +4764,6 @@ Generated by elab2ARC`
       }
     }
 
-    function getDirectoryStructure(gitSubfolder = '') {
-      // Clean and analyze the path
-      const normalizedPath = gitSubfolder.replace(/^\.\//, '').replace(/\/$/, '').trim();
-      const pathParts = normalizedPath.split('/').filter(p => p);
-
-      console.log('getDirectoryStructure analysis:', { originalPath: gitSubfolder, normalizedPath, pathParts });
-
-      if (pathParts.length === 0) {
-        // Root level - create new assay
-        console.log('Selected: Root level - new assay');
-        return PATH_CONFIG.default;
-      }
-
-      if (pathParts.length === 1) {
-        // /arc_name/ - ARC root, create new assay
-        console.log('Selected: ARC root level - new assay');
-        return PATH_CONFIG.default;
-      }
-
-      // Check for studies and assays at the correct level (accounting for ARC name)
-      const relevantLevel = pathParts.length >= 2 ? pathParts[1] : pathParts[0];
-
-      if (relevantLevel.toLowerCase() === 'studies') {
-        if (pathParts.length === 2) {
-          // /arc_name/studies/ - create new study
-          console.log('Selected: Studies directory - new study');
-          return PATH_CONFIG.studies;
-        } else if (pathParts.length === 3) {
-          // /arc_name/studies/specific-study/ - load into existing study
-          console.log('Selected: Specific study - existing study');
-          return PATH_CONFIG.existing_study;
-        }
-        // Too deep or invalid - fallback to studies
-        console.warn('Invalid studies path, falling back to new study');
-        return PATH_CONFIG.studies;
-      }
-
-      if (relevantLevel.toLowerCase() === 'assays') {
-        if (pathParts.length === 2) {
-          // /arc_name/assays/ - create new assay in assays directory
-          console.log('Selected: Assays directory - new assay in assays');
-          return PATH_CONFIG.new_assay_in_assays;
-        } else if (pathParts.length === 3) {
-          // /arc_name/assays/specific-assay/ - load into existing assay
-          console.log('Selected: Specific assay - existing assay');
-          return PATH_CONFIG.existing_assay;
-        }
-        // Too deep or invalid - fallback to new assay in assays
-        console.warn('Invalid assays path, falling back to new assay in assays');
-        return PATH_CONFIG.new_assay_in_assays;
-      }
-
-      // Handle legacy paths without ARC name (for backward compatibility)
-      if (pathParts[0].toLowerCase() === 'studies') {
-        if (pathParts.length === 1) {
-          console.log('Selected: Legacy studies directory - new study');
-          return PATH_CONFIG.studies;
-        } else if (pathParts.length === 2) {
-          console.log('Selected: Legacy specific study - existing study');
-          return PATH_CONFIG.existing_study;
-        }
-      }
-
-      if (pathParts[0].toLowerCase() === 'assays') {
-        if (pathParts.length === 1) {
-          console.log('Selected: Legacy assays directory - new assay in assays');
-          return PATH_CONFIG.new_assay_in_assays;
-        } else if (pathParts.length === 2) {
-          console.log('Selected: Legacy specific assay - existing assay');
-          return PATH_CONFIG.existing_assay;
-        }
-      }
-
-      // Other paths - fallback to default (root assay)
-      console.warn('Non-standard path, falling back to default assay structure');
-      return PATH_CONFIG.default;
-    }
-
     function generateProtocolFilename(elabid, title) {
       return window.Elab2ArcFsService.generateProtocolFilename(elabid, title);
     }
@@ -7147,17 +4780,6 @@ Generated by elab2ARC`
       const migrated = window.Elab2ArcFsService.migrateOldFilenames(fs, datasetPath, uploads);
       if (migrated.length > 0) {
         console.log(`Migrated ${migrated.length} file(s) to new naming scheme`);
-      }
-    }
-
-    async function isFileTrackedByGit(gitRoot, filePath) {
-      try {
-        const relativePath = filePath.replace(gitRoot, '').replace(/^\//, '');
-        const matrix = await git.statusMatrix({ fs, dir: gitRoot, filepaths: [relativePath] });
-        return Boolean(matrix && matrix.length > 0 && matrix[0][1] === 1);
-      } catch (error) {
-        console.warn(`Error checking git status for ${filePath}:`, error);
-        return false;
       }
     }
 
@@ -7182,230 +4804,16 @@ Generated by elab2ARC`
       return window.Elab2ArcFsService.entryTargetInArc(targetPath, arcDir, title);
     }
 
-    async function processExperiment(completedEntries, totalEntries, elabid, params, res, users, datahubURL, arcDir, instance, entryType, investigation = null) {
-      // Calculate base progress for this experiment (0-90%, leaving 90-100% for final git push)
-      const baseProgress = (completedEntries / totalEntries) * 90;
-      updateInfo(`Processing entry ${completedEntries + 1}/${totalEntries}: <b>${elabid}</b>`, baseProgress);
-
-      const assayId = formatAssayId(res.title);
-      const user = users.find(e => e.fullname === res.fullname);
-      const email = user?.email || '';
-
-      // Process protocol HTML
-      // eLabFTW returns body: null (not "") for an experiment with no content —
-      // fall back to '' so an empty entry produces an empty protocol instead of
-      // crashing the whole batch on protocol.replace() below.
-      let protocol = window.elabEditedBodies[elabid] || res.body || '';
-      const elabWWW = params.instance.replace("api/v2/", "");
-      const elabBase = instance.replace("api/v2/", "");
-      protocol = stripDownloadPhp(protocol);
-      const cleanedRawProtocolBody = protocol;
-      protocol = protocol.replaceAll('<a href="experiments.php?', `<a target="_blank" href="${elabBase}experiments.php?`);
-      protocol = protocol.replaceAll('<a href="database.php?', `<a target="_blank" href="${elabBase}database.php?`);
-      const protocolHTML = protocol;
-
-      // Convert to markdown
-      let markdown = turndownService.turndown(protocol);
-
-      // Add extra_fields as markdown table if they exist (GitHub issue #29)
-      const extraFieldsMarkdown = await Elab2ArcExtraFields.formatAsMarkdown(res.metadata_decoded, instance, params.elabtoken);
-      if (extraFieldsMarkdown) {
-        markdown += extraFieldsMarkdown;
-      }
-
-      // Get target path from input field and derive all paths from it
-      const targetPathInput = document.getElementById("targetPath");
-      let targetPath = targetPathInput ? targetPathInput.value.trim() : "";
-
-      // If targetPath is empty, auto-fill it from arcDir selection
-      if (!targetPath && arcDir) {
-        // Default to assays folder for the selected ARC
-        targetPath = `${arcDir}/assays`;
-        console.log("Attempting to auto-fill target path:", targetPath);
-        console.log("targetPathInput element:", targetPathInput);
-
-        if (targetPathInput) {
-          console.log("Setting targetPath input value to:", targetPath);
-          targetPathInput.value = targetPath;
-          targetPathInput.classList.add("is-valid");
-          console.log("Input value after setting:", targetPathInput.value);
-        } else {
-          console.error("targetPath input element not found!");
-        }
-        console.log("Auto-filled target path from arcDir:", targetPath);
-      }
-
-      console.log("Target path from input:", targetPath);
-
-      // Derive git info for links and operations
-      const gitName = datahubURL.slice(0, -4);
-      const gitShortName = gitName.split("/").slice(-1)[0];
-
-      // Derive gitRoot from target path if available, otherwise from arcDir
-      const gitRoot = gitRootForTarget(targetPath, arcDir);
-
-      console.log("Calculated gitRoot:", gitRoot, "from targetPath:", targetPath, "or arcDir:", arcDir);
-
-      // Determine final paths based on target path
-      let protocolPath, datasetPath, isStudy;
-      const { baseAssayPath, useExistingStructure } = resolveEntryBasePath(targetPath, arcDir, assayId);
-
-      // Determine if this is a study or assay based on the path
-      isStudy = baseAssayPath.toLowerCase().includes('/studies/');
-
-      // Set correct subdirectories based on whether it's a study or assay
-      // Studies: protocols + resources (no dataset)
-      // Assays: protocols + dataset (no resources)
-      const dataFolderName = isStudy ? "resources" : "dataset";
-      const standardSubDirs = { protocols: "protocols", datasets: dataFolderName };
-
-      // Standard subdirectories
-      protocolPath = memfsPathJoin(baseAssayPath, "protocols");
-      datasetPath = memfsPathJoin(baseAssayPath, dataFolderName);
-
-      console.log(`Final paths: base=${baseAssayPath}, protocols=${protocolPath}, data=${datasetPath}, useExisting=${useExistingStructure}, isStudy=${isStudy}`);
-
-      // Create required directories using simplified approach
-      await createAssay(assayId, baseAssayPath, useExistingStructure, standardSubDirs, gitRoot);
-
-      // Generate ISA file for new structures only (not for existing ones)
-      // DEPRECATED: Old fullAssay2() method removed - Issue #36 fix
-      // The new ISA generation method (generateIsaAssayElab2arcWithDatamap/generateIsaStudy)
-      // is now the single source of truth for ISA file generation (see lines 3098-3115)
-      if (!useExistingStructure) {
-        // await fullAssay2(...) - REMOVED: Was causing duplicate isa.assay.xlsx files
-
-        const progressStep1 = baseProgress + (1 / totalEntries) * 90 * 0.3;
-        const isaFileName = isStudy ? 'isa.study.xlsx' : 'isa.assay.xlsx';
-        const isaTypeLabel = isStudy ? 'study' : 'assay';
-        updateInfo(`${isaFileName} has been updated at <b>${assayId}</b>`, progressStep1);
-
-        // Calculate git path for ISA file based on the baseAssayPath
-        const relativeAssayPath = baseAssayPath.replace(gitRoot, "");
-        const isaPath = `${relativeAssayPath}/${isaFileName}`;
-
-        try {
-          await git.add({ fs, dir: gitRoot, filepath: isaPath });
-          console.log(`Added ISA file to git: ${isaPath}`);
-        } catch (error) {
-          console.warn(`Could not add ISA file to git: ${isaPath}`, error);
-        }
-      } else {
-        const targetName = baseAssayPath.split('/').pop();
-        const structureType = targetPath && targetPath.includes('/studies/') ? 'study' : 'assay';
-        const progressStep1 = baseProgress + (1 / totalEntries) * 90 * 0.3;
-        updateInfo(`No isa.assay.xlsx generated - ${useExistingStructure ? 'adding to existing' : 'creating new'} ${structureType}: <b>${targetName}</b>`, progressStep1);
-      }
-      // Write isa.assay.xlsx
-
-      // Generate protocol filename
-      const protocolFilename = generateProtocolFilename(elabid, res.title);
-      let currIsaSnapshot = null;
-      let prevSyncRecord = null;
-      let mdStatus = 'new';
-      let jsonStatus = 'none';
-      let jsonDiff = null;
-      let jsonRelPath = '';
-      let jsonBaselinePath = '';
-      let isaStatus = 'none';
-      let isaDiff = null;
-      let isaRelPath = '';
-      let isaBaselinePath = '';
-      let lastAgentTrace = null;
-      if (window.Elab2ArcSync && typeof window.Elab2ArcSync.readRecord === 'function') {
-        try {
-          const targetRelDir = toRepoRelPath(gitRoot, baseAssayPath);
-          prevSyncRecord = await window.Elab2ArcSync.readRecord(fs, gitRoot, params.instance, entryType, elabid, targetRelDir);
-        } catch (_) {}
-      }
-
-      // Status HTML
-      let statusHTML = `
-          <table class="table table-striped table-hover mb-0">
-            <thead>
-              <tr>
-                <th>eLabFTW Experiment ${escapeSyncHtml(elabid)}</th>
-                <th>ARC files updated</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td id="protocolHTML" data-label="eLabFTW Experiment ${escapeSyncHtml(elabid)}">${sanitizeProtocolHtml(protocolHTML)}</td>
-                <td data-label="ARC files updated">
-                  ARC file path is ${escapeSyncHtml(protocolPath)}/${escapeSyncHtml(protocolFilename)}
-                  <br>
-                  <a href="${escapeSyncHtml(buildRepoFileUrl(gitName, mainOrMaster, baseAssayPath.replace(gitRoot, "") + '/protocols/' + protocolFilename))}" target="_blank">Click to check the file</a>
-                </td>
-              </tr>
-        `;
-
-      // Process uploads
-      [statusHTML, markdown] = await processUploadsAndReplaceUrls(
-        res.uploads,
-        baseAssayPath,
-        gitRoot,
-        assayId,
-        datahubURL,
-        params,
-        baseProgress,
-        totalEntries,
-        statusHTML,
-        markdown,
-        protocolHTML,
-        elabid,
-        res,
-        entryType
-      );
-
-      // Finalize HTML and append as a self-contained entry card (no innerHTML += clobbering)
-      statusHTML += "</tbody></table>";
-      statusHTML = statusHTML.replaceAll("<img", "<img class='img-fluid'");
-      let entryDiffSlot = null;
-      if (filesChanged) {
-        if (typeof document !== 'undefined' && typeof document.createElement === 'function' && typeof filesChanged.appendChild === 'function') {
-          const cardEl = document.createElement('div');
-          cardEl.className = 'border rounded p-2 mb-2 bg-white text-start';
-          cardEl.innerHTML = statusHTML;
-          entryDiffSlot = document.createElement('div');
-          entryDiffSlot.className = 'entry-diff-slot';
-          cardEl.appendChild(entryDiffSlot);
-          filesChanged.appendChild(cardEl);
-        } else if (typeof filesChanged.insertAdjacentHTML === 'function') {
-          filesChanged.insertAdjacentHTML('beforeend', statusHTML);
-        } else {
-          filesChanged.innerHTML = (filesChanged.innerHTML || '') + statusHTML;
-        }
-      }
-
-      // Calculate relative paths for git operations and compare .md with HEAD (including rename/retarget fallback)
-      const protocolMdPath = memfsPathJoin(protocolPath, protocolFilename);
-      const relativeProtocolPath = toRepoRelPath(gitRoot, protocolMdPath);
-      const mdBaseline = await window.Elab2ArcFsService.resolveHeadBaseline({
-        fs,
-        git,
-        gitRoot,
-        targetRelPath: relativeProtocolPath,
-        prevSyncRecord,
-        fallbackSubdir: 'protocols',
-        fallbackPattern: new RegExp(`_${elabid}_.*\\.elab2arc\\.md$`)
-      });
-      mdStatus = window.Elab2ArcFsService.classifyTextAgainstHead({
-        baseline: mdBaseline,
-        nextText: markdown
-      }).status;
-
-      // Write markdown files
-      await fs.promises.writeFile(protocolMdPath, markdown);
-      await git.add({ fs, dir: gitRoot, filepath: relativeProtocolPath });
-
-      // Generate experiment folder name for readme documentation
-      const experimentFolderName = generateExperimentFolderName(elabid, res.title);
-
-      // Create comprehensive readme with conversion documentation
-      const readmeContent = `# ${isStudy ? 'Resources' : 'Dataset'}
+    function buildEntryDatasetReadme({ isStudy, elabid, res, params, assayId, datahubURL, dataFolderName, experimentFolderName, protocolFilename }) {
+      const folderTitle = isStudy ? 'Resources' : 'Dataset';
+      const folderLower = isStudy ? 'resources' : 'dataset';
+      const filesDesc = res.uploads && res.uploads.length > 0
+        ? `This folder contains ${res.uploads.length} file(s) uploaded in the original eLabFTW experiment.`
+        : 'No files were uploaded in the original eLabFTW experiment.';
+      return `# ${folderTitle}
 
 ## Overview
-This ${isStudy ? 'resources' : 'dataset'} folder contains files converted from eLabFTW experiment.
+This ${folderLower} folder contains files converted from eLabFTW experiment.
 
 ## Source Information
 - **eLabFTW Experiment ID**: ${elabid}
@@ -7435,9 +4843,7 @@ The experimental protocol can be found in:
 \`protocols/${protocolFilename}\`
 
 ## Data Files
-${res.uploads && res.uploads.length > 0 ?
-`This folder contains ${res.uploads.length} file(s) uploaded in the original eLabFTW experiment.` :
-'No files were uploaded in the original eLabFTW experiment.'}
+${filesDesc}
 
 ## Notes
 - All file references in the protocol markdown have been updated to point to their new locations in this ARC
@@ -7447,82 +4853,464 @@ ${res.uploads && res.uploads.length > 0 ?
 ---
 *Generated by [elab2ARC](https://github.com/nfdi4plants/elab2arc)*
 `;
+    }
 
-      const readmePath = memfsPathJoin(datasetPath, 'README.elab2arc.md');
-      await fs.promises.writeFile(readmePath, readmeContent);
+    /**
+     * Stage 1 of processExperiment: prepare protocol HTML/Markdown, create ARC folders,
+     * download/rewrite uploads, render status card, and write protocol .md + README.elab2arc.md.
+     */
+    async function prepareExperimentProtocolAndFiles({ totalEntries, elabid, params, res, datahubURL, arcDir, instance, entryType, assayId, baseProgress }) {
+      // eLabFTW returns body: null for an empty entry — fall back to '' before string operations
+      let protocol = window.elabEditedBodies[elabid] || res.body || '';
+      const elabBase = instance.replace("api/v2/", "");
+      protocol = stripDownloadPhp(protocol);
+      const cleanedRawProtocolBody = protocol;
+      protocol = protocol.replaceAll('<a href="experiments.php?', `<a target="_blank" href="${elabBase}experiments.php?`);
+      protocol = protocol.replaceAll('<a href="database.php?', `<a target="_blank" href="${elabBase}database.php?`);
+      const protocolHTML = protocol;
 
-      // Not staged here with a plain git.add: this file lives under dataset/,
-      // so .gitattributes tracks it via LFS. It's left for commitPush's
-      // gitAddAll(gitRoot, lfsCtx) sweep to stage, which routes anything
-      // under dataset/ through GitLFSService so it becomes a real LFS
-      // pointer instead of a plain blob (see git-lfs-service.js).
+      let markdown = turndownService.turndown(protocol);
+      const extraFieldsMarkdown = await Elab2ArcExtraFields.formatAsMarkdown(res.metadata_decoded, instance, params.elabtoken);
+      if (extraFieldsMarkdown) markdown += extraFieldsMarkdown;
 
-      // ========== METADATA TRACKING: Initialize conversion metadata (BEFORE try block for scope) ==========
+      const targetPathInput = document.getElementById("targetPath");
+      let targetPath = targetPathInput ? targetPathInput.value.trim() : "";
+      if (!targetPath && arcDir) {
+        targetPath = `${arcDir}/assays`;
+        if (targetPathInput) {
+          targetPathInput.value = targetPath;
+          targetPathInput.classList.add("is-valid");
+        }
+      }
+
+      const gitName = datahubURL.slice(0, -4);
+      const gitRoot = gitRootForTarget(targetPath, arcDir);
+      const { baseAssayPath, useExistingStructure } = resolveEntryBasePath(targetPath, arcDir, assayId);
+      const isStudy = baseAssayPath.toLowerCase().includes('/studies/');
+      const dataFolderName = isStudy ? "resources" : "dataset";
+      const protocolPath = memfsPathJoin(baseAssayPath, "protocols");
+      const datasetPath = memfsPathJoin(baseAssayPath, dataFolderName);
+
+      await createAssay(assayId, baseAssayPath, useExistingStructure, { protocols: "protocols", datasets: dataFolderName }, gitRoot);
+
+      const progressStep1 = baseProgress + (1 / totalEntries) * 90 * 0.3;
+      if (!useExistingStructure) {
+        const isaFileName = isStudy ? 'isa.study.xlsx' : 'isa.assay.xlsx';
+        updateInfo(`${isaFileName} has been updated at <b>${assayId}</b>`, progressStep1);
+        const isaPath = `${baseAssayPath.replace(gitRoot, "")}/${isaFileName}`;
+        try { await git.add({ fs, dir: gitRoot, filepath: isaPath }); } catch (error) {
+          console.warn(`Could not add ISA file to git: ${isaPath}`, error);
+        }
+      } else {
+        const targetName = baseAssayPath.split('/').pop();
+        const structureType = targetPath && targetPath.includes('/studies/') ? 'study' : 'assay';
+        updateInfo(`No isa.assay.xlsx generated - adding to existing ${structureType}: <b>${targetName}</b>`, progressStep1);
+      }
+
+      const protocolFilename = generateProtocolFilename(elabid, res.title);
+      let prevSyncRecord = null;
+      if (window.Elab2ArcSync && typeof window.Elab2ArcSync.readRecord === 'function') {
+        try {
+          prevSyncRecord = await window.Elab2ArcSync.readRecord(fs, gitRoot, params.instance, entryType, elabid, toRepoRelPath(gitRoot, baseAssayPath));
+        } catch (_) {}
+      }
+
+      let statusHTML = `
+          <table class="table table-striped table-hover mb-0">
+            <thead><tr><th>eLabFTW Experiment ${escapeSyncHtml(elabid)}</th><th>ARC files updated</th></tr></thead>
+            <tbody>
+              <tr>
+                <td id="protocolHTML" data-label="eLabFTW Experiment ${escapeSyncHtml(elabid)}">${sanitizeProtocolHtml(protocolHTML)}</td>
+                <td data-label="ARC files updated">
+                  ARC file path is ${escapeSyncHtml(protocolPath)}/${escapeSyncHtml(protocolFilename)}<br>
+                  <a href="${escapeSyncHtml(buildRepoFileUrl(gitName, mainOrMaster, baseAssayPath.replace(gitRoot, "") + '/protocols/' + protocolFilename))}" target="_blank">Click to check the file</a>
+                </td>
+              </tr>`;
+
+      [statusHTML, markdown] = await processUploadsAndReplaceUrls(
+        res.uploads, baseAssayPath, gitRoot, assayId, datahubURL, params,
+        baseProgress, totalEntries, statusHTML, markdown, protocolHTML, elabid, res, entryType
+      );
+      statusHTML = (statusHTML + "</tbody></table>").replaceAll("<img", "<img class='img-fluid'");
+
+      let entryDiffSlot = null;
+      if (filesChanged) {
+        if (typeof document !== 'undefined' && typeof document.createElement === 'function' && typeof filesChanged.appendChild === 'function') {
+          const cardEl = document.createElement('div');
+          cardEl.className = 'border rounded p-2 mb-2 bg-white text-start';
+          cardEl.innerHTML = statusHTML;
+          entryDiffSlot = document.createElement('div');
+          entryDiffSlot.className = 'entry-diff-slot';
+          cardEl.appendChild(entryDiffSlot);
+          filesChanged.appendChild(cardEl);
+        } else if (typeof filesChanged.insertAdjacentHTML === 'function') {
+          filesChanged.insertAdjacentHTML('beforeend', statusHTML);
+        } else {
+          filesChanged.innerHTML = (filesChanged.innerHTML || '') + statusHTML;
+        }
+      }
+
+      const protocolMdPath = memfsPathJoin(protocolPath, protocolFilename);
+      const relativeProtocolPath = toRepoRelPath(gitRoot, protocolMdPath);
+      const mdBaseline = await window.Elab2ArcFsService.resolveHeadBaseline({
+        fs, git, gitRoot, targetRelPath: relativeProtocolPath, prevSyncRecord,
+        fallbackSubdir: 'protocols', fallbackPattern: new RegExp(`_${elabid}_.*\\.elab2arc\\.md$`)
+      });
+      const mdStatus = window.Elab2ArcFsService.classifyTextAgainstHead({ baseline: mdBaseline, nextText: markdown }).status;
+
+      await fs.promises.writeFile(protocolMdPath, markdown);
+      await git.add({ fs, dir: gitRoot, filepath: relativeProtocolPath });
+
+      // Left unstaged here so commitPush's gitAddAll(gitRoot, lfsCtx) routes dataset/ via GitLFSService
+      const experimentFolderName = generateExperimentFolderName(elabid, res.title);
+      const readmeContent = buildEntryDatasetReadme({ isStudy, elabid, res, params, assayId, datahubURL, dataFolderName, experimentFolderName, protocolFilename });
+      await fs.promises.writeFile(memfsPathJoin(datasetPath, 'README.elab2arc.md'), readmeContent);
+
+      return {
+        markdown, cleanedRawProtocolBody, gitName, gitRoot, baseAssayPath, useExistingStructure,
+        isStudy, dataFolderName, protocolPath, datasetPath, protocolFilename, prevSyncRecord, mdStatus, entryDiffSlot
+      };
+    }
+
+    /**
+     * Stage 2b of processExperiment: cache normalized LLM data, capture & save graph PNG
+     * (immediately releasing base64 RAM), save .elab2arc.json (classified vs HEAD), and save .graph.html.
+     */
+    async function persistExperimentLlmArtifacts({
+      llmData, previewCacheKey, baseAssayPath, gitRoot, protocolFilename, prevSyncRecord,
+      elabid, assayId, res, baseProgress, entryType, entryInstance, entryContentHash
+    }) {
+      const normalizedData = normalizeAndCacheLLMData(llmData, previewCacheKey, assayId, res.title, {
+        entryType, instance: entryInstance, contentHash: entryContentHash
+      });
+
+      const hasCachedPng = Boolean(window._previewLLMCache?.[previewCacheKey]?.pngDataUrl);
+      if (!hasCachedPng) {
+        updateInfo(`📸 Capturing protocol graph for: <b>${assayId}</b>`, baseProgress + 0.45);
+        await renderLLMGraphAndCapturePNG(normalizedData, previewCacheKey, 'llmGraphCaptureContainer', false);
+      } else {
+        console.log('[ISA Gen] Using pre-captured graph PNG from cache for', previewCacheKey);
+      }
+      updateInfo(`✓ Extracted ${normalizedData.protocols?.length || 0} protocol step(s) for: <b>${assayId}</b>`, baseProgress + 0.5);
+
+      let jsonStatus = 'none';
+      let jsonDiff = null;
+      let jsonRelPath = '';
+      let jsonBaselinePath = '';
+      const protoFolderPath = memfsPathJoin(baseAssayPath, 'protocols');
+      const jsonFilename = protocolFilename.replace('.md', '.json');
+
+      try {
+        if (!fs.existsSync(protoFolderPath)) fs.mkdirSync(protoFolderPath, { recursive: true });
+        const elab2arcJsonPath = memfsPathJoin(protoFolderPath, jsonFilename);
+        jsonRelPath = toRepoRelPath(gitRoot, elab2arcJsonPath);
+
+        const jsonBaseline = await window.Elab2ArcFsService.resolveHeadBaseline({
+          fs, git, gitRoot, targetRelPath: jsonRelPath, prevSyncRecord,
+          fallbackSubdir: 'protocols', fallbackPattern: new RegExp(`_${elabid}_.*\\.elab2arc\\.json$`)
+        });
+        const jsonClassified = window.Elab2ArcFsService.classifyJsonAgainstHead({
+          baseline: jsonBaseline, nextJson: normalizedData, diffJson: window.Elab2ArcSync?.diffJson
+        });
+        jsonStatus = jsonClassified.status;
+        jsonDiff = jsonClassified.diff;
+        jsonBaselinePath = jsonClassified.baselinePath;
+
+        await fs.promises.writeFile(elab2arcJsonPath, JSON.stringify(normalizedData, null, 2));
+        try {
+          await fs.promises.access(elab2arcJsonPath);
+          await git.add({ fs, dir: gitRoot, filepath: jsonRelPath });
+        } catch (gitError) {
+          console.error(`[ISA Gen] Error adding ${jsonFilename} to git:`, gitError);
+        }
+
+        const cacheEntry = window._previewLLMCache?.[previewCacheKey];
+        if (cacheEntry && cacheEntry.pngDataUrl) {
+          try {
+            const pngPath = memfsPathJoin(protoFolderPath, protocolFilename.replace('.md', '.png'));
+            const binaryString = atob(cacheEntry.pngDataUrl.replace(/^data:image\/png;base64,/, ''));
+            const pngBytes = new Uint8Array(binaryString.length);
+            for (let i = 0; i < binaryString.length; i++) pngBytes[i] = binaryString.charCodeAt(i);
+            await fs.promises.writeFile(pngPath, pngBytes);
+            await git.add({ fs, dir: gitRoot, filepath: toRepoRelPath(gitRoot, pngPath) });
+          } catch (pngError) {
+            console.warn('[ISA Gen] Error saving LLM graph PNG:', pngError);
+          } finally {
+            // Release multi-MB PNG base64 after writing to memfs so 70+ entry batches stay lean
+            cacheEntry.pngDataUrl = null;
+          }
+        }
+
+        try {
+          const htmlPath = memfsPathJoin(protoFolderPath, protocolFilename.replace('.md', '.graph.html'));
+          await fs.promises.writeFile(htmlPath, generateLLMGraphHTML(normalizedData, res.title || assayId));
+          await git.add({ fs, dir: gitRoot, filepath: toRepoRelPath(gitRoot, htmlPath) });
+        } catch (htmlError) {
+          console.warn('[ISA Gen] Error saving interactive graph HTML:', htmlError);
+        }
+      } catch (jsonError) {
+        console.error(`[ISA Gen] Error saving ${jsonFilename}:`, jsonError);
+      }
+
+      return { llmData: normalizedData, jsonStatus, jsonDiff, jsonRelPath, jsonBaselinePath };
+    }
+
+    /**
+     * Stage 3 of processExperiment: generate isa.study.xlsx or isa.assay.xlsx, reconcile unchanged
+     * bytes against HEAD, stage to git, and register to the investigation workbook if provided.
+     */
+    async function generateAndReconcileExperimentIsa({
+      baseAssayPath, gitRoot, assayId, useExistingStructure, isStudy, entryType, res, email,
+      protocolInfo, datasetInfo, llmData, prevSyncRecord, investigation, baseProgress
+    }) {
+      const isaMetadata = {
+        measurementType: 'eLabFTW experiment',
+        technologyType: entryType === 'resource' ? 'database resource' : 'experiment',
+        platform: 'eLabFTW',
+        lastName: res.lastname || '',
+        firstName: res.firstname || '',
+        familyName: res.lastname || '',
+        email,
+        affiliation: res.team_name || ''
+      };
+      const isaType = isStudy ? 'study' : 'assay';
+      const assayIdentifier = useExistingStructure ? baseAssayPath.split('/').filter(Boolean).pop() : assayId;
+      updateInfo(`📝 Generating ISA ${isaType} file for: <b>${assayIdentifier}</b>`, baseProgress + 0.6);
+
+      const isaFileName = isStudy ? 'isa.study.xlsx' : 'isa.assay.xlsx';
+      const isaRelPath = toRepoRelPath(gitRoot, `${baseAssayPath}/${isaFileName}`);
+      const isaBaseline = await window.Elab2ArcFsService.resolveHeadBaseline({
+        fs, git, gitRoot, targetRelPath: isaRelPath, prevSyncRecord,
+        fallbackRelPath: prevSyncRecord?.target ? `${prevSyncRecord.target}/${isaFileName}` : ''
+      });
+
+      const isaFilePath = isStudy
+        ? await Elab2ArcISA.generateIsaStudy(baseAssayPath, assayIdentifier, isaMetadata, protocolInfo, datasetInfo, llmData)
+        : await Elab2ArcISA.generateIsaAssayElab2arcWithDatamap(baseAssayPath, assayIdentifier, isaMetadata, protocolInfo, datasetInfo, llmData);
+
+      if (!isaFilePath) {
+        updateInfo(`⚠️ ISA file generation failed for: <b>${assayIdentifier}</b>`, baseProgress + 0.8);
+        return { currIsaSnapshot: null, isaStatus: 'none', isaDiff: null, isaRelPath, isaBaselinePath: isaBaseline.baselinePath };
+      }
+
+      const currIsaSnapshot = await extractIsaSnapshotSafe(isaFilePath, null, isaType);
+      const isaClassified = await window.Elab2ArcFsService.classifyAndReconcileIsaAgainstHead({
+        fs, isaFilePath, targetRelPath: isaRelPath, baseline: isaBaseline, currSnapshot: currIsaSnapshot,
+        extractPrevSnapshot: (bytes) => extractIsaSnapshotSafe(null, bytes, isaType),
+        diffIsa: window.Elab2ArcSync?.diffIsa
+      });
+      if (isaClassified.restoredHeadBytes) {
+        console.log(`[ISA Diff] ${isaRelPath} unchanged vs. HEAD — skipped binary rewrite`);
+      } else if (isaClassified.status === 'modified' && isaClassified.diff) {
+        console.log(`[ISA Diff] ${isaRelPath}: ${isaClassified.diff.summary}`);
+      }
+
+      try {
+        await git.add({ fs, dir: gitRoot, filepath: toRepoRelPath(gitRoot, isaFilePath) });
+        updateInfo(`✓ ISA ${isaType} file created for: <b>${assayIdentifier}</b>`, baseProgress + 0.8);
+      } catch (gitError) {
+        console.warn(`[ISA Gen] Could not add ISA file to git:`, gitError);
+        updateInfo(`⚠️ ISA file created but not added to git: <b>${assayIdentifier}</b>`, baseProgress + 0.8);
+      }
+
+      if (investigation) {
+        try {
+          if (isStudy) {
+            await Elab2ArcISA.registerStudyToInvestigation(investigation, baseAssayPath, assayIdentifier);
+          } else {
+            const pathParts = baseAssayPath.split('/');
+            const studiesIndex = pathParts.findIndex(p => p.toLowerCase() === 'studies');
+            const parentStudyName = (studiesIndex >= 0 && studiesIndex + 1 < pathParts.length) ? pathParts[studiesIndex + 1] : null;
+            await Elab2ArcISA.registerAssayToInvestigation(investigation, baseAssayPath, assayIdentifier, parentStudyName);
+          }
+        } catch (regError) {
+          console.warn(`[ISA Gen] Could not register ${isaType} to investigation:`, regError);
+        }
+      }
+
+      return {
+        currIsaSnapshot,
+        isaStatus: isaClassified.status,
+        isaDiff: isaClassified.diff,
+        isaRelPath,
+        isaBaselinePath: isaClassified.baselinePath
+      };
+    }
+
+    /**
+     * Stage 4 of processExperiment: persist conversion metadata (elab2arc-metadata/),
+     * compute specificFileUrl, and write/stage the canonical elab2arc-metadata/sync.json record.
+     */
+    async function saveExperimentMetadataAndSyncRecord({
+      elabid, res, users, params, entryType, isStudy, baseAssayPath, gitRoot, gitName,
+      protocolFilename, llmConfig, llmData, hasProtocolText, lastAgentTrace, currIsaSnapshot, conversionStartTime
+    }) {
+      const llmRequestedNow = Boolean(llmConfig.enabled);
+      const llmModel = llmRequestedNow
+        ? (llmConfig.modelRequested || window.Elab2ArcLLM?.getSelectedModel?.() || 'unknown')
+        : null;
+      const llmModelUsed = llmRequestedNow ? (window.Elab2ArcLLM?.lastUsedModel || llmModel) : null;
+
+      if (window.Elab2ArcMetadata) {
+        try {
+          const promptData = llmRequestedNow && window.getCustomPromptSections ? window.getCustomPromptSections() : null;
+          const fullPrompt = promptData
+            ? `${promptData.systemRole}\n\n${promptData.jsonSchema}\n\n${promptData.extractionRules}\n\n${promptData.examples}`
+            : '';
+          const conversionMetadata = window.Elab2ArcMetadata.createConversionMetadata({
+            elabftw: { experimentId: elabid, title: res.title, author: res.fullname, team: res.team_name || '', instance: params.instance, type: entryType },
+            llmEnabled: llmRequestedNow,
+            llmModel,
+            llmModelUsed,
+            promptSections: promptData,
+            fullPrompt,
+            apiParams: {
+              temperature: 0.1,
+              max_tokens: window.Elab2ArcLLM?.getDefaultMaxTokens ? window.Elab2ArcLLM.getDefaultMaxTokens(llmModelUsed) : 65536,
+              stream: true
+            },
+            chunkInfo: { required: false, chunkCount: 1, chunkSizes: [] },
+            tokenInfo: { estimated: 0, actual: 0 },
+            results: {
+              status: llmData ? 'success' : (llmRequestedNow ? (hasProtocolText ? 'failed' : 'skipped_empty') : 'llm_disabled'),
+              samplesExtracted: llmData?.samples?.length || 0,
+              protocolsExtracted: llmData?.protocols?.length || 0,
+              errors: [],
+              warnings: []
+            },
+            files: {
+              protocolPath: `protocols/${protocolFilename}`,
+              isaPath: isStudy ? 'isa.study.xlsx' : 'isa.assay.xlsx',
+              dataFiles: (res.uploads || []).map(u => {
+                const sanitized = u.real_name.replace(/[^a-zA-Z0-9_,.\-+%$|(){}[\]*=#?&$!^°<>;]/g, "_");
+                return `${isStudy ? 'resources' : 'dataset'}/${generateUploadFileName(sanitized, u.id)}`;
+              })
+            },
+            agentTrace: lastAgentTrace,
+            startTime: conversionStartTime,
+            endTime: Date.now()
+          });
+
+          const metadataPath = await window.Elab2ArcMetadata.saveMetadataToARC(conversionMetadata, baseAssayPath);
+          if (metadataPath) {
+            if (window.displayConversionMetadata) window.displayConversionMetadata(conversionMetadata);
+            try {
+              const waitForFile = async (filePath, maxRetries = 5, delayMs = 100) => {
+                for (let i = 0; i < maxRetries; i++) {
+                  if (fs.existsSync(filePath)) return true;
+                  await new Promise(resolve => setTimeout(resolve, delayMs));
+                }
+                return false;
+              };
+              if (!(await waitForFile(metadataPath))) throw new Error(`Metadata file not found: ${metadataPath}`);
+              await git.add({ fs, dir: gitRoot, filepath: toRepoRelPath(gitRoot, metadataPath) });
+              const latestFullPath = `${baseAssayPath}/elab2arc-metadata/latest.json`;
+              if (await waitForFile(latestFullPath)) {
+                await git.add({ fs, dir: gitRoot, filepath: toRepoRelPath(gitRoot, latestFullPath) });
+              }
+            } catch (gitError) {
+              console.warn('[Metadata] Could not add metadata to git:', gitError);
+            }
+          }
+        } catch (metadataError) {
+          console.error('[Metadata] Error saving conversion metadata:', metadataError);
+        }
+      }
+
+      const relativeAssayPath = toRepoRelPath(gitRoot, baseAssayPath);
+      const protocolFileNameForUrl = (llmRequestedNow && llmData) ? protocolFilename.replace('.md', '.json') : protocolFilename;
+      const specificFileUrl = buildRepoFileUrl(gitName, mainOrMaster, `${relativeAssayPath}/protocols/${protocolFileNameForUrl}`);
+      window._lastConversionFileUrl = specificFileUrl;
+
+      let syncRecord = null;
+      if (window.Elab2ArcSync) {
+        try {
+          const syncLlmModel = llmRequestedNow ? (llmModelUsed || llmModel || llmConfig.modelRequested || '') : '';
+          syncRecord = Elab2ArcSync.buildRecord({
+            instance: params.instance,
+            entryType,
+            entry: withOwnerEmail(res, users),
+            targetPath: baseAssayPath.replace(gitRoot, ""),
+            isa: currIsaSnapshot,
+            tool: `elab2ARC v${version}`,
+            llm: Boolean(llmRequestedNow && llmData),
+            llmRequested: llmRequestedNow,
+            llmModel: syncLlmModel || undefined,
+            llmModelRequested: (llmRequestedNow ? llmConfig.modelRequested : '') || undefined,
+            llmProvider: (llmRequestedNow ? llmConfig.provider : '') || undefined
+          });
+          const syncRecordPath = await Elab2ArcSync.writeRecord(fs, gitRoot, syncRecord);
+          await git.add({ fs, dir: gitRoot, filepath: syncRecordPath });
+          console.log(`[Sync] Recorded ${syncRecordPath} (${syncRecord.schema})`);
+        } catch (syncError) {
+          console.warn('[Sync] Could not write sync record, continuing without it:', syncError);
+          syncRecord = null;
+        }
+      }
+
+      return { syncRecord, specificFileUrl };
+    }
+
+    async function processExperiment(completedEntries, totalEntries, elabid, params, res, users, datahubURL, arcDir, instance, entryType, investigation = null) {
+      const baseProgress = (completedEntries / totalEntries) * 90;
+      updateInfo(`Processing entry ${completedEntries + 1}/${totalEntries}: <b>${elabid}</b>`, baseProgress);
+
+      const assayId = formatAssayId(res.title);
+      const user = users.find(e => e.fullname === res.fullname);
+      const email = user?.email || '';
+
+      // Stage 1: protocol HTML/Markdown, directory setup, uploads, status card, .md + README.elab2arc.md
+      const prep = await prepareExperimentProtocolAndFiles({
+        totalEntries, elabid, params, res, datahubURL, arcDir, instance, entryType, assayId, baseProgress
+      });
+      const {
+        markdown, cleanedRawProtocolBody, gitName, gitRoot, baseAssayPath, useExistingStructure,
+        isStudy, dataFolderName, protocolPath, datasetPath, protocolFilename, prevSyncRecord, mdStatus, entryDiffSlot
+      } = prep;
+
       const conversionStartTime = Date.now();
-      let conversionMetadata = null;
-      let llmData = null;
       // Capture ONE immutable LLM execution config snapshot at entry start so the LLM gate,
       // _previewLLMCache match, aiMode flags, and sync.json record can NEVER diverge mid-run.
       const llmConfig = window.Elab2ArcStore.getState().getLlmExecutionConfig();
       const hasProtocolText = Boolean(markdown && markdown.trim());
 
-      // ========== EXPERIMENTAL: Generate ISA files with Multi-Protocol Support ==========
+      let llmData = null;
+      let lastAgentTrace = null;
+      let jsonStatus = 'none', jsonDiff = null, jsonRelPath = '', jsonBaselinePath = '';
+      let currIsaSnapshot = null, isaStatus = 'none', isaDiff = null, isaRelPath = '', isaBaselinePath = '';
+
+      // Stages 2 & 3: AI extraction, graph/JSON persistence, and ISA-Tab workbook generation
       try {
-        // Extract metadata info from study/assay folders (studies use resources/, assays use dataset/)
         const isaProtocolPath = protocolPath || memfsPathJoin(baseAssayPath, 'protocols');
         const isaDataPath = datasetPath || memfsPathJoin(baseAssayPath, dataFolderName);
         const protocolInfo = Elab2ArcISA.extractProtocolInfo(isaProtocolPath);
         const datasetInfo = Elab2ArcISA.extractDatasetInfo(isaDataPath);
 
-        // Check if LLM datamap is enabled (single consent-gated snapshot)
         if (llmConfig.enabled) {
-          console.log('[ISA Gen] LLM datamap enabled, extracting protocols from markdown...');
-          const protocolMetadata = {
-            protocolFilename: protocolFilename,
-            protocolPath: `${toRepoRelPath(gitRoot, baseAssayPath)}/protocols/${protocolFilename}`,
-            assayId: assayId
-          };
           const llmStreamEl = document.getElementById('llmStreamInfo');
           const submitStatusEl = document.getElementById('submitStatus');
           let agentUiCtrl = null;
-
           const extMod = window.Elab2ArcEntryExtraction;
           const entryInstance = params.instance || instance || '';
-          const entryContentHash = (extMod && typeof extMod.computeEntryContentHash === 'function')
-            ? extMod.computeEntryContentHash(cleanedRawProtocolBody, res.metadata_decoded)
-            : '';
-          const previewCacheKey = (extMod && typeof extMod.makePreviewCacheKey === 'function')
-            ? extMod.makePreviewCacheKey({ id: elabid, entryType, instance: entryInstance })
-            : String(elabid);
-          const cachedPreviewMatch = (extMod && typeof extMod.findPreviewCacheEntry === 'function')
+          const entryContentHash = extMod?.computeEntryContentHash ? extMod.computeEntryContentHash(cleanedRawProtocolBody, res.metadata_decoded) : '';
+          const previewCacheKey = extMod?.makePreviewCacheKey ? extMod.makePreviewCacheKey({ id: elabid, entryType, instance: entryInstance }) : String(elabid);
+          const cachedPreviewMatch = extMod?.findPreviewCacheEntry
             ? extMod.findPreviewCacheEntry(window._previewLLMCache, { id: elabid, entryType, instance: entryInstance })
-            : (window._previewLLMCache && window._previewLLMCache[elabid] ? { key: String(elabid), entry: window._previewLLMCache[elabid] } : null);
+            : (window._previewLLMCache?.[elabid] ? { key: String(elabid), entry: window._previewLLMCache[elabid] } : null);
 
           const extractionRes = await window.Elab2ArcEntryExtraction.runEntryExtraction({
-            llmConfig,
-            markdown,
-            assayId,
-            elabid,
-            entryType,
-            instance: entryInstance,
-            contentHash: entryContentHash,
-            requireContentHash: true,
-            protocolMetadata,
-            gitRoot,
-            datasetPath: isaDataPath,
-            baseProgress,
+            llmConfig, markdown, assayId, elabid, entryType,
+            instance: entryInstance, contentHash: entryContentHash, requireContentHash: true,
+            protocolMetadata: { protocolFilename, protocolPath: `${toRepoRelPath(gitRoot, baseAssayPath)}/protocols/${protocolFilename}`, assayId },
+            gitRoot, datasetPath: isaDataPath, baseProgress,
             cachedPreview: cachedPreviewMatch ? cachedPreviewMatch.entry : null,
-            fs,
-            edgeOcr: window.Elab2ArcEdgeOCR || null,
-            agent: window.Elab2ArcAgent || null,
-            llm: window.Elab2ArcLLM || null,
-            dmpBridge: window.Elab2ArcDmpBridge || null,
+            fs, edgeOcr: window.Elab2ArcEdgeOCR || null, agent: window.Elab2ArcAgent || null,
+            llm: window.Elab2ArcLLM || null, dmpBridge: window.Elab2ArcDmpBridge || null,
             pendingLaunchDmp: window._pendingLaunchDmp || null,
             signal: window._activeBatchAbortController ? window._activeBatchAbortController.signal : null,
             createAbortError: createUserAbortError,
             fetchLinkedEntry: async (linkedId, linkedType) => {
-              const kindPath = linkedType === 'resource' ? 'items' : 'experiments';
-              const raw = await fetchElabJSON(params.elabtoken, `${kindPath}/${linkedId}`, params.instance);
+              const raw = await fetchElabJSON(params.elabtoken, `${linkedType === 'resource' ? 'items' : 'experiments'}/${linkedId}`, params.instance);
               return { title: raw?.title || '', body: raw?.body || '' };
             },
             extraSecrets: [params.elabtoken, params.datahubtoken],
@@ -7538,524 +5326,73 @@ ${res.uploads && res.uploads.length > 0 ?
             },
             onAgentStart: ({ steering }) => {
               window._elab2arcActiveSteering = steering;
-              const agentAccItem = document.getElementById('agentActivityAccordionItem');
               const agentPanel = document.getElementById('agentActivityPanel');
-              const agentCollapseEl = document.getElementById('agentActivityCollapse');
-              if (agentPanel && window.Elab2ArcAgentUI && typeof window.Elab2ArcAgentUI.createAgentPanelController === 'function') {
-                if (!window._elab2arcAgentUiCtrl) {
-                  window._elab2arcAgentUiCtrl = window.Elab2ArcAgentUI.createAgentPanelController(agentPanel);
-                }
+              if (agentPanel && window.Elab2ArcAgentUI?.createAgentPanelController) {
+                if (!window._elab2arcAgentUiCtrl) window._elab2arcAgentUiCtrl = window.Elab2ArcAgentUI.createAgentPanelController(agentPanel);
                 agentUiCtrl = window._elab2arcAgentUiCtrl;
-                agentAccItem?.classList.remove('d-none');
+                document.getElementById('agentActivityAccordionItem')?.classList.remove('d-none');
                 agentUiCtrl.attachRun({ steering });
-                if (agentCollapseEl && window.bootstrap?.Collapse) {
-                  window.bootstrap.Collapse.getOrCreateInstance(agentCollapseEl, { toggle: false }).show();
-                }
+                const agentCollapseEl = document.getElementById('agentActivityCollapse');
+                if (agentCollapseEl && window.bootstrap?.Collapse) window.bootstrap.Collapse.getOrCreateInstance(agentCollapseEl, { toggle: false }).show();
               }
             },
-            onAgentEnd: () => {
-              window._elab2arcActiveSteering = null;
-            },
-            onAgentEvent: (ev) => {
-              if (agentUiCtrl) agentUiCtrl.handleEvent(ev);
-            }
+            onAgentEnd: () => { window._elab2arcActiveSteering = null; },
+            onAgentEvent: (ev) => { if (agentUiCtrl) agentUiCtrl.handleEvent(ev); }
           });
 
           llmData = extractionRes.llmData;
-          if (extractionRes.agentTrace) {
-            lastAgentTrace = extractionRes.agentTrace;
-          }
+          if (extractionRes.agentTrace) lastAgentTrace = extractionRes.agentTrace;
           if (extractionRes.agentReport) {
             if (!Array.isArray(window._lastAgentReports)) window._lastAgentReports = [];
             window._lastAgentReports.push({ entry: `${entryType} ${elabid}`, ...extractionRes.agentReport });
           }
 
           if (llmData) {
-            // Normalize old format, cache, render graph, and capture PNG (unified)
-            llmData = normalizeAndCacheLLMData(llmData, previewCacheKey, assayId, res.title, {
-              entryType,
-              instance: entryInstance,
-              contentHash: entryContentHash
+            const persisted = await persistExperimentLlmArtifacts({
+              llmData, previewCacheKey, baseAssayPath, gitRoot, protocolFilename, prevSyncRecord,
+              elabid, assayId, res, baseProgress, entryType, entryInstance, entryContentHash
             });
-
-            // Check if PNG was already captured during pre-conversion (only preserved when llmData is unchanged)
-            const hasCachedPng = Boolean(window._previewLLMCache && window._previewLLMCache[previewCacheKey] && window._previewLLMCache[previewCacheKey].pngDataUrl);
-            if (!hasCachedPng) {
-              // Render hidden graph and await PNG capture
-              updateInfo(`📸 Capturing protocol graph for: <b>${assayId}</b>`, baseProgress + 0.45);
-              await renderLLMGraphAndCapturePNG(llmData, previewCacheKey, 'llmGraphCaptureContainer', false);
-            } else {
-              console.log('[ISA Gen] Using pre-captured graph PNG from cache for', previewCacheKey);
-            }
-
-            console.log(`[ISA Gen] Extracted ${llmData.protocols?.length || 0} protocol(s) from LLM`);
-            updateInfo(`✓ Extracted ${llmData.protocols?.length || 0} protocol step(s) for: <b>${assayId}</b>`, baseProgress + 0.5);
-
-            // Save LLM JSON with descriptive naming (matches protocol markdown filename)
-            // Both studies and assays: LLM JSON goes to protocols folder
-            try {
-              const dataFolderName = 'protocols';
-              const dataFolderPath = memfsPathJoin(baseAssayPath, dataFolderName);
-
-              // Ensure data folder exists
-              if (!fs.existsSync(dataFolderPath)) {
-                fs.mkdirSync(dataFolderPath, { recursive: true });
-              }
-
-              // Use protocol-based naming for JSON to match the protocol markdown file
-              const jsonFilename = protocolFilename.replace('.md', '.json');
-              const elab2arcJsonPath = memfsPathJoin(dataFolderPath, jsonFilename);
-              const relativeJsonPath = toRepoRelPath(gitRoot, elab2arcJsonPath);
-              jsonRelPath = relativeJsonPath;
-
-              // Compare against previous HEAD JSON via unified baseline resolver
-              const jsonBaseline = await window.Elab2ArcFsService.resolveHeadBaseline({
-                fs,
-                git,
-                gitRoot,
-                targetRelPath: relativeJsonPath,
-                prevSyncRecord,
-                fallbackSubdir: dataFolderName,
-                fallbackPattern: new RegExp(`_${elabid}_.*\\.elab2arc\\.json$`)
-              });
-              const jsonClassified = window.Elab2ArcFsService.classifyJsonAgainstHead({
-                baseline: jsonBaseline,
-                nextJson: llmData,
-                diffJson: window.Elab2ArcSync && window.Elab2ArcSync.diffJson
-              });
-              jsonStatus = jsonClassified.status;
-              jsonDiff = jsonClassified.diff;
-              jsonBaselinePath = jsonClassified.baselinePath;
-
-              const jsonContent = JSON.stringify(llmData, null, 2);
-              await fs.promises.writeFile(elab2arcJsonPath, jsonContent);
-              console.log(`[ISA Gen] Saved LLM JSON to: ${dataFolderName}/${jsonFilename} for ${isStudy ? 'study' : 'assay'}`);
-
-              // Verify file was written before adding to git
-              try {
-                await fs.promises.access(elab2arcJsonPath);
-                console.log(`[ISA Gen] Verified ${jsonFilename} exists in ${dataFolderName}/`);
-
-                // Add JSON file to git
-                await git.add({ fs, dir: gitRoot, filepath: relativeJsonPath });
-                console.log(`[ISA Gen] Added ${jsonFilename} to git`);
-              } catch (gitError) {
-                console.error(`[ISA Gen] Error adding ${jsonFilename} to git:`, gitError);
-                console.error('[ISA Gen] File path:', elab2arcJsonPath);
-                console.error('[ISA Gen] Relative path:', relativeJsonPath);
-              }
-
-              // Save graph PNG from cache (now always available after render+capture)
-              const cacheEntry = window._previewLLMCache && window._previewLLMCache[previewCacheKey];
-              if (cacheEntry && cacheEntry.pngDataUrl) {
-                try {
-                  const pngFilename = protocolFilename.replace('.md', '.png');
-                  const pngPath = memfsPathJoin(dataFolderPath, pngFilename);
-                  // Convert data URL to Uint8Array (browser-compatible)
-                  const base64Data = cacheEntry.pngDataUrl.replace(/^data:image\/png;base64,/, '');
-                  const binaryString = atob(base64Data);
-                  const pngBytes = new Uint8Array(binaryString.length);
-                  for (let i = 0; i < binaryString.length; i++) {
-                    pngBytes[i] = binaryString.charCodeAt(i);
-                  }
-                  await fs.promises.writeFile(pngPath, pngBytes);
-                  console.log(`[ISA Gen] Saved LLM graph PNG to: ${dataFolderName}/${pngFilename}`);
-
-                  const relativePngPath = toRepoRelPath(gitRoot, pngPath);
-                  await git.add({ fs, dir: gitRoot, filepath: relativePngPath });
-                  console.log(`[ISA Gen] Added ${pngFilename} to git`);
-                } catch (pngError) {
-                  console.warn('[ISA Gen] Error saving LLM graph PNG:', pngError);
-                } finally {
-                  // Release multi-MB PNG base64 after writing to memfs so 70+ entry batches stay lean
-                  cacheEntry.pngDataUrl = null;
-                }
-              }
-
-              // Save interactive HTML graph for browser exploration
-              try {
-                const htmlFilename = protocolFilename.replace('.md', '.graph.html');
-                const htmlPath = memfsPathJoin(dataFolderPath, htmlFilename);
-                const htmlContent = generateLLMGraphHTML(llmData, res.title || assayId);
-                await fs.promises.writeFile(htmlPath, htmlContent);
-                console.log(`[ISA Gen] Saved interactive graph HTML to: ${dataFolderName}/${htmlFilename}`);
-
-                const relativeHtmlPath = toRepoRelPath(gitRoot, htmlPath);
-                await git.add({ fs, dir: gitRoot, filepath: relativeHtmlPath });
-                console.log(`[ISA Gen] Added ${htmlFilename} to git`);
-              } catch (htmlError) {
-                console.warn('[ISA Gen] Error saving interactive graph HTML:', htmlError);
-              }
-            } catch (jsonError) {
-              console.error(`[ISA Gen] Error saving ${jsonFilename}:`, jsonError);
-            }
-          } else if (!hasProtocolText) {
-            console.log('[ISA Gen] Empty protocol body - skipping datamap generation:', assayId);
-          } else {
+            ({ llmData, jsonStatus, jsonDiff, jsonRelPath, jsonBaselinePath } = persisted);
+          } else if (hasProtocolText) {
             const llmFailReason = extractionRes.failReason || 'unknown reason';
             console.warn('[ISA Gen] LLM extraction returned no data:', llmFailReason);
             updateInfo(`⚠️ LLM extraction failed (${llmFailReason}), using default structure for: <b>${assayId}</b>`, baseProgress + 0.5);
           }
-        } else {
-          console.log('[ISA Gen] LLM datamap generation disabled (toggle switch off)');
         }
 
-        // Prepare ISA metadata
-        const isaMetadata = {
-          measurementType: 'eLabFTW experiment',
-          technologyType: entryType === 'resource' ? 'database resource' : 'experiment',
-          platform: 'eLabFTW',
-          lastName: res.lastname || '',
-          firstName: res.firstname || '',
-          familyName: res.lastname || '',
-          email: email,
-          affiliation: res.team_name || ''
-        };
-
-        // Generate ISA file (study or assay) with metadata + multi-process sheets
-        const isaType = isStudy ? 'study' : 'assay';
-
-        // Use actual folder name for batch conversions, experiment name for individual
-        const assayIdentifier = useExistingStructure
-          ? baseAssayPath.split('/').filter(p => p).pop()  // Extract folder name (e.g., "allinone")
-          : assayId;  // Use experiment-based name for new structures
-
-        updateInfo(`📝 Generating ISA ${isaType} file for: <b>${assayIdentifier}</b>`, baseProgress + 0.6);
-
-        const isaFileName = isStudy ? 'isa.study.xlsx' : 'isa.assay.xlsx';
-        const targetIsaRelPath = toRepoRelPath(gitRoot, `${baseAssayPath}/${isaFileName}`);
-        isaRelPath = targetIsaRelPath;
-        const isaBaseline = await window.Elab2ArcFsService.resolveHeadBaseline({
-          fs,
-          git,
-          gitRoot,
-          targetRelPath: targetIsaRelPath,
-          prevSyncRecord,
-          fallbackRelPath: prevSyncRecord && prevSyncRecord.target ? `${prevSyncRecord.target}/${isaFileName}` : ''
+        const isaRes = await generateAndReconcileExperimentIsa({
+          baseAssayPath, gitRoot, assayId, useExistingStructure, isStudy, entryType, res, email,
+          protocolInfo, datasetInfo, llmData, prevSyncRecord, investigation, baseProgress
         });
-        isaBaselinePath = isaBaseline.baselinePath;
-
-        let isaFilePath;
-        if (isStudy) {
-          // Generate isa.study.xlsx for studies
-          // Issue #42 fix: Pass protocolInfo, datasetInfo, and llmData to study generation
-          isaFilePath = await Elab2ArcISA.generateIsaStudy(
-            baseAssayPath,
-            assayIdentifier,
-            isaMetadata,
-            protocolInfo,
-            datasetInfo,
-            llmData
-          );
-        } else {
-          // Generate isa.assay.xlsx for assays
-          isaFilePath = await Elab2ArcISA.generateIsaAssayElab2arcWithDatamap(
-            baseAssayPath,
-            assayIdentifier,
-            isaMetadata,
-            protocolInfo,
-            datasetInfo,
-            llmData
-          );
-        }
-
-        if (isaFilePath) {
-          currIsaSnapshot = await extractIsaSnapshotSafe(isaFilePath, null, isaType);
-          const isaClassified = await window.Elab2ArcFsService.classifyAndReconcileIsaAgainstHead({
-            fs,
-            isaFilePath,
-            targetRelPath: targetIsaRelPath,
-            baseline: isaBaseline,
-            currSnapshot: currIsaSnapshot,
-            extractPrevSnapshot: (bytes) => extractIsaSnapshotSafe(null, bytes, isaType),
-            diffIsa: window.Elab2ArcSync && window.Elab2ArcSync.diffIsa
-          });
-          isaStatus = isaClassified.status;
-          isaDiff = isaClassified.diff;
-          isaBaselinePath = isaClassified.baselinePath;
-          if (isaClassified.restoredHeadBytes) {
-            console.log(`[ISA Diff] ${targetIsaRelPath} unchanged vs. HEAD — skipped binary rewrite`);
-          } else if (isaStatus === 'modified' && isaDiff) {
-            console.log(`[ISA Diff] ${targetIsaRelPath}: ${isaDiff.summary}`);
-          }
-          // Add ISA file to git
-          const relativeIsaPath = toRepoRelPath(gitRoot, isaFilePath);
-          try {
-            await git.add({ fs, dir: gitRoot, filepath: relativeIsaPath });
-            console.log(`[ISA Gen] Added to git: ${relativeIsaPath}`);
-            updateInfo(`✓ ISA ${isaType} file created for: <b>${assayIdentifier}</b>`, baseProgress + 0.8);
-          } catch (gitError) {
-            console.warn(`[ISA Gen] Could not add ISA file to git:`, gitError);
-            updateInfo(`⚠️ ISA file created but not added to git: <b>${assayIdentifier}</b>`, baseProgress + 0.8);
-          }
-
-          // ========== REGISTER TO INVESTIGATION ==========
-          // Register the study/assay to the investigation object if provided
-          if (investigation) {
-            try {
-              if (isStudy) {
-                // Register study to investigation
-                await Elab2ArcISA.registerStudyToInvestigation(investigation, baseAssayPath, assayIdentifier);
-              } else {
-                // For assay: determine parent study from path
-                const pathParts = baseAssayPath.split('/');
-                const studiesIndex = pathParts.findIndex(p => p.toLowerCase() === 'studies');
-                let parentStudyName = null;
-
-                if (studiesIndex >= 0 && studiesIndex + 1 < pathParts.length) {
-                  // Assay is inside a study's assays folder
-                  parentStudyName = pathParts[studiesIndex + 1];
-                }
-
-                await Elab2ArcISA.registerAssayToInvestigation(investigation, baseAssayPath, assayIdentifier, parentStudyName);
-              }
-            } catch (regError) {
-              console.warn(`[ISA Gen] Could not register ${isaType} to investigation:`, regError);
-            }
-          }
-          // ========== END REGISTER TO INVESTIGATION ==========
-        } else {
-          updateInfo(`⚠️ ISA file generation failed for: <b>${assayIdentifier}</b>`, baseProgress + 0.8);
-        }
+        ({ currIsaSnapshot, isaStatus, isaDiff, isaRelPath, isaBaselinePath } = isaRes);
       } catch (isaError) {
         // Never swallow user cancellation (Stop button) inside the experimental ISA catch block
         if (isaError && (isaError.isUserAbort || isaError.name === 'AbortError')) {
           throw isaError;
         }
-        // Log error but continue conversion
         console.error('[ISA Gen] ISA generation failed (experimental feature):', isaError);
         updateInfo(`⚠️ ISA generation error for: <b>${assayId}</b>`, baseProgress + 0.8);
       }
-      // ========== END EXPERIMENTAL ==========
 
-      // Populate per-entry Diff vs. HEAD panel inside #filesChanged ("Files Changed in ARC")
-      if (entryDiffSlot && window.Elab2ArcTables && typeof window.Elab2ArcTables.renderChangedEntryDiffHtml === 'function') {
+      if (entryDiffSlot && window.Elab2ArcTables?.renderChangedEntryDiffHtml) {
         entryDiffSlot.innerHTML = window.Elab2ArcTables.renderChangedEntryDiffHtml({
-          mdStatus,
-          isaStatus,
-          isaDiff,
-          isaRelPath,
-          isaBaselinePath,
-          currIsaSnapshot,
-          jsonStatus,
-          jsonDiff,
-          jsonRelPath,
-          jsonBaselinePath,
-          currJson: llmData
+          mdStatus, isaStatus, isaDiff, isaRelPath, isaBaselinePath, currIsaSnapshot,
+          jsonStatus, jsonDiff, jsonRelPath, jsonBaselinePath, currJson: llmData
         });
       }
 
-      // ========== METADATA TRACKING: Save conversion metadata ==========
-      // Saves to: {assayPath}/elab2arc-metadata/conversion-{UUID}.json and latest.json
-      // Automatically cleans up old conversions (keeps last 10)
-      if (window.Elab2ArcMetadata) {
-        try {
-          const conversionEndTime = Date.now();
-
-          // Get custom prompt if LLM was used
-          let promptData = null;
-          let llmModel = null;
-          let llmModelUsed = null;
-
-          if (llmConfig.enabled) {
-            promptData = window.getCustomPromptSections ? window.getCustomPromptSections() : null;
-            llmModel = llmConfig.modelRequested || (window.Elab2ArcLLM?.getSelectedModel ? window.Elab2ArcLLM.getSelectedModel() : 'unknown');
-            llmModelUsed = window.Elab2ArcLLM?.lastUsedModel || llmModel;
-          }
-
-          // Assemble full prompt for metadata
-          const fullPrompt = promptData ?
-            `${promptData.systemRole}\n\n${promptData.jsonSchema}\n\n${promptData.extractionRules}\n\n${promptData.examples}` :
-            '';
-
-          // Create metadata
-          conversionMetadata = window.Elab2ArcMetadata.createConversionMetadata({
-            elabftw: {
-              experimentId: elabid,
-              title: res.title,
-              author: res.fullname,
-              team: res.team_name || '',
-              instance: params.instance,
-              type: entryType
-            },
-            llmEnabled: Boolean(llmConfig.enabled),
-            llmModel: llmModel,
-            llmModelUsed: llmModelUsed,
-            promptSections: promptData,
-            fullPrompt: fullPrompt,
-            apiParams: {
-              temperature: 0.1,
-              max_tokens: (window.Elab2ArcLLM && typeof window.Elab2ArcLLM.getDefaultMaxTokens === 'function')
-                ? window.Elab2ArcLLM.getDefaultMaxTokens(llmModelUsed)
-                : 65536,
-              stream: true
-            },
-            chunkInfo: {
-              required: false,
-              chunkCount: 1,
-              chunkSizes: []
-            },
-            tokenInfo: {
-              estimated: 0,
-              actual: 0
-            },
-            results: {
-              status: llmData
-                ? 'success'
-                : (llmConfig.enabled
-                    ? (hasProtocolText ? 'failed' : 'skipped_empty')
-                    : 'llm_disabled'),
-              samplesExtracted: llmData?.samples?.length || 0,
-              protocolsExtracted: llmData?.protocols?.length || 0,
-              errors: [],
-              warnings: []
-            },
-            files: {
-              protocolPath: `protocols/${protocolFilename}`,
-              isaPath: isStudy ? 'isa.study.xlsx' : 'isa.assay.xlsx',
-              dataFiles: (res.uploads || []).map(u => {
-                const sanitized = u.real_name.replace(/[^a-zA-Z0-9_,.\-+%$|(){}\[\]*=#?&$!^°<>;]/g, "_");
-                const dataFolder = isStudy ? 'resources' : 'dataset';
-                return `${dataFolder}/${generateUploadFileName(sanitized, u.id)}`;
-              })
-            },
-            agentTrace: lastAgentTrace,
-            startTime: conversionStartTime,
-            endTime: conversionEndTime
-          });
-
-          // Save metadata to ARC
-          const metadataPath = await window.Elab2ArcMetadata.saveMetadataToARC(conversionMetadata, baseAssayPath);
-
-          if (metadataPath) {
-            console.log('[Metadata] Saved conversion metadata:', metadataPath);
-
-            // Display metadata in Status Modal
-            if (window.displayConversionMetadata) {
-              window.displayConversionMetadata(conversionMetadata);
-            }
-
-            // Add metadata files to git
-            try {
-              // Ensure paths are relative to gitRoot and don't start with /
-              const normalizeGitPath = (fullPath) => {
-                let relative = fullPath.replace(gitRoot, '');
-                // Remove leading slash if present
-                if (relative.startsWith('/')) {
-                  relative = relative.substring(1);
-                }
-                return relative;
-              };
-
-              // Helper to wait for file to exist (with retry)
-              const waitForFile = async (filePath, maxRetries = 5, delayMs = 100) => {
-                for (let i = 0; i < maxRetries; i++) {
-                  if (fs.existsSync(filePath)) {
-                    return true;
-                  }
-                  console.log(`[Metadata] Waiting for file to be written: ${filePath} (attempt ${i + 1}/${maxRetries})`);
-                  await new Promise(resolve => setTimeout(resolve, delayMs));
-                }
-                return false;
-              };
-
-              // Wait for primary metadata file to exist
-              const fileExists = await waitForFile(metadataPath);
-              if (!fileExists) {
-                console.error(`[Metadata] File does not exist after retries: ${metadataPath}`);
-                throw new Error(`Metadata file not found: ${metadataPath}`);
-              }
-
-              const relativeMetadataPath = normalizeGitPath(metadataPath);
-              console.log(`[Metadata] Adding to git: ${relativeMetadataPath}`);
-              await git.add({ fs, dir: gitRoot, filepath: relativeMetadataPath });
-
-              // Also add latest.json
-              const latestFullPath = `${baseAssayPath}/elab2arc-metadata/latest.json`;
-              if (await waitForFile(latestFullPath)) {
-                const latestPath = normalizeGitPath(latestFullPath);
-                console.log(`[Metadata] Adding to git: ${latestPath}`);
-                await git.add({ fs, dir: gitRoot, filepath: latestPath });
-              }
-
-              console.log('[Metadata] Successfully added metadata files to git');
-            } catch (gitError) {
-              console.warn('[Metadata] Could not add metadata to git:', gitError);
-            }
-          }
-        } catch (metadataError) {
-          console.error('[Metadata] Error saving conversion metadata:', metadataError);
-          // Don't fail the conversion if metadata saving fails
-        }
-      }
-      // ========== END METADATA TRACKING ==========
-
-      // Build specific file URL for this entry's protocol file
-      const relativeAssayPath = toRepoRelPath(gitRoot, baseAssayPath);
-      const protocolFileNameForUrl = (llmConfig.enabled && llmData)
-        ? protocolFilename.replace('.md', '.json')
-        : protocolFilename;
-      const specificFileUrl = buildRepoFileUrl(gitName, mainOrMaster, `${relativeAssayPath}/protocols/${protocolFileNameForUrl}`);
-
-      // Store for top-right View ARC button
-      window._lastConversionFileUrl = specificFileUrl;
-
-      // Sync record: canonical JSON of this ELN entry (+ ISA table snapshot) kept in
-      // the ARC (.elab2arc/sync/...) so later runs detect changes and show field/cell diffs.
-      // Never blocks the conversion: on any failure the commit simply has no record.
-      let syncRecord = null;
-      if (window.Elab2ArcSync) {
-        try {
-          const llmRequestedNow = Boolean(llmConfig.enabled);
-          const syncLlmProvider = llmRequestedNow ? llmConfig.provider : '';
-          const syncLlmModelRequested = llmRequestedNow ? llmConfig.modelRequested : '';
-          const syncLlmModel = llmRequestedNow
-            ? (llmModelUsed || llmModel || llmConfig.modelRequested || '')
-            : '';
-          syncRecord = Elab2ArcSync.buildRecord({
-            instance: params.instance,
-            entryType,
-            entry: withOwnerEmail(res, users),
-            targetPath: baseAssayPath.replace(gitRoot, ""),
-            isa: currIsaSnapshot,
-            tool: `elab2ARC v${version}`,
-            llm: Boolean(llmRequestedNow && llmData),
-            llmRequested: llmRequestedNow,
-            llmModel: syncLlmModel || undefined,
-            llmModelRequested: syncLlmModelRequested || undefined,
-            llmProvider: syncLlmProvider || undefined
-          });
-          const syncRecordPath = await Elab2ArcSync.writeRecord(fs, gitRoot, syncRecord);
-          await git.add({ fs, dir: gitRoot, filepath: syncRecordPath });
-          console.log(`[Sync] Recorded ${syncRecordPath} (${syncRecord.schema})`);
-        } catch (syncError) {
-          console.warn('[Sync] Could not write sync record, continuing without it:', syncError);
-          syncRecord = null;
-        }
-      }
+      // Stage 4: conversion metadata, specificFileUrl, and canonical sync record
+      const { syncRecord, specificFileUrl } = await saveExperimentMetadataAndSyncRecord({
+        elabid, res, users, params, entryType, isStudy, baseAssayPath, gitRoot, gitName,
+        protocolFilename, llmConfig, llmData, hasProtocolText, lastAgentTrace, currIsaSnapshot, conversionStartTime
+      });
 
       finalizeExperimentDisplay(baseProgress, totalEntries, specificFileUrl);
       await commitPush(
-        params.datahubtoken,
-        datahubURL,
-        res.fullname,
-        email,
-        arcDir,
-        gitRoot,
-        elabid,
-        res.title,
-        assayId,
-        isStudy,
-        res.uploads?.length || 0,
-        baseAssayPath.replace(gitRoot, ""),
-        protocolFilename,
-        res.team_name,
-        params.instance.replace('api/v2/', ''),
-        completedEntries,
-        totalEntries,
-        entryType,
-        specificFileUrl,
-        syncRecord
+        params.datahubtoken, datahubURL, res.fullname, email, arcDir, gitRoot, elabid, res.title,
+        assayId, isStudy, res.uploads?.length || 0, baseAssayPath.replace(gitRoot, ""),
+        protocolFilename, res.team_name, params.instance.replace('api/v2/', ''),
+        completedEntries, totalEntries, entryType, specificFileUrl, syncRecord
       );
       return syncRecord;
     }
@@ -8076,135 +5413,108 @@ ${res.uploads && res.uploads.length > 0 ?
       res,
       entryType = 'experiment'
     ) {
+      const uploadList = Array.isArray(uploads) ? uploads : Object.values(uploads || {});
       const gitName = datahubURL.slice(0, -4);
-      const gitShortName = gitName.split("/").slice(-1)[0];
-
-      console.log("Processing uploads for baseAssayPath:", baseAssayPath);
-
-      // Determine if this is an assay or study based on the path
       const isStudy = baseAssayPath.toLowerCase().includes('/studies/');
-      const containerFolder = isStudy ? "resources" : "dataset";
-
-      // Generate experiment folder name for organizing files
+      const containerFolder = isStudy ? 'resources' : 'dataset';
       const experimentFolderName = generateExperimentFolderName(elabid, res.title);
       const containerPath = memfsPathJoin(baseAssayPath, containerFolder);
       const experimentPath = memfsPathJoin(containerPath, experimentFolderName);
 
       // Clean only this experiment's files (preserve manual additions)
       if (fs.existsSync(experimentPath)) {
-        console.log(`Cleaning experiment folder: ${experimentFolderName}`);
         await cleanTrackedFiles(gitRoot, experimentPath);
+        migrateOldFilenames(experimentPath, uploadList);
       } else {
         fs.mkdirSync(experimentPath, { recursive: true });
       }
 
-      // Check if migration from old index-based names is needed
-      if (fs.existsSync(experimentPath)) {
-        migrateOldFilenames(experimentPath, uploads);
-      }
+      if (uploadList.length === 0) return [statusHTML, markdown];
 
+      await fs.promises.mkdir(experimentPath, { recursive: true });
       const uploadScope = entryType === 'resource' ? 'items' : 'experiments';
-      for (const [index, upload] of Object.entries(uploads)) {
-        const blob = await fetchElabFiles(
-          params.elabtoken,
-          `${uploadScope}/${res.id}/uploads/${upload.id}?format=binary`,
-          params.instance
-        );
+      const datahubToken = getDatahubToken();
+      const lfsProxy = getCorsProxyNoTrailingSlash();
+      const lfsAuth = window.GitLFSService ? `Basic ${btoa('oauth2:' + datahubToken)}` : '';
+      const baseRelDir = `${baseAssayPath.replace(gitRoot, '')}/${containerFolder}/${experimentFolderName}`;
 
-        const realname = upload.real_name.replace(/[^a-zA-Z0-9_,.\-+%$|(){}\[\]*=#?&$!^°<>;]/g, "_");
+      // Fetch attachment binaries with bounded concurrency (4x faster on multi-file entries)
+      const fetchedBlobs = new Array(uploadList.length);
+      const concurrency = Math.min(4, uploadList.length);
+      let nextIdx = 0;
+      await Promise.all(Array.from({ length: concurrency }, async () => {
+        while (nextIdx < uploadList.length) {
+          const i = nextIdx++;
+          const upload = uploadList[i];
+          fetchedBlobs[i] = await fetchElabFiles(
+            params.elabtoken,
+            `${uploadScope}/${res.id}/uploads/${upload.id}?format=binary`,
+            params.instance
+          );
+        }
+      }));
+
+      // Write, stage, and rewrite URLs in deterministic upload order (single Blob URL per upload)
+      const htmlRows = [];
+      for (let i = 0; i < uploadList.length; i++) {
+        const upload = uploadList[i];
+        const blob = fetchedBlobs[i];
+        const realname = upload.real_name.replace(/[^a-zA-Z0-9_,.\-+%$|(){}[\]*=#?&$!^°<>;]/g, '_');
         const longname = upload.long_name;
         const longnameEncoded = encodeURIComponent(longname);
         const fileName = generateUploadFileName(realname, upload.id);
         const fullPath = memfsPathJoin(experimentPath, fileName);
-        const relativeFilePath = `${baseAssayPath.replace(gitRoot, "")}/${containerFolder}/${experimentFolderName}/${fileName}`;
+        const relativeFilePath = `${baseRelDir}/${fileName}`;
+        const objectUrl = URL.createObjectURL(blob);
 
-        // Replace URLs in HTML and markdown
-        statusHTML = statusHTML.replaceAll(longname, URL.createObjectURL(blob));
-        statusHTML = statusHTML.replaceAll(longnameEncoded, URL.createObjectURL(blob));
-        statusHTML = statusHTML.replace(/&amp;storage=[12]/g, "");
+        statusHTML = statusHTML
+          .replaceAll(longname, objectUrl)
+          .replaceAll(longnameEncoded, objectUrl)
+          .replace(/&amp;storage=[12]/g, '');
 
-        markdown = markdown.replace(new RegExp(longname, "g"), `../${containerFolder}/${experimentFolderName}/${fileName}`);
-        markdown = markdown.replace(new RegExp(longnameEncoded, "g"), `../${containerFolder}/${experimentFolderName}/${fileName}`);
-        markdown = markdown.replace(/&storage=./g, "");
+        const mdTarget = `../${containerFolder}/${experimentFolderName}/${fileName}`;
+        markdown = markdown
+          .replaceAll(longname, mdTarget)
+          .replaceAll(longnameEncoded, mdTarget)
+          .replace(/&storage=./g, '');
 
-        // Ensure experiment folder exists before writing file
-        await fs.promises.mkdir(experimentPath, { recursive: true });
-
-        // Write file
-        console.log("fileName:", fileName, "| fullPath:", fullPath, "| relativeFilePath:", relativeFilePath);
-        console.log(`[Upload] File type: ${blob.type}, size: ${blob.size} bytes`);
         await fs.promises.writeFile(fullPath, new Uint8Array(await blob.arrayBuffer()));
 
-        // Add file with LFS support for large files
-        // Get token using standardized method
-        const datahubToken = getDatahubToken();
-        // Use the general CORS proxy for LFS API calls too - it forwards Authorization
-        // headers and allows PUT (see js/modules/git-lfs-service.js's getLfsProxy(),
-        // which reads this same shared source of truth via window.getCorsProxy())
-        const lfsProxy = getCorsProxyNoTrailingSlash();
-
         if (window.GitLFSService) {
-          // GitLab LFS requires Basic auth with username "oauth2" and token as password
-          // Format: Basic base64("oauth2:token")
-          const lfsAuth = `Basic ${btoa('oauth2:' + datahubToken)}`;
           try {
             const lfsResult = await GitLFSService.addFileWithLFS(
-              fs, git, gitRoot, relativeFilePath,
-              datahubURL, lfsAuth,
-              lfsProxy
+              fs, git, gitRoot, relativeFilePath, datahubURL, lfsAuth, lfsProxy
             );
             if (lfsResult.usedLFS) {
               console.log(`[LFS] File ${fileName} (${GitLFSService.formatBytes(lfsResult.size)}) stored via LFS`);
             }
           } catch (lfsError) {
-            // Don't let one attachment's LFS failure (e.g. a host whose LFS batch
-            // API rejects this token/auth shape - seen with GitHub fine-grained
-            // PATs, which GitHub's LFS endpoint doesn't support) abort the whole
-            // experiment. Matches gitAddAll's existing degrade-gracefully pattern.
-            // Surfaced to the user (not just console) because this silently breaks
-            // the .gitattributes promise that everything under dataset/ is LFS-tracked -
-            // a plain blob here can crash LFS-aware downstream tooling later.
             console.warn(`[LFS] Upload failed for ${fileName}, falling back to plain git.add:`, lfsError.message || lfsError);
             showWarningToast(`"${fileName}" was committed without Git LFS (LFS upload failed: ${lfsError.message || lfsError}). It's a regular file in the repo, not an LFS pointer.`);
             await git.add({ fs, dir: gitRoot, filepath: relativeFilePath });
           }
         } else {
-          // Fallback to normal git.add if LFS service not available
           await git.add({ fs, dir: gitRoot, filepath: relativeFilePath });
         }
 
-        // Update status HTML
+        const repoLink = buildRepoFileUrl(gitName, mainOrMaster, relativeFilePath);
+        const leftCell = blob.type.includes('image')
+          ? `<img src="${objectUrl}">`
+          : `File name is ${escapeSyncHtml(realname)}`;
+        htmlRows.push(`
+          <tr>
+            <td>${leftCell}</td>
+            <td>
+              Submitted ARC file path is: ${escapeSyncHtml(relativeFilePath)}.<br>
+              <a href="${escapeSyncHtml(repoLink)}" target="_blank">Click to check the file</a>
+            </td>
+          </tr>`);
 
-        if (blob.type.includes("image")) { //
-          statusHTML += `
-              <tr>
-                <td><img src="${URL.createObjectURL(blob)}"></td>
-                <td>
-                  Submitted ARC file path is: ${relativeFilePath}.
-                  <br>
-                  <a href="${buildRepoFileUrl(gitName, mainOrMaster, relativeFilePath)}" target="_blank">Click to check the file</a>
-                </td>
-              </tr>
-            `;
-        } else {//
-          statusHTML += `
-              <tr>
-                <td>File name is ${realname}</td>
-                <td>
-                  Submitted ARC file path is: ${relativeFilePath}.
-                  <br>
-
-                  <a href="${buildRepoFileUrl(gitName, mainOrMaster, relativeFilePath)}" target="_blank">Click to check the file</a>
-                </td>
-              </tr>
-            `;
-        }
-
-        // Progress: within this experiment's allocation (40-70% of experiment range)
-        const progressStep2 = baseProgress + (1 / totalEntries) * 90 * (0.4 + (parseInt(index) + 1) / uploads.length * 0.3);
-        updateInfo(`Added file ${parseInt(index) + 1}/${uploads.length}: ${realname}`, progressStep2);
+        const progressStep2 = baseProgress + (1 / totalEntries) * 90 * (0.4 + ((i + 1) / uploadList.length) * 0.3);
+        updateInfo(`Added file ${i + 1}/${uploadList.length}: ${realname}`, progressStep2);
       }
 
+      if (htmlRows.length > 0) statusHTML += htmlRows.join('');
       return [statusHTML, markdown];
     }
 
@@ -8251,269 +5561,18 @@ ${res.uploads && res.uploads.length > 0 ?
       console.error(error);
     }
 
-    async function fetchElabExperimentData(elabid, elabtoken, instance, type) {
-      let res;
-      ;
-      res = await fetchElabJSON(elabtoken, `${typeConfig[type].endpoint}/${elabid}`, instance);
-
-      if (res.code > 400) {
-        console.error(res);
-
-      }
-      const users = await fetchElabJSON(elabtoken, "users", instance);
-      const user = users.find(u => u.fullname === res.fullname);
-      return res;
-    }
-
-    // Load and display eLabFTW experiment/resource in preview offcanvas
-    /**
-     * Saves the edited content from the eLabFTW preview offcanvas.
-     * Stores it in a global cache so it can be used during conversion.
-     */
-    function saveElabPreviewEdit() {
-      const expContentEl = document.getElementById('expContent');
-      if (!expContentEl) return;
-
-      const elabid = window.elabJSON?._previewElabId || window.elabJSON?.id || window.elabJSON?.elabid;
-      if (!elabid) {
-        showWarningToast('No experiment loaded. Cannot save edits.');
-        return;
-      }
-
-      const editedHTML = expContentEl.innerHTML;
-      window.elabEditedBodies[elabid] = editedHTML;
-      if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
-        window.Elab2ArcStore.getState().markEditedBodiesChanged();
-      }
-
-      // Also update the in-memory JSON so LLM preview uses it
-      if (window.elabJSON) {
-        window.elabJSON.body = editedHTML;
-      }
-
-      showToast('Preview edits saved. They will be used in the next conversion.', 'success', 3000);
-    }
-
-    window.loadExperiment = async function(instance, elabid, elabtoken, type) {
-        try {
-            const data = await fetchElabExperimentData(elabid, elabtoken, instance, type);
-            window.elabJSON = data;
-            window.elabJSON._previewElabId = elabid;
-            window.elabJSON._previewEntryType = String(type || 'experiment').toLowerCase();
-            window.elabJSON._previewInstance = String(instance || '');
-
-            const assayId  = data.title.replace(/\//g, "|").replace(/[^a-zA-Z0-9_\-]/g, "_");
-            let protocol = data.body;
-            const elabWWW= instance.replace("api/v2/", "");
-            protocol = protocol.replace(/\w+\.php\?mode=view/g, elabWWW+"/$&"  );
-
-            // Add extra_fields to protocol preview if they exist (GitHub issue #29)
-            const extraFieldsHTML = await Elab2ArcExtraFields.formatAsHTML(data.metadata_decoded, instance, elabtoken);
-            if (extraFieldsHTML) {
-                protocol += '\n' + extraFieldsHTML;
-            }
-
-            // Populate content - wait for DOM to be ready
-            const expTitleEl = document.getElementById('expTitle');
-            if (expTitleEl) {
-                expTitleEl.textContent = data.title || 'Untitled';
-            } else {
-                console.warn('expTitle element not found in DOM');
-            }
-
-            const headLine = document.getElementById("elabHeadLine");
-            if (headLine) {
-                headLine.innerHTML= `
-            <li><strong>ElabFTW URL:</strong> ${escapeSyncHtml(data.sharelink)}
-                    <a href="${escapeSyncHtml(data.sharelink)}" target="_blank" rel="noopener noreferrer">
-                        View in ElabFTW
-                    </a>
-                </li>
-                <div class="form-check-inline">
-                        <input class="form-check-input" type="checkbox" value="" name="multiElabCheckbox" id="multiCheck${type === 'Resource' ? 'Res' : 'Exp'}${data.id}" data-id="${data.id}" data-type1="${type}" data-elabtitle="${escapeSyncHtml(data.title)}" onclick="linkCheck(this)">
-                        <label class="form-check-label" for="multiCheck${type === 'Resource' ? 'Res' : 'Exp'}${data.id}">
-
-                        </label>
-                        </div>`;
-            }
-
-            // Metadata
-            const metadataList = document.getElementById('metadataList');
-            if (metadataList) {
-                metadataList.innerHTML = `
-                <li><strong>ID:</strong> ${escapeSyncHtml(data.elabid)}</li>
-                <li><strong>Created:</strong> ${escapeSyncHtml(data.created_at)}</li>
-                <li><strong>Modified:</strong> ${escapeSyncHtml(data.modified_at)}</li>
-                <li><strong>Author:</strong> ${escapeSyncHtml(data.fullname)}</li>
-
-            `;
-            }
-
-            // Uploads
-            const uploadGallery = document.getElementById('uploadGallery');
-            if (!uploadGallery) {
-                console.warn('uploadGallery element not found in DOM');
-                return;
-            }
-
-            const uploads = data.uploads;
-            if (!uploads || uploads.length === 0) {
-                uploadGallery.innerHTML = "<p class='text-muted'>No attachments</p>";
-            } else {
-                // Create placeholders immediately for fast rendering
-                uploadGallery.innerHTML = "";
-                const uploadPromises = [];
-                const uploadElements = [];
-
-            // First pass: Create placeholders and prepare metadata
-            for (const [index, ele] of Object.entries(uploads)) {
-                const realname = ele.real_name.replace(/[^a-zA-Z0-9_,\-+%$|(){}\[\]*=#?&$!^°<>;]/g, "_");
-                const fileName = generateUploadFileName(realname, ele.id);
-                const isImage = /\.(jpg|jpeg|png|gif|bmp|webp|svg)$/i.test(ele.real_name);
-                const uploadId = `upload-${ele.id}`;
-
-                // Create placeholder element
-                const placeholderHTML = isImage
-                    ? `<div class="col-6 col-md-4 mb-2" id="${uploadId}">
-                         <div class="card h-100">
-                           <div class="card-body text-center p-2">
-                             <div class="spinner-border spinner-border-sm text-primary mb-2" role="status">
-                               <span class="visually-hidden">Loading...</span>
-                             </div>
-                             <small class="d-block text-truncate">${fileName}</small>
-                             <small class="text-muted">${(ele.filesize / 1024).toFixed(1)} KB</small>
-                           </div>
-                         </div>
-                       </div>`
-                    : `<div class="col-12 mb-2" id="${uploadId}">
-                         <div class="card">
-                           <div class="card-body p-2">
-                             <small>📄 File: ${fileName}</small>
-                           </div>
-                         </div>
-                       </div>`;
-
-                uploadGallery.insertAdjacentHTML('beforeend', placeholderHTML);
-
-                // Store element reference and metadata
-                uploadElements.push({
-                    id: uploadId,
-                    ele: ele,
-                    index: index,
-                    realname: realname,
-                    isImage: isImage,
-                    longname: ele.long_name,
-                    longname2: encodeURIComponent(ele.long_name)
-                });
-            }
-
-            // Second pass: Load files progressively with limited concurrency
-            const loadFile = async (uploadMeta) => {
-                try {
-                    const blobs = await fetchElabFiles(
-                        elabtoken,
-                        `experiments/${elabid}/uploads/${uploadMeta.ele.id}?format=binary`,
-                        instance
-                    );
-
-                    window.blobb.push(blobs);
-                    let objectURL = URL.createObjectURL(blobs);
-                    objectURL = objectURL.replace(/&storage=./g, "");
-
-                    // Update protocol text replacements
-                    protocol = stripDownloadPhp(protocol);
-                    protocol = protocol.replaceAll(uploadMeta.longname, objectURL);
-                    protocol = protocol.replaceAll(uploadMeta.longname2, objectURL);
-                    protocol = protocol.replaceAll("&amp;storage=1", "");
-                    protocol = protocol.replaceAll("&amp;storage=2", "");
-
-                    // Update the experiment content with new image URLs
-                    const expContentEl = document.getElementById('expContent');
-                    if (expContentEl) {
-                        expContentEl.innerHTML = sanitizeProtocolHtml(protocol);
-                    }
-
-                    // Update placeholder with actual content
-                    const placeholder = document.getElementById(uploadMeta.id);
-                    if (placeholder) {
-                        if (uploadMeta.isImage) {
-                            placeholder.innerHTML = `
-                                <div class="card h-100">
-                                  <img src="${objectURL}" class="card-img-top" alt="${uploadMeta.realname}"
-                                       loading="lazy" style="max-height: 200px; object-fit: cover;">
-                                  <div class="card-body p-1">
-                                    <small class="text-truncate d-block">${uploadMeta.realname}</small>
-                                  </div>
-                                </div>`;
-                        } else {
-                            placeholder.innerHTML = `
-                                <div class="card">
-                                  <div class="card-body p-2">
-                                    <small>📄 <a href="${objectURL}" download="${uploadMeta.realname}">${uploadMeta.realname}</a></small>
-                                  </div>
-                                </div>`;
-                        }
-                    }
-
-                    return { success: true, uploadMeta };
-                } catch (error) {
-                    console.error(`Failed to load upload ${uploadMeta.realname}:`, error);
-                    const placeholder = document.getElementById(uploadMeta.id);
-                    if (placeholder) {
-                        placeholder.innerHTML = `
-                            <div class="card border-danger">
-                              <div class="card-body p-2 text-danger">
-                                <small>❌ Failed to load: ${uploadMeta.realname}</small>
-                              </div>
-                            </div>`;
-                    }
-                    return { success: false, uploadMeta, error };
-                }
-            };
-
-            // Load files with concurrency limit (5 at a time) - NON-BLOCKING
-            // This runs in background so UI can be shown immediately with placeholders
-            const concurrencyLimit = 5;
-            (async () => {
-                for (let i = 0; i < uploadElements.length; i += concurrencyLimit) {
-                    const batch = uploadElements.slice(i, i + concurrencyLimit);
-                    await Promise.all(batch.map(loadFile));
-                }
-                console.log('[eLabFTW Preview] All uploads loaded');
-            })();
-            } // End of else block for upload processing
-
-            // Related items
-            const relatedItems = document.getElementById('relatedItems');
-            if (relatedItems && data.items_links) {
-                relatedItems.innerHTML = (window.Elab2ArcTables && window.Elab2ArcTables.renderLinkedItemsHtml)
-                  ? window.Elab2ArcTables.renderLinkedItemsHtml(data.items_links, { type: 'Resource', instanceUrl: instance })
-                  : '';
-            }
-
-            const relatedExps = document.getElementById('relatedExps');
-            if (relatedExps && data.experiments_links) {
-                relatedExps.innerHTML = (window.Elab2ArcTables && window.Elab2ArcTables.renderLinkedItemsHtml)
-                  ? window.Elab2ArcTables.renderLinkedItemsHtml(data.experiments_links, { type: 'Experiment', instanceUrl: instance })
-                  : '';
-            }
-
-            if (window.Elab2ArcSelection && window.Elab2ArcSelection.defaultStore) {
-                window.Elab2ArcSelection.defaultStore.syncDom({ writeTextareas: false });
-            }
-
-            const expContentEl = document.getElementById('expContent');
-            if (expContentEl) {
-                expContentEl.innerHTML = sanitizeProtocolHtml(protocol);
-            }
-
-        } catch (error) {
-            console.error('Error loading experiment:', error);
-            const expContentEl = document.getElementById('expContent');
-            if (expContentEl) {
-                expContentEl.innerHTML = '<p>Error loading content</p>';
-            }
-        }
+    // Experiment Preview & Inline Edit UI (delegated to js/modules/experiment-preview-ui.js)
+    if (window.Elab2ArcPreviewUI && typeof window.Elab2ArcPreviewUI.init === 'function') {
+      window.Elab2ArcPreviewUI.init({
+        typeConfig,
+        fetchElabJSON,
+        fetchElabFiles,
+        generateUploadFileName,
+        stripDownloadPhp,
+        sanitizeProtocolHtml,
+        showToast,
+        showWarningToast
+      });
     }
 
 
@@ -8699,16 +5758,6 @@ ${res.uploads && res.uploads.length > 0 ?
       return window.Elab2ArcFsService.readArc({ fs, Xlsx, arctrl, basePath });
     }
 
-    window.ARC2JSON = async function (ARCName, JSONname) {
-      await read(ARCName).then(arc => {
-        try {
-          fs.writeFileSync(JSONname, arctrl.JsonController.Investigation.toISAJsonString(arc.ISA, void 0, true));
-        } catch (err) {
-          console.error(err);
-        }
-      });
-    };
-
     async function buildIsaJsonDirectly(arcName) {
       console.warn('[ISA-JSON] Falling back to direct xlsx read for', arcName);
       return window.Elab2ArcFsService.buildIsaJsonDirectly({ fs, Xlsx, arctrl, arcName });
@@ -8815,98 +5864,6 @@ ${res.uploads && res.uploads.length > 0 ?
         showErrorToast('Failed to export ISA-JSON: ' + error.message);
       }
     };
-
-    window.addInvestigationPerformers = async function (arcDir, firstname, familyName) {
-
-      const inv1 = await Xlsx.fromXlsxFile(arcDir + "/isa.investigation.xlsx");
-      let isa_inv = await arctrl.XlsxController.Investigation.fromFsWorkbook(inv1);
-
-      const roles = new arctrl.OntologyAnnotation("researcher", "SCORO", "http://purl.org/spar/scoro/researcher");
-      const comment = "generated by elab2arc"
-      let comments_p = arctrl.Comment.create("generation log", comment);
-      const newContact = Elab2ArcISA.createPerson({ firstName: firstname, lastName: familyName });
-
-
-      // for (const ee of isa_inv.Contacts){
-      //     if (ee.toString() != ccc.toString()){
-      //         console.log("no same person");
-      //     }else{ 
-      //         console.log("same person");
-      //         break;
-      //     };
-      // }
-      isa_inv.Contacts = [newContact];
-      let spreadsheet = arctrl.XlsxController.Investigation.toFsWorkbook(isa_inv);
-      const outPath = arcDir + "/isa.investigation.xlsx";
-
-      console.log(spreadsheet);
-
-      await Xlsx.toFile(outPath, spreadsheet);
-    }
-
-
-
-
-    window.fullAssay2 = async function (assayName, tableName = "newtable", firstName = void 0, familyName = void 0, email = void 0, affiliation = void 0, comment = "generated by elab2arc", dir, datahubURL) {
-      try {
-        // -------- 1. Create and manipulate object in datamodel ----------
-        const growth = arctrl.ArcTable.init(tableName);
-        // Add input column with one value to table
-        growth.AddColumn(arctrl.CompositeHeader.input(arctrl.IOType.source()), [arctrl.CompositeCell.createFreeText("Input1")]);
-
-        // Add characteristic column with one value
-        const oa_species = new arctrl.OntologyAnnotation("species", "GO", "GO:0123456");
-        const oa_chlamy = new arctrl.OntologyAnnotation("Chlamy", "NCBI", "NCBI:0123456");
-        //growth.AddColumn(arctrl.CompositeHeader.characteristic(oa_species), [arctrl.CompositeCell.createTerm(oa_chlamy)]);
-
-
-        // Create assay
-        //const mtype = new arctrl.OntologyAnnotation("measurement type", "1", "2");
-        //const mtech = new arctrl.OntologyAnnotation("technology type", "1", "2");
-        //const mplat = new arctrl.OntologyAnnotation("technology platform", "1", "2");
-        const roles = new arctrl.OntologyAnnotation("researcher", "SCORO", "http://purl.org/spar/scoro/researcher");
-
-        let comments_p = arctrl.Comment.create("generation log", comment);
-        const person = Elab2ArcISA.createPerson({ firstName, lastName: familyName, email, affiliation, roles: [roles], comments: [comments_p] });
-        let comments_m = arctrl.Comment.create("name", "value");
-        let comments_datahub_url = arctrl.Comment.create("datahub_url", "arctest");
-
-        // Create annotation table
-        if (fs.existsSync(dir + "/assays/" + assayName + "/isa.assay.xlsx")) {
-          try {
-            console.log("isa.assay.xlsx file exist");
-            assay = await Xlsx.fromXlsxFile(dir + "/assays/" + assayName + "/isa.assay.xlsx");
-            isa_assay = await arctrl.XlsxController.Assay.fromFsWorkbook(assay);
-            isa_assay.Performers = [person];
-            isa_assay.Comment = [comments_datahub_url];
-            let spreadsheet = arctrl.XlsxController.Assay.toFsWorkbook(isa_assay);
-            const outPath = dir + "/assays/" + assayName + "/isa.assay.xlsx";
-
-            console.log(spreadsheet);
-
-            await Xlsx.toFile(outPath, spreadsheet);
-          } catch (error) {
-            console.log(error);
-
-          }
-        } else {
-          //growth.AddColumn(arctrl.CompositeHeader.characteristic(oa_species), [arctrl.CompositeCell.createTerm(oa_chlamy )]);
-
-          const myAssay = arctrl.ArcAssay.create(assayName, void 0, void 0, void 0, [growth], void 0, [person], [comments_datahub_url]);
-          // -------- 2. Transform object to generic spreadsheet ----------
-          let spreadsheet = arctrl.XlsxController.Assay.toFsWorkbook(myAssay);
-          // -------- 3. Write spreadsheet to xlsx file (or bytes) ----------
-          const outPath = dir + "/assays/" + assayName + "/isa.assay.xlsx";
-
-          console.log(spreadsheet);
-
-          await Xlsx.toFile(outPath, spreadsheet);
-        }
-      } catch (err) {
-        console.error(err);
-      }
-    }
-
 
     function showError(text) {
       showErrorToast(text);
@@ -9607,221 +6564,11 @@ ${res.uploads && res.uploads.length > 0 ?
       } catch (_) {}
     }
 
-    window.manualGitCommitPush = async function(gitRoot, commitMessage = 'Manual commit via console') {
-      try {
-        // Validate gitRoot
-        if (!gitRoot) {
-          throw new Error('gitRoot parameter is required');
-        }
+    // Prompt Editor lives in js/modules/prompt-editor-service.js
+    // Metadata Viewer & History live in js/modules/metadata-history-ui.js
 
-        // Ensure gitRoot ends with /
-        if (!gitRoot.endsWith('/')) {
-          gitRoot = gitRoot + '/';
-        }
-
-        console.log(`[Manual Git] Starting manual commit & push for: ${gitRoot}`);
-        console.log(`[Manual Git] Commit message: ${commitMessage}`);
-
-        // Stage all changes including deletions
-        const stagingResult = await gitAddAll(gitRoot);
-        console.log(`[Manual Git] Staging complete:`, stagingResult);
-
-        // Get user info from window.userId or use defaults
-        let fullname = 'elab2arc User';
-        let email = 'elab2arc@example.com';
-
-        if (window.userId) {
-          fullname = window.userId.name || fullname;
-          email = window.userId.commit_email || email;
-        }
-
-        // Create commit
-        const sha = await git.commit({
-          fs,
-          dir: gitRoot,
-          author: {
-            name: fullname,
-            email: email,
-          },
-          message: commitMessage
-        });
-
-        console.log(`[Manual Git] Commit created: ${sha}`);
-
-        // Get the datahub token from the token store (or from the legacy localStorage key)
-        let datahubtoken = getDatahubToken() || window.localStorage.getItem('datahubtoken');
-        if (!datahubtoken) {
-          console.warn('[Manual Git] No datahub token found. Skipping push. Enter the DataHUB token in the Token tab to enable push.');
-          return {
-            success: true,
-            committed: true,
-            pushed: false,
-            sha: sha,
-            message: 'Committed locally but not pushed (no token)'
-          };
-        }
-
-        // Push to remote
-        console.log('[Manual Git] Pushing to remote...');
-        const manualPushStrategy = getGitProxyStrategy();
-        const manualProxy = manualPushStrategy.useProxy ? getGitProxy() : undefined;
-        const pushResult = await git.push({
-          fs,
-          http,
-          dir: gitRoot,
-          remote: 'origin',
-          force: false,
-          ref: 'main',
-          corsProxy: manualProxy,
-          onAuth: () => ({ username: 'oauth2', password: datahubtoken }),
-        });
-
-        console.log('[Manual Git] Push successful!', pushResult);
-
-        return {
-          success: true,
-          committed: true,
-          pushed: true,
-          sha: sha,
-          staging: stagingResult
-        };
-
-      } catch (error) {
-        console.error('[Manual Git] Error during commit/push:', error);
-        return {
-          success: false,
-          error: error.message,
-          stack: error.stack
-        };
-      }
-    };
-
-
-    // Prompt Editor & Version History live in js/modules/prompt-editor-service.js
-
-    // ========== METADATA VIEWER HANDLERS ==========
-
-    // Store latest metadata for display
-    window.latestConversionMetadata = null;
-
-    /**
-     * Display conversion metadata in Status Modal
-     */
-    function displayConversionMetadata(metadata) {
-      if (!metadata) return;
-
-      window.latestConversionMetadata = metadata;
-      const contentDiv = document.getElementById('metadataContent');
-      const actionsDiv = document.getElementById('metadataActions');
-
-      if (!contentDiv) return;
-
-      // Create formatted display
-      const html = `
-        <div class="card">
-          <div class="card-header bg-primary text-white">
-            <strong>Conversion ID:</strong> ${escapeSyncHtml(metadata.conversionId)}
-          </div>
-          <div class="card-body">
-            <h6 class="card-title">Source Information</h6>
-            <ul class="list-unstyled">
-              <li><strong>Experiment ID:</strong> ${escapeSyncHtml(metadata.source?.elabftw?.experimentId || 'N/A')}</li>
-              <li><strong>Title:</strong> ${escapeSyncHtml(metadata.source?.elabftw?.title || 'N/A')}</li>
-              <li><strong>Author:</strong> ${escapeSyncHtml(metadata.source?.elabftw?.author || 'N/A')}</li>
-              <li><strong>Instance:</strong> ${escapeSyncHtml(metadata.source?.elabftw?.instance || 'N/A')}</li>
-            </ul>
-
-            <h6 class="card-title mt-3">Timing</h6>
-            <ul class="list-unstyled">
-              <li><strong>Start:</strong> ${escapeSyncHtml(new Date(metadata.timestamp?.start).toLocaleString())}</li>
-              <li><strong>Duration:</strong> ${escapeSyncHtml((metadata.timestamp?.duration / 1000).toFixed(2) + 's')}</li>
-            </ul>
-
-            ${metadata.llm?.enabled ? `
-            <h6 class="card-title mt-3">LLM Configuration</h6>
-            <ul class="list-unstyled">
-              <li><strong>Model:</strong> ${escapeSyncHtml(metadata.llm.model)}</li>
-              <li><strong>Model Used:</strong> ${escapeSyncHtml(metadata.llm.modelUsed)}</li>
-              <li><strong>Temperature:</strong> ${escapeSyncHtml(metadata.llm.apiParams?.temperature)}</li>
-              <li><strong>Max Tokens:</strong> ${escapeSyncHtml(metadata.llm.apiParams?.max_tokens)}</li>
-            </ul>
-
-            <h6 class="card-title mt-3">Results</h6>
-            <ul class="list-unstyled">
-              <li><strong>Status:</strong> <span class="badge ${metadata.results?.status === 'success' ? 'bg-success' : 'bg-warning'}">${escapeSyncHtml(metadata.results?.status)}</span></li>
-              <li><strong>Samples Extracted:</strong> ${escapeSyncHtml(metadata.results?.samplesExtracted || 0)}</li>
-              <li><strong>Protocols Extracted:</strong> ${escapeSyncHtml(metadata.results?.protocolsExtracted || 0)}</li>
-            </ul>
-
-            <details class="mt-3">
-              <summary style="cursor: pointer;"><strong>Prompt Used (Click to Expand)</strong></summary>
-              <pre style="max-height: 300px; overflow-y: auto; background: #f8f9fa; padding: 10px; border-radius: 4px; font-size: 11px;">${escapeSyncHtml(metadata.llm.prompt?.full || 'No prompt available')}</pre>
-            </details>
-            ` : `
-            <p class="text-muted mt-3">LLM was not enabled for this conversion.</p>
-            `}
-          </div>
-        </div>
-      `;
-
-      contentDiv.innerHTML = html;
-
-      if (actionsDiv) {
-        actionsDiv.style.display = 'block';
-      }
-    }
-
-    // Download metadata button handler
-    document.getElementById('downloadMetadataBtn')?.addEventListener('click', function() {
-      if (window.latestConversionMetadata && window.Elab2ArcMetadata) {
-        const url = window.Elab2ArcMetadata.exportMetadataAsJSON(window.latestConversionMetadata);
-        if (url) {
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = `conversion-metadata-${window.latestConversionMetadata.conversionId}.json`;
-          a.click();
-          URL.revokeObjectURL(url);
-        }
-      }
-    });
-
-    // View troubleshooting report button handler
-    document.getElementById('viewTroubleshootingReportBtn')?.addEventListener('click', function() {
-      if (window.latestConversionMetadata && window.Elab2ArcMetadata) {
-        const report = window.Elab2ArcMetadata.generateTroubleshootingReport(window.latestConversionMetadata);
-
-        // Display report in a new window or modal
-        const reportWindow = window.open('', 'Troubleshooting Report', 'width=800,height=600');
-        if (reportWindow) {
-          reportWindow.document.write(`
-            <html>
-              <head>
-                <title>Troubleshooting Report</title>
-                <style>
-                  body { font-family: Arial, sans-serif; padding: 20px; line-height: 1.6; }
-                  pre { background: #f4f4f4; padding: 10px; border-radius: 4px; overflow-x: auto; }
-                  h1, h2, h3 { color: #333; }
-                </style>
-              </head>
-              <body>
-                <pre>${report}</pre>
-              </body>
-            </html>
-          `);
-          reportWindow.document.close();
-        }
-      }
-    });
-
-    // Make display function available globally
-    window.displayConversionMetadata = displayConversionMetadata;
-
-    // ========== END METADATA VIEWER HANDLERS ==========
-
-    addEventListener("hashchange", async (event) => {
-      if (true) {
-        await softRoute();
-      }
+    addEventListener("hashchange", async () => {
+      await softRoute();
     });
 
     // URL router, unified ARC selection, and Side-by-Side workbench live in js/modules/side-by-side-workbench.js
