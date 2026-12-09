@@ -14,8 +14,10 @@
   "include": [
     "js/modules/arc-workspace-manager.js",
     "js/modules/git-datahub-service.js",
+    "js/modules/git-commit-push-service.js",
     "js/modules/arc-sync-runner.js",
-    "js/modules/conversion-batch-runner.js"
+    "js/modules/conversion-batch-runner.js",
+    "js/modules/arc-fs-export-service.js"
   ],
   "exclude": [
     "js/node_modules",

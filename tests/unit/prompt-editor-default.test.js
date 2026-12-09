@@ -6,7 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const JS = path.resolve(__dirname, '..', '..', 'js');
-const core = fs.readFileSync(path.join(JS, 'elab2arc-core20260504.js'), 'utf8');
+const core = fs.readFileSync(path.join(JS, 'modules', 'prompt-editor-service.js'), 'utf8');
 const llm = fs.readFileSync(path.join(JS, 'modules', 'llm-service20260504.js'), 'utf8');
 
 function balanced(text, open) {            // text of the {...} that starts at index `open`
