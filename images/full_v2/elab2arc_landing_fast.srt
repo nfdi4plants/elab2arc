@@ -1,0 +1,36 @@
+1
+00:00:00,250 --> 00:00:05,992
+Meet elab2ARC — a private browser workspace turning everyday lab notebooks into reusable FAIR assets.
+
+2
+00:00:06,320 --> 00:00:12,162
+In the lab, your culture flask, M9 beaker, wash tubes, and CCCP plate all land in handwritten notes.
+
+3
+00:00:12,500 --> 00:00:18,344
+By Day 2, notes drift apart: steps shift order, names swap, and units go missing — leaving other labs guessing.
+
+4
+00:00:18,680 --> 00:00:26,864
+elab2ARC extracts every everyday label, then sends helper agents to SwateDB and EBI OLS4 for official ontology terms.
+
+5
+00:00:27,180 --> 00:00:34,622
+Both days merge into one unified Input-to-Output table, rebuilding every flask, beaker, tube, and plate for humans and lab robots.
+
+6
+00:00:34,920 --> 00:00:42,526
+Unpublished notes stay private in your browser, while verified ARCs push via Git and LFS to PLANTdataHUB, GitHub, or any Git server.
+
+7
+00:00:42,800 --> 00:00:48,742
+Our mcp.dataplan.top bridge validates MIAPPE checklists and Data Management Plans directly.
+
+8
+00:00:48,980 --> 00:00:54,322
+Benchmarked against experts, cloud and zero-cost local models passed 20 out of 20 live runs.
+
+9
+00:00:54,880 --> 00:01:02,421
+From messy notes to reproducible FAIR digital twins — try elab2ARC at e2a.dataplan.top or scan the QR code.
+
