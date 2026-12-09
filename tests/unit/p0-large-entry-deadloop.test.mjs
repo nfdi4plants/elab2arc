@@ -387,10 +387,13 @@ test('P0-7: runExtractionAgent respects AbortSignal without falling through to o
   assert.equal(runawayDraft.protocols[0]._rowCapped, true);
 });
 
-test('P0-8: real Entry #70 73KB protocol & 151KB JSON (when present) complete every stage well under budget', () => {
+test('P0-8: real Entry #70 73KB protocol & 151KB JSON (when present) complete every stage well under budget', (t) => {
   const md70Path = path.resolve(ROOT, '..', 'golden_standard', 'work', 'eval', 'input', 'eLabFTW_protocol_70_2025-08-27-EXP_JaE_008-Glucose.elab2arc.md');
   const json70Path = path.resolve(ROOT, '..', 'golden_standard', 'output', 'EXP_JaE_008_Glucose_and_CCCP_treatment', 'eLabFTW_protocol_63609_EXP_JaE_008_Glucose_and_CCCP_t.elab2arc.json');
-  if (!fs.existsSync(md70Path) || !fs.existsSync(json70Path)) return;
+  if (!fs.existsSync(md70Path) || !fs.existsSync(json70Path)) {
+    t.skip('Optional local ../golden_standard fixture not present');
+    return;
+  }
 
   const md70 = fs.readFileSync(md70Path, 'utf8');
   const json70Raw = fs.readFileSync(json70Path, 'utf8');
@@ -412,7 +415,322 @@ test('P0-8: real Entry #70 73KB protocol & 151KB JSON (when present) complete ev
   assert.ok(graph.edges.length <= 80, `Entry #70 graph edges must stay compact, got ${graph.edges.length}`);
   assert.ok(dt < 300, `Full Entry #70 pipeline took ${dt.toFixed(1)}ms`);
 
-  // Zero false positives from repetition detector on real 151KB Entry #70 JSON
-  assert.equal(w.Elab2ArcLLM.detectDegenerateRepetition(json70Raw), null);
-  assert.equal(w.Elab2ArcLLM.detectDegenerateRepetition(JSON.stringify(json70)), null);
+  // Zero false positives from repetition detector across EVERY 4096-char streaming stride of Entry #70 JSON
+  for (let end = 4096; end <= json70Raw.length; end += 4096) {
+    const tail = json70Raw.slice(Math.max(0, end - 25000), end);
+    assert.equal(w.Elab2ArcLLM.detectDegenerateRepetition(tail, 'content'), null, `false positive at offset ${end}`);
+  }
+  assert.equal(w.Elab2ArcLLM.detectDegenerateRepetition(JSON.stringify(json70), 'content'), null);
+});
+
+test('P0-9: repetition circuit breaker has zero false positives on 500x shared dataFiles/scalar arrays while still catching true loops', () => {
+  const w = createSandbox(false);
+  const LLM = w.Elab2ArcLLM;
+
+  // 500x shared plate-reader filename in dataFiles (exact Entry #70 / multi-well pattern)
+  const sharedDataFilesJson = JSON.stringify({
+    protocols: [{
+      name: 'Plate Reader Assay',
+      inputs: Array.from({ length: 500 }, (_, i) => `S_${i}`),
+      dataFiles: Array.from({ length: 500 }, () => 'dataset/plate_reader_export_2025-08-27.xlsx'),
+      parameters: [{ name: 'Incubation time', value: Array.from({ length: 500 }, () => '30 min') }]
+    }]
+  });
+
+  for (const ch of ['content', 'tools']) {
+    for (let end = 4096; end <= sharedDataFilesJson.length; end += 4096) {
+      const tail = sharedDataFilesJson.slice(Math.max(0, end - 25000), end);
+      assert.equal(
+        LLM.detectDegenerateRepetition(tail, ch),
+        null,
+        `false positive on shared dataFiles/30 min array (${ch} @ ${end})`
+      );
+    }
+  }
+
+  // True prose reasoning loop is caught promptly
+  const reasoningLoop = 'Wait, let me double-check every single concentration row again carefully. '.repeat(90);
+  assert.ok(LLM.detectDegenerateRepetition(reasoningLoop, 'reasoning'), 'must catch reasoning prose loop');
+
+  // True repeated JSON object loop in content channel is caught
+  const objLoop = '{"name":"Step A","description":"Repeat same step over and over."},'.repeat(300);
+  assert.ok(LLM.detectDegenerateRepetition(objLoop, 'content'), 'must catch repeated JSON object loop on content');
+});
+
+test('P0-10: exact-500-row design is NOT flagged as row explosion, and row caps slice parameter/factor arrays cleanly', () => {
+  const w = createSandbox(false);
+  const Agent = w.Elab2ArcAgent;
+  const ISA = w.Elab2ArcISA;
+
+  // 100 inputs x 5 CCCP concentrations = exactly 500 rows (NOT capped!)
+  const exact500 = {
+    samples: Array.from({ length: 100 }, (_, i) => ({ name: `Sample_${i}` })),
+    protocols: [{
+      name: 'CCCP Treatment',
+      rowDesign: {
+        inputs: Array.from({ length: 100 }, (_, i) => `Sample_${i}`),
+        factors: [{ name: 'CCCP', values: ['62.5', '15.625', '3.9', '0.97', '0'], unit: 'µM' }],
+        outputSuffix: 'CCCP'
+      }
+    }]
+  };
+  Agent.materializeAndNormalizeDraft(exact500, []);
+  assert.equal(exact500.protocols[0].inputs.length, 500);
+  assert.equal(Boolean(exact500.protocols[0]._rowCapped), false, 'exact 500 rows must NOT flag _rowCapped');
+
+  // 101 inputs x 5 = 505 rows -> IS capped at 500
+  const over500 = {
+    samples: Array.from({ length: 101 }, (_, i) => ({ name: `Sample_${i}` })),
+    protocols: [{
+      name: 'CCCP Treatment',
+      rowDesign: {
+        inputs: Array.from({ length: 101 }, (_, i) => `Sample_${i}`),
+        factors: [{ name: 'CCCP', values: ['62.5', '15.625', '3.9', '0.97', '0'], unit: 'µM' }],
+        outputSuffix: 'CCCP'
+      }
+    }]
+  };
+  Agent.materializeAndNormalizeDraft(over500, []);
+  assert.equal(over500.protocols[0].inputs.length, 500);
+  assert.equal(over500.protocols[0]._rowCapped, true, '505 rows must flag _rowCapped');
+
+  // materializeSequentialIO slices per-row parameters & factors alongside inputs/outputs/dataFiles
+  const n2500 = 2500;
+  const seqDraft = {
+    samples: [{ name: 'S_0' }],
+    protocols: [{
+      name: 'Huge Step',
+      inputs: Array.from({ length: n2500 }, (_, i) => `S_${i}`),
+      outputs: Array.from({ length: n2500 }, (_, i) => `O_${i}`),
+      dataFiles: Array.from({ length: n2500 }, (_, i) => `file_${i}.csv`),
+      parameters: [{ name: 'OD600', value: Array.from({ length: n2500 }, (_, i) => `0.${i % 100}`) }],
+      factors: [{ name: 'Dose', value: Array.from({ length: n2500 }, (_, i) => `${i % 5} uM`) }]
+    }]
+  };
+  Agent.materializeSequentialIO(seqDraft);
+  assert.equal(seqDraft.protocols[0].inputs.length, 1000);
+  assert.equal(seqDraft.protocols[0].parameters[0].value.length, 1000);
+  assert.equal(seqDraft.protocols[0].factors[0].value.length, 1000);
+  assert.equal(seqDraft.protocols[0]._rowCapped, true);
+  assert.equal(seqDraft.protocols[0]._rowCapLimit, 1000);
+
+  // reconcileProtocolIO slices per-row parameters/factors to 2000 instead of joining 2500 values into every row
+  const isaProto = {
+    name: 'Huge ISA Step',
+    inputs: Array.from({ length: n2500 }, (_, i) => `S_${i}`),
+    outputs: Array.from({ length: n2500 }, (_, i) => `O_${i}`),
+    parameters: [{ name: 'OD600', value: Array.from({ length: n2500 }, (_, i) => `v${i}`) }],
+    factors: [{ name: 'Conc', value: Array.from({ length: n2500 }, (_, i) => `c${i}`) }]
+  };
+  const io = ISA.reconcileProtocolIO(isaProto);
+  assert.equal(io.rowCount, 2000);
+  assert.equal(io.paramValues[0].length, 2000);
+  assert.equal(io.paramValues[0][0], 'v0', 'capped per-row parameter must stay per-row, NOT joined into a giant string');
+  assert.equal(io.paramValues[0][1999], 'v1999');
+  assert.equal(io.factorValues[0].length, 2000);
+  assert.equal(io.factorValues[0][1999], 'c1999');
+});
+
+test('P0-11: HTML5 tables without closing tags, splitBySentences decimals/tail, and case-sensitive nm/mm units', () => {
+  const w = createSandbox(false);
+  const Agent = w.Elab2ArcAgent;
+  const LLM = w.Elab2ArcLLM;
+
+  // HTML5 omitted </tr> and </td> end tags must NOT be dropped
+  const html5Table = '<table><tr><th>Sample<th>OD600<tr><td>WT_1<td>0.42<tr><td>WT_2<td>0.55</table>';
+  const cleaned = Agent.cleanProtocolTextForExtraction(html5Table);
+  assert.ok(cleaned.includes('WT_1'), 'HTML5 omitted-end-tag table must preserve WT_1');
+  assert.ok(cleaned.includes('0.55'), 'HTML5 omitted-end-tag table must preserve 0.55');
+
+  // splitBySentences must preserve decimal numbers, punctuation after breaks, and trailing text
+  const chunks = LLM.splitBySentences('Dilution 1.5 ml then add 0.5 ml buffer | row tail', 100);
+  const rejoined = chunks.join(' ');
+  assert.ok(rejoined.includes('1.5 ml'), `must preserve 1.5 ml, got: ${rejoined}`);
+  assert.ok(rejoined.includes('0.5 ml'), `must preserve 0.5 ml, got: ${rejoined}`);
+  assert.ok(rejoined.includes('row tail'), `must preserve trailing text, got: ${rejoined}`);
+  const punctTest = LLM.splitBySentences('Done. ! Next step.', 100).join(' ');
+  assert.ok(punctTest.includes('!'), `must not drop standalone punctuation, got: ${punctTest}`);
+
+  // Wavelengths (nm) and lengths (mm) must NOT be misread as concentrations (nM / mM)
+  assert.deepEqual(Array.from(Agent.detectTreatmentSeries('Absorbance at 260, 280, 230 nm')), []);
+  assert.deepEqual(Array.from(Agent.detectTreatmentSeries('Cut disks of 5, 10, 15 mm diameter')), []);
+  const realConc = Agent.detectTreatmentSeries('Glucose: 5, 10, 25 mM and CCCP: 10, 50, 100 nM');
+  assert.equal(realConc.length, 2);
+});
+
+test('P0-12: .graph.html escapes </script> XSS payloads, handles prototype keys safely, and caps 75-protocol graphs', () => {
+  const w = createSandbox(false);
+  const Graph = w.Elab2ArcGraph;
+
+  const xssDraft = {
+    samples: [
+      { name: '</script><script>alert(1)</script>', organism: 'E. coli' },
+      { name: 'constructor', organism: 'E. coli' },
+      { name: 'toString', organism: 'E. coli' }
+    ],
+    protocols: [{
+      name: 'Step 1',
+      inputs: ['</script><script>alert(1)</script>', 'constructor', 'toString'],
+      outputs: ['__proto__'],
+      parameters: [{ name: 'Temp', value: '37', unit: '°C' }]
+    }]
+  };
+
+  const html = Graph.generateLLMGraphHTML(xssDraft, '<img src=x onerror=alert(1)>');
+  // Exactly 2 <script> tags: CDN vis-network + inline script; zero unescaped </script> from data
+  const closeScriptCount = (html.match(/<\/script>/gi) || []).length;
+  assert.equal(closeScriptCount, 2, `Expected exactly 2 </script> tags, got ${closeScriptCount}`);
+  assert.ok(html.includes('\\u003c/script\\u003e'), 'must escape </script> inside inline JSON');
+
+  const model = Graph.buildProcessGraphModel(xssDraft, { htmlTooltips: true });
+  // Tooltips must never contain literal <br> (vis-network v9+ renders string titles as plain text)
+  for (const n of model.nodes) {
+    assert.equal(String(n.title || '').includes('<br>'), false, 'tooltips must use \\n, not <br>');
+  }
+  assert.ok(model.nodes.some(n => n.label === 'constructor'));
+  assert.ok(model.nodes.some(n => n.label === 'toString'));
+
+  // 75-protocol workflow enters compactMode and summarizes trailing protocols cleanly
+  const manyProtos = {
+    samples: [{ name: 'S1' }],
+    protocols: Array.from({ length: 75 }, (_, i) => ({
+      name: `Protocol_${i + 1}`,
+      inputs: [i === 0 ? 'S1' : `Out_${i}`],
+      outputs: [`Out_${i + 1}`],
+      parameters: []
+    }))
+  };
+  const manyModel = Graph.buildProcessGraphModel(manyProtos);
+  assert.equal(manyModel.summarized, true);
+  assert.ok(manyModel.nodes.some(n => n.id === 'protocol_more_summary'));
+  assert.ok(manyModel.edges.length <= 240, `edges must always respect hard 240 cap, got ${manyModel.edges.length}`);
+});
+
+test('P0-13: preview cache isolates entryType/instance/contentHash, evicts LRU, and appendToLLMStream never resurrects external clears', () => {
+  const w = createSandbox(true);
+  w.eval(fs.readFileSync(path.join(APP_JS, 'modules', 'entry-extraction-runner.js'), 'utf8'));
+  const Ext = w.Elab2ArcEntryExtraction;
+  const LLM = w.Elab2ArcLLM;
+
+  // Composite cache key isolates Experiment 40 vs Resource 40 vs different instances
+  const kExpA = Ext.makePreviewCacheKey({ id: 40, entryType: 'experiment', instance: 'https://lab-a.org/api/v2/' });
+  const kResA = Ext.makePreviewCacheKey({ id: 40, entryType: 'resource', instance: 'https://lab-a.org/api/v2/' });
+  const kExpB = Ext.makePreviewCacheKey({ id: 40, entryType: 'experiment', instance: 'https://lab-b.org/api/v2/' });
+  assert.notEqual(kExpA, kResA);
+  assert.notEqual(kExpA, kExpB);
+
+  const cfg = { enabled: true, provider: 'dataplan', modelRequested: 'MiniMax-M3.1-Flash', aiMode: 'auto' };
+  const hashV1 = Ext.computeEntryContentHash('<p>Version 1</p>', null);
+  const hashV2 = Ext.computeEntryContentHash('<p>Version 2 edited</p>', null);
+  const cached = {
+    llmData: { protocols: [{ name: 'P1' }] },
+    provider: 'dataplan',
+    model: 'MiniMax-M3.1-Flash',
+    aiMode: 'auto',
+    entryType: 'experiment',
+    instance: 'https://lab-a.org',
+    contentHash: hashV1
+  };
+  assert.equal(Ext.doesPreviewCacheMatch(cached, cfg, { contentHash: hashV1, entryType: 'experiment', instance: 'https://lab-a.org/api/v2/' }), true);
+  assert.equal(Ext.doesPreviewCacheMatch(cached, cfg, { contentHash: hashV2, entryType: 'experiment', instance: 'https://lab-a.org/api/v2/' }), false, 'edited entry must invalidate cache');
+  assert.equal(Ext.doesPreviewCacheMatch(cached, cfg, { contentHash: hashV1, entryType: 'resource', instance: 'https://lab-a.org/api/v2/' }), false, 'resource must not reuse experiment cache');
+
+  // LRU pruning keeps at most 12 entries (newest preserved)
+  const bigCache = {};
+  for (let i = 1; i <= 25; i++) {
+    bigCache[`inst|experiment|${i}`] = { llmData: {}, timestamp: i * 1000 };
+  }
+  const evicted = Ext.prunePreviewCache(bigCache, 12);
+  assert.equal(evicted, 13);
+  assert.equal(Object.keys(bigCache).length, 12);
+  assert.ok(bigCache['inst|experiment|25']);
+  assert.equal(bigCache['inst|experiment|1'], undefined);
+
+  // External DOM clear must NOT be resurrected by throttled appendToLLMStream
+  const el = w.document.getElementById('llmStreamContent');
+  LLM.clearLLMStream('llmStreamContent');
+  LLM.appendToLLMStream('OLD_STALE_TEXT');
+  LLM.flushLLMStream('llmStreamContent');
+  assert.equal(el.textContent, 'OLD_STALE_TEXT');
+  el.textContent = ''; // external clear (e.g. innerHTML = '' or readme sink)
+  LLM.appendToLLMStream('FRESH_TEXT');
+  LLM.flushLLMStream('llmStreamContent');
+  assert.equal(el.textContent, 'FRESH_TEXT', 'must never resurrect externally cleared stream text');
+});
+
+test('P0-14: DMP bridge handles tool_end, repetition_loop stops agent turns, steering stops one-shot fallback, and sheet diff caps rows', async () => {
+  const w = createSandbox(true);
+  w.eval(fs.readFileSync(path.join(APP_JS, 'modules', 'dataplan-dmp-bridge.js'), 'utf8'));
+  w.eval(fs.readFileSync(path.join(APP_JS, 'modules', 'sync-state-20261130.js'), 'utf8'));
+
+  // DMP bridge records live validation state on tool_end (canonical arc-agent event)
+  const facade = w.Elab2ArcDmpBridge.createBrowserMcpFacade();
+  w.Elab2ArcDmpBridge.recordLiveAgentEvent({ type: 'run_start', assayId: 'A70', title: 'Entry 70', model: 'm', provider: 'p', maxTurns: 6 });
+  w.Elab2ArcDmpBridge.recordLiveAgentEvent({ type: 'tool_end', name: 'isa_validate_draft', ok: true });
+  assert.equal(facade.getAgentState().last_validation_ok, true);
+
+  // Agent exits immediately on repetition_loop without spinning 6 turns
+  let chatCalls = 0;
+  let oneShotCalls = 0;
+  const resLoop = await w.Elab2ArcAgent.runExtractionAgent({
+    protocolText: 'Protocol with glucose and CCCP treatment at 37 C.',
+    llmImpl: {
+      getSelectedProvider: () => 'custom',
+      getSelectedModel: () => 'test',
+      async chatCompletion() {
+        chatCalls++;
+        return { content: '', toolCalls: [], finishReason: 'repetition_loop', streamGuardTripped: 'repetition_loop', error: 'repetition loop' };
+      },
+      async callTogetherAI() {
+        oneShotCalls++;
+        return { samples: [{ name: 'S1' }], protocols: [{ name: 'Step', inputs: ['S1'], outputs: ['O1'], parameters: [] }] };
+      }
+    }
+  });
+  assert.equal(chatCalls, 1, 'repetition_loop must exit agent loop immediately instead of retrying 6 turns');
+  assert.equal(oneShotCalls, 1, 'repetition_loop with no cached draft falls back once to one-shot');
+  assert.ok(resLoop.llmData);
+
+  // Steering Stop button aborts one-shot fallback, while Interrupt & Steer does NOT cancel one-shot fallback
+  const steering = w.Elab2ArcAgent.createSteeringController();
+  let signalAbortedAfterInterrupt = null;
+  let seenSignalAborted = false;
+  const resStop = await w.Elab2ArcAgent.runExtractionAgent({
+    protocolText: 'Protocol text for stop test at 37 C.',
+    steering,
+    llmImpl: {
+      getSelectedProvider: () => 'custom',
+      getSelectedModel: () => 'test',
+      async chatCompletion() {
+        return { content: '', toolCalls: [], finishReason: 'error', error: 'tool_use unsupported' };
+      },
+      async callTogetherAI(_t, _f, _m, opts) {
+        steering.interruptAndSteer('Try adding extra column');
+        signalAbortedAfterInterrupt = Boolean(opts?.signal?.aborted);
+        steering.stop();
+        seenSignalAborted = Boolean(opts?.signal?.aborted);
+        return null;
+      }
+    }
+  });
+  assert.equal(signalAbortedAfterInterrupt, false, 'interruptAndSteer() must NOT abort one-shot fallback');
+  assert.equal(seenSignalAborted, true, 'steering.stop() must abort the signal passed to one-shot fallback');
+  assert.equal(resStop.report.aborted, true);
+
+  // renderSheetDiffHtml caps huge sheet diffs cleanly
+  const bigSheetDiff = {
+    sheet: 'CCCP Treatment',
+    status: 'modified',
+    diffRows: Array.from({ length: 500 }, (_, i) => ['+++', `S_${i}`, `O_${i}`])
+  };
+  const diffHtml = w.Elab2ArcSync.renderSheetDiffHtml(bigSheetDiff);
+  assert.ok(diffHtml.includes('Showing first 120 of 500 sheet diff rows'));
+});
+
+test('P0-15: core processExperiment rethrows AbortError, respects study resources/ path, frees PNG cache, and index pins vis-network SRI', () => {
+  const coreSrc = fs.readFileSync(path.join(ROOT, 'js', 'elab2arc-core20260504.js'), 'utf8');
+  assert.match(coreSrc, /catch\s*\(isaError\)\s*\{[\s\S]{0,240}isaError\.isUserAbort\s*\|\|\s*isaError\.name\s*===\s*'AbortError'/, 'catch (isaError) must rethrow user AbortError');
+  assert.equal(coreSrc.includes("const datasetPath = memfsPathJoin(baseAssayPath, 'dataset');"), false, 'must not shadow datasetPath with hardcoded dataset/ for studies');
+  assert.ok(coreSrc.includes('cacheEntry.pngDataUrl = null;'), 'must release multi-MB pngDataUrl after writing to memfs');
+  assert.match(INDEX_HTML, /vis-network@\d+\.\d+\.\d+\/standalone\/umd\/vis-network\.min\.js"[^>]*integrity="sha384-/, 'index.html must pin vis-network version with SRI');
 });

@@ -5,6 +5,8 @@
   const LARGE_GRAPH_EDGE_THRESHOLD = 70;
   const MAX_DETAIL_MATERIALS = 40;
   const MAX_DETAIL_TOTAL_ROWS = 60;
+  const MAX_DETAIL_PROTOCOLS = 20;
+  const MAX_PROTOCOL_NODES = 60;
   const MAX_STEP_FANOUT = 8;
   const MAX_TOTAL_GRAPH_NODES = 120;
   const MAX_TOTAL_GRAPH_EDGES = 240;
@@ -12,6 +14,17 @@
   const MAX_PARAM_LINES_IN_NODE = 8;
 
   const activeNetworks = new Map();
+  let activePreviewAbortController = null;
+  let activePreviewSteering = null;
+
+  function safeJsonForScript(value) {
+    return JSON.stringify(value)
+      .replace(/</g, '\\u003c')
+      .replace(/>/g, '\\u003e')
+      .replace(/&/g, '\\u0026')
+      .replace(/\u2028/g, '\\u2028')
+      .replace(/\u2029/g, '\\u2029');
+  }
 
   function getGraphOptions(nodeCount = 0, edgeCount = 0) {
     const isLarge = nodeCount > LARGE_GRAPH_NODE_THRESHOLD || edgeCount > LARGE_GRAPH_EDGE_THRESHOLD;
@@ -115,12 +128,15 @@
   }
 
   function buildProcessGraphModel(llmData, { htmlTooltips = false } = {}) {
-    const sep = htmlTooltips ? '<br>' : '\n';
+    // vis-network v9+ renders string `title` values as plain text (literal "<br>" if HTML is passed),
+    // so use newline separators consistently across live and exported graphs.
+    void htmlTooltips;
+    const sep = '\n';
     const nodes = [];
     const edges = [];
-    const sampleNodeIds = {};
-    const outputNodeIds = {};
-    const adHocNodeIds = {};
+    const sampleNodeIds = Object.create(null);
+    const outputNodeIds = Object.create(null);
+    const adHocNodeIds = Object.create(null);
     const solidEdgeMap = new Map(); // `${from}|${to}|${kind}` -> edge object + count
     let nextId = 0;
 
@@ -176,9 +192,14 @@
       for (const n of (item.io.outputs || [])) if (n) uniqueMaterialSet.add(String(n));
     }
 
-    const compactMode = uniqueMaterialSet.size > MAX_DETAIL_MATERIALS || totalRows > MAX_DETAIL_TOTAL_ROWS;
+    const shownProtocols = reconciledProtocols.slice(0, MAX_PROTOCOL_NODES);
+    const omittedProtocolCount = Math.max(0, reconciledProtocols.length - shownProtocols.length);
+    const compactMode = uniqueMaterialSet.size > MAX_DETAIL_MATERIALS ||
+      totalRows > MAX_DETAIL_TOTAL_ROWS ||
+      protocols.length > MAX_DETAIL_PROTOCOLS;
 
-    if (compactMode && samples.length > MAX_STEP_FANOUT) {
+    const sampleNodeBudget = Math.max(4, MAX_TOTAL_GRAPH_NODES - shownProtocols.length - (omittedProtocolCount ? 3 : 2));
+    if (compactMode && (samples.length > MAX_STEP_FANOUT || samples.length > sampleNodeBudget)) {
       const sampleNames = samples.map(s => String(s?.name || 'Sample'));
       const poolId = 'sample_pool_0';
       for (const name of sampleNames) sampleNodeIds[name] = poolId;
@@ -194,7 +215,7 @@
       });
     } else {
       for (const [idx, sample] of samples.entries()) {
-        if (nodes.length >= MAX_TOTAL_GRAPH_NODES - protocols.length - 2) break;
+        if (nodes.length >= sampleNodeBudget) break;
         const id = `sample_${idx}`;
         sampleNodeIds[sample.name] = id;
         const tip = [];
@@ -216,9 +237,13 @@
     }
 
     const resolveSource = (name) => sampleNodeIds[name] || outputNodeIds[name] || adHocNodeIds[name];
+    let lastProtocolNodeId = null;
 
-    reconciledProtocols.forEach(({ protocol, pIdx, io }) => {
+    shownProtocols.forEach(({ protocol, pIdx, io }, stepIdx) => {
       const pid = `protocol_${pIdx}`;
+      lastProtocolNodeId = pid;
+      const remainingSteps = shownProtocols.length - stepIdx;
+      const reservedEdgeHeadroom = Math.max(8, remainingSteps * 2);
       const params = Array.isArray(protocol.parameters) ? protocol.parameters : [];
       const factors = Array.isArray(protocol.factors) ? protocol.factors : [];
       const allLines = [
@@ -261,10 +286,11 @@
 
       if (unresolvedInputs.length > 0) {
         const uniqueUnresolved = Array.from(new Set(unresolvedInputs));
-        const shouldGroupAdHoc = compactMode && (
-          uniqueUnresolved.length > MAX_STEP_FANOUT ||
-          nodes.length + uniqueUnresolved.length > MAX_TOTAL_GRAPH_NODES - 4
-        );
+        const shouldGroupAdHoc = (compactMode && uniqueUnresolved.length > MAX_STEP_FANOUT) ||
+          (uniqueUnresolved.length > 1 && (
+            nodes.length + uniqueUnresolved.length > MAX_TOTAL_GRAPH_NODES - remainingSteps - 2 ||
+            edges.length + uniqueUnresolved.length > MAX_TOTAL_GRAPH_EDGES - reservedEdgeHeadroom
+          ));
         if (shouldGroupAdHoc) {
           const poolId = `input_pool_${nextId++}`;
           for (const name of uniqueUnresolved) adHocNodeIds[name] = poolId;
@@ -302,10 +328,11 @@
       if (protocol.outputs && (io.outputs || []).length > 0) {
         const outList = io.outputs.filter(Boolean);
         const newUniqueOutputs = Array.from(new Set(outList)).filter(n => !outputNodeIds[n]);
-        const shouldGroupOutputs = compactMode && (
-          newUniqueOutputs.length > MAX_STEP_FANOUT ||
-          nodes.length + newUniqueOutputs.length > MAX_TOTAL_GRAPH_NODES - 4
-        );
+        const shouldGroupOutputs = (compactMode && newUniqueOutputs.length > MAX_STEP_FANOUT) ||
+          (newUniqueOutputs.length > 1 && (
+            nodes.length + newUniqueOutputs.length > MAX_TOTAL_GRAPH_NODES - remainingSteps - 2 ||
+            edges.length + newUniqueOutputs.length > MAX_TOTAL_GRAPH_EDGES - reservedEdgeHeadroom
+          ));
         if (shouldGroupOutputs && newUniqueOutputs.length > 0) {
           const poolId = `output_pool_${nextId++}`;
           for (const outName of newUniqueOutputs) outputNodeIds[outName] = poolId;
@@ -368,12 +395,26 @@
       }
     });
 
+    if (omittedProtocolCount > 0) {
+      const moreId = 'protocol_more_summary';
+      const omittedNames = reconciledProtocols.slice(MAX_PROTOCOL_NODES).map(x => String(x.protocol?.name || 'Protocol'));
+      nodes.push({
+        id: moreId,
+        label: `… +${omittedProtocolCount} more protocol(s)`,
+        shape: 'box',
+        color: { background: '#f1f5f9', border: '#94a3b8' },
+        font: { color: '#334155', size: 12 },
+        title: buildPoolTooltip('Additional Protocols', omittedNames, sep)
+      });
+      if (lastProtocolNodeId) addSolidEdge(lastProtocolNodeId, moreId, 'next');
+    }
+
     // Strip internal counter before returning JSON-safe graph data
     for (const e of edges) {
       if ('_count' in e) delete e._count;
     }
 
-    return { nodes, edges, summarized: compactMode };
+    return { nodes, edges, summarized: compactMode || omittedProtocolCount > 0 };
   }
 
   function generateLLMGraphHTML(llmData, title) {
@@ -386,7 +427,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>${safeTitle} — Protocol Graph</title>
-<script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
+<script src="https://unpkg.com/vis-network@10.1.6/standalone/umd/vis-network.min.js" integrity="sha384-EJkqVnPh2r+2Z4iaaRebKjAckBtIWGv8YLDuCjShRmrYXK4iVhY4S/7Bl+zMQPGB" crossorigin="anonymous"></script>
 <style>
   body { margin: 0; padding: 20px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f8f9fa; }
   h1 { margin: 0 0 12px; font-size: 1.4rem; color: #212529; }
@@ -412,9 +453,9 @@
   <span><span class="dash"></span> Traces which input produced which output</span>
 </div>
 <script>
-  const nodes = new vis.DataSet(${JSON.stringify(nodes)});
-  const edges = new vis.DataSet(${JSON.stringify(edges)});
-  const net = new vis.Network(document.getElementById('graph'), { nodes, edges }, ${JSON.stringify(options)});
+  const nodes = new vis.DataSet(${safeJsonForScript(nodes)});
+  const edges = new vis.DataSet(${safeJsonForScript(edges)});
+  const net = new vis.Network(document.getElementById('graph'), { nodes, edges }, ${safeJsonForScript(options)});
   net.once('stabilizationIterationsDone', function () { try { net.setOptions({ physics: false }); } catch (_) {} });
 </script>
 </body>
@@ -501,7 +542,10 @@
       const physicsEnabled = Boolean(network.__elab2arcPhysicsEnabled);
       if ((typeof document !== 'undefined' && document.hidden) || !physicsEnabled) {
         if (typeof network.once === 'function') {
-          network.once('afterDrawing', () => capture(physicsEnabled ? 'hidden-drawn' : 'static-drawn'));
+          network.once('afterDrawing', () => {
+            // Defer outside vis-network's own draw stack so destroy() never runs re-entrantly.
+            setTimeout(() => capture(physicsEnabled ? 'hidden-drawn' : 'static-drawn'), 0);
+          });
         }
         const schedule = typeof requestAnimationFrame === 'function'
           ? (fn) => requestAnimationFrame(() => setTimeout(fn, 20))
@@ -510,7 +554,9 @@
         fallbackTimer = setTimeout(() => capture('static-fallback'), 1500);
       } else {
         if (typeof network.once === 'function') {
-          network.once('stabilizationIterationsDone', () => capture('stabilized'));
+          network.once('stabilizationIterationsDone', () => {
+            setTimeout(() => capture('stabilized'), 0);
+          });
         }
         fallbackTimer = setTimeout(() => capture('timeout'), 4000);
       }
@@ -534,13 +580,40 @@
     if (legendEl) legendEl.classList.toggle('d-none', !showGraph);
   }
 
+  function abortActivePreviewExtraction() {
+    if (activePreviewSteering && typeof activePreviewSteering.stop === 'function') {
+      try { activePreviewSteering.stop(); } catch (_) {}
+    }
+    if (activePreviewAbortController) {
+      try { activePreviewAbortController.abort(); } catch (_) {}
+    }
+    activePreviewSteering = null;
+    activePreviewAbortController = null;
+  }
+
   async function runPreviewLLM() {
     if (typeof root.saveElabPreviewEdit === 'function') root.saveElabPreviewEdit();
+
+    // Cancel any previous in-flight preview extraction before starting a new one
+    abortActivePreviewExtraction();
 
     const btn = document.getElementById('preConvertLLMBtn');
     if (btn) {
       btn.disabled = true;
       btn.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> Analyzing...';
+    }
+
+    const abortController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    activePreviewAbortController = abortController;
+    const signal = abortController ? abortController.signal : null;
+    const graphModalEl = document.getElementById('llmGraphModal');
+    const onModalHiddenAbort = () => {
+      if (activePreviewAbortController === abortController) {
+        abortActivePreviewExtraction();
+      }
+    };
+    if (graphModalEl) {
+      graphModalEl.addEventListener('hidden.bs.modal', onModalHiddenAbort, { once: true });
     }
 
     try {
@@ -560,13 +633,24 @@
         }
       }
 
+      const rawBody = data.body || '';
+      const cleanedBody = typeof root.stripDownloadPhp === 'function' ? root.stripDownloadPhp(rawBody) : rawBody;
       const markdown = typeof root.turndownService !== 'undefined'
-        ? root.turndownService.turndown(data.body || '')
-        : String(data.body || '');
+        ? root.turndownService.turndown(cleanedBody)
+        : String(cleanedBody);
       const assayId = (data.title || 'untitled').replace(/\//g, '|').replace(/[^a-zA-Z0-9_\-]/g, '_');
       const metadata = { assayId, protocolPath: `protocols/${assayId}.md` };
+      const entryId = data._previewElabId || data.id || data.elabid;
+      const entryType = data._previewEntryType || 'experiment';
+      const instance = data._previewInstance || '';
+      const extMod = root.Elab2ArcEntryExtraction;
+      const contentHash = extMod && typeof extMod.computeEntryContentHash === 'function'
+        ? extMod.computeEntryContentHash(cleanedBody, data.metadata_decoded)
+        : '';
+      const cacheKey = (extMod && typeof extMod.makePreviewCacheKey === 'function' && entryId != null)
+        ? extMod.makePreviewCacheKey({ id: entryId, entryType, instance })
+        : entryId;
 
-      const graphModalEl = document.getElementById('llmGraphModal');
       const graphModal = bootstrap.Modal.getOrCreateInstance(graphModalEl);
       setGraphModalElements({ loading: true, showStream: true, showGraph: false });
 
@@ -575,37 +659,72 @@
       if (root.Elab2ArcLLM?.clearLLMStream) root.Elab2ArcLLM.clearLLMStream('llmGraphStream');
       graphModal.show();
 
+      const llmCfg = root.Elab2ArcStore?.getState?.()?.getLlmExecutionConfig?.() || null;
+      const forceOneShot = Boolean(llmCfg?.aiFlags?.explicitOneShotOff);
+      const agentAvailable = Boolean(root.Elab2ArcAgent?.runExtractionAgent);
+
       let llmData = null;
-      if (root.Elab2ArcAgent?.runExtractionAgent) {
+      if (agentAvailable && !forceOneShot) {
+        const steering = typeof root.Elab2ArcAgent.createSteeringController === 'function'
+          ? root.Elab2ArcAgent.createSteeringController()
+          : null;
+        activePreviewSteering = steering;
         const agentRes = await root.Elab2ArcAgent.runExtractionAgent({
           protocolText: markdown,
           metadata,
+          steering,
+          signal,
           streamContainerId: 'llmGraphStream'
         });
+        if ((signal && signal.aborted) || agentRes?.report?.aborted) return;
         llmData = agentRes?.llmData || null;
       } else {
         if (!root.Elab2ArcLLM?.callTogetherAI) throw new Error('LLM service not available');
-        llmData = await root.Elab2ArcLLM.callTogetherAI(markdown, false, metadata, { streamContainerId: 'llmGraphStream' });
+        llmData = await root.Elab2ArcLLM.callTogetherAI(markdown, false, metadata, {
+          streamContainerId: 'llmGraphStream',
+          signal
+        });
+        if (signal && signal.aborted) return;
         if (llmData && root.Elab2ArcAgent?.verifyAndGroundDraftOntologies) {
           try { await root.Elab2ArcAgent.verifyAndGroundDraftOntologies(llmData); } catch (_) {}
         }
       }
+      if (signal && signal.aborted) return;
       if (!llmData) throw new Error('LLM extraction returned no data');
 
       if (typeof root.normalizeAndCacheLLMData === 'function') {
-        llmData = root.normalizeAndCacheLLMData(llmData, data.id, assayId, data.title);
+        llmData = root.normalizeAndCacheLLMData(llmData, cacheKey, assayId, data.title, {
+          entryType,
+          instance,
+          contentHash
+        });
       }
-      await renderLLMGraphAndCapturePNG(llmData, data.id, 'llmGraphContainer');
+      await renderLLMGraphAndCapturePNG(llmData, cacheKey, 'llmGraphContainer');
 
-      if (data.id) {
-        const graphBtn = document.getElementById(`graphExp${data.id}`) || document.getElementById(`graphRes${data.id}`);
+      if (entryId) {
+        const normType = extMod && typeof extMod.normalizeEntryType === 'function'
+          ? extMod.normalizeEntryType(entryType)
+          : (/res|item/i.test(String(entryType || '')) ? 'resource' : 'experiment');
+        const btnId = normType === 'resource' ? `graphRes${entryId}` : `graphExp${entryId}`;
+        const graphBtn = document.getElementById(btnId) || document.getElementById(`graphExp${entryId}`) || document.getElementById(`graphRes${entryId}`);
         if (graphBtn) graphBtn.classList.remove('d-none');
       }
       if (graphStream) graphStream.style.display = 'none';
     } catch (error) {
+      if ((signal && signal.aborted) || error?.name === 'AbortError' || error?.isUserAbort) {
+        console.log('[Preview LLM] Cancelled because graph modal was closed.');
+        return;
+      }
       console.error('[Preview LLM] Error:', error);
       setGraphModalElements({ loading: false, error: `LLM extraction failed: ${error.message || error}`, showStream: false, showGraph: false });
     } finally {
+      if (graphModalEl) {
+        graphModalEl.removeEventListener('hidden.bs.modal', onModalHiddenAbort);
+      }
+      if (activePreviewAbortController === abortController) {
+        activePreviewAbortController = null;
+        activePreviewSteering = null;
+      }
       if (btn) {
         btn.disabled = false;
         btn.innerHTML = '🔮 Pre-conversion with LLM';
@@ -644,14 +763,20 @@
     }, 150);
   }
 
-  async function openPreviewGraph(experimentId) {
-    if (!root._previewLLMCache || !root._previewLLMCache[experimentId]) {
+  async function openPreviewGraph(experimentId, entryType = '') {
+    const extMod = root.Elab2ArcEntryExtraction;
+    const found = (extMod && typeof extMod.findPreviewCacheEntry === 'function')
+      ? extMod.findPreviewCacheEntry(root._previewLLMCache, { id: experimentId, entryType })
+      : (root._previewLLMCache && root._previewLLMCache[experimentId]
+          ? { key: String(experimentId), entry: root._previewLLMCache[experimentId] }
+          : null);
+    if (!found || !found.entry || !found.entry.llmData) {
       if (typeof root.showWarningToast === 'function') {
         root.showWarningToast('No pre-conversion graph available. Please preview the experiment first and run LLM analysis.');
       }
       return;
     }
-    openLlmProcessGraphFromData(root._previewLLMCache[experimentId].llmData);
+    openLlmProcessGraphFromData(found.entry.llmData, found.entry.title || '');
   }
 
   if (typeof document !== 'undefined') {
@@ -660,6 +785,7 @@
       if (modalEl && !modalEl.dataset.graphCleanupBound) {
         modalEl.dataset.graphCleanupBound = '1';
         modalEl.addEventListener('hidden.bs.modal', () => {
+          abortActivePreviewExtraction();
           destroyNetworkForContainer('llmGraphContainer');
         });
       }
@@ -672,6 +798,7 @@
     getGraphOptions,
     destroyNetworkForContainer,
     buildProcessGraphModel,
+    safeJsonForScript,
     generateLLMGraphHTML,
     renderLLMGraph,
     renderLLMGraphAndCapturePNG,

@@ -785,9 +785,11 @@
     const MAX_RECONCILE_ROWS = 2000;
     const rawInputs = Array.isArray(protocol?.inputs) ? protocol.inputs : [];
     const rawOutputs = Array.isArray(protocol?.outputs) ? protocol.outputs : [];
+    const hasDataFilesField = Array.isArray(protocol?.dataFiles);
+    const rawDataFilesLen = hasDataFilesField ? protocol.dataFiles.length : 0;
+    const preCapRowCount = Math.max(rawInputs.length, rawOutputs.length, rawDataFilesLen, 1);
     const inputs = rawInputs.length > MAX_RECONCILE_ROWS ? rawInputs.slice(0, MAX_RECONCILE_ROWS) : rawInputs.slice();
     const outputs = rawOutputs.length > MAX_RECONCILE_ROWS ? rawOutputs.slice(0, MAX_RECONCILE_ROWS) : rawOutputs.slice();
-    const hasDataFilesField = Array.isArray(protocol?.dataFiles);
     const dataFiles = hasDataFilesField
       ? (protocol.dataFiles.length > MAX_RECONCILE_ROWS ? protocol.dataFiles.slice(0, MAX_RECONCILE_ROWS) : protocol.dataFiles.slice())
       : null;
@@ -816,14 +818,24 @@
 
     const reconcileColumnValues = (items, kindLabel) => (items || []).map(item => {
       const value = item ? item.value : undefined;
-      if (Array.isArray(value) && (value.length === rowCount || value.length === 1)) {
-        return value.length === rowCount ? value.map(safeString) : Array(rowCount).fill(safeString(value[0]));
-      }
-      if (Array.isArray(value) && value.length > 1) {
-        console.warn(
-          `[IO Reconcile] Protocol "${protocol.name || 'unnamed'}": ${kindLabel} "${safeString(item.name)}" has ${value.length} values ` +
-          `for ${rowCount} row(s) - not per-row, written joined on every row.`
-        );
+      if (Array.isArray(value)) {
+        if (value.length === rowCount) {
+          return value.map(safeString);
+        }
+        if (value.length === 1) {
+          return Array(rowCount).fill(safeString(value[0]));
+        }
+        // When inputs/outputs were capped to MAX_RECONCILE_ROWS, slice matching per-row arrays too
+        // instead of falling through and joining 2,500 values into every cell!
+        if (preCapRowCount > MAX_RECONCILE_ROWS && (value.length === preCapRowCount || value.length > MAX_RECONCILE_ROWS)) {
+          return value.slice(0, rowCount).map(safeString);
+        }
+        if (value.length > 1) {
+          console.warn(
+            `[IO Reconcile] Protocol "${protocol.name || 'unnamed'}": ${kindLabel} "${safeString(item.name)}" has ${value.length} values ` +
+            `for ${rowCount} row(s) - not per-row, written joined on every row.`
+          );
+        }
       }
       return Array(rowCount).fill(safeString(value));
     });

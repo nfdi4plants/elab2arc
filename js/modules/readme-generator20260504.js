@@ -1179,15 +1179,25 @@ Rules:
     function clear() {
       const el = getEl();
       if (el && opts.clearStream !== false) {
-        el.textContent = '';
+        if (window.Elab2ArcLLM && typeof window.Elab2ArcLLM.clearLLMStream === 'function') {
+          window.Elab2ArcLLM.clearLLMStream(containerId);
+        } else {
+          el.textContent = '';
+        }
         expectedDomLen = 0;
       } else if (el) {
+        if (window.Elab2ArcLLM && typeof window.Elab2ArcLLM.flushLLMStream === 'function') {
+          window.Elab2ArcLLM.flushLLMStream(containerId);
+        }
         expectedDomLen = String(el.textContent || '').length;
       }
     }
 
     function appendBanner(text) {
       if (!text) return;
+      if (containerId && window.Elab2ArcLLM && typeof window.Elab2ArcLLM.flushLLMStream === 'function') {
+        window.Elab2ArcLLM.flushLLMStream(containerId);
+      }
       const el = getEl();
       if (el) {
         el.textContent = String(el.textContent || '') + text;
@@ -1197,6 +1207,9 @@ Rules:
     }
 
     function syncDomLen() {
+      if (containerId && window.Elab2ArcLLM && typeof window.Elab2ArcLLM.flushLLMStream === 'function') {
+        window.Elab2ArcLLM.flushLLMStream(containerId);
+      }
       const el = getEl();
       expectedDomLen = el ? String(el.textContent || '').length : 0;
     }
@@ -1208,9 +1221,15 @@ Rules:
 
       const el = getEl();
       if (el) {
+        const llmBuffered = Boolean(
+          containerId &&
+          window.Elab2ArcLLM &&
+          typeof window.Elab2ArcLLM.hasPendingLLMStream === 'function' &&
+          window.Elab2ArcLLM.hasPendingLLMStream(containerId)
+        );
         const currentLen = String(el.textContent || '').length;
-        // Avoid double-append if Elab2ArcLLM.chatCompletion already wrote via appendToLLMStream
-        if (currentLen === expectedDomLen) {
+        // Avoid double-append if Elab2ArcLLM.chatCompletion already wrote (or buffered) via appendToLLMStream
+        if (!llmBuffered && currentLen === expectedDomLen) {
           el.textContent = String(el.textContent || '') + delta;
         }
         expectedDomLen = String(el.textContent || '').length;

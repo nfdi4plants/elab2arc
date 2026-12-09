@@ -452,7 +452,9 @@
   function splitBySentences(text, maxChunkTokens) {
     const safeMaxTokens = Math.max(100, Math.floor(Number(maxChunkTokens) || 1000));
     const maxChunkChars = safeMaxTokens * 4;
-    const sentences = text.match(/[^.!?]+[.!?]+/g) || [text];
+    // Only split on sentence punctuation followed by whitespace/end; second branch keeps standalone
+    // punctuation after a break (e.g. "Done. ! Next") so zero characters are ever dropped.
+    const sentences = text.match(/(?:[^.!?]|[.!?](?!\s|$))+[.!?]*(?:\s+|$)|[.!?]+(?:\s+|$)/g) || [text];
     const chunks = [];
     let currentChunk = '';
 
@@ -1198,6 +1200,7 @@
     if (start === -1) return '';
     const out = [];
     const stack = [];
+    let openBraces = 0;
     let inString = false;
     let escaped = false;
     for (let i = start; i < str.length; i++) {
@@ -1218,6 +1221,7 @@
         out.push(ch);
       } else if (ch === '{' || ch === '[') {
         stack.push(ch);
+        if (ch === '{') openBraces++;
         out.push(ch);
       } else if (ch === ']') {
         if (stack[stack.length - 1] === '[') {
@@ -1225,12 +1229,13 @@
           out.push(ch);
         }
       } else if (ch === '}') {
-        while (stack.length > 0 && stack[stack.length - 1] === '[' && stack.includes('{')) {
+        while (stack.length > 0 && stack[stack.length - 1] === '[' && openBraces > 0) {
           stack.pop();
           out.push(']');
         }
         if (stack[stack.length - 1] === '{') {
           stack.pop();
+          openBraces--;
           out.push('}');
           if (stack.length === 0) break;
         }
@@ -1628,11 +1633,14 @@
       console.log(`[Datamap LLM] Using model: ${selectedModel}`);
       console.log(`[Datamap LLM] Context window: ${contextWindow} tokens`);
 
-      // Reserve tokens for prompt template and half of context window for output
+      // Reserve tokens for prompt template and half of context window for output (never overflow small 8k contexts)
       const defaultMaxTokens = getDefaultMaxTokens(selectedModel);
-      const promptOverhead = 4500; // Tokens for instructions and schema
-      const responseBuffer = defaultMaxTokens; // Reserve half of context window for response
-      const maxInputTokens = Math.max(4096, contextWindow - promptOverhead - responseBuffer);
+      const promptOverhead = Math.min(4500, Math.floor(contextWindow * 0.35)); // Tokens for instructions and schema
+      const responseBuffer = Math.min(defaultMaxTokens, Math.floor(contextWindow * 0.5));
+      const availableInput = contextWindow - promptOverhead - responseBuffer;
+      const maxInputTokens = contextWindow >= 16384
+        ? Math.max(4096, availableInput)
+        : Math.max(1024, availableInput);
 
       // Clean raw HTML table/style bloat for LLM extraction (saves 55-75% tokens on eLabFTW HTML tables)
       if (!options.rawPrompt && typeof window !== 'undefined' && window.Elab2ArcAgent && typeof window.Elab2ArcAgent.cleanProtocolTextForExtraction === 'function') {
@@ -2152,7 +2160,10 @@ Return ONLY valid JSON, no additional text.`;
           const streamExternalSignal = (options && options.signal)
             || (typeof window !== 'undefined' && window._activeBatchAbortController ? window._activeBatchAbortController.signal : null);
           const reader = response.body.getReader();
-          const onStreamAbort = () => { try { reader.cancel(); } catch (_) {} };
+          const safeCancelReader = () => {
+            try { Promise.resolve(reader.cancel()).catch(() => {}); } catch (_) {}
+          };
+          const onStreamAbort = () => { safeCancelReader(); };
           if (streamExternalSignal) {
             if (streamExternalSignal.aborted) {
               onStreamAbort();
@@ -2165,7 +2176,10 @@ Return ONLY valid JSON, no additional text.`;
           }
           const decoder = new TextDecoder('utf-8');
           const streamStartMs = Date.now();
-          const streamGuard = createStreamLoopGuard({ maxTotalChars: options.maxStreamTotalChars });
+          const streamGuard = createStreamLoopGuard({
+            maxTotalChars: options.maxStreamTotalChars,
+            maxTokens: options.maxTokens || getDefaultMaxTokens(usedModel)
+          });
           let streamGuardTripped = null;
           let buffer = '';
 
@@ -2179,7 +2193,7 @@ Return ONLY valid JSON, no additional text.`;
             }
             const remainingWallMs = MAX_STREAM_WALL_MS - (Date.now() - streamStartMs);
             if (remainingWallMs <= 0) {
-              try { reader.cancel(); } catch (_) {}
+              safeCancelReader();
               streamTimedOut = true;
               streamTimeoutError = `Stream wall-clock limit (${Math.round(MAX_STREAM_WALL_MS / 1000)}s) exceeded`;
               lastFinishReason = lastFinishReason || 'timeout';
@@ -2195,7 +2209,7 @@ Return ONLY valid JSON, no additional text.`;
                 reader.read(),
                 new Promise((_, reject) => {
                   idleTimer = setTimeout(() => {
-                    try { reader.cancel(); } catch (_) {}
+                    safeCancelReader();
                     reject(new Error(`Stream inactivity timeout after ${Math.round(stepTimeoutMs / 1000)}s`));
                   }, stepTimeoutMs);
                 })
@@ -2281,7 +2295,7 @@ Return ONLY valid JSON, no additional text.`;
                   streamGuardTripped = streamGuard.feed('content', delta.content);
                 }
                 if (streamGuardTripped) {
-                  try { reader.cancel(); } catch (_) {}
+                  safeCancelReader();
                   streamTimedOut = true;
                   streamTimeoutError = streamGuardTripped.message;
                   lastFinishReason = lastFinishReason || streamGuardTripped.reason;
@@ -2308,12 +2322,28 @@ Return ONLY valid JSON, no additional text.`;
           console.log(`[Datamap LLM] Raw response${chunkInfo} (length: ${content.length}):`, content.length > 600 ? `${content.slice(0, 600)}…` : content);
           console.log(`[Datamap LLM] Reasoning chars: ${reasoningChars}, finish_reason: ${lastFinishReason}`);
 
-          // Empty content + finish_reason "length" or timeout (including unclosed <think> only)
+          // Empty content + finish_reason "length" or timeout (including unclosed <think> only),
+          // or content/tools stream-guard abort (never silently accept truncated guard output).
           const strippedContent = stripThinkingBlocks(content);
-          const isDegenerateFailure = !strippedContent && (lastFinishReason === 'length' || streamTimedOut);
+          const wasContentSizeCapAbort = Boolean(
+            streamGuardTripped && streamGuardTripped.channel !== 'reasoning' && streamGuardTripped.reason === 'max_stream_chars'
+          );
+          const wasContentRepetitionAbort = Boolean(
+            streamGuardTripped && streamGuardTripped.channel !== 'reasoning' && streamGuardTripped.reason === 'repetition_loop'
+          );
+          if (wasContentSizeCapAbort) {
+            // Hitting the hard output size ceiling is deterministic for a huge protocol — do not burn
+            // MAX_DEGENERATE_ATTEMPTS retries streaming 600k chars again; surface the error visibly.
+            const capError = `${streamTimeoutError} (chunk ${i + 1}/${chunks.length}).`;
+            console.warn(`[Datamap LLM] ${capError}`);
+            appendToLLMStream(`\n\n[warning] ${capError}\n`);
+            lastLLMError = capError;
+            break;
+          }
+          const isDegenerateFailure = (!strippedContent && (lastFinishReason === 'length' || streamTimedOut)) || wasContentRepetitionAbort;
           if (isDegenerateFailure && attempt < MAX_DEGENERATE_ATTEMPTS) {
             const retryMsg = streamTimedOut
-              ? `Stream timed out with no parseable content (${streamTimeoutError}) - retrying (attempt ${attempt + 1}/${MAX_DEGENERATE_ATTEMPTS})...`
+              ? `Stream halted (${streamTimeoutError}) - retrying (attempt ${attempt + 1}/${MAX_DEGENERATE_ATTEMPTS})...`
               : `Model produced no content after ~${reasoningChars} reasoning chars (likely a repetition loop) - retrying (attempt ${attempt + 1}/${MAX_DEGENERATE_ATTEMPTS})...`;
             console.warn(`[Datamap LLM] ${retryMsg}`);
             appendToLLMStream(`\n\n[retry] ${retryMsg}\n`);
@@ -2586,8 +2616,8 @@ Return ONLY valid JSON, no additional text.`;
   let currentStreamContainerId = 'llmStreamContent';
   const MAX_STREAM_DISPLAY_CHARS = 32000;
   const STREAM_DOM_FLUSH_INTERVAL_MS = 80;
-  const MAX_STREAM_TOTAL_CHARS = 450000;
-  const streamDisplayBuffers = new Map(); // containerId -> { text, dirty, lastFlushAt, timerId, rafId }
+  const MAX_STREAM_TOTAL_CHARS = 600000;
+  const streamDisplayBuffers = new Map(); // containerId -> { text, lastDomText, dirty, lastFlushAt, timerId, rafId }
 
   // Reason callTogetherAI() last returned null, so callers can surface *why*
   // extraction failed (empty content / API error / timeout / no API key)
@@ -2596,28 +2626,40 @@ Return ONLY valid JSON, no additional text.`;
 
   /**
    * Cheap O(1)-window detector for degenerate LLM repetition loops in streaming
-   * reasoning/content/tool-argument buffers. Checks whether >= 4000 trailing chars
-   * consist of an exact repeated period (24..600 chars, >= 8 consecutive repeats).
-   * Verified 0 false positives across large multi-run scientific ISA JSONs.
+   * reasoning/content/tool-argument buffers.
+   * - On `reasoning`: catches >= 4,000 trailing chars of exact 24..600-char period (>= 8 repeats).
+   * - On `content`/`tools` (structured JSON): requires >= 16,000 trailing chars (>= 12 repeats)
+   *   AND ignores pure JSON scalar array lists (e.g. 500 rows sharing one `dataFiles` filename
+   *   or identical per-row parameter strings) which legitimately repeat without `{`/`}`/sentence prose.
    * @param {string} text
+   * @param {'reasoning'|'content'|'tools'} [channel='reasoning']
    * @returns {{ period: number, repeats: number, matchedChars: number } | null}
    */
-  function detectDegenerateRepetition(text) {
-    if (!text || text.length < 4800) return null;
-    const tail = text.slice(-4800);
+  function detectDegenerateRepetition(text, channel = 'reasoning') {
+    const isStructured = channel === 'content' || channel === 'tools';
+    const minMatched = isStructured ? 16000 : 4000;
+    const minRepeats = isStructured ? 12 : 8;
+    const windowSize = isStructured ? 24000 : 4800;
+    if (!text || text.length < minMatched + 400) return null;
+    const tail = text.slice(-windowSize);
     const len = tail.length;
     const lastCh = tail.charCodeAt(len - 1);
     for (let p = 24; p <= 600; p++) {
-      if (len < p * 8) break;
+      if (len < p * minRepeats) break;
       if (tail.charCodeAt(len - 1 - p) !== lastCh) continue;
       if (tail.charCodeAt(len - 1 - (p >> 1)) !== tail.charCodeAt(len - 1 - p - (p >> 1))) continue;
       const unit = tail.slice(len - p);
       if (unit.trim().length < 8) continue;
+      // On JSON content/tools, legitimate 500-row arrays repeat scalar items like `"file.xlsx", ` or `"30 min", `.
+      // Only flag structured loops that repeat JSON objects (`{`/`}`) or prose sentences (`[.!?] `).
+      if (isStructured && !unit.includes('{') && !unit.includes('}') && !/[.!?]\s/.test(unit)) {
+        continue;
+      }
       let matched = p;
       while (matched + p <= len && tail.slice(len - matched - p, len - matched) === unit) {
         matched += p;
       }
-      if (matched >= 4000 && Math.floor(matched / p) >= 8) {
+      if (matched >= minMatched && Math.floor(matched / p) >= minRepeats) {
         return { period: p, repeats: Math.floor(matched / p), matchedChars: matched };
       }
     }
@@ -2625,13 +2667,20 @@ Return ONLY valid JSON, no additional text.`;
   }
 
   /**
-   * Create a lightweight per-stream guard that enforces a hard total-character ceiling
-   * and periodically checks reasoning/content/tool tails for runaway repetition loops.
+   * Create a lightweight per-stream guard that enforces separate generous character ceilings
+   * for reasoning vs. output (scaled from max_tokens) and checks for runaway repetition loops.
    */
   function createStreamLoopGuard(opts = {}) {
-    const maxChars = Math.max(20000, Number(opts.maxTotalChars) || MAX_STREAM_TOTAL_CHARS);
+    const scaledFromTokens = Number(opts.maxTokens) > 0 ? Math.floor(Number(opts.maxTokens) * 5) : 0;
+    const maxOutputChars = opts.maxTotalChars
+      ? Math.max(20000, Number(opts.maxTotalChars))
+      : Math.max(MAX_STREAM_TOTAL_CHARS, scaledFromTokens);
+    const maxReasoningChars = opts.maxTotalChars
+      ? Math.max(20000, Number(opts.maxTotalChars))
+      : Math.max(400000, maxOutputChars);
     const checkStride = 4096;
-    let totalChars = 0;
+    let reasoningChars = 0;
+    let outputChars = 0;
     const tails = { reasoning: '', content: '', tools: '' };
     const sinceCheck = { reasoning: 0, content: 0, tools: 0 };
 
@@ -2639,24 +2688,40 @@ Return ONLY valid JSON, no additional text.`;
       feed(channel, chunk) {
         if (!chunk) return null;
         const str = String(chunk);
-        totalChars += str.length;
-        if (totalChars > maxChars) {
-          return {
-            reason: 'max_stream_chars',
-            message: `Stream exceeded safety cap (${Math.round(maxChars / 1000)}k chars) — aborted to keep browser responsive`
-          };
-        }
         const key = channel in tails ? channel : 'content';
+        if (key === 'reasoning') {
+          reasoningChars += str.length;
+          if (reasoningChars > maxReasoningChars) {
+            return {
+              reason: 'max_stream_chars',
+              channel: key,
+              message: `Reasoning stream exceeded safety cap (${Math.round(maxReasoningChars / 1000)}k chars) — aborted to keep browser responsive`
+            };
+          }
+        } else {
+          outputChars += str.length;
+          if (outputChars > maxOutputChars) {
+            return {
+              reason: 'max_stream_chars',
+              channel: key,
+              message: `Output stream exceeded safety cap (${Math.round(maxOutputChars / 1000)}k chars) — aborted to keep browser responsive`
+            };
+          }
+        }
+        const maxTail = key === 'reasoning' ? 9600 : 28000;
+        const keepTail = key === 'reasoning' ? 6400 : 25000;
+        const minLen = key === 'reasoning' ? 4800 : 16400;
         let next = tails[key] + str;
-        if (next.length > 9600) next = next.slice(-6400);
+        if (next.length > maxTail) next = next.slice(-keepTail);
         tails[key] = next;
         sinceCheck[key] += str.length;
-        if (sinceCheck[key] >= checkStride && next.length >= 4800) {
+        if (sinceCheck[key] >= checkStride && next.length >= minLen) {
           sinceCheck[key] = 0;
-          const hit = detectDegenerateRepetition(next);
+          const hit = detectDegenerateRepetition(next, key);
           if (hit) {
             return {
               reason: 'repetition_loop',
+              channel: key,
               message: `Detected degenerate repetition loop (${hit.repeats}× repeated ${hit.period}-char block in ${key}) — aborted stream early`,
               hit
             };
@@ -2665,6 +2730,12 @@ Return ONLY valid JSON, no additional text.`;
         return null;
       }
     };
+  }
+
+  function hasPendingLLMStream(containerId) {
+    const id = containerId || currentStreamContainerId;
+    const state = streamDisplayBuffers.get(id);
+    return Boolean(state && state.dirty);
   }
 
   function flushLLMStream(containerId) {
@@ -2681,7 +2752,15 @@ Return ONLY valid JSON, no additional text.`;
     state.lastFlushAt = Date.now();
     const streamContent = typeof document !== 'undefined' ? document.getElementById(id) : null;
     if (streamContent) {
+      const curDom = streamContent.textContent || '';
+      if (curDom === '' && state.lastDomText !== '') {
+        // Container was externally cleared while a throttled write was queued — do not resurrect stale text.
+        state.text = '';
+        state.lastDomText = '';
+        return;
+      }
       streamContent.textContent = state.text;
+      state.lastDomText = state.text;
       streamContent.scrollTop = streamContent.scrollHeight;
     }
   }
@@ -2689,6 +2768,7 @@ Return ONLY valid JSON, no additional text.`;
   /**
    * Append text to LLM stream UI accordion with bounded rolling tail and
    * throttled DOM writes so 30k+ token streams never freeze browser layout.
+   * Re-syncs automatically if external code cleared or wrote banners directly to the container.
    * @param {string} text - Text to append
    */
   function appendToLLMStream(text) {
@@ -2697,10 +2777,15 @@ Return ONLY valid JSON, no additional text.`;
     const streamContent = typeof document !== 'undefined' ? document.getElementById(id) : null;
     if (!streamContent) return;
 
+    const curDomText = streamContent.textContent || '';
     let state = streamDisplayBuffers.get(id);
     if (!state) {
-      state = { text: streamContent.textContent || '', dirty: false, lastFlushAt: 0, timerId: null, rafId: null };
+      state = { text: curDomText, lastDomText: curDomText, dirty: false, lastFlushAt: 0, timerId: null, rafId: null };
       streamDisplayBuffers.set(id, state);
+    } else if (curDomText !== state.lastDomText) {
+      // External writer cleared (innerHTML/textContent = '') or appended a banner directly to DOM
+      state.text = curDomText;
+      state.lastDomText = curDomText;
     }
     let next = state.text + String(text);
     if (next.length > MAX_STREAM_DISPLAY_CHARS) {
@@ -3100,9 +3185,15 @@ Return ONLY valid JSON, no additional text.`;
     const STREAM_IDLE_TIMEOUT_MS = params.streamIdleTimeoutMs || (isLocalOrCustom ? 300000 : 120000);
     const MAX_TURN_WALL_MS = params.maxTurnWallMs || (isLocalOrCustom ? 420000 : 300000);
     const streamStartMs = Date.now();
-    const streamGuard = createStreamLoopGuard({ maxTotalChars: params.maxStreamTotalChars });
+    const streamGuard = createStreamLoopGuard({
+      maxTotalChars: params.maxStreamTotalChars,
+      maxTokens: maxTokens || getDefaultMaxTokens(usedModel)
+    });
     let streamGuardTripped = null;
     const reader = response.body.getReader();
+    const safeCancelReader = () => {
+      try { Promise.resolve(reader.cancel()).catch(() => {}); } catch (_) {}
+    };
     const decoder = new TextDecoder('utf-8');
     let buffer = '';
     const collectPartialToolCalls = () => finalizeToolCalls(
@@ -3114,7 +3205,7 @@ Return ONLY valid JSON, no additional text.`;
     while (true) {
       const remainingWallMs = MAX_TURN_WALL_MS - (Date.now() - streamStartMs);
       if (remainingWallMs <= 0) {
-        try { reader.cancel(); } catch (_) {}
+        safeCancelReader();
         lastLLMError = `Turn wall-clock limit (${MAX_TURN_WALL_MS / 1000}s) exceeded during streaming`;
         return {
           content,
@@ -3132,7 +3223,7 @@ Return ONLY valid JSON, no additional text.`;
       let readResult;
       try {
         if (signal?.aborted) {
-          try { reader.cancel(); } catch (_) {}
+          safeCancelReader();
           return {
             content,
             reasoningChars,
@@ -3148,7 +3239,7 @@ Return ONLY valid JSON, no additional text.`;
           reader.read(),
           new Promise((_, reject) => {
             idleTimer = setTimeout(() => {
-              try { reader.cancel(); } catch (_) {}
+              safeCancelReader();
               reject(new Error(`Stream timeout after ${Math.round(stepTimeoutMs / 1000)}s`));
             }, stepTimeoutMs);
           })
@@ -3159,7 +3250,7 @@ Return ONLY valid JSON, no additional text.`;
               const err = new Error('Agent request cancelled by user');
               err.isUserAbort = true;
               reject(err);
-              try { reader.cancel(); } catch (_) {}
+              safeCancelReader();
             };
             signal.addEventListener('abort', onStreamAbort, { once: true });
           }));
@@ -3184,7 +3275,7 @@ Return ONLY valid JSON, no additional text.`;
       if (idleTimer) clearTimeout(idleTimer);
       if (signal && onStreamAbort) signal.removeEventListener('abort', onStreamAbort);
       if (signal?.aborted) {
-        try { reader.cancel(); } catch (_) {}
+        safeCancelReader();
         return {
           content,
           reasoningChars,
@@ -3260,15 +3351,16 @@ Return ONLY valid JSON, no additional text.`;
             }
           }
           if (streamGuardTripped) {
-            try { reader.cancel(); } catch (_) {}
+            safeCancelReader();
             lastLLMError = streamGuardTripped.message;
             console.warn(`[Datamap LLM] Agent stream halted: ${lastLLMError}`);
             appendToLLMStream(`\n\n[warning] ${lastLLMError}\n`);
             return {
               content,
               reasoningChars,
-              toolCalls: collectPartialToolCalls(),
+              toolCalls: streamGuardTripped.reason === 'repetition_loop' ? [] : collectPartialToolCalls(),
               finishReason: finishReason || streamGuardTripped.reason,
+              streamGuardTripped: streamGuardTripped.reason,
               model: usedModel,
               usage,
               toolsUnsupported: false,
@@ -3366,6 +3458,7 @@ Return ONLY valid JSON, no additional text.`;
     parseProtocolToDatamap: parseProtocolToDatamap,
     appendToLLMStream: appendToLLMStream,
     flushLLMStream: flushLLMStream,
+    hasPendingLLMStream: hasPendingLLMStream,
     clearLLMStream: clearLLMStream,
     // API Provider functions
     getSelectedProvider: getSelectedProvider,
@@ -3374,13 +3467,16 @@ Return ONLY valid JSON, no additional text.`;
     getApiHeaders: getApiHeaders,
     requiresApiKey: requiresApiKey,
     API_PROVIDERS: API_PROVIDERS,
-    // Graph builder helper
+    // Graph builder helper (delegates to bounded Elab2ArcGraph when loaded)
     buildProcessGraphData: function(llmData) {
+      if (typeof window !== 'undefined' && window.Elab2ArcGraph && typeof window.Elab2ArcGraph.buildProcessGraphModel === 'function') {
+        return window.Elab2ArcGraph.buildProcessGraphModel(llmData, { htmlTooltips: false });
+      }
       const nodes = [];
       const edges = [];
       let nodeId = 0;
-      const sampleNodeIds = {};
-      const outputNodeIds = {};
+      const sampleNodeIds = Object.create(null);
+      const outputNodeIds = Object.create(null);
 
       if (llmData.samples) {
         llmData.samples.forEach((sample, idx) => {

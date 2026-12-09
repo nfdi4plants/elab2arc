@@ -60,19 +60,180 @@
     return err;
   }
 
+  const MAX_PREVIEW_CACHE_ENTRIES = 12;
+
+  /**
+   * Fast deterministic dual-lane FNV-1a hash of normalized protocol text so
+   * edited entries never reuse stale preview cache extractions.
+   * @param {string} text
+   * @returns {string}
+   */
+  function hashProtocolText(text) {
+    const s = String(text ?? '').replace(/\r\n/g, '\n').trim();
+    let h1 = 0x811c9dc5;
+    let h2 = 0x01000193;
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      h1 ^= c;
+      h1 = Math.imul(h1, 0x01000193) >>> 0;
+      h2 ^= (c + ((i & 0xff) << 1));
+      h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
+    }
+    return `${s.length}:${h1.toString(16)}:${h2.toString(16)}`;
+  }
+
+  /**
+   * Compute canonical content hash for an eLabFTW entry (body after stripDownloadPhp + extra fields).
+   * Identical in Preview and Conversion so pre-conversion caches hit even when uploads rewrite URLs,
+   * while any edit to body or extra_fields invalidates the cache immediately.
+   * @param {string} cleanedBody
+   * @param {any} [metadataDecoded]
+   * @returns {string}
+   */
+  function computeEntryContentHash(cleanedBody, metadataDecoded = null) {
+    let extra = '';
+    if (metadataDecoded && typeof metadataDecoded === 'object') {
+      try { extra = JSON.stringify(metadataDecoded); } catch (_) { extra = ''; }
+    }
+    return hashProtocolText(`${String(cleanedBody ?? '')}\n${extra}`);
+  }
+
+  /**
+   * Normalize entry type label into canonical 'experiment' | 'resource'.
+   * @param {string} [entryType]
+   * @returns {'experiment' | 'resource'}
+   */
+  function normalizeEntryType(entryType) {
+    return /res|item/i.test(String(entryType || '')) ? 'resource' : 'experiment';
+  }
+
+  /**
+   * Normalize eLabFTW instance URL so trailing slashes or /api/v2 differences match cleanly.
+   * @param {string} [instance]
+   * @returns {string}
+   */
+  function normalizeInstanceKey(instance) {
+    return String(instance || '')
+      .trim()
+      .toLowerCase()
+      .replace(/\/api\/v2\/?$/i, '')
+      .replace(/\/+$/, '');
+  }
+
+  /**
+   * Build composite preview-cache key isolating instance, entryType, and entry ID.
+   * @param {{ id: string | number, entryType?: string, instance?: string }} opts
+   * @returns {string}
+   */
+  function makePreviewCacheKey(opts) {
+    const idStr = String(opts?.id ?? '').trim();
+    if (!idStr) return '';
+    return `${normalizeInstanceKey(opts?.instance)}|${normalizeEntryType(opts?.entryType)}|${idStr}`;
+  }
+
+  /**
+   * Resolve a preview cache entry by composite key (instance|entryType|id), with safe
+   * fallback when instance/type is omitted by older UI callers or legacy unit tests.
+   * Never mixes experiment and resource entries with the same numeric ID.
+   * @param {Record<string, any> | null | undefined} cache
+   * @param {{ id: string | number, entryType?: string, instance?: string }} opts
+   * @returns {{ key: string, entry: any } | null}
+   */
+  function findPreviewCacheEntry(cache, opts) {
+    if (!cache || typeof cache !== 'object') return null;
+    const idStr = String(opts?.id ?? '').trim();
+    if (!idStr) return null;
+    const hasType = Boolean(opts?.entryType);
+    const hasInstance = Boolean(opts?.instance && String(opts.instance).trim());
+    const normType = normalizeEntryType(opts?.entryType);
+    const normInst = normalizeInstanceKey(opts?.instance);
+
+    if (hasType || hasInstance) {
+      const exactKey = `${normInst}|${normType}|${idStr}`;
+      if (cache[exactKey]) return { key: exactKey, entry: cache[exactKey] };
+    }
+
+    // If instance wasn't passed (e.g. table render / openPreviewGraph), match any instance for that type+id
+    if (!hasInstance) {
+      const suffix = hasType ? `|${normType}|${idStr}` : `|${idStr}`;
+      let bestKey = '';
+      let bestEntry = null;
+      let bestTs = -1;
+      for (const k of Object.keys(cache)) {
+        if (!k.endsWith(suffix)) continue;
+        const entry = cache[k];
+        if (!entry) continue;
+        const ts = Number(entry.timestamp) || 0;
+        if (ts >= bestTs) {
+          bestTs = ts;
+          bestKey = k;
+          bestEntry = entry;
+        }
+      }
+      if (bestEntry) return { key: bestKey, entry: bestEntry };
+    }
+
+    // Legacy plain-id fallback (only if entryType matches or is unstamped, and instance matches or is unstamped)
+    const legacy = cache[idStr];
+    if (legacy) {
+      if (hasType && legacy.entryType && normalizeEntryType(legacy.entryType) !== normType) return null;
+      if (hasInstance && legacy.instance && normalizeInstanceKey(legacy.instance) !== normInst) return null;
+      return { key: idStr, entry: legacy };
+    }
+    return null;
+  }
+
+  /**
+   * Evict oldest entries from _previewLLMCache so large batches don't retain unbounded memory.
+   * @param {Record<string, any> | null | undefined} cache
+   * @param {number} [maxEntries]
+   * @returns {number} Number of evicted entries
+   */
+  function prunePreviewCache(cache, maxEntries = MAX_PREVIEW_CACHE_ENTRIES) {
+    if (!cache || typeof cache !== 'object') return 0;
+    const limit = Math.max(1, Number(maxEntries) || MAX_PREVIEW_CACHE_ENTRIES);
+    const keys = Object.keys(cache);
+    if (keys.length <= limit) return 0;
+    keys.sort((a, b) => (Number(cache[a]?.timestamp) || 0) - (Number(cache[b]?.timestamp) || 0));
+    const toRemove = keys.length - limit;
+    for (let i = 0; i < toRemove; i++) {
+      delete cache[keys[i]];
+    }
+    return toRemove;
+  }
+
   /**
    * Fail-closed check verifying whether a cached pre-conversion preview matches
-   * the active LLM provider, model, and aiMode.
+   * the active LLM provider, model, aiMode, entry identity, and protocol content hash.
    * @param {any} cached
    * @param {LlmExecutionConfig | null | undefined} llmConfig
+   * @param {{ markdown?: string, contentHash?: string, entryType?: string, instance?: string, requireContentHash?: boolean } | null} [expectedContext]
    * @returns {boolean}
    */
-  function doesPreviewCacheMatch(cached, llmConfig) {
+  function doesPreviewCacheMatch(cached, llmConfig, expectedContext = null) {
     if (!cached || !cached.llmData || !llmConfig || !llmConfig.enabled) return false;
     if (!cached.provider || !cached.model) return false;
     if (cached.provider !== llmConfig.provider) return false;
     if (String(cached.model).toLowerCase() !== String(llmConfig.modelRequested || '').toLowerCase()) return false;
     if (cached.aiMode && llmConfig.aiMode && cached.aiMode !== llmConfig.aiMode) return false;
+
+    if (expectedContext && typeof expectedContext === 'object') {
+      if (expectedContext.entryType && cached.entryType &&
+          normalizeEntryType(cached.entryType) !== normalizeEntryType(expectedContext.entryType)) {
+        return false;
+      }
+      if (expectedContext.instance && cached.instance &&
+          normalizeInstanceKey(cached.instance) !== normalizeInstanceKey(expectedContext.instance)) {
+        return false;
+      }
+      const expectedHash = expectedContext.contentHash
+        || (expectedContext.markdown != null ? hashProtocolText(expectedContext.markdown) : '');
+      if (cached.contentHash) {
+        if (!expectedHash || cached.contentHash !== expectedHash) return false;
+      } else if (expectedContext.requireContentHash) {
+        return false;
+      }
+    }
     return true;
   }
 
@@ -114,6 +275,9 @@
    * @param {string} opts.assayId
    * @param {string | number} opts.elabid
    * @param {string} opts.entryType
+   * @param {string} [opts.instance='']
+   * @param {string} [opts.contentHash='']
+   * @param {boolean} [opts.requireContentHash=false]
    * @param {{ protocolFilename: string, protocolPath: string, assayId: string }} opts.protocolMetadata
    * @param {string} opts.gitRoot
    * @param {string} opts.datasetPath
@@ -143,6 +307,10 @@
       llmConfig,
       markdown = '',
       assayId = '',
+      entryType = '',
+      instance = '',
+      contentHash = '',
+      requireContentHash = false,
       protocolMetadata,
       gitRoot = '',
       datasetPath = '',
@@ -194,7 +362,13 @@
       };
     }
 
-    if (doesPreviewCacheMatch(cachedPreview, llmConfig)) {
+    if (doesPreviewCacheMatch(cachedPreview, llmConfig, {
+      markdown,
+      contentHash: contentHash || undefined,
+      entryType: entryType || undefined,
+      instance: instance || undefined,
+      requireContentHash: Boolean(requireContentHash)
+    })) {
       const clonedData = JSON.parse(JSON.stringify(cachedPreview.llmData));
       emitInfo(`♻️ Reusing cached LLM analysis for: <b>${assayId}</b>`, baseProgress + 0.3);
       return {
@@ -227,7 +401,7 @@
     emitInfo(`🤖 Analyzing protocol with AI for: <b>${assayId}</b>`, baseProgress + 0.3);
 
     if (llm && typeof llm.clearLLMStream === 'function') {
-      llm.clearLLMStream();
+      llm.clearLLMStream('llmStreamContent');
     }
     if (typeof onBeforeLlm === 'function') {
       onBeforeLlm();
@@ -432,6 +606,14 @@
   }
 
   return {
+    MAX_PREVIEW_CACHE_ENTRIES,
+    hashProtocolText,
+    computeEntryContentHash,
+    normalizeEntryType,
+    normalizeInstanceKey,
+    makePreviewCacheKey,
+    findPreviewCacheEntry,
+    prunePreviewCache,
     doesPreviewCacheMatch,
     selectExtractionMode,
     runEntryExtraction

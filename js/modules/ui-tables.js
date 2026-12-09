@@ -88,12 +88,35 @@
     return '';
   }
 
+  function hasPreviewCacheEntry(previewCache, entryId, typeKey, instance) {
+    if (!previewCache || entryId === undefined || entryId === null) return false;
+    const g = typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : null);
+    const extMod = g && g.Elab2ArcEntryExtraction;
+    if (extMod && typeof extMod.findPreviewCacheEntry === 'function') {
+      return Boolean(extMod.findPreviewCacheEntry(previewCache, { id: entryId, entryType: typeKey, instance }));
+    }
+    const idStr = String(entryId).trim();
+    const normType = /res|item/i.test(String(typeKey || '')) ? 'resource' : 'experiment';
+    const suffix = `|${normType}|${idStr}`;
+    for (const k of Object.keys(previewCache)) {
+      if (k.endsWith(suffix) && previewCache[k]) return true;
+    }
+    const legacy = previewCache[entryId];
+    if (!legacy) return false;
+    if (legacy.entryType && (/res|item/i.test(String(legacy.entryType)) ? 'resource' : 'experiment') !== normType) {
+      return false;
+    }
+    return true;
+  }
+
   function renderElabWorkbenchRows(entries, typeKey, config, opts = {}) {
     if (!Array.isArray(entries) || !config) return '';
     const previewCache = opts.previewCache || null;
+    const instance = opts.instance || '';
     const syncStatusMap = opts.syncStatusMap || null;
     const normType = String(typeKey || '').toLowerCase();
     const safeType = escapeHtml(typeKey);
+    const jsEntryType = normType === 'resource' ? 'resource' : 'experiment';
     const shortPrefix = escapeHtml(config.short || '');
     const typeBadgeClass = normType === 'resource'
       ? 'bg-info-subtle text-info-emphasis border border-info-subtle'
@@ -122,13 +145,13 @@
             </button>`
         : '';
 
-      const hasCachedGraph = !!(previewCache && previewCache[entry.id]);
+      const hasCachedGraph = hasPreviewCacheEntry(previewCache, entry.id, typeKey, instance);
       const graphBtn = (config.hasPreview && numericId !== null)
         ? `<button class="btn btn-sm btn-outline-primary py-0 px-1${hasCachedGraph ? '' : ' d-none'}" type="button"
                     data-id="${numericId}"
                     data-type="${safeType}"
                     id="graph${shortPrefix}${numericId}"
-                    onclick="openPreviewGraph(${numericId})"
+                    onclick="openPreviewGraph(${numericId}, '${jsEntryType}')"
                     title="View pre-conversion LLM graph">
               🔮
             </button>`
@@ -203,13 +226,14 @@
             </button>`
         : '';
 
-      const hasCachedGraph = !!(previewCache && previewCache[entry.id]);
+      const hasCachedGraph = hasPreviewCacheEntry(previewCache, entry.id, typeKey, opts.instance || '');
+      const jsEntryType = normType === 'resource' ? 'resource' : 'experiment';
       const graphBtn = (config.hasPreview && numericId !== null)
         ? `<button class="btn btn-sm btn-outline-primary ms-1${hasCachedGraph ? '' : ' d-none'}" type="button"
                     data-id="${numericId}"
                     data-type="${safeType}"
                     id="graph${shortPrefix}${numericId}"
-                    onclick="openPreviewGraph(${numericId})"
+                    onclick="openPreviewGraph(${numericId}, '${jsEntryType}')"
                     title="View pre-conversion LLM graph"
                     >
               🔮

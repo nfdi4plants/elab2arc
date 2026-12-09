@@ -1735,7 +1735,7 @@
     } else if (ev.type === 'turn_start') {
       liveAgentState.turn = Number(ev.turn) || liveAgentState.turn;
       if (ev.maxTurns) liveAgentState.maxTurns = Number(ev.maxTurns);
-    } else if (ev.type === 'tool_result') {
+    } else if (ev.type === 'tool_end' || ev.type === 'tool_result') {
       if (ev.name === 'isa_validate_draft') {
         liveAgentState.lastValidationOk = Boolean(ev.ok);
       }

@@ -48,7 +48,15 @@
         const resolvedInputs = typeof isa.resolveProtocolInputs === 'function'
           ? isa.resolveProtocolInputs(draft)
           : [];
+        const safeStr = (val) => {
+          if (val === null || val === undefined) return '';
+          if (typeof val === 'object') {
+            return Array.isArray(val) ? val.map(safeStr).join(', ') : JSON.stringify(val);
+          }
+          return String(val);
+        };
         const usedNames = new Set(tables.map(item => String(item.table.Name || '').toLowerCase()));
+        const upstreamOutputs = new Set();
         (draft.protocols || []).forEach((proto, idx) => {
           const fullInputs = resolvedInputs[idx] || proto?.inputs || [];
           const fullOutputs = Array.isArray(proto?.outputs) ? proto.outputs : [];
@@ -70,11 +78,15 @@
           const tableName = typeof isa.uniqueTableName === 'function'
             ? isa.uniqueTableName(proto?.name, idx + 1, usedNames)
             : (String(proto?.name || '').trim().slice(0, 31) || `process nr. ${idx + 1}`);
-          const pt = isa.createProcessTable(pCopy, idx + 1, null, null, null, tableName);
+          const pt = isa.createProcessTable(pCopy, idx + 1, null, null, upstreamOutputs, tableName);
           if (pt) {
             usedNames.add(String(pt.Name || '').toLowerCase());
             tables.push({ table: pt, totalRows: totalProtoRows });
           }
+          fullOutputs.forEach(o => {
+            const s = safeStr(o).trim();
+            if (s) upstreamOutputs.add(s);
+          });
         });
 
         for (const { table: t, totalRows: exactTotalRows } of tables) {

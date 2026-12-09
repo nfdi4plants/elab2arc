@@ -444,13 +444,15 @@
   }
 
   // Safely escape every cell before inserting into DOM (untrusted ELN/Excel text).
-  function renderSheetDiffHtml(sheetDiff) {
+  function renderSheetDiffHtml(sheetDiff, maxRows = 120) {
     const rows = sheetDiff?.diffRows || [];
     const header = `<div class="mb-3"><h6 class="mb-1">Sheet: <code>${escapeHtml(sheetDiff.sheet)}</code> <span class="badge bg-secondary">${escapeHtml(sheetDiff.status)}</span></h6>`;
     if (!rows.length) return header + '<p class="text-muted small">No tabular rows.</p></div>';
 
+    const limit = Math.max(1, Number(maxRows) || 120);
+    const shown = rows.slice(0, limit);
     let html = header + '<div class="table-responsive"><table class="table table-sm table-bordered mb-0" style="font-size:0.8rem;">';
-    for (const row of rows) {
+    for (const row of shown) {
       const tag = String(row[0] ?? '');
       const rowCls = tag === '+++' ? 'table-success'
         : tag === '---' ? 'table-danger'
@@ -463,7 +465,10 @@
       }
       html += '</tr>';
     }
-    return html + '</table></div></div>';
+    const truncNote = rows.length > limit
+      ? `<div class="small text-muted mt-1">Showing first ${limit} of ${rows.length} sheet diff rows.</div>`
+      : '';
+    return html + `</table>${truncNote}</div></div>`;
   }
 
   function renderJsonDiffHtml(changes, leftLabel = 'HEAD', rightLabel = 'Current', maxRows = 100) {

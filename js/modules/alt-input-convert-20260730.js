@@ -597,11 +597,17 @@
         window.Elab2ArcAgent && typeof window.Elab2ArcAgent.runExtractionAgent === 'function'
       );
       const savedAgentPref = storageGet('llmAgenticMode');
+      const storeAiMode = window.Elab2ArcStore?.getState?.()?.aiMode || '';
       const explicitAgentOn = Boolean(
         ctx.llmMode === 'agentic' || ctx.llmMode === 'thorough' ||
+        (!ctx.llmMode && storeAiMode === 'thorough') ||
         document.getElementById('enableAgenticModeSwitch')?.checked
       );
-      const explicitFastOff = (ctx.llmMode === 'fast' || ctx.llmMode === 'oneshot' || savedAgentPref === 'oneshot') && !explicitAgentOn;
+      const explicitFastOff = (
+        ctx.llmMode === 'fast' || ctx.llmMode === 'oneshot' ||
+        (!ctx.llmMode && storeAiMode === 'fast') ||
+        savedAgentPref === 'oneshot'
+      ) && !explicitAgentOn;
       let autoAgentRecommended = false;
       if (agentAvailable && !explicitAgentOn && !explicitFastOff && typeof window.Elab2ArcAgent.shouldAutoUseAgentic === 'function') {
         try {

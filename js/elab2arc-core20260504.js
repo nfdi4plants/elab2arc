@@ -1357,12 +1357,13 @@ CC BY 4.0
     /**
      * Normalize old-format LLM data and cache it.
      * @param {Object} llmData - Raw LLM response data
-     * @param {string} cacheKey - Key for caching (usually elabid)
+     * @param {string} cacheKey - Key for caching (composite instance|entryType|id or legacy elabid)
      * @param {string} assayId - Formatted assay ID
      * @param {string} title - Experiment title
+     * @param {{ entryType?: string, instance?: string, contentHash?: string, markdown?: string }} [meta] - Entry identity & content hash metadata
      * @returns {Object} Normalized llmData
      */
-    function normalizeAndCacheLLMData(llmData, cacheKey, assayId, title) {
+    function normalizeAndCacheLLMData(llmData, cacheKey, assayId, title, meta = {}) {
       // Normalize old format (backward compatibility)
       if (llmData && !llmData.protocols && llmData.inputs) {
         console.log('[LLM Helper] Converting old LLM format to multi-protocol structure');
@@ -1377,24 +1378,62 @@ CC BY 4.0
         };
       }
 
-      // Cache LLM data keyed by experiment ID for reuse (stamped with provider+model+aiMode so switches never reuse stale output)
-      // Preserve existing pngDataUrl so pre-conversion captures are not lost
-      if (cacheKey) {
+      // Cache LLM data keyed by instance|entryType|id (stamped with provider+model+aiMode+contentHash
+      // so entry types, instances, model switches, and edited entries never reuse stale output).
+      // Only preserve an existing pngDataUrl when llmData itself is unchanged; prune LRU to bound RAM.
+      if (cacheKey !== undefined && cacheKey !== null && String(cacheKey).trim() !== '') {
         if (!window._previewLLMCache) window._previewLLMCache = {};
-        const existingPng = window._previewLLMCache[cacheKey] && window._previewLLMCache[cacheKey].pngDataUrl;
+        const extMod = window.Elab2ArcEntryExtraction;
+        const rawKey = String(cacheKey);
+        const effectiveKey = (!rawKey.includes('|') && meta && (meta.entryType || meta.instance) && extMod && typeof extMod.makePreviewCacheKey === 'function')
+          ? extMod.makePreviewCacheKey({ id: rawKey, entryType: meta.entryType, instance: meta.instance })
+          : rawKey;
+
+        const serializedNext = JSON.stringify(llmData);
+        const serializedHash = (extMod && typeof extMod.hashProtocolText === 'function')
+          ? extMod.hashProtocolText(serializedNext)
+          : `${serializedNext.length}:${serializedNext.slice(0, 64)}`;
+        const prev = window._previewLLMCache[effectiveKey];
+        let preservedPng = null;
+        if (prev && prev.pngDataUrl) {
+          const sameData = prev._serializedHash
+            ? prev._serializedHash === serializedHash
+            : (JSON.stringify(prev.llmData) === serializedNext);
+          if (sameData) preservedPng = prev.pngDataUrl;
+        }
+
         const cachedProvider = window.Elab2ArcStore?.getState?.()?.provider || window.Elab2ArcLLM?.getSelectedProvider?.() || '';
         const cachedModel = window.Elab2ArcStore?.getState?.()?.getActiveModel?.() || window.Elab2ArcLLM?.getSelectedModel?.() || '';
         const cachedAiMode = window.Elab2ArcStore?.getState?.()?.aiMode || 'auto';
-        window._previewLLMCache[cacheKey] = {
-          llmData: JSON.parse(JSON.stringify(llmData)),
+        const contentHash = meta?.contentHash
+          || (typeof meta?.markdown === 'string' && extMod && typeof extMod.hashProtocolText === 'function'
+              ? extMod.hashProtocolText(meta.markdown)
+              : '');
+        const normType = meta?.entryType
+          ? (extMod && typeof extMod.normalizeEntryType === 'function' ? extMod.normalizeEntryType(meta.entryType) : String(meta.entryType).toLowerCase())
+          : (prev?.entryType || '');
+        const normInstance = meta?.instance
+          ? (extMod && typeof extMod.normalizeInstanceKey === 'function' ? extMod.normalizeInstanceKey(meta.instance) : String(meta.instance).toLowerCase())
+          : (prev?.instance || '');
+
+        window._previewLLMCache[effectiveKey] = {
+          llmData: JSON.parse(serializedNext),
           assayId: assayId,
           title: title,
+          entryType: normType,
+          instance: normInstance,
+          contentHash: contentHash,
+          _serializedHash: serializedHash,
           provider: cachedProvider,
           model: cachedModel,
           aiMode: cachedAiMode,
           timestamp: Date.now(),
-          pngDataUrl: existingPng || null
+          pngDataUrl: preservedPng
         };
+
+        if (extMod && typeof extMod.prunePreviewCache === 'function') {
+          extMod.prunePreviewCache(window._previewLLMCache);
+        }
       }
 
       return llmData;
@@ -2293,6 +2332,7 @@ CC BY 4.0
 
             tableHTML += renderElabWorkbenchRows(data, typeKey, config, {
               previewCache: window._previewLLMCache,
+              instance: params.instance,
               syncStatusMap: window._elabSyncStatusMap || null
             });
           });
@@ -4565,7 +4605,10 @@ Generated by elab2ARC`
         filesChanged.innerHTML = "";
       }
 
-      // Clear LLM stream content
+      // Clear LLM stream content (flush/reset throttled buffer so stale text is never resurrected)
+      if (window.Elab2ArcLLM && typeof window.Elab2ArcLLM.clearLLMStream === 'function') {
+        window.Elab2ArcLLM.clearLLMStream('llmStreamContent');
+      }
       const llmStreamContent = document.getElementById("llmStreamContent");
       if (llmStreamContent) {
         llmStreamContent.innerHTML = "";
@@ -7156,6 +7199,7 @@ Generated by elab2ARC`
       const elabWWW = params.instance.replace("api/v2/", "");
       const elabBase = instance.replace("api/v2/", "");
       protocol = stripDownloadPhp(protocol);
+      const cleanedRawProtocolBody = protocol;
       protocol = protocol.replaceAll('<a href="experiments.php?', `<a target="_blank" href="${elabBase}experiments.php?`);
       protocol = protocol.replaceAll('<a href="database.php?', `<a target="_blank" href="${elabBase}database.php?`);
       const protocolHTML = protocol;
@@ -7424,11 +7468,11 @@ ${res.uploads && res.uploads.length > 0 ?
 
       // ========== EXPERIMENTAL: Generate ISA files with Multi-Protocol Support ==========
       try {
-        // Extract metadata info from assay folders
-        const protocolPath = memfsPathJoin(baseAssayPath, 'protocols');
-        const datasetPath = memfsPathJoin(baseAssayPath, 'dataset');
-        const protocolInfo = Elab2ArcISA.extractProtocolInfo(protocolPath);
-        const datasetInfo = Elab2ArcISA.extractDatasetInfo(datasetPath);
+        // Extract metadata info from study/assay folders (studies use resources/, assays use dataset/)
+        const isaProtocolPath = protocolPath || memfsPathJoin(baseAssayPath, 'protocols');
+        const isaDataPath = datasetPath || memfsPathJoin(baseAssayPath, dataFolderName);
+        const protocolInfo = Elab2ArcISA.extractProtocolInfo(isaProtocolPath);
+        const datasetInfo = Elab2ArcISA.extractDatasetInfo(isaDataPath);
 
         // Check if LLM datamap is enabled (single consent-gated snapshot)
         if (llmConfig.enabled) {
@@ -7442,17 +7486,32 @@ ${res.uploads && res.uploads.length > 0 ?
           const submitStatusEl = document.getElementById('submitStatus');
           let agentUiCtrl = null;
 
+          const extMod = window.Elab2ArcEntryExtraction;
+          const entryInstance = params.instance || instance || '';
+          const entryContentHash = (extMod && typeof extMod.computeEntryContentHash === 'function')
+            ? extMod.computeEntryContentHash(cleanedRawProtocolBody, res.metadata_decoded)
+            : '';
+          const previewCacheKey = (extMod && typeof extMod.makePreviewCacheKey === 'function')
+            ? extMod.makePreviewCacheKey({ id: elabid, entryType, instance: entryInstance })
+            : String(elabid);
+          const cachedPreviewMatch = (extMod && typeof extMod.findPreviewCacheEntry === 'function')
+            ? extMod.findPreviewCacheEntry(window._previewLLMCache, { id: elabid, entryType, instance: entryInstance })
+            : (window._previewLLMCache && window._previewLLMCache[elabid] ? { key: String(elabid), entry: window._previewLLMCache[elabid] } : null);
+
           const extractionRes = await window.Elab2ArcEntryExtraction.runEntryExtraction({
             llmConfig,
             markdown,
             assayId,
             elabid,
             entryType,
+            instance: entryInstance,
+            contentHash: entryContentHash,
+            requireContentHash: true,
             protocolMetadata,
             gitRoot,
-            datasetPath,
+            datasetPath: isaDataPath,
             baseProgress,
-            cachedPreview: window._previewLLMCache && window._previewLLMCache[elabid],
+            cachedPreview: cachedPreviewMatch ? cachedPreviewMatch.entry : null,
             fs,
             edgeOcr: window.Elab2ArcEdgeOCR || null,
             agent: window.Elab2ArcAgent || null,
@@ -7513,16 +7572,20 @@ ${res.uploads && res.uploads.length > 0 ?
 
           if (llmData) {
             // Normalize old format, cache, render graph, and capture PNG (unified)
-            llmData = normalizeAndCacheLLMData(llmData, elabid, assayId, res.title);
+            llmData = normalizeAndCacheLLMData(llmData, previewCacheKey, assayId, res.title, {
+              entryType,
+              instance: entryInstance,
+              contentHash: entryContentHash
+            });
 
-            // Check if PNG was already captured during pre-conversion
-            const hasCachedPng = window._previewLLMCache[elabid] && window._previewLLMCache[elabid].pngDataUrl;
+            // Check if PNG was already captured during pre-conversion (only preserved when llmData is unchanged)
+            const hasCachedPng = Boolean(window._previewLLMCache && window._previewLLMCache[previewCacheKey] && window._previewLLMCache[previewCacheKey].pngDataUrl);
             if (!hasCachedPng) {
               // Render hidden graph and await PNG capture
               updateInfo(`📸 Capturing protocol graph for: <b>${assayId}</b>`, baseProgress + 0.45);
-              await renderLLMGraphAndCapturePNG(llmData, elabid, 'llmGraphCaptureContainer', false);
+              await renderLLMGraphAndCapturePNG(llmData, previewCacheKey, 'llmGraphCaptureContainer', false);
             } else {
-              console.log('[ISA Gen] Using pre-captured graph PNG from cache for', elabid);
+              console.log('[ISA Gen] Using pre-captured graph PNG from cache for', previewCacheKey);
             }
 
             console.log(`[ISA Gen] Extracted ${llmData.protocols?.length || 0} protocol(s) from LLM`);
@@ -7583,7 +7646,7 @@ ${res.uploads && res.uploads.length > 0 ?
               }
 
               // Save graph PNG from cache (now always available after render+capture)
-              const cacheEntry = window._previewLLMCache && window._previewLLMCache[elabid];
+              const cacheEntry = window._previewLLMCache && window._previewLLMCache[previewCacheKey];
               if (cacheEntry && cacheEntry.pngDataUrl) {
                 try {
                   const pngFilename = protocolFilename.replace('.md', '.png');
@@ -7603,6 +7666,9 @@ ${res.uploads && res.uploads.length > 0 ?
                   console.log(`[ISA Gen] Added ${pngFilename} to git`);
                 } catch (pngError) {
                   console.warn('[ISA Gen] Error saving LLM graph PNG:', pngError);
+                } finally {
+                  // Release multi-MB PNG base64 after writing to memfs so 70+ entry batches stay lean
+                  cacheEntry.pngDataUrl = null;
                 }
               }
 
@@ -7752,6 +7818,10 @@ ${res.uploads && res.uploads.length > 0 ?
           updateInfo(`⚠️ ISA file generation failed for: <b>${assayIdentifier}</b>`, baseProgress + 0.8);
         }
       } catch (isaError) {
+        // Never swallow user cancellation (Stop button) inside the experimental ISA catch block
+        if (isaError && (isaError.isUserAbort || isaError.name === 'AbortError')) {
+          throw isaError;
+        }
         // Log error but continue conversion
         console.error('[ISA Gen] ISA generation failed (experimental feature):', isaError);
         updateInfo(`⚠️ ISA generation error for: <b>${assayId}</b>`, baseProgress + 0.8);
@@ -8229,6 +8299,8 @@ ${res.uploads && res.uploads.length > 0 ?
             const data = await fetchElabExperimentData(elabid, elabtoken, instance, type);
             window.elabJSON = data;
             window.elabJSON._previewElabId = elabid;
+            window.elabJSON._previewEntryType = String(type || 'experiment').toLowerCase();
+            window.elabJSON._previewInstance = String(instance || '');
 
             const assayId  = data.title.replace(/\//g, "|").replace(/[^a-zA-Z0-9_\-]/g, "_");
             let protocol = data.body;

@@ -1059,10 +1059,11 @@
     // Check for row explosion (silent 500-row cap) or unexpanded multi-run workflow (gated on >=3 run dates)
     for (const p of protocols) {
       if (p && p._rowCapped) {
+        const capVal = p._rowCapLimit || 500;
         warnings.push({
           code: 'ROW_EXPLOSION',
           path: 'protocols',
-          message: `Protocol "${p.name}" hit the 500-row cap because rowDesign over-multiplied dimensions. Do not repeat upstream dimensions (e.g. Run) on downstream steps; omit rowDesign.inputs to inherit upstream rows.`
+          message: `Protocol "${p.name}" hit the ${capVal}-row cap because rowDesign over-multiplied dimensions. Do not repeat upstream dimensions (e.g. Run) on downstream steps; omit rowDesign.inputs to inherit upstream rows.`
         });
       }
       const pRows = Array.isArray(p?.inputs) ? p.inputs.length : 0;
@@ -1806,9 +1807,10 @@
     const src = String(text || '');
     const series = [];
     const seen = new Set();
-    // Strictly gated, O(N) unit-anchored scanner (zero O(N^2) regex backtracking on long numeric lines):
+    // Strictly gated, O(N) case-sensitive unit-anchored scanner (prevents "nm"/"mm" misreading as nM/mM
+    // and avoids O(N^2) regex backtracking on long numeric lines):
     // finds each concentration/dose unit first, then walks backwards over <=240 chars to collect >=3 numbers.
-    const unitRe = /(µM|μM|uM|mM|nM|mg\/mL|µg\/mL|μg\/mL|%)(?![a-zA-Z])/gi;
+    const unitRe = /(µM|μM|uM|mM|nM|mg\/m[Ll]|µg\/m[Ll]|μg\/m[Ll]|%)(?![a-zA-Z])/g;
     const numTailRe = /(\d+(?:\.\d+)?)\s*$/;
     const sepTailRe = /(?:\s*(?:,|\/|;|\band\b|\bund\b)\s*)$/i;
     for (const rawLine of src.split(/\r?\n/)) {
@@ -1942,7 +1944,7 @@
         continue;
       }
 
-      // Compute Cartesian product capped at maxRowsPerProtocol
+      // Compute Cartesian product capped at maxRowsPerProtocol (only set capped when a row is actually dropped)
       let combos = baseInputs.map(inp => ({ input: inp, vals: [] }));
       let capped = false;
       for (const dim of dims) {
@@ -1952,7 +1954,7 @@
             if (next.length >= maxRowsPerProtocol) { capped = true; break; }
             next.push({ input: row.input, vals: [...row.vals, String(val ?? '').trim()] });
           }
-          if (next.length >= maxRowsPerProtocol) { capped = true; break; }
+          if (capped) break;
         }
         combos = next;
       }
@@ -1963,11 +1965,14 @@
             if (next.length >= maxRowsPerProtocol) { capped = true; break; }
             next.push({ ...row, rep: r });
           }
-          if (next.length >= maxRowsPerProtocol) { capped = true; break; }
+          if (capped) break;
         }
         combos = next;
       }
-      if (capped) proto._rowCapped = true;
+      if (capped) {
+        proto._rowCapped = true;
+        proto._rowCapLimit = maxRowsPerProtocol;
+      }
 
       const suffix = sanitizeTag(rd.outputSuffix || proto.name || 'step') || 'step';
       const seenOut = new Set();
@@ -2185,28 +2190,43 @@
   function htmlTableToMarkdown(tableInnerHtml) {
     const MAX_TABLE_ROWS = 2000;
     const MAX_TABLE_COLS = 60;
-    const trRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
     const grid = [];
     const rowMeta = [];
     let rIdx = 0;
-    let trm;
-    while ((trm = trRe.exec(tableInnerHtml)) !== null && rIdx < MAX_TABLE_ROWS) {
-      const cellRe = /<(th|td)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
+    let truncatedRows = false;
+    let truncatedCols = false;
+
+    // Split on opening <tr...> so both closed <tr>...</tr> and valid HTML5 omitted </tr>/</td> tags parse cleanly
+    const rowParts = String(tableInnerHtml || '').split(/<tr\b[^>]*>/i).slice(1);
+    for (const rawRow of rowParts) {
+      if (rIdx >= MAX_TABLE_ROWS) { truncatedRows = true; break; }
+      const rowBody = rawRow.replace(/<\/tr\b[^>]*>[\s\S]*$/i, '');
+      const cellOpenRe = /<(th|td)\b([^>]*)>/gi;
+      const cellMatches = [];
+      let cm;
+      while ((cm = cellOpenRe.exec(rowBody)) !== null) {
+        cellMatches.push({ tag: cm[1].toLowerCase(), attrs: cm[2] || '', start: cm.index, contentStart: cellOpenRe.lastIndex });
+      }
+      if (!cellMatches.length) continue;
       if (!grid[rIdx]) grid[rIdx] = [];
       let cIdx = 0;
       let rawCount = 0;
       let hasColspan = false;
-      let cm;
-      while ((cm = cellRe.exec(trm[1])) !== null && cIdx < MAX_TABLE_COLS) {
+
+      for (let mi = 0; mi < cellMatches.length; mi++) {
+        if (cIdx >= MAX_TABLE_COLS) { truncatedCols = true; break; }
         while (cIdx < MAX_TABLE_COLS && grid[rIdx][cIdx] !== undefined) cIdx++;
-        if (cIdx >= MAX_TABLE_COLS) break;
-        const attrs = cm[2] || '';
+        if (cIdx >= MAX_TABLE_COLS) { truncatedCols = true; break; }
+        const cur = cellMatches[mi];
+        const nextStart = mi + 1 < cellMatches.length ? cellMatches[mi + 1].start : rowBody.length;
+        const cellInner = rowBody.slice(cur.contentStart, nextStart).replace(/<\/(?:td|th)\b[^>]*>\s*$/i, '');
+        const attrs = cur.attrs;
         const csM = attrs.match(/\bcolspan\s*=\s*["']?(\d+)/i);
         const rsM = attrs.match(/\browspan\s*=\s*["']?(\d+)/i);
         const colspan = Math.max(1, Math.min(20, MAX_TABLE_COLS - cIdx, csM ? parseInt(csM[1], 10) : 1));
         const rowspan = Math.max(1, Math.min(50, MAX_TABLE_ROWS - rIdx, rsM ? parseInt(rsM[1], 10) : 1));
         if (colspan > 1) hasColspan = true;
-        const text = cleanInlineHtmlForExtraction(cm[3], true);
+        const text = cleanInlineHtmlForExtraction(cellInner, true);
         rawCount++;
         for (let dr = 0; dr < rowspan; dr++) {
           if (!grid[rIdx + dr]) grid[rIdx + dr] = [];
@@ -2223,7 +2243,14 @@
         rIdx++;
       }
     }
-    if (grid.length === 0) return '';
+    if (truncatedRows || truncatedCols) {
+      console.warn(`[Agent Cleaner] HTML table truncated at safety cap (${MAX_TABLE_ROWS} rows / ${MAX_TABLE_COLS} cols).`);
+    }
+    if (grid.length === 0) {
+      // Never silently erase non-empty table content when <tr>/<td> markup was malformed
+      const fallback = cleanInlineHtmlForExtraction(tableInnerHtml, false).trim();
+      return fallback ? `\n${fallback}\n` : '';
+    }
     const numCols = Math.max(...grid.map(r => r.length));
     if (numCols < 2) {
       return `\n${grid.map(r => r.map(c => c?.text || '').join(' ').trim()).filter(Boolean).join('\n')}\n`;
@@ -2309,7 +2336,10 @@
           replacements.push([openStart, tagRe.lastIndex, htmlTableToMarkdown(s.slice(innerStart, m.index))]);
           openStart = -1;
           innerStart = -1;
-          if (replacements.length >= MAX_TABLES_PER_PASS) break;
+          if (replacements.length >= MAX_TABLES_PER_PASS) {
+            console.warn(`[Agent Cleaner] HTML table replacement capped at ${MAX_TABLES_PER_PASS} tables in pass ${pass + 1}.`);
+            break;
+          }
         }
       }
       if (replacements.length === 0) break;
@@ -2827,18 +2857,39 @@
     for (let i = 0; i < draft.protocols.length; i++) {
       const p = draft.protocols[i];
       if (!p || typeof p !== 'object') continue;
-      // Defensive ceiling against runaway hallucinated arrays (e.g. 50,000 repeated entries)
+      // Defensive ceiling against runaway hallucinated arrays (e.g. 50,000 repeated entries).
+      // Keep per-row parameters/factors aligned with the capped row count so ISA never joins
+      // un-sliced arrays into every cell!
       const MAX_PROTOCOL_ROWS = 1000;
+      const origRowCount = Math.max(
+        Array.isArray(p.inputs) ? p.inputs.length : 0,
+        Array.isArray(p.outputs) ? p.outputs.length : 0,
+        Array.isArray(p.dataFiles) ? p.dataFiles.length : 0
+      );
+      let wasCapped = false;
       if (Array.isArray(p.inputs) && p.inputs.length > MAX_PROTOCOL_ROWS) {
         p.inputs = p.inputs.slice(0, MAX_PROTOCOL_ROWS);
-        p._rowCapped = true;
+        wasCapped = true;
       }
       if (Array.isArray(p.outputs) && p.outputs.length > MAX_PROTOCOL_ROWS) {
         p.outputs = p.outputs.slice(0, MAX_PROTOCOL_ROWS);
-        p._rowCapped = true;
+        wasCapped = true;
       }
       if (Array.isArray(p.dataFiles) && p.dataFiles.length > MAX_PROTOCOL_ROWS) {
         p.dataFiles = p.dataFiles.slice(0, MAX_PROTOCOL_ROWS);
+        wasCapped = true;
+      }
+      if (wasCapped) {
+        p._rowCapped = true;
+        p._rowCapLimit = MAX_PROTOCOL_ROWS;
+        for (const list of [p.parameters, p.factors]) {
+          if (!Array.isArray(list)) continue;
+          for (const item of list) {
+            if (item && Array.isArray(item.value) && (item.value.length > MAX_PROTOCOL_ROWS || (origRowCount > MAX_PROTOCOL_ROWS && item.value.length === origRowCount))) {
+              item.value = item.value.slice(0, MAX_PROTOCOL_ROWS);
+            }
+          }
+        }
       }
       const hasDataFiles = Array.isArray(p.dataFiles) && p.dataFiles.some(f => String(f || '').trim() !== '');
       const dfLen = hasDataFiles ? p.dataFiles.length : 0;
@@ -3326,9 +3377,20 @@
   // ---------------------------------------------------------------------------
   function createSteeringController() {
     let activeController = null;
+    let activeStopOnly = false;
+    let activeOuterSignal = null;
+    let activeOuterListener = null;
     let stopRequested = false;
     let interruptRequested = false;
     const pendingQueue = [];
+
+    const detachOuter = () => {
+      if (activeOuterSignal && activeOuterListener) {
+        try { activeOuterSignal.removeEventListener('abort', activeOuterListener); } catch (_) {}
+      }
+      activeOuterSignal = null;
+      activeOuterListener = null;
+    };
 
     return {
       queueInstruction(text) {
@@ -3341,7 +3403,7 @@
         const clean = String(text || '').trim();
         if (clean) pendingQueue.push(clean);
         interruptRequested = true;
-        if (activeController) {
+        if (activeController && !activeStopOnly) {
           try { activeController.abort(); } catch (_) {}
         }
         return true;
@@ -3369,16 +3431,27 @@
       consumePending() {
         return pendingQueue.splice(0, pendingQueue.length);
       },
-      beginTurn(outerSignal) {
+      beginTurn(outerSignal, turnOpts = null) {
+        detachOuter();
         activeController = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        if (activeController && outerSignal) {
-          if (outerSignal.aborted) activeController.abort();
-          else outerSignal.addEventListener('abort', () => { try { activeController?.abort(); } catch (_) {} }, { once: true });
+        activeStopOnly = Boolean(turnOpts && turnOpts.stopOnly);
+        if (activeController && stopRequested) {
+          activeController.abort();
+        } else if (activeController && outerSignal) {
+          if (outerSignal.aborted) {
+            activeController.abort();
+          } else {
+            activeOuterSignal = outerSignal;
+            activeOuterListener = () => { try { activeController?.abort(); } catch (_) {} };
+            outerSignal.addEventListener('abort', activeOuterListener, { once: true });
+          }
         }
         return activeController ? activeController.signal : outerSignal;
       },
       endTurn() {
+        detachOuter();
         activeController = null;
+        activeStopOnly = false;
       }
     };
   }
@@ -3449,10 +3522,22 @@
       report.mode = 'oneshot_fallback';
       report.fallbackReason = reason;
       if (typeof llm.callTogetherAI === 'function') {
-        const llmData = await llm.callTogetherAI(cleanedProtocolText, false, metadata, {
-          streamContainerId: opts.streamContainerId,
-          signal
-        });
+        const fallbackSignal = opts.steering ? opts.steering.beginTurn(signal, { stopOnly: true }) : signal;
+        let llmData = null;
+        try {
+          llmData = await llm.callTogetherAI(cleanedProtocolText, false, metadata, {
+            streamContainerId: opts.streamContainerId,
+            signal: fallbackSignal
+          });
+        } catch (fbErr) {
+          if (fbErr?.isUserAbort || fbErr?.name === 'AbortError' || signal?.aborted || opts.steering?.isStopped?.()) {
+            report.aborted = true;
+            return { llmData: null, report };
+          }
+          throw fbErr;
+        } finally {
+          if (opts.steering) opts.steering.endTurn();
+        }
         if (signal?.aborted || opts.steering?.isStopped?.()) {
           report.aborted = true;
           return { llmData: null, report };
@@ -3671,10 +3756,15 @@
           // Safe fallback to callTogetherAI if chatCompletion returned empty/unparseable JSON
           usedOneShotFallback = true;
           recordTrace({ event: 'hybrid_fast_turn1_fallback' });
-          draft = await llm.callTogetherAI(cleanedProtocolText, false, metadata, {
-            streamContainerId: opts.streamContainerId,
-            signal
-          });
+          const fbSignal = fastSteering ? fastSteering.beginTurn(signal, { stopOnly: true }) : signal;
+          try {
+            draft = await llm.callTogetherAI(cleanedProtocolText, false, metadata, {
+              streamContainerId: opts.streamContainerId,
+              signal: fbSignal
+            });
+          } finally {
+            if (fastSteering) fastSteering.endTurn();
+          }
         }
 
         if (draft && Array.isArray(draft.protocols) && draft.protocols.length > 0) {
@@ -4139,6 +4229,10 @@
         writeToolCapability(capKey, 'no');
         emit({ type: 'run_end', ok: false, mode: 'oneshot_fallback', turns: report.turns, fallbackReason: 'provider_rejected_tools' });
         return fallbackToOneShot('provider_rejected_tools');
+      }
+
+      if (resp.streamGuardTripped === 'repetition_loop' || resp.finishReason === 'repetition_loop') {
+        return finalizeCachedDraftOrFallback('repetition_loop');
       }
 
       if (resp.error && !resp.content && (!resp.toolCalls || resp.toolCalls.length === 0)) {
