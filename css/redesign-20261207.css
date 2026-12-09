@@ -302,6 +302,74 @@
 }
 
 @media (max-width: 767.98px) {
+  /* Compact 3-column horizontal source switcher on phones so entries appear above the fold */
+  .source-cards-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.4rem;
+    margin-bottom: 0.5rem !important;
+  }
+
+  .source-card .card-body {
+    padding: 0.5rem 0.45rem !important;
+    flex-direction: column;
+    align-items: center !important;
+    justify-content: center !important;
+    text-align: center;
+    min-height: 46px;
+  }
+
+  .source-card .source-card-title {
+    font-size: 0.82rem;
+    line-height: 1.2;
+  }
+
+  .source-card .source-card-sub,
+  .source-card #sourceCardElabBadge,
+  .source-card .badge {
+    display: none !important;
+  }
+
+  /* ARCs Step 2 mobile toolbar: full-width search row + balanced 3-button action row */
+  #arcStep2Card .table-search-toolbar {
+    display: grid !important;
+    grid-template-columns: 1fr;
+    gap: 0.45rem !important;
+  }
+
+  #arcStep2Card .table-search-toolbar > div:first-child {
+    display: grid !important;
+    grid-template-columns: 1fr;
+    gap: 0.45rem !important;
+    width: 100%;
+  }
+
+  #arcStep2Card .table-search-toolbar #arcSearch {
+    max-width: none !important;
+    width: 100%;
+  }
+
+  #arcStep2Card .table-search-toolbar .table-search-actions {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.4rem !important;
+    width: 100%;
+  }
+
+  #arcStep2Card #deselectArcBtn {
+    width: 100%;
+    min-height: 38px;
+  }
+
+  /* eLabFTW Preview modal clean mobile styling */
+  #elabPreviewCanvas .modal-body {
+    padding: 0.75rem;
+  }
+
+  #elabPreviewCanvas .modal-footer .btn {
+    width: 100%;
+    min-height: 42px;
+  }
+
   /* Prevent sticky bottom bar from floating over toolbar/table rows on small screens */
   .elab-sticky-bar {
     position: static;
