@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -565,4 +566,456 @@ test('JSDOM integration: UI controller, workbench, consent facade, llm-service, 
   for (const k of Object.keys(w.Elab2ArcStore.getState())) {
     assert.ok(!/token|apikey|secret|password/i.test(k), `Unexpected credential key in store: ${k}`);
   }
+});
+
+test('brand-new empty ARC (EMPTY_REPO) marks all selected and newly added entries as new with 0 fetches', () => {
+  const storage = makeMemoryStorage({
+    llmApiProvider: 'dataplan',
+    llmCloudConsent_community: 'true',
+    elab2arc_enable_llm_table: 'true'
+  });
+  const store = StoreFactory.createConversionStore({ storage });
+  const arcKey = StoreFactory.normalizeArcKey('https://git.nfdi4plants.org/user/brand-new-arc.git', 'brand-new-arc');
+
+  store.getState().setArcTarget({
+    name: 'brand-new-arc',
+    gitUrl: 'https://git.nfdi4plants.org/user/brand-new-arc.git',
+    targetPath: 'brand-new-arc/assays'
+  });
+  store.getState().setSelection({ experiments: ['1', '2', '3'] });
+
+  // Simulate empty-repo fast path result
+  const seq = store.getState().beginArcSyncCheck(arcKey, { arcName: 'brand-new-arc' });
+  store.getState().setArcSyncCache(arcKey, {
+    checkSeq: seq,
+    arcName: 'brand-new-arc',
+    headOid: 'EMPTY_REPO',
+    rawRows: [
+      makeRawRow(1, { hasRecord: false }),
+      makeRawRow(2, { hasRecord: false }),
+      makeRawRow(3, { hasRecord: false })
+    ],
+    arcRecords: [],
+    hasFullArcInventory: true,
+    coversFullArc: true,
+    checkedEntryKeys: ['experiment:1', 'experiment:2', 'experiment:3']
+  });
+
+  const s1 = store.getState().getSelectedSyncSummary();
+  assert.equal(s1.provenNoneInArc, true);
+  assert.equal(s1.showRadio, false);
+  assert.equal(s1.newCount, 3);
+  assert.equal(s1.uncheckedCount, 0);
+  assert.equal(store.getState().getTableInArcStatusForEntry('experiment', 1), 'new');
+  assert.equal(store.getState().getTableInArcStatusForEntry('experiment', 99), 'new');
+
+  // Adding a brand-new entry #99 to selection stays proven 'new' immediately with 0 missing fetches
+  store.getState().setSelection({ experiments: ['1', '2', '3', '99'] });
+  const s2 = store.getState().getSelectedSyncSummary();
+  assert.equal(s2.provenNoneInArc, true);
+  assert.equal(s2.showRadio, false);
+  assert.equal(s2.newCount, 4);
+  assert.equal(s2.uncheckedCount, 0);
+  assert.deepEqual(store.getState().getMissingSelectedEntries(), []);
+  assert.equal(store.getState().isArcSyncFresh(), true);
+});
+
+test('mixed ARC preserves full arcRecordsByKey inventory and fetches ONLY missing existing entries', () => {
+  const storage = makeMemoryStorage({
+    llmApiProvider: 'dataplan',
+    llmCloudConsent_community: 'true',
+    elab2arc_enable_llm_table: 'true'
+  });
+  const store = StoreFactory.createConversionStore({ storage });
+  const arcKey = StoreFactory.normalizeArcKey('https://git.nfdi4plants.org/user/mixed-arc.git', 'mixed-arc');
+
+  store.getState().setArcTarget({
+    name: 'mixed-arc',
+    gitUrl: 'https://git.nfdi4plants.org/user/mixed-arc.git',
+    targetPath: 'mixed-arc/assays'
+  });
+  // Select 3 existing (1..3) + 3 new (6..8); ARC actually contains 1..5
+  store.getState().setSelection({ experiments: ['1', '2', '3', '6', '7', '8'] });
+
+  const makeRec = (id, modifiedAt = '2026-12-01 10:00:00') => ({
+    schema: 'elab2arc-sync/2',
+    source: { instance: 'https://elab.dataplan.top/', type: 'experiment', id },
+    entry: { id, title: `Experiment ${id}`, body: 'Protocol' },
+    sourceModifiedAt: modifiedAt,
+    target: `assays/Experiment_${id}`,
+    convertedAt: '2026-12-01T10:00:00.000Z',
+    llm: true,
+    llmRequested: true,
+    llmModel: 'MiniMax-M3.1-Flash',
+    llmModelRequested: 'MiniMax-M3.1-Flash',
+    llmProvider: 'dataplan'
+  });
+  const allArcRecords = [1, 2, 3, 4, 5].map((id) => makeRec(id));
+  const initialRows = [
+    makeRawRow(1, { llmModel: 'MiniMax-M3.1-Flash', llmProvider: 'dataplan' }),
+    makeRawRow(2, { llmModel: 'MiniMax-M3.1-Flash', llmProvider: 'dataplan' }),
+    makeRawRow(3, { llmModel: 'MiniMax-M3.1-Flash', llmProvider: 'dataplan' }),
+    makeRawRow(6, { hasRecord: false }),
+    makeRawRow(7, { hasRecord: false }),
+    makeRawRow(8, { hasRecord: false })
+  ];
+  initialRows.slice(0, 3).forEach((r, idx) => { r.record = allArcRecords[idx]; r.sourceModifiedAt = '2026-12-01 10:00:00'; });
+
+  const seq1 = store.getState().beginArcSyncCheck(arcKey, { arcName: 'mixed-arc' });
+  store.getState().setArcSyncCache(arcKey, {
+    checkSeq: seq1,
+    arcName: 'mixed-arc',
+    headOid: 'sha-mixed-1',
+    rawRows: initialRows,
+    arcRecords: allArcRecords,
+    hasFullArcInventory: true,
+    coversFullArc: false,
+    checkedEntryKeys: ['experiment:1', 'experiment:2', 'experiment:3', 'experiment:6', 'experiment:7', 'experiment:8']
+  });
+
+  // Selected summary: 3 unchanged + 3 new, radio visible
+  const sum1 = store.getState().getSelectedSyncSummary();
+  assert.equal(sum1.unchangedCount, 3);
+  assert.equal(sum1.newCount, 3);
+  assert.equal(sum1.uncheckedCount, 0);
+  assert.equal(sum1.showRadio, true);
+
+  // Unselected rows in #elabTable STILL get exact badges from full arcRecordsByKey!
+  assert.equal(store.getState().getTableInArcStatusForEntry('experiment', 4), 'unchanged');
+  assert.equal(store.getState().getTableInArcStatusForEntry('experiment', 5), 'unchanged');
+  assert.equal(store.getState().getTableInArcStatusForEntry('experiment', 9), 'new');
+  assert.equal(store.getState().getTableInArcStatusForEntry('experiment', 10), 'new');
+
+  // Now user adds existing #4 AND brand-new #12 to selection:
+  // #12 is immediately proven 'new'; ONLY #4 needs a live fetch!
+  store.getState().setSelection({ experiments: ['1', '2', '3', '4', '6', '7', '8', '12'] });
+  const missing = store.getState().getMissingSelectedEntries();
+  assert.deepEqual(missing, [{ type: 'experiment', id: '4', key: 'experiment:4' }]);
+  const sum2 = store.getState().getSelectedSyncSummary();
+  assert.equal(sum2.unchangedCount, 3);
+  assert.equal(sum2.newCount, 4);
+  assert.equal(sum2.uncheckedCount, 1);
+  assert.equal(sum2.alreadyInArcCount, 4);
+  assert.equal(sum2.showRadio, true);
+  assert.equal(store.getState().isArcSyncFresh(), false);
+
+  // Incremental check fetches ONLY #4 and merges cleanly without losing 1..3 or 6..8 or arcRecords
+  const seq2 = store.getState().beginArcSyncCheck(arcKey, { arcName: 'mixed-arc' });
+  const row4 = makeRawRow(4, { llmModel: 'MiniMax-M3.1-Flash', llmProvider: 'dataplan' });
+  row4.record = allArcRecords[3];
+  row4.sourceModifiedAt = '2026-12-01 10:00:00';
+  store.getState().setArcSyncCache(arcKey, {
+    checkSeq: seq2,
+    arcName: 'mixed-arc',
+    headOid: 'sha-mixed-1',
+    rawRows: [row4],
+    arcRecords: allArcRecords,
+    hasFullArcInventory: true,
+    coversFullArc: false,
+    checkedEntryKeys: ['experiment:4']
+  });
+
+  const sum3 = store.getState().getSelectedSyncSummary();
+  assert.equal(sum3.unchangedCount, 4);
+  assert.equal(sum3.newCount, 4);
+  assert.equal(sum3.uncheckedCount, 0);
+  assert.deepEqual(store.getState().getMissingSelectedEntries(), []);
+  assert.equal(store.getState().isArcSyncFresh(), true);
+});
+
+test('reconcileElabLiveEntries detects newly added & modified eLabFTW entries accurately', () => {
+  const storage = makeMemoryStorage({
+    llmApiProvider: 'dataplan',
+    llmCloudConsent_community: 'true',
+    elab2arc_enable_llm_table: 'true'
+  });
+  const store = StoreFactory.createConversionStore({ storage });
+  const arcKey = StoreFactory.normalizeArcKey('https://git.nfdi4plants.org/user/live-arc.git', 'live-arc');
+
+  store.getState().setArcTarget({
+    name: 'live-arc',
+    gitUrl: 'https://git.nfdi4plants.org/user/live-arc.git',
+    targetPath: 'live-arc/assays'
+  });
+  store.getState().setSelection({ experiments: ['1', '2'] });
+
+  const mkRec = (id) => ({
+    schema: 'elab2arc-sync/2',
+    source: { instance: 'https://elab.dataplan.top/', type: 'experiment', id },
+    entry: { id, title: `Exp ${id}`, body: 'Old' },
+    sourceModifiedAt: '2026-12-01 10:00:00',
+    target: `assays/Exp_${id}`,
+    convertedAt: '2026-12-01T10:00:00.000Z',
+    llm: true,
+    llmRequested: true,
+    llmModel: 'MiniMax-M3.1-Flash',
+    llmModelRequested: 'MiniMax-M3.1-Flash',
+    llmProvider: 'dataplan'
+  });
+  const recs = [mkRec(1), mkRec(2), mkRec(5)];
+  const rows = [1, 2].map((id, i) => ({
+    ...makeRawRow(id, { llmModel: 'MiniMax-M3.1-Flash', llmProvider: 'dataplan' }),
+    record: recs[i],
+    sourceModifiedAt: '2026-12-01 10:00:00'
+  }));
+  store.getState().setArcSyncCache(arcKey, {
+    arcName: 'live-arc',
+    headOid: 'sha-live-1',
+    rawRows: rows,
+    arcRecords: recs,
+    hasFullArcInventory: true,
+    coversFullArc: false,
+    checkedEntryKeys: ['experiment:1', 'experiment:2']
+  });
+  assert.equal(store.getState().isArcSyncFresh(), true);
+
+  // 1. User creates brand-new entry #99 and edits UNSELECTED entry #5 in eLabFTW
+  const r1 = store.getState().reconcileElabLiveEntries([
+    { type: 'Experiment', id: 1, title: 'Exp 1', modified_at: '2026-12-01 10:00:00' },
+    { type: 'Experiment', id: 2, title: 'Exp 2', modified_at: '2026-12-01 10:00:00' },
+    { type: 'Experiment', id: 5, title: 'Exp 5', modified_at: '2026-12-09 11:15:00' },
+    { type: 'Experiment', id: 99, title: 'Brand New', modified_at: '2026-12-09 11:20:00' }
+  ]);
+  assert.ok(r1.addedKeys.includes('experiment:99'));
+  assert.deepEqual(r1.changedKeys, ['experiment:5']);
+  assert.equal(store.getState().getTableInArcStatusForEntry('experiment', 99), 'new');
+  assert.equal(store.getState().getTableInArcStatusForEntry('experiment', 5), 'changed');
+  // Because #5 is NOT selected, active ARC stays fresh (no pointless background loop)
+  assert.equal(store.getState().isArcSyncFresh(), true);
+
+  // Once user selects #5, active ARC immediately becomes stale and queues ONLY #5!
+  store.getState().setSelection({ experiments: ['1', '2', '5'] });
+  assert.equal(store.getState().isArcSyncFresh(), false);
+  assert.deepEqual(store.getState().getMissingSelectedEntries(), [{ type: 'experiment', id: '5', key: 'experiment:5' }]);
+
+  // 2. User edits SELECTED entry #2 in eLabFTW -> immediately marked stale & changed
+  store.getState().setSelection({ experiments: ['1', '2'] });
+  const r2 = store.getState().reconcileElabLiveEntries([
+    { type: 'Experiment', id: 2, title: 'Exp 2', modified_at: '2026-12-09 11:25:00' }
+  ]);
+  assert.deepEqual(r2.changedKeys, ['experiment:2']);
+  assert.equal(store.getState().getTableInArcStatusForEntry('experiment', 2), 'changed');
+  assert.equal(store.getState().isArcSyncFresh(), false);
+  assert.deepEqual(store.getState().getMissingSelectedEntries(), [{ type: 'experiment', id: '2', key: 'experiment:2' }]);
+
+  // 3. If modified_at reverts back to known timestamp, stale flag clears cleanly
+  store.getState().reconcileElabLiveEntries([
+    { type: 'Experiment', id: 2, title: 'Exp 2', modified_at: '2026-12-01 10:00:00' }
+  ]);
+  assert.equal(store.getState().getTableInArcStatusForEntry('experiment', 2), 'unchanged');
+  assert.equal(store.getState().isArcSyncFresh(), true);
+});
+
+test('HEAD-SHA freshness TTL, touchArcHeadFresh, HEAD change reset, and abortArcSyncCheck safety', () => {
+  const store = StoreFactory.createConversionStore({ storage: makeMemoryStorage() });
+  const arcKey = StoreFactory.normalizeArcKey('https://git.nfdi4plants.org/user/head-arc.git', 'head-arc');
+
+  store.getState().setArcTarget({
+    name: 'head-arc',
+    gitUrl: 'https://git.nfdi4plants.org/user/head-arc.git',
+    targetPath: 'head-arc/assays'
+  });
+  store.getState().setSelection({ experiments: ['1'] });
+
+  // Simulate an already-checked ARC whose headCheckedAt is older than 15s
+  const oldTs = Date.now() - 30000;
+  store.getState().setArcSyncCache(arcKey, {
+    arcName: 'head-arc',
+    headOid: 'sha-1',
+    headCheckedAt: oldTs,
+    rawRows: [makeRawRow(1)],
+    arcRecords: [makeRawRow(1).record],
+    hasFullArcInventory: true,
+    checkedEntryKeys: ['experiment:1']
+  });
+  // Force checkedAt old too so freshness TTL genuinely expires
+  store.setState((s) => ({
+    syncCacheByArc: {
+      ...s.syncCacheByArc,
+      [arcKey]: { ...s.syncCacheByArc[arcKey], checkedAt: oldTs, headCheckedAt: oldTs }
+    }
+  }));
+  assert.equal(store.getState().isArcSyncFresh(arcKey, 15000), false);
+
+  // Silent check starts -> remote HEAD matches 'sha-1' -> touchArcHeadFresh + abortArcSyncCheck restores 'checked'
+  const seq1 = store.getState().beginArcSyncCheck(arcKey, { arcName: 'head-arc' });
+  assert.equal(store.getState().getArcSyncCache(arcKey).status, 'checking');
+  store.getState().touchArcHeadFresh(arcKey, 'sha-1');
+  store.getState().abortArcSyncCheck(arcKey, seq1);
+  assert.equal(store.getState().getArcSyncCache(arcKey).status, 'checked');
+  assert.equal(store.getState().isArcSyncFresh(arcKey, 15000), true);
+
+  // Stale checkSeq cannot abort a newer in-flight check
+  const seq2 = store.getState().beginArcSyncCheck(arcKey, { arcName: 'head-arc' });
+  store.getState().abortArcSyncCheck(arcKey, seq1);
+  assert.equal(store.getState().getArcSyncCache(arcKey).status, 'checking');
+  store.getState().abortArcSyncCheck(arcKey, seq2);
+  assert.equal(store.getState().getArcSyncCache(arcKey).status, 'checked');
+
+  // Remote HEAD moving to 'sha-2' resets stale rowsByEntryKey even on partial setArcSyncCache
+  store.getState().setArcSyncCache(arcKey, {
+    arcName: 'head-arc',
+    headOid: 'sha-2',
+    rawRows: [makeRawRow(2)],
+    arcRecords: [makeRawRow(2).record],
+    hasFullArcInventory: true,
+    coversFullArc: false,
+    checkedEntryKeys: ['experiment:2']
+  });
+  const afterHeadMove = store.getState().getArcSyncCache(arcKey);
+  assert.equal(afterHeadMove.headOid, 'sha-2');
+  assert.equal(afterHeadMove.rowsByEntryKey['experiment:1'], undefined);
+  assert.ok(afterHeadMove.rowsByEntryKey['experiment:2']);
+  assert.equal(store.getState().getTableInArcStatusForEntry('experiment', 1), 'new');
+});
+
+test('Elab2ArcSync.collectStatuses supports skipFetchForNew, preloadedRecords, concurrency, and returns full arcRecords', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'elab2arc-sync-mixed-'));
+  const gitRoot = tmpDir + path.sep;
+  const instance = 'https://elab.dataplan.top/api/v2/';
+
+  try {
+    fs.mkdirSync(path.join(tmpDir, 'assays', 'Exp_10'), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, 'assays', 'Exp_20'), { recursive: true });
+    const entry10 = { id: 10, title: 'Exp 10', body: '<p>Protocol 10</p>', modified_at: '2026-12-01 10:00:00' };
+    const entry20 = { id: 20, title: 'Exp 20', body: '<p>Protocol 20</p>', modified_at: '2026-12-01 10:00:00' };
+    const rec10 = Sync.buildRecord({ instance, entryType: 'experiment', entry: entry10, targetPath: 'assays/Exp_10', llm: true });
+    const rec20 = Sync.buildRecord({ instance, entryType: 'experiment', entry: entry20, targetPath: 'assays/Exp_20', llm: true });
+    await Sync.writeRecord(fs, gitRoot, rec10);
+    await Sync.writeRecord(fs, gitRoot, rec20);
+
+    const fetched = [];
+    const res1 = await Sync.collectStatuses({
+      fs,
+      gitRoot,
+      instance,
+      onlySelected: true,
+      skipFetchForNew: true,
+      concurrency: 2,
+      extraEntries: [
+        { type: 'experiment', id: 10 },
+        { type: 'experiment', id: 99 },
+        { type: 'experiment', id: 100 }
+      ],
+      fetchEntry: async (type, id) => {
+        fetched.push(`${type}:${id}`);
+        if (id === 10) return entry10;
+        throw new Error(`Should not have fetched new entry ${type}:${id}`);
+      },
+      expectedTargetFor: (_t, e) => `assays/${e.title.replace(/\s+/g, '_')}`
+    });
+
+    // Zero fetches for new entries 99 & 100; ONLY existing entry 10 fetched!
+    assert.deepEqual(fetched, ['experiment:10']);
+    assert.equal(res1.rows.length, 3);
+    assert.equal(res1.rows.find((r) => r.id === 10).status, 'unchanged');
+    assert.equal(res1.rows.find((r) => r.id === 99).status, 'new');
+    assert.equal(res1.rows.find((r) => r.id === 100).status, 'new');
+    // Full ARC inventory preserved (both 10 AND unselected 20!)
+    assert.equal(res1.arcRecords.length, 2);
+    assert.deepEqual(res1.arcRecords.map((r) => r.source.id).sort((a, b) => a - b), [10, 20]);
+
+    // Preloaded records path skips walking .arc/sync directory completely (only O(1) stat on target)
+    let readdirCalls = 0;
+    const noWalkFs = {
+      promises: {
+        stat: (...args) => fs.promises.stat(...args),
+        readdir: () => { readdirCalls++; throw new Error('Should not readdir when preloadedRecords is given'); }
+      }
+    };
+    const res2 = await Sync.collectStatuses({
+      fs: noWalkFs,
+      gitRoot,
+      instance,
+      onlySelected: true,
+      skipFetchForNew: true,
+      preloadedRecords: { records: res1.arcRecords, invalid: [] },
+      extraEntries: [{ type: 'experiment', id: 20 }, { type: 'experiment', id: 101 }],
+      fetchEntry: async (_type, id) => (id === 20 ? entry20 : null),
+      expectedTargetFor: (_t, e) => `assays/${e.title.replace(/\s+/g, '_')}`
+    });
+    assert.equal(readdirCalls, 0);
+    assert.equal(res2.rows.find((r) => r.id === 20).status, 'unchanged');
+    assert.equal(res2.rows.find((r) => r.id === 101).status, 'new');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('selection-store writes DOM textareas BEFORE notifying Elab2ArcStore so UI sees added entries immediately', () => {
+  const dom = new JSDOM(`<!doctype html><html><body>
+    <textarea id="elabExperimentid">1</textarea>
+    <textarea id="elabResourceid"></textarea>
+    <div id="elabExpInfo"></div>
+    <div id="elabResInfo"></div>
+    <span id="elabSelectionCount"></span>
+    <span id="elabSelectionSubHint"></span>
+    <a id="elabClearSelectionLink"></a>
+    <button id="confirmElabSelectionBtn"></button>
+    <div id="arcSelectedEntriesSummary"></div>
+    <table><tbody id="elabTable">
+      <tr class="elab-entry-row" data-entry-type="Experiment" data-entry-id="1">
+        <td><input type="checkbox" data-type="Experiment" data-id="1" checked></td>
+        <td class="elab-col-name"><a>Exp 1</a><span class="elab-inline-sync-slot" data-sync-key="experiment:1"></span></td>
+        <td class="elab-col-inarc" data-inarc-key="experiment:1"></td>
+      </tr>
+      <tr class="elab-entry-row" data-entry-type="Experiment" data-entry-id="99">
+        <td><input type="checkbox" data-type="Experiment" data-id="99"></td>
+        <td class="elab-col-name"><a>Exp 99</a><span class="elab-inline-sync-slot" data-sync-key="experiment:99"></span></td>
+        <td class="elab-col-inarc" data-inarc-key="experiment:99"></td>
+      </tr>
+    </tbody></table>
+    <div id="alreadyConvertedRadioGroup"></div>
+    <div id="alreadyConvertedStatusText"></div>
+    <div id="alreadyConvertedCheckState"></div>
+    <button id="startConversionBtn"></button>
+    <div id="startConversionReason"></div>
+  </body></html>`, { runScripts: 'outside-only', url: 'http://127.0.0.1:8000/elab2arc/' });
+
+  const w = dom.window;
+  w.console = { log() {}, info() {}, debug() {}, warn() {}, error: console.error };
+  const scheduled = [];
+  w.scheduleArcSyncCheck = (opts) => scheduled.push(opts || {});
+
+  for (const rel of [
+    'js/vendor/zustand-vanilla.js',
+    'js/modules/conversion-settings-store.js',
+    'js/modules/selection-store.js',
+    'js/modules/ui-tables.js',
+    'js/modules/ui-redesign-controller.js'
+  ]) {
+    w.eval(fs.readFileSync(path.join(ROOT, rel), 'utf8'));
+  }
+  w.document.dispatchEvent(new w.Event('DOMContentLoaded'));
+
+  w.Elab2ArcStore.getState().setArcTarget({
+    name: 'arc-sel',
+    gitUrl: 'https://git.nfdi4plants.org/user/arc-sel.git',
+    targetPath: 'arc-sel/assays'
+  });
+  scheduled.length = 0;
+
+  // Toggle entry #99 via selection-store (same path as checkbox / linked-items modal / elabListSync)
+  w.Elab2ArcSelection.defaultStore.readFromTextareas();
+  w.Elab2ArcSelection.defaultStore.toggle('Experiment', 99, true);
+
+  // Immediately after toggle: textarea, store, count text, AND scheduled ARC check all reflect BOTH 1 and 99!
+  assert.equal(w.document.getElementById('elabExperimentid').value, '1,99');
+  assert.deepEqual([...w.Elab2ArcStore.getState().selection.experiments], ['1', '99']);
+  assert.equal(w.document.getElementById('elabSelectionCount').textContent, '2 entries selected');
+  assert.ok(scheduled.length >= 1, 'Adding entry #99 should trigger scheduleArcSyncCheck');
+
+  // Verify BOTH td.elab-col-inarc AND .elab-inline-sync-slot update live when ARC sync completes
+  const arcSelKey = w.Elab2ArcStore.getState().arc.key;
+  w.Elab2ArcStore.getState().setArcSyncCache(arcSelKey, {
+    arcName: 'arc-sel',
+    headOid: 'sha-sel-1',
+    rawRows: [makeRawRow(1)],
+    arcRecords: [makeRawRow(1).record],
+    hasFullArcInventory: true,
+    checkedEntryKeys: ['experiment:1']
+  });
+  assert.match(w.document.querySelector('td.elab-col-inarc[data-inarc-key="experiment:1"]').textContent, /already converted|needs AI/);
+  assert.match(w.document.querySelector('td.elab-col-inarc[data-inarc-key="experiment:99"]').textContent, /new/);
+  assert.match(w.document.querySelector('.elab-inline-sync-slot[data-sync-key="experiment:99"]').textContent, /new/i);
 });

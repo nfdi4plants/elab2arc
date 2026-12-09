@@ -803,14 +803,18 @@
     return String(targetPath || '').replace(/^\/+|\/+$/g, '');
   }
 
-  async function checkEntry(fs, gitRoot, instance, entryType, entry, expectedTarget) {
+  async function checkEntry(fs, gitRoot, instance, entryType, entry, expectedTarget, preloaded) {
     const liveNorm = normalizeEntry(entry);
     let record;
-    try {
-      record = await readRecord(fs, gitRoot, instance, entryType, entry.id, expectedTarget);
-    } catch (error) {
-      if (error && error.code !== undefined) throw error;
-      return { status: 'invalid-record', record: null, liveEntry: liveNorm, changes: [], needsConversion: true, error: error.message };
+    if (preloaded && preloaded.hasRecord) {
+      record = preloaded.record || null;
+    } else {
+      try {
+        record = await readRecord(fs, gitRoot, instance, entryType, entry.id, expectedTarget);
+      } catch (error) {
+        if (error && error.code !== undefined) throw error;
+        return { status: 'invalid-record', record: null, liveEntry: liveNorm, changes: [], needsConversion: true, error: error.message };
+      }
     }
     const targetExists = record && isSafeTarget(record.target)
       ? await directoryExists(fs, joinPath(gitRoot, record.target))
@@ -826,22 +830,78 @@
     return { status, record, liveEntry: liveNorm, changes, needsConversion: needsConversion(status) };
   }
 
-  async function collectStatuses({ fs, gitRoot, instance, fetchEntry, extraEntries = [], expectedTargetFor, onlySelected = false }) {
-    const base = instanceBaseUrl(instance);
-    const { records, invalid } = await readAllRecords(fs, gitRoot);
-    const rows = [];
-    const seen = new Set();
+  async function mapWithConcurrency(items, concurrency, worker) {
+    const limit = Math.max(1, Math.min(Number(concurrency) || 4, items.length || 1));
+    const results = new Array(items.length);
+    let nextIndex = 0;
+    const runners = Array.from({ length: limit }, async () => {
+      while (nextIndex < items.length) {
+        const idx = nextIndex++;
+        results[idx] = await worker(items[idx], idx);
+      }
+    });
+    await Promise.all(runners);
+    return results;
+  }
 
+  async function collectStatuses({
+    fs,
+    gitRoot,
+    instance,
+    fetchEntry,
+    extraEntries = [],
+    expectedTargetFor,
+    onlySelected = false,
+    preloadedRecords = null,
+    skipFetchForNew = false,
+    concurrency = 4
+  }) {
+    const base = instanceBaseUrl(instance);
+    const { records, invalid } = preloadedRecords
+      ? {
+          records: Array.isArray(preloadedRecords.records) ? preloadedRecords.records : [],
+          invalid: Array.isArray(preloadedRecords.invalid) ? preloadedRecords.invalid : []
+        }
+      : await readAllRecords(fs, gitRoot);
+
+    const ownRecords = records.filter(r => r && r.source && r.source.instance === base);
     const keyOf = (type, id) => `${normalizeEntryType(type)}-${String(id).trim()}`;
+
+    const ownPrefix = `${LEGACY_SYNC_DIR}/${instanceKey(instance)}/`;
+    const invalidKeySet = new Set();
+    const recoverable = [];
+    for (const inv of invalid) {
+      const p = inv && inv.path ? String(inv.path) : '';
+      const match = p.startsWith(ownPrefix) && p.slice(ownPrefix.length).match(/^(experiment|resource)-([1-9]\d*)\.json$/);
+      if (match) {
+        const k = keyOf(match[1], match[2]);
+        invalidKeySet.add(k);
+        recoverable.push({ type: match[1], id: Number(match[2]) });
+      }
+    }
+
     const checkOne = async (type, id, record) => {
-      const row = { type: normalizeEntryType(type), id: Number(id), title: null, record: record || null, changes: [] };
+      const normType = normalizeEntryType(type);
+      const numId = Number(id);
+      const k = keyOf(normType, numId);
+      const row = { type: normType, id: numId, title: null, record: record || null, changes: [] };
+
+      // Fast path for silent background checks: entries with no ARC record (and not corrupt)
+      // are guaranteed 'new' without spending an eLabFTW HTTP round-trip.
+      if (skipFetchForNew && !record && !invalidKeySet.has(k)) {
+        row.status = 'new';
+        row.needsConversion = true;
+        return row;
+      }
+
       try {
         const entry = await fetchEntry(row.type, row.id);
         if (entry === null) {
           row.status = classify(record || null, null, false);
         } else {
           const expected = expectedTargetFor ? expectedTargetFor(row.type, entry) : undefined;
-          const result = await checkEntry(fs, gitRoot, instance, row.type, entry, expected);
+          const preloaded = !invalidKeySet.has(k) ? { hasRecord: true, record: record || null } : undefined;
+          const result = await checkEntry(fs, gitRoot, instance, row.type, entry, expected, preloaded);
           row.status = result.status;
           row.changes = result.changes || [];
           row.title = entry.title ?? null;
@@ -857,46 +917,46 @@
 
     if (onlySelected && extraEntries.length > 0) {
       const recordByKey = new Map();
-      for (const record of records) {
-        if (record.source.instance === base) {
-          recordByKey.set(keyOf(record.source.type, record.source.id), record);
-        }
+      for (const record of ownRecords) {
+        recordByKey.set(keyOf(record.source.type, record.source.id), record);
       }
+      const seen = new Set();
+      const tasks = [];
       for (const { type, id } of extraEntries) {
         const key = keyOf(type, id);
         if (seen.has(key)) continue;
         seen.add(key);
-        rows.push(await checkOne(type, id, recordByKey.get(key) || null));
+        tasks.push({ type, id, record: recordByKey.get(key) || null });
       }
-      return { rows, invalid };
+      const rows = await mapWithConcurrency(tasks, concurrency, (t) => checkOne(t.type, t.id, t.record));
+      return { rows, invalid, arcRecords: ownRecords };
     }
 
+    const seen = new Set();
+    const otherInstanceRows = [];
+    const tasks = [];
     for (const record of records) {
       const key = keyOf(record.source.type, record.source.id);
       if (record.source.instance !== base) {
-        rows.push({
+        otherInstanceRows.push({
           type: record.source.type, id: record.source.id, title: null, record, changes: [],
           status: 'other-instance', needsConversion: false
         });
         continue;
       }
       seen.add(key);
-      rows.push(await checkOne(record.source.type, record.source.id, record));
+      tasks.push({ type: record.source.type, id: record.source.id, record });
     }
 
-    const recoverable = [];
-    const ownPrefix = `${LEGACY_SYNC_DIR}/${instanceKey(instance)}/`;
-    for (const { path } of invalid) {
-      const match = path.startsWith(ownPrefix) && path.slice(ownPrefix.length).match(/^(experiment|resource)-([1-9]\d*)\.json$/);
-      if (match) recoverable.push({ type: match[1], id: Number(match[2]) });
-    }
     for (const { type, id } of [...recoverable, ...extraEntries]) {
       const key = keyOf(type, id);
       if (seen.has(key)) continue;
       seen.add(key);
-      rows.push(await checkOne(type, id, null));
+      tasks.push({ type, id, record: null });
     }
-    return { rows, invalid };
+
+    const checkedRows = await mapWithConcurrency(tasks, concurrency, (t) => checkOne(t.type, t.id, t.record));
+    return { rows: [...checkedRows, ...otherInstanceRows], invalid, arcRecords: ownRecords };
   }
 
   // ---------------------------------------------------------------------------

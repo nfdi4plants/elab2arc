@@ -522,6 +522,13 @@
     const checkedKeySet = cache && Array.isArray(cache.checkedEntryKeys)
       ? new Set(cache.checkedEntryKeys)
       : null;
+    const staleKeySet = cache && Array.isArray(cache.staleEntryKeys)
+      ? new Set(cache.staleEntryKeys)
+      : null;
+    const arcRecordsByKey = (cache && cache.arcRecordsByKey && typeof cache.arcRecordsByKey === 'object')
+      ? cache.arcRecordsByKey
+      : null;
+    const hasFullInventory = Boolean(cache && cache.hasFullArcInventory);
 
     let unchangedCount = 0;
     let modelChangedCount = 0;
@@ -536,13 +543,57 @@
 
     for (const entry of selectedEntries) {
       const rawRow = cache && cache.rowsByEntryKey ? cache.rowsByEntryKey[entry.key] : null;
+      const arcRec = arcRecordsByKey ? arcRecordsByKey[entry.key] : null;
+      const isStale = Boolean(staleKeySet && staleKeySet.has(entry.key));
+      const isLiveChecked = Boolean(checkedKeySet && checkedKeySet.has(entry.key));
+
+      if (isStale) {
+        if (arcRec || (rawRow && rawRow.record)) alreadyInArcCount++;
+        uncheckedCount++;
+        entryResults[entry.key] = {
+          type: entry.type,
+          id: entry.id,
+          status: cacheStatus === 'checking' ? 'checking' : 'unchecked',
+          needsConversion: true,
+          record: arcRec || (rawRow && rawRow.record) || null
+        };
+        continue;
+      }
+
+      // Fast exact path when full ARC sync.json inventory was scanned:
+      //  - absent from arcRecordsByKey (and no live row) -> proven 'new' (no live fetch needed!)
+      //  - present in arcRecordsByKey but not live-diffed yet -> alreadyInArcCount++, needs 1-entry live diff
+      if (cache && cache.status === 'checked' && hasFullInventory && !rawRow) {
+        if (!arcRec) {
+          newCount++;
+          entryResults[entry.key] = {
+            type: entry.type,
+            id: entry.id,
+            status: 'new',
+            needsConversion: true
+          };
+          continue;
+        }
+        alreadyInArcCount++;
+        uncheckedCount++;
+        entryResults[entry.key] = {
+          type: entry.type,
+          id: entry.id,
+          status: 'unchecked',
+          needsConversion: true,
+          record: arcRec
+        };
+        continue;
+      }
+
       const isVerifiedInCache = Boolean(
         cache &&
         cache.status === 'checked' &&
-        (rawRow || cache.coversFullArc || (checkedKeySet && checkedKeySet.has(entry.key)))
+        (rawRow || cache.coversFullArc || isLiveChecked)
       );
 
       if (!isVerifiedInCache) {
+        if (arcRec || (rawRow && rawRow.record)) alreadyInArcCount++;
         uncheckedCount++;
         entryResults[entry.key] = {
           type: entry.type,
@@ -722,6 +773,8 @@
       latestCheckSeqByArc: {},
       activeCheckSeq: 0,
       conversionActive: false,
+      elabLiveMetaByKey: {},
+      elabLiveMetaVersion: 0,
 
       // ----- Pure read helpers / selectors on store state -----
 
@@ -804,6 +857,120 @@
 
       getSelectedSyncSummary(policyOpts) {
         return computeSelectedSyncSummary(get(), policyOpts);
+      },
+
+      isArcSyncFresh(arcKeyOverride, maxAgeMs) {
+        const s = get();
+        const key = arcKeyOverride !== undefined ? String(arcKeyOverride || '') : s.arc.key;
+        if (!key) return false;
+        const cache = s.syncCacheByArc[key] || null;
+        if (!cache || cache.status !== 'checked') return false;
+        if (key === s.arc.key && cache.targetPath && s.arc.targetPath &&
+            normalizeTargetPath(cache.targetPath) !== normalizeTargetPath(s.arc.targetPath)) {
+          return false;
+        }
+        const ttl = Number.isFinite(Number(maxAgeMs)) ? Number(maxAgeMs) : 15000;
+        const freshAt = Math.max(cache.headCheckedAt || 0, cache.checkedAt || 0);
+        if (ttl > 0 && (!freshAt || (Date.now() - freshAt) >= ttl)) return false;
+        if (key === s.arc.key) {
+          const summary = computeSelectedSyncSummary(s);
+          if (summary.uncheckedCount > 0) return false;
+        } else if (Array.isArray(cache.staleEntryKeys) && cache.staleEntryKeys.length > 0) {
+          const staleSet = new Set(cache.staleEntryKeys);
+          const selectedKeys = [
+            ...s.selection.experiments.map(id => entryCacheKey('experiment', id)),
+            ...s.selection.resources.map(id => entryCacheKey('resource', id))
+          ];
+          if (selectedKeys.some(k => staleSet.has(k))) return false;
+        }
+        return true;
+      },
+
+      getMissingSelectedEntries(arcKeyOverride) {
+        const s = get();
+        const key = arcKeyOverride !== undefined ? String(arcKeyOverride || '') : s.arc.key;
+        const cache = key ? (s.syncCacheByArc[key] || null) : null;
+        const checkedSet = new Set((cache && cache.checkedEntryKeys) || []);
+        const staleSet = new Set((cache && cache.staleEntryKeys) || []);
+        const hasFullInventory = Boolean(cache && cache.status === 'checked' && cache.hasFullArcInventory);
+        const arcRecs = (cache && cache.arcRecordsByKey) || {};
+        const missing = [];
+
+        const inspect = (type, id) => {
+          const k = entryCacheKey(type, id);
+          if (staleSet.has(k)) {
+            missing.push({ type, id, key: k });
+            return;
+          }
+          if (!cache || cache.status !== 'checked') {
+            missing.push({ type, id, key: k });
+            return;
+          }
+          if (hasFullInventory) {
+            // Only entries that ACTUALLY exist in the ARC (and haven't been live-diffed) need live fetch
+            if (arcRecs[k] && !checkedSet.has(k)) {
+              missing.push({ type, id, key: k });
+            }
+            return;
+          }
+          if (!checkedSet.has(k) && !cache.coversFullArc) {
+            missing.push({ type, id, key: k });
+          }
+        };
+
+        for (const id of s.selection.experiments) inspect('experiment', id);
+        for (const id of s.selection.resources) inspect('resource', id);
+        return missing;
+      },
+
+      getTableInArcStatusForEntry(type, id, policyOpts) {
+        const s = get();
+        if (!s.arc || !s.arc.key) return '';
+        const rawCache = s.syncCacheByArc[s.arc.key] || null;
+        const targetMismatch = Boolean(
+          rawCache &&
+          rawCache.targetPath &&
+          s.arc.targetPath &&
+          normalizeTargetPath(rawCache.targetPath) !== normalizeTargetPath(s.arc.targetPath)
+        );
+        const cache = targetMismatch ? null : rawCache;
+        if (!cache) return 'unchecked';
+        if (cache.status === 'checking' || cache.status === 'error' || cache.status === 'unchecked') {
+          return cache.status;
+        }
+        const k = entryCacheKey(type, id);
+        const staleSet = Array.isArray(cache.staleEntryKeys) ? new Set(cache.staleEntryKeys) : null;
+        const liveMeta = s.elabLiveMetaByKey ? s.elabLiveMetaByKey[k] : null;
+        const rawRow = cache.rowsByEntryKey ? cache.rowsByEntryKey[k] : null;
+        const arcRec = cache.arcRecordsByKey ? cache.arcRecordsByKey[k] : null;
+
+        if (staleSet && staleSet.has(k)) {
+          return (arcRec || (rawRow && rawRow.record)) ? 'changed' : 'unchecked';
+        }
+        if (rawRow) {
+          return evaluateEntryPolicyFromState(s, rawRow, id, policyOpts).status;
+        }
+        if (arcRec) {
+          if (liveMeta && liveMeta.modified_at && arcRec.sourceModifiedAt &&
+              String(liveMeta.modified_at) !== String(arcRec.sourceModifiedAt)) {
+            return 'changed';
+          }
+          const synthetic = {
+            type: normalizeEntryType(type),
+            id: Number(id) || id,
+            status: 'unchanged',
+            needsConversion: false,
+            record: arcRec,
+            changes: []
+          };
+          return evaluateEntryPolicyFromState(s, synthetic, id, policyOpts).status;
+        }
+        if (cache.hasFullArcInventory || cache.coversFullArc) {
+          return 'new';
+        }
+        const checkedSet = Array.isArray(cache.checkedEntryKeys) ? new Set(cache.checkedEntryKeys) : null;
+        if (checkedSet && checkedSet.has(k)) return 'new';
+        return 'unchecked';
       },
 
       getModelChangeSnapshot() {
@@ -1164,11 +1331,17 @@
           instance: m.instance || (prevEntry && prevEntry.instance) || '',
           targetPath: nextTargetPath,
           status: 'checking',
+          prevStatus: prevEntry && prevEntry.status && prevEntry.status !== 'checking' ? prevEntry.status : 'unchecked',
           checkedAt: prevEntry ? prevEntry.checkedAt : null,
+          headOid: prevEntry ? (prevEntry.headOid || '') : '',
+          headCheckedAt: prevEntry ? (prevEntry.headCheckedAt || null) : null,
           failedAt: null,
           checkSeq: nextSeq,
           coversFullArc: prevEntry ? prevEntry.coversFullArc : false,
+          hasFullArcInventory: prevEntry ? Boolean(prevEntry.hasFullArcInventory) : false,
+          arcRecordsByKey: prevEntry && prevEntry.arcRecordsByKey ? prevEntry.arcRecordsByKey : {},
           checkedEntryKeys: prevEntry ? prevEntry.checkedEntryKeys : [],
+          staleEntryKeys: prevEntry ? (prevEntry.staleEntryKeys || []) : [],
           rowsByEntryKey: prevEntry ? prevEntry.rowsByEntryKey : {},
           allRows: prevEntry ? prevEntry.allRows : [],
           invalid: prevEntry ? prevEntry.invalid : [],
@@ -1180,6 +1353,106 @@
           syncCacheByArc: pruneArcCache(Object.assign({}, s.syncCacheByArc, { [key]: nextCacheEntry }), s.arc.key)
         });
         return nextSeq;
+      },
+
+      abortArcSyncCheck(arcKeyOverride, checkSeq) {
+        const s = get();
+        const key = String(arcKeyOverride || s.arc.key || '').trim();
+        if (!key) return;
+        const existing = s.syncCacheByArc[key];
+        if (!existing || existing.status !== 'checking') return;
+        if (checkSeq != null && existing.checkSeq && checkSeq < existing.checkSeq) return;
+        const restoredStatus = existing.prevStatus || (existing.checkedAt ? 'checked' : 'unchecked');
+        const nextEntry = Object.assign({}, existing, {
+          status: restoredStatus
+        });
+        set({
+          syncCacheByArc: Object.assign({}, s.syncCacheByArc, { [key]: nextEntry })
+        });
+      },
+
+      touchArcHeadFresh(arcKeyOverride, headOid) {
+        const s = get();
+        const key = String(arcKeyOverride || s.arc.key || '').trim();
+        if (!key) return;
+        const existing = s.syncCacheByArc[key];
+        if (!existing) return;
+        const nextEntry = Object.assign({}, existing, {
+          headOid: headOid !== undefined ? String(headOid || '') : (existing.headOid || ''),
+          headCheckedAt: Date.now()
+        });
+        set({
+          syncCacheByArc: Object.assign({}, s.syncCacheByArc, { [key]: nextEntry })
+        });
+      },
+
+      reconcileElabLiveEntries(entries) {
+        if (!Array.isArray(entries) || entries.length === 0) return { changedKeys: [], addedKeys: [] };
+        const s = get();
+        const nextMeta = Object.assign({}, s.elabLiveMetaByKey);
+        const addedKeys = [];
+        const liveByKey = new Map();
+
+        for (const item of entries) {
+          if (!item || item.id == null) continue;
+          const k = entryCacheKey(item.type, item.id);
+          if (!nextMeta[k]) addedKeys.push(k);
+          const metaVal = {
+            type: normalizeEntryType(item.type),
+            id: String(item.id).trim(),
+            title: item.title != null ? String(item.title) : '',
+            modified_at: item.modified_at != null ? String(item.modified_at) : ''
+          };
+          nextMeta[k] = metaVal;
+          liveByKey.set(k, metaVal);
+        }
+
+        const changedKeysSet = new Set();
+        let anyCacheChanged = false;
+        const nextCacheByArc = Object.assign({}, s.syncCacheByArc);
+
+        for (const [arcKey, cache] of Object.entries(s.syncCacheByArc)) {
+          if (!cache || cache.status !== 'checked') continue;
+          const checkedSet = new Set(cache.checkedEntryKeys || []);
+          const staleSet = new Set(cache.staleEntryKeys || []);
+          let dirtyForArc = false;
+
+          for (const [k, metaVal] of liveByKey.entries()) {
+            if (!metaVal.modified_at) continue;
+            const rawRow = cache.rowsByEntryKey ? cache.rowsByEntryKey[k] : null;
+            const arcRec = cache.arcRecordsByKey ? cache.arcRecordsByKey[k] : null;
+            const knownModified = (rawRow && rawRow.sourceModifiedAt) ||
+              (rawRow && rawRow.record && rawRow.record.sourceModifiedAt) ||
+              (arcRec && arcRec.sourceModifiedAt) ||
+              '';
+            if (knownModified && String(knownModified) !== metaVal.modified_at) {
+              if (checkedSet.delete(k) || !staleSet.has(k)) {
+                staleSet.add(k);
+                changedKeysSet.add(k);
+                dirtyForArc = true;
+              }
+            } else if (knownModified && String(knownModified) === metaVal.modified_at && staleSet.has(k)) {
+              staleSet.delete(k);
+              if (rawRow) checkedSet.add(k);
+              dirtyForArc = true;
+            }
+          }
+
+          if (dirtyForArc) {
+            anyCacheChanged = true;
+            nextCacheByArc[arcKey] = Object.assign({}, cache, {
+              checkedEntryKeys: Array.from(checkedSet),
+              staleEntryKeys: Array.from(staleSet)
+            });
+          }
+        }
+
+        set({
+          elabLiveMetaByKey: nextMeta,
+          elabLiveMetaVersion: s.elabLiveMetaVersion + 1,
+          ...(anyCacheChanged ? { syncCacheByArc: nextCacheByArc } : {})
+        });
+        return { changedKeys: Array.from(changedKeysSet), addedKeys };
       },
 
       setArcSyncCache(arcKeyOverride, payload) {
@@ -1225,10 +1498,31 @@
           return true;
         }
 
+        const now = Date.now();
         const rawRows = Array.isArray(p.rawRows) ? p.rawRows : (Array.isArray(p.rows) ? p.rows : []);
+        const headChanged = Boolean(
+          p.headOid &&
+          existing &&
+          existing.headOid &&
+          String(p.headOid) !== String(existing.headOid)
+        );
         const coversFullArc = Boolean(p.coversFullArc);
-        const rowsByEntryKey = coversFullArc ? {} : Object.assign({}, (existing && existing.rowsByEntryKey) || {});
-        const checkedSet = new Set(coversFullArc ? [] : ((existing && existing.checkedEntryKeys) || []));
+        const resetPrevious = coversFullArc || headChanged;
+        const rowsByEntryKey = resetPrevious ? {} : Object.assign({}, (existing && existing.rowsByEntryKey) || {});
+        const checkedSet = new Set(resetPrevious ? [] : ((existing && existing.checkedEntryKeys) || []));
+        const staleSet = new Set(resetPrevious ? [] : ((existing && existing.staleEntryKeys) || []));
+
+        // Build full ARC sync.json inventory map whenever arcRecords is provided (or empty repo)
+        let hasFullArcInventory = Boolean(p.hasFullArcInventory || coversFullArc || (!resetPrevious && existing && existing.hasFullArcInventory));
+        let arcRecordsByKey = resetPrevious ? {} : Object.assign({}, (existing && existing.arcRecordsByKey) || {});
+        if (Array.isArray(p.arcRecords)) {
+          hasFullArcInventory = true;
+          arcRecordsByKey = {};
+          for (const rec of p.arcRecords) {
+            if (!rec || !rec.source || rec.source.id == null) continue;
+            arcRecordsByKey[entryCacheKey(rec.source.type, rec.source.id)] = rec;
+          }
+        }
 
         // Normalize incoming checkedEntryKeys and delete stale rows for checked keys absent from rawRows
         const normalizedIncomingChecked = [];
@@ -1239,6 +1533,7 @@
             if (!normKey) continue;
             normalizedIncomingChecked.push(normKey);
             checkedSet.add(normKey);
+            staleSet.delete(normKey);
           }
         }
         const presentInRaw = new Set();
@@ -1246,10 +1541,16 @@
           if (!row || row.id == null) continue;
           const k = entryCacheKey(row.type, row.id);
           rowsByEntryKey[k] = row;
+          if (row.record) {
+            arcRecordsByKey[k] = row.record;
+          } else if (row.status === 'new' && !Array.isArray(p.arcRecords)) {
+            delete arcRecordsByKey[k];
+          }
           checkedSet.add(k);
+          staleSet.delete(k);
           presentInRaw.add(k);
         }
-        if (!coversFullArc) {
+        if (!resetPrevious) {
           for (const k of normalizedIncomingChecked) {
             if (!presentInRaw.has(k)) {
               delete rowsByEntryKey[k];
@@ -1258,6 +1559,9 @@
         }
 
         const allRows = coversFullArc ? rawRows.slice() : Object.values(rowsByEntryKey);
+        const nextHeadOid = p.headOid !== undefined
+          ? String(p.headOid || '')
+          : (existing ? (existing.headOid || '') : '');
         const nextEntry = {
           arcKey: key,
           arcName: p.arcName || (existing && existing.arcName) || (key === s.arc.key ? s.arc.name : ''),
@@ -1265,11 +1569,16 @@
           instance: p.instance || (existing && existing.instance) || '',
           targetPath: payloadTarget || (existing && existing.targetPath) || (key === s.arc.key ? s.arc.targetPath : ''),
           status: 'checked',
-          checkedAt: Date.now(),
+          checkedAt: now,
+          headOid: nextHeadOid,
+          headCheckedAt: p.headCheckedAt || now,
           failedAt: null,
           checkSeq: effectiveSeq,
-          coversFullArc: coversFullArc || Boolean(existing && existing.coversFullArc),
+          coversFullArc: coversFullArc || (!resetPrevious && Boolean(existing && existing.coversFullArc)),
+          hasFullArcInventory,
+          arcRecordsByKey,
           checkedEntryKeys: Array.from(checkedSet),
+          staleEntryKeys: Array.from(staleSet),
           rowsByEntryKey,
           allRows,
           invalid: Array.isArray(p.invalid) ? p.invalid.slice() : [],
@@ -1308,11 +1617,13 @@
         });
       },
 
-      recordConvertedEntries(arcKeyOverride, convertedEntries) {
+      recordConvertedEntries(arcKeyOverride, convertedEntries, meta) {
         const s = get();
         const key = String(arcKeyOverride || s.arc.key || '').trim();
         if (!key || !Array.isArray(convertedEntries) || convertedEntries.length === 0) return;
         const nextSeq = s.activeCheckSeq + 1;
+        const now = Date.now();
+        const m = meta || {};
         const existing = s.syncCacheByArc[key] || {
           arcKey: key,
           arcName: key === s.arc.key ? s.arc.name : '',
@@ -1320,18 +1631,25 @@
           instance: '',
           targetPath: key === s.arc.key ? s.arc.targetPath : '',
           status: 'checked',
-          checkedAt: Date.now(),
+          checkedAt: now,
+          headOid: '',
+          headCheckedAt: now,
           failedAt: null,
           checkSeq: nextSeq,
           coversFullArc: false,
+          hasFullArcInventory: false,
+          arcRecordsByKey: {},
           checkedEntryKeys: [],
+          staleEntryKeys: [],
           rowsByEntryKey: {},
           allRows: [],
           invalid: [],
           error: null
         };
         const rowsByEntryKey = Object.assign({}, existing.rowsByEntryKey);
+        const arcRecordsByKey = Object.assign({}, existing.arcRecordsByKey || {});
         const checkedSet = new Set(existing.checkedEntryKeys || []);
+        const staleSet = new Set(existing.staleEntryKeys || []);
         for (const item of convertedEntries) {
           if (!item || !item.record || !item.record.source) continue;
           const type = normalizeEntryType(item.record.source.type);
@@ -1344,17 +1662,24 @@
             status: 'unchanged',
             needsConversion: false,
             record: item.record,
+            sourceModifiedAt: item.record.sourceModifiedAt || null,
             changes: [],
             expectedTarget: item.record.target || null
           };
+          arcRecordsByKey[k] = item.record;
           checkedSet.add(k);
+          staleSet.delete(k);
         }
         const nextEntry = Object.assign({}, existing, {
           status: 'checked',
-          checkedAt: Date.now(),
+          checkedAt: now,
+          headOid: m.headOid !== undefined ? String(m.headOid || '') : (existing.headOid || ''),
+          headCheckedAt: now,
           failedAt: null,
           checkSeq: nextSeq,
+          arcRecordsByKey,
           checkedEntryKeys: Array.from(checkedSet),
+          staleEntryKeys: Array.from(staleSet),
           rowsByEntryKey,
           allRows: Object.values(rowsByEntryKey),
           error: null

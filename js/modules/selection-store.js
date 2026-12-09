@@ -100,7 +100,7 @@
       }
     }
 
-    function persist() {
+    function persist(persistOpts = {}) {
       const storage = getStorage();
       if (storage) {
         try {
@@ -109,7 +109,9 @@
           // Ignore quota/private-mode storage errors
         }
       }
-      mirrorToUnifiedStore();
+      if (persistOpts.mirror !== false) {
+        mirrorToUnifiedStore();
+      }
     }
 
     function loadFromStorage() {
@@ -187,8 +189,10 @@
       );
       state.Experiment = new Set(expIds);
       state.Resource = new Set(resIds);
-      persist();
-      return syncDom({ writeTextareas: setOpts.writeTextareas !== false });
+      persist({ mirror: false });
+      const snap = syncDom({ writeTextareas: setOpts.writeTextareas !== false });
+      mirrorToUnifiedStore();
+      return snap;
     }
 
     function readFromTextareas(readOpts = {}) {
@@ -201,9 +205,11 @@
       generation++;
       state.Experiment = new Set(expIds);
       state.Resource = new Set(resIds);
-      persist();
+      persist({ mirror: false });
       // During live typing (oninput), do NOT overwrite textarea.value so cursor & trailing commas stay intact
-      return syncDom({ writeTextareas: !!readOpts.normalizeTextareas });
+      const snap = syncDom({ writeTextareas: !!readOpts.normalizeTextareas });
+      mirrorToUnifiedStore();
+      return snap;
     }
 
     function toggle(type, rawId, checked) {
@@ -216,8 +222,10 @@
       } else {
         state[t].delete(id);
       }
-      persist();
-      return syncDom({ writeTextareas: true });
+      persist({ mirror: false });
+      const snap = syncDom({ writeTextareas: true });
+      mirrorToUnifiedStore();
+      return snap;
     }
 
     function has(type, rawId) {

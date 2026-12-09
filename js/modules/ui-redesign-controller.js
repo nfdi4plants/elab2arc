@@ -65,6 +65,14 @@
   }
 
   function getSelectedIds() {
+    const store = getUnifiedStore();
+    if (_renderingFromStore && store) {
+      const sel = store.getState().selection || {};
+      return {
+        experiments: Array.isArray(sel.experiments) ? sel.experiments.slice() : [],
+        resources: Array.isArray(sel.resources) ? sel.resources.slice() : []
+      };
+    }
     const expEl = document.getElementById('elabExperimentid');
     const resEl = document.getElementById('elabResourceid');
     if (expEl || resEl) {
@@ -73,7 +81,6 @@
         resources: parseIdList(resEl ? resEl.value : '')
       };
     }
-    const store = getUnifiedStore();
     if (store) {
       const sel = store.getState().selection || {};
       return {
@@ -273,48 +280,42 @@
     const store = getUnifiedStore();
     if (store) {
       const s = store.getState();
-      const map = {};
-      let cacheStatus = 'unchecked';
-      let checkedSet = null;
-      let coversFullArc = false;
-      if (s.arc && s.arc.key) {
-        const cache = s.getArcSyncCache();
-        cacheStatus = cache ? cache.status : 'unchecked';
-        if (cache && cache.status === 'checked') {
-          coversFullArc = Boolean(cache.coversFullArc);
-          checkedSet = Array.isArray(cache.checkedEntryKeys) ? new Set(cache.checkedEntryKeys) : null;
-          for (const row of s.getEvaluatedArcRows(s.arc.key, { editedBodies: window.elabEditedBodies })) {
-            const k = window.Elab2ArcStoreFactory?.entryCacheKey
-              ? window.Elab2ArcStoreFactory.entryCacheKey(row.type, row.id)
-              : `${String(row.type || 'experiment').toLowerCase()}:${row.id}`;
-            map[k] = row.status;
-          }
-        } else if (cache && (cache.status === 'checking' || cache.status === 'error')) {
-          for (const id of s.selection.experiments) map[`experiment:${id}`] = cache.status;
-          for (const id of s.selection.resources) map[`resource:${id}`] = cache.status;
-        }
-      }
-      state.syncStatusMap = map;
       const isSelected = arcSelected != null ? Boolean(arcSelected) : hasValidSelectedArc();
       const renderBadge = window.Elab2ArcTables && window.Elab2ArcTables.renderInArcBadge;
-      if (!renderBadge) return;
+      const renderInlineBadge = typeof window.renderInlineSyncStatusBadge === 'function'
+        ? window.renderInlineSyncStatusBadge
+        : (st) => (st && renderBadge ? renderBadge(st, true) : '');
 
-      document.querySelectorAll('#elabTable td.elab-col-inarc').forEach(td => {
-        const rawKey = (td.dataset.inarcKey || '').toLowerCase();
-        const parts = rawKey.split(':');
-        const key = (parts.length >= 2 && window.Elab2ArcStoreFactory?.entryCacheKey)
-          ? window.Elab2ArcStoreFactory.entryCacheKey(parts[0], parts.slice(1).join(':'))
-          : rawKey;
-        let status = map[key];
-        if (!status && isSelected) {
-          if (cacheStatus === 'checked') {
-            status = (coversFullArc || (checkedSet && checkedSet.has(key))) ? 'new' : 'unchecked';
-          } else {
-            status = cacheStatus;
-          }
-        }
-        td.innerHTML = renderBadge(status || '', isSelected);
+      const nextMap = {};
+      const resolveStatus = (rawKey) => {
+        const lower = String(rawKey || '').toLowerCase();
+        const parts = lower.split(':');
+        const entryType = parts.length >= 2 ? parts[0] : 'experiment';
+        const entryId = parts.length >= 2 ? parts.slice(1).join(':') : lower;
+        const normKey = window.Elab2ArcStoreFactory?.entryCacheKey
+          ? window.Elab2ArcStoreFactory.entryCacheKey(entryType, entryId)
+          : lower;
+        const status = typeof s.getTableInArcStatusForEntry === 'function'
+          ? s.getTableInArcStatusForEntry(entryType, entryId, { editedBodies: window.elabEditedBodies })
+          : '';
+        if (status) nextMap[normKey] = status;
+        return status;
+      };
+
+      if (renderBadge) {
+        document.querySelectorAll('#elabTable td.elab-col-inarc').forEach(td => {
+          const status = resolveStatus(td.dataset.inarcKey);
+          td.innerHTML = renderBadge(status || '', isSelected);
+        });
+      }
+      document.querySelectorAll('#elabTable .elab-inline-sync-slot').forEach(slot => {
+        const status = resolveStatus(slot.dataset.syncKey);
+        slot.innerHTML = isSelected ? renderInlineBadge(status || '') : '';
       });
+      state.syncStatusMap = nextMap;
+      if (typeof window !== 'undefined') {
+        window._elabSyncStatusMap = nextMap;
+      }
       return;
     }
 
@@ -329,6 +330,13 @@
       const key = (td.dataset.inarcKey || '').toLowerCase();
       const status = state.syncStatusMap[key] || (isSelected ? 'new' : '');
       td.innerHTML = renderBadge(status, isSelected);
+    });
+    document.querySelectorAll('#elabTable .elab-inline-sync-slot').forEach(slot => {
+      const key = (slot.dataset.syncKey || '').toLowerCase();
+      const status = state.syncStatusMap[key] || (isSelected ? 'new' : '');
+      slot.innerHTML = isSelected
+        ? (typeof window.renderInlineSyncStatusBadge === 'function' ? window.renderInlineSyncStatusBadge(status) : renderBadge(status, true))
+        : '';
     });
   }
 
@@ -449,7 +457,10 @@
   // E7 & A1: Sticky Selection Bar & Step 1 Summary
   // =========================================================================
   function getEntryTitleFromTable(type, id) {
-    const tr = document.querySelector(`#elabTable tr.elab-entry-row[data-entry-id="${CSS.escape ? CSS.escape(String(id)) : String(id)}"]`);
+    const escapedId = (typeof CSS !== 'undefined' && CSS && typeof CSS.escape === 'function')
+      ? CSS.escape(String(id))
+      : String(id).replace(/"/g, '\\"');
+    const tr = document.querySelector(`#elabTable tr.elab-entry-row[data-entry-id="${escapedId}"]`);
     if (tr) {
       const nameLink = tr.querySelector('.elab-col-name a');
       if (nameLink && nameLink.textContent.trim()) return nameLink.textContent.trim();
@@ -1472,9 +1483,18 @@
           updateSelectionUI();
           updateArcSelectionUI();
           updateLlmStatusUI();
+          if (typeof window.scheduleArcSyncCheck === 'function') {
+            window.scheduleArcSyncCheck({ checkFreshness: true });
+          }
         } else if (name === 'elabftwTab' || name === 'sideBySideTab') {
           updateConnectionBar();
           updateSelectionUI();
+          if (name === 'elabftwTab' && typeof window.refreshElabTableIfStale === 'function') {
+            window.refreshElabTableIfStale({ minIntervalMs: 20000 });
+          }
+          if (typeof window.scheduleArcSyncCheck === 'function') {
+            window.scheduleArcSyncCheck({ checkFreshness: true });
+          }
         }
       };
       window.showTab.__redesignWrapped = true;
@@ -1722,12 +1742,19 @@
       logCollapse.addEventListener('hide.bs.collapse', () => { logToggleBtn.textContent = 'Show log'; });
     }
 
-    // A8: Live visibilitychange warning
+    // A8: Live visibilitychange warning + freshness re-check on returning to tab
     document.addEventListener('visibilitychange', () => {
       const warn = document.getElementById('tabHiddenWarning');
       if (document.visibilityState === 'hidden' && state.conversionActive && warn) {
         warn.classList.remove('d-none');
         appendInlineLog('Warning: browser tab was hidden during active conversion.');
+      } else if (document.visibilityState === 'visible' && !state.conversionActive) {
+        if (typeof window.refreshElabTableIfStale === 'function') {
+          window.refreshElabTableIfStale({ minIntervalMs: 20000 });
+        }
+        if (typeof window.scheduleArcSyncCheck === 'function') {
+          window.scheduleArcSyncCheck({ checkFreshness: true });
+        }
       }
     });
     window.addEventListener('elab2arc:visibility-warning', () => {
@@ -1866,8 +1893,9 @@
       if (nextTriggerSig !== _lastSyncTriggerSig) {
         _lastSyncTriggerSig = nextTriggerSig;
         const totalSelected = (nextState.selection?.experiments?.length || 0) + (nextState.selection?.resources?.length || 0);
-        if (nextState.arc?.key && totalSelected > 0 && typeof window.scheduleArcSyncCheck === 'function') {
-          window.scheduleArcSyncCheck();
+        const hasTableRows = typeof document !== 'undefined' && Boolean(document.querySelector('#elabTable tr.elab-entry-row'));
+        if (nextState.arc?.key && (totalSelected > 0 || hasTableRows) && typeof window.scheduleArcSyncCheck === 'function') {
+          window.scheduleArcSyncCheck({ checkFreshness: true });
         }
       }
     });

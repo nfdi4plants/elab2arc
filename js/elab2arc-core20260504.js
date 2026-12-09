@@ -1847,9 +1847,45 @@ CC BY 4.0
           1,
           null
         );
-        //document.getElementById('gitlabInfo').textContent= `${url}`;
-        //document.getElementById('arcInfo').textContent= `${projectName}`;
-        checkGitLabConnection()
+        const newArcKey = window.Elab2ArcStoreFactory?.normalizeArcKey
+          ? window.Elab2ArcStoreFactory.normalizeArcKey(url, projectName)
+          : '';
+        if (newArcKey) {
+          evictArcRepoCache(newArcKey);
+          window._clonedArcKey = newArcKey;
+          const newHeadOid = await readLocalHeadOid(fs, projectName);
+          if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
+            window.Elab2ArcStore.getState().setArcSyncCache(newArcKey, {
+              arcName: projectName,
+              gitUrl: url,
+              targetPath: `${projectName}/assays`,
+              headOid: newHeadOid || 'INITIAL_ARC',
+              rawRows: [],
+              arcRecords: [],
+              hasFullArcInventory: true,
+              coversFullArc: true
+            });
+          }
+        }
+        if (typeof window.commitUnifiedArcSelection === 'function') {
+          window.commitUnifiedArcSelection({
+            arcName: projectName,
+            gitUrl: url,
+            webUrl: url ? url.replace(/\.git$/i, '') : '',
+            targetPath: `${projectName}/assays`,
+            arcLabel: projectName,
+            source: 'create-new-arc'
+          });
+        } else if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
+          window.Elab2ArcStore.getState().setArcTarget({
+            name: projectName,
+            gitUrl: url,
+            webUrl: url ? url.replace(/\.git$/i, '') : '',
+            targetPath: `${projectName}/assays`,
+            targetMode: 'assays'
+          });
+        }
+        await checkGitLabConnection();
         showToast("ARC created successfully!", "success", 5000);
       } catch (error) {
         console.error("Error creating new ARC:", error);
@@ -2394,7 +2430,13 @@ CC BY 4.0
 
     function renderInlineSyncStatusBadge(status) {
       const norm = String(status || '').toLowerCase();
-      if (norm === 'changed' || norm === 'modified') {
+      if (norm === 'llm-model-changed') {
+        return '<span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle fw-normal" style="font-size:0.7rem;" title="Converted earlier with a different LLM model/provider">Model changed</span>';
+      }
+      if (norm === 'llm-requested') {
+        return '<span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle fw-normal" style="font-size:0.7rem;" title="Converted earlier without AI annotation">Needs AI</span>';
+      }
+      if (norm === 'changed' || norm === 'modified' || norm === 'edited' || norm === 'missing' || norm === 'retargeted' || norm === 'invalid-record') {
         return '<span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle fw-normal" style="font-size:0.7rem;">Modified</span>';
       }
       if (norm === 'unchanged' || norm === 'synced' || norm === 'already converted') {
@@ -2403,10 +2445,20 @@ CC BY 4.0
       if (norm === 'new') {
         return '<span class="badge bg-info-subtle text-info-emphasis border border-info-subtle fw-normal" style="font-size:0.7rem;">New</span>';
       }
+      if (norm === 'checking') {
+        return '<span class="badge bg-light text-muted border fw-normal" style="font-size:0.7rem;">Checking…</span>';
+      }
+      if (norm === 'error') {
+        return '<span class="badge bg-danger-subtle text-danger border border-danger-subtle fw-normal" style="font-size:0.7rem;">Check failed</span>';
+      }
       return '';
     }
+    window.renderInlineSyncStatusBadge = renderInlineSyncStatusBadge;
 
-    window.fillElabTable = async (query = "?order=id&sort=des&scope=1&limit=99", tableid = "elabTable", action = "update", typeConfig = window.typeConfig, targetId) => {
+    let _lastElabTableFetchAt = 0;
+    let _elabTableRefreshing = false;
+
+    window.fillElabTable = async (query = "?order=id&sort=des&scope=1&limit=99", tableid = "elabTable", action = "update", typeConfig = window.typeConfig, targetId, fetchOpts = {}) => {
       try {
         // Define the API endpoint for fetching user-related projects
         const params = await getParameters();
@@ -2432,6 +2484,7 @@ CC BY 4.0
           console.log("here is result")
           console.log(results)
           let tableHTML = '';
+          const liveEntriesForStore = [];
 
           // Process each entry for each type
           Object.keys(typeConfig).forEach((typeKey, index) => {
@@ -2443,16 +2496,30 @@ CC BY 4.0
               data = results;
             }
 
+            const items = Array.isArray(data) ? data : (data && data.id != null ? [data] : []);
+            for (const item of items) {
+              if (item && item.id != null) {
+                liveEntriesForStore.push({
+                  type: typeKey,
+                  id: item.id,
+                  title: item.title || '',
+                  modified_at: item.modified_at || ''
+                });
+              }
+            }
+
             tableHTML += renderElabWorkbenchRows(data, typeKey, config, {
               previewCache: window._previewLLMCache,
               syncStatusMap: window._elabSyncStatusMap || null
             });
           });
-          return tableHTML;
+          return { tableHTML, liveEntriesForStore };
         };
 
         // Insert the generated table HTML into the DOM (deduplicated & preserving checked state)
-        tableHTML = await fetchAndBuildTable(params, typeConfig);
+        const { tableHTML: builtTableHTML, liveEntriesForStore } = await fetchAndBuildTable(params, typeConfig);
+        tableHTML = builtTableHTML;
+        _lastElabTableFetchAt = Date.now();
         const tbody = document.getElementById(tableid);
         const selStore = window.Elab2ArcSelection && window.Elab2ArcSelection.defaultStore;
         if (selStore && tbody && (action === "update" || action === "append")) {
@@ -2476,11 +2543,44 @@ CC BY 4.0
         if (typeof window.applyElabColumnPrefs === 'function') {
           window.applyElabColumnPrefs();
         }
+        // Reconcile fresh eLabFTW metadata (new entries + modified_at changes) against cached ARCs
+        if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function' && liveEntriesForStore.length > 0) {
+          const reconciled = window.Elab2ArcStore.getState().reconcileElabLiveEntries(liveEntriesForStore);
+          if (window.Elab2ArcRedesign && typeof window.Elab2ArcRedesign.updateTableInArcStatuses === 'function') {
+            window.Elab2ArcRedesign.updateTableInArcStatuses();
+          }
+          if (typeof window.scheduleArcSyncCheck === 'function') {
+            const hasEdited = reconciled.changedKeys && reconciled.changedKeys.length > 0;
+            window.scheduleArcSyncCheck({ checkFreshness: true, immediate: hasEdited });
+          }
+        }
 
 
       } catch (error) {
         // Handle any errors that occur during the fetch or processing
-        showErrorToast(error.message || error);
+        if (!fetchOpts || !fetchOpts.silentOnError) {
+          showErrorToast(error.message || error);
+        }
+      }
+    };
+
+    // Lightweight throttled refresh when returning to the browser tab or eLabFTW tab
+    // so newly created/edited eLabFTW entries appear automatically without disturbing active searches.
+    window.refreshElabTableIfStale = async function ({ minIntervalMs = 20000 } = {}) {
+      if (_elabTableRefreshing || window._conversionRunning) return false;
+      if (_lastElabTableFetchAt && (Date.now() - _lastElabTableFetchAt) < minIntervalMs) return false;
+      const elabToken = (document.getElementById('elabToken')?.value || '').trim();
+      if (!elabToken) return false;
+      const searchVal = (document.getElementById('elabSearch')?.value || '').trim();
+      if (searchVal) return false;
+      const tbody = document.getElementById('elabTable');
+      if (!tbody || !tbody.querySelector('tr.elab-entry-row')) return false;
+      _elabTableRefreshing = true;
+      try {
+        await window.fillElabTable("?order=id&sort=des&scope=1&limit=99", "elabTable", "update", window.typeConfig, undefined, { silentOnError: true });
+        return true;
+      } finally {
+        _elabTableRefreshing = false;
       }
     };
 
@@ -2685,8 +2785,28 @@ CC BY 4.0
             mainOrMaster = "master";
           }
         } catch (masterError) {
-          // Try backup proxy for master branch
-          if (switchToBackupProxy('git')) {
+          const msg = String(masterError?.message || error?.message || '');
+          const looksEmptyRepo = /empty|Could not find (?:main|master)|NotFoundError|no refs/i.test(msg);
+          if (looksEmptyRepo) {
+            if (cloneOpts.allowEmptyRepo) {
+              return { empty: true };
+            }
+            // Confirm via API whether this is genuinely a brand-new 0-commit repo before initializing locally
+            const emptyProbe = datahubtoken ? await probeRemoteArcHead(datahubURL, datahubtoken) : { ok: false };
+            if (emptyProbe.ok && emptyProbe.empty) {
+              await git.init({ fs: targetFs, dir, defaultBranch: 'main' });
+              await git.addRemote({ fs: targetFs, dir, remote: 'origin', url: datahubURL });
+              const arcWebUrl = datahubURL.replace(/\.git$/, '');
+              if (!isSilentClone) {
+                updateInfo(`✓ Initialized empty ARC repository: ${repoName} (main branch)`, 1, [{ label: '🔗 View ARC', url: arcWebUrl }]);
+                mainOrMaster = "main";
+              }
+              return { empty: true };
+            }
+          }
+          const isNetworkErr = /fetch|network|CORS|Expected|ParseError/i.test(msg);
+          // Only switch to backup proxy on real network/CORS failures, never for missing refs
+          if (isNetworkErr && switchToBackupProxy('git')) {
             await cloneWithProxy(getGitProxy(), 'master');
             const arcWebUrl = datahubURL.replace(/\.git$/, '');
             if (!isSilentClone) {
@@ -2699,7 +2819,7 @@ CC BY 4.0
         }
       }
 
-      if (isSilentClone) return;
+      if (isSilentClone) return { empty: false };
 
       // Initialize Git LFS support after clone
       try {
@@ -4948,10 +5068,14 @@ Generated by elab2ARC`
         if (pbarLabel) {
           pbarLabel.innerHTML = `<strong style="color: #28a745; font-size: 1.1em;">✓ ${escapeSyncHtml(completionMessage)}</strong>`;
         }
-        // Immediately update unified Zustand sync cache for the converted ARC
+        // Immediately update unified Zustand sync cache + invalidate private repo clone cache
+        if (canonicalArcKey) {
+          evictArcRepoCache(canonicalArcKey);
+        }
         if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function' && canonicalArcKey) {
+          const pushedHeadOid = await readLocalHeadOid(fs, arcName);
           if (convertedSyncRecords.length > 0 && convertedSyncRecords.length === convertedEntries.length) {
-            window.Elab2ArcStore.getState().recordConvertedEntries(canonicalArcKey, convertedSyncRecords);
+            window.Elab2ArcStore.getState().recordConvertedEntries(canonicalArcKey, convertedSyncRecords, { headOid: pushedHeadOid });
           } else if (convertedEntries.length > 0) {
             window.Elab2ArcStore.getState().invalidateArcSyncCache(canonicalArcKey);
           }
@@ -5220,8 +5344,25 @@ Generated by elab2ARC`
         return;
       };
 
-      // Check if ARC was already cloned via folder selector
-      const skipCloning = window.arcClonedViaFolderSelector && fs && fs.existsSync(`./${gitRoot}`);
+      // Check if ARC was already cloned via folder selector AND still matches active ARC & remote HEAD
+      const convertArcKey = window.Elab2ArcStoreFactory?.normalizeArcKey
+        ? window.Elab2ArcStoreFactory.normalizeArcKey(gitlabURL, arcName)
+        : '';
+      let skipCloning = Boolean(
+        window.arcClonedViaFolderSelector &&
+        fs &&
+        fs.existsSync(`./${gitRoot}/.git`) &&
+        (!convertArcKey || !window._clonedArcKey || window._clonedArcKey === convertArcKey)
+      );
+      if (skipCloning) {
+        const tokenForProbe = (document.getElementById("datahubToken")?.value || '').trim();
+        const localHead = await readLocalHeadOid(fs, gitRoot);
+        const probe = tokenForProbe ? await probeRemoteArcHead(gitlabURL, tokenForProbe) : { ok: false };
+        if (probe.ok && !probe.empty && localHead && probe.headOid !== localHead) {
+          console.log('[Convert] Pre-cloned ARC is behind remote HEAD; cloning fresh:', gitRoot);
+          skipCloning = false;
+        }
+      }
 
       if (!skipCloning) {
         console.log("Cloning ARC as part of conversion process...");
@@ -5627,6 +5768,104 @@ Generated by elab2ARC`
     let syncCheckRunning = false;
     let silentSyncCheckRunning = false;
     let _arcSyncCheckTimer = null;
+    const ARC_SYNC_FRESHNESS_TTL_MS = 15000;
+    const ARC_REPO_CACHE_MAX = 5;
+    const arcSyncRepoCache = new Map(); // canonicalArcKey -> { arcKey, arcName, gitUrl, vol, headOid, records, invalid, clonedAt }
+
+    function getArcRepoCache(arcKey) {
+      if (!arcKey || !arcSyncRepoCache.has(arcKey)) return null;
+      const entry = arcSyncRepoCache.get(arcKey);
+      // LRU touch
+      arcSyncRepoCache.delete(arcKey);
+      arcSyncRepoCache.set(arcKey, entry);
+      return entry;
+    }
+
+    function setArcRepoCache(arcKey, entry) {
+      if (!arcKey || !entry) return;
+      if (arcSyncRepoCache.has(arcKey)) arcSyncRepoCache.delete(arcKey);
+      arcSyncRepoCache.set(arcKey, entry);
+      while (arcSyncRepoCache.size > ARC_REPO_CACHE_MAX) {
+        const oldestKey = arcSyncRepoCache.keys().next().value;
+        arcSyncRepoCache.delete(oldestKey);
+      }
+    }
+
+    function evictArcRepoCache(arcKey) {
+      if (arcKey === '*') {
+        arcSyncRepoCache.clear();
+      } else if (arcKey) {
+        arcSyncRepoCache.delete(arcKey);
+      }
+    }
+
+    async function readLocalHeadOid(fsImpl, dir) {
+      if (!fsImpl || !dir || typeof git === 'undefined' || typeof git.resolveRef !== 'function') return '';
+      try {
+        const oid = await git.resolveRef({ fs: fsImpl, dir: String(dir).replace(/\/+$/, ''), ref: 'HEAD' });
+        return oid ? String(oid).trim() : '';
+      } catch (_) {
+        return '';
+      }
+    }
+
+    function extractRepoPathFromGitUrl(gitlabURL) {
+      try {
+        const u = new URL(String(gitlabURL || '').trim());
+        return u.pathname.replace(/^\/+|\/+$/g, '').replace(/\.git$/i, '');
+      } catch (_) {
+        return '';
+      }
+    }
+
+    // Lightweight remote HEAD commit SHA probe (1 tiny JSON GET vs full Git clone):
+    // detects empty brand-new ARCs instantly and skips re-cloning whenever HEAD hasn't moved.
+    async function probeRemoteArcHead(gitlabURL, accessToken) {
+      const repoPath = extractRepoPathFromGitUrl(gitlabURL);
+      if (!repoPath || !accessToken || typeof fetchWithProxyFallback !== 'function') {
+        return { ok: false };
+      }
+      try {
+        const isGitHub = isGitHubHost();
+        const apiBase = getDatahubAPIURL();
+        const commitsUrl = isGitHub
+          ? `${apiBase}/repos/${repoPath}/commits?per_page=1`
+          : `${apiBase}/projects/${encodeURIComponent(repoPath)}/repository/commits?per_page=1`;
+        const resp = await fetchWithProxyFallback(commitsUrl, {
+          method: 'GET',
+          headers: { 'Authorization': `Bearer ${accessToken}` }
+        });
+        if (isGitHub && resp.status === 409) {
+          return { ok: true, empty: true, headOid: 'EMPTY_REPO' };
+        }
+        if (resp.status === 404 && !isGitHub) {
+          // Verify whether the GitLab project exists and is simply an empty 0-commit repo
+          try {
+            const projResp = await fetchWithProxyFallback(`${apiBase}/projects/${encodeURIComponent(repoPath)}`, {
+              method: 'GET',
+              headers: { 'Authorization': `Bearer ${accessToken}` }
+            });
+            if (projResp.ok) {
+              const proj = await projResp.json();
+              if (proj && proj.empty_repo) {
+                return { ok: true, empty: true, headOid: 'EMPTY_REPO' };
+              }
+            }
+          } catch (_) {}
+          return { ok: false };
+        }
+        if (!resp.ok) return { ok: false };
+        const data = await resp.json();
+        if (!Array.isArray(data) || data.length === 0) {
+          return { ok: true, empty: true, headOid: 'EMPTY_REPO' };
+        }
+        const sha = String(isGitHub ? (data[0]?.sha || '') : (data[0]?.id || '')).trim();
+        if (!sha) return { ok: false };
+        return { ok: true, empty: false, headOid: sha };
+      } catch (_) {
+        return { ok: false };
+      }
+    }
 
     window.cancelPendingArcSyncCheck = function () {
       if (_arcSyncCheckTimer) {
@@ -5636,24 +5875,28 @@ Generated by elab2ARC`
       window._pendingArcSyncCheck = null;
     };
 
-    // Debounced, silent background sync check triggered when the user switches ARCs
-    // or changes their selected entries. Runs in a private isolated memfs Volume so it
-    // NEVER touches global `fs`, never wipes workbench edits, and never blocks conversion.
+    // Debounced, silent background sync check triggered when the user switches ARCs,
+    // changes selection, refreshes eLabFTW entries, or returns to the tab.
+    // Uses remote HEAD-SHA probe + private per-ARC repo LRU cache so repeated checks
+    // run frequently AND efficiently without touching global `fs` or blocking conversion.
     window.scheduleArcSyncCheck = function (opts = {}) {
       if (_arcSyncCheckTimer) {
         clearTimeout(_arcSyncCheckTimer);
         _arcSyncCheckTimer = null;
       }
-      const force = Boolean(opts && opts.force);
+      const force = Boolean(opts && (opts.force || opts.forceRefresh));
       const immediate = Boolean(opts && opts.immediate);
+      const checkFreshness = Boolean(opts && opts.checkFreshness);
       const store = window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function'
         ? window.Elab2ArcStore
         : null;
       if (!store || !window.Elab2ArcSync) return;
 
       const s = store.getState();
+      if (!s.arc?.key) return;
       const totalSelected = (s.selection?.experiments?.length || 0) + (s.selection?.resources?.length || 0);
-      if (!s.arc?.key || totalSelected === 0) return;
+      const hasTableRows = typeof document !== 'undefined' && Boolean(document.querySelector('#elabTable tr.elab-entry-row'));
+      if (totalSelected === 0 && !hasTableRows) return;
 
       if (!force) {
         const cache = s.getArcSyncCache();
@@ -5661,44 +5904,44 @@ Generated by elab2ARC`
         if (cache && cache.status === 'error' && cache.failedAt) {
           return;
         }
-        const summary = s.getSelectedSyncSummary({ editedBodies: window.elabEditedBodies });
-        if (summary.cacheStatus === 'checked' && summary.uncheckedCount === 0) {
-          return; // Cache hit for this ARC + selection
+        const ttl = checkFreshness ? ARC_SYNC_FRESHNESS_TTL_MS : ARC_SYNC_FRESHNESS_TTL_MS;
+        const fresh = typeof s.isArcSyncFresh === 'function'
+          ? s.isArcSyncFresh(s.arc.key, ttl)
+          : (cache && cache.status === 'checked' && s.getSelectedSyncSummary({ editedBodies: window.elabEditedBodies }).uncheckedCount === 0);
+        if (fresh) {
+          return; // Remote HEAD + selected entries + eLabFTW modified_at are all fresh
         }
       }
 
       if (silentSyncCheckRunning || syncCheckRunning || window._conversionRunning) {
         window._pendingArcSyncCheck = {
-          force: Boolean(force || (window._pendingArcSyncCheck && window._pendingArcSyncCheck.force))
+          force: Boolean(force || (window._pendingArcSyncCheck && window._pendingArcSyncCheck.force)),
+          checkFreshness: Boolean(checkFreshness || (window._pendingArcSyncCheck && window._pendingArcSyncCheck.checkFreshness))
         };
         return;
       }
 
-      // Skip silent background check if credentials are missing and ARC isn't already cloned
+      // Skip silent background check if credentials are missing and ARC isn't already cached/cloned
       const datahubToken = (document.getElementById('datahubToken')?.value || '').trim();
       const elabToken = (document.getElementById('elabToken')?.value || '').trim();
-      const alreadyCloned = Boolean(
-        window._clonedArcKey &&
-        window._clonedArcKey === s.arc.key &&
-        s.arc.name &&
-        fs &&
-        typeof fs.existsSync === 'function' &&
-        fs.existsSync(`./${s.arc.name}/.git`)
+      const hasLocalRepo = Boolean(
+        getArcRepoCache(s.arc.key) ||
+        (window._clonedArcKey && window._clonedArcKey === s.arc.key && s.arc.name && fs && typeof fs.existsSync === 'function' && fs.existsSync(`./${s.arc.name}/.git`))
       );
-      if (!elabToken || (!datahubToken && !alreadyCloned)) {
+      if (!elabToken || (!datahubToken && !hasLocalRepo)) {
         return;
       }
 
       const delay = immediate ? 0 : 180;
       _arcSyncCheckTimer = setTimeout(() => {
         _arcSyncCheckTimer = null;
-        window.checkArcForChanges({ silent: true, force });
+        window.checkArcForChanges({ silent: true, force, checkFreshness });
       }, delay);
     };
 
     window.checkArcForChanges = async function (opts = {}) {
       const silent = Boolean(opts && opts.silent);
-      const force = Boolean(opts && opts.force);
+      const force = Boolean(opts && (opts.force || opts.forceRefresh));
 
       // Acquire lock synchronously BEFORE any await so concurrent calls cannot race.
       if (silent) {
@@ -5731,6 +5974,7 @@ Generated by elab2ARC`
       let arcName = '';
       let gitlabURL = '';
       let checkSeq = 0;
+      let cacheSettled = false;
 
       try {
         const storeArc = store ? store.getState().arc : null;
@@ -5810,6 +6054,11 @@ Generated by elab2ARC`
           ? window.Elab2ArcStoreFactory.normalizeArcKey(gitlabURL, arcName)
           : '';
         const targetPathNow = (document.getElementById("targetPath")?.value || storeArc?.targetPath || '').trim();
+        const existingStoreCache = (store && canonicalArcKey) ? store.getState().getArcSyncCache(canonicalArcKey) : null;
+        const missingSelectedBefore = (store && canonicalArcKey && typeof store.getState().getMissingSelectedEntries === 'function')
+          ? store.getState().getMissingSelectedEntries(canonicalArcKey)
+          : [];
+
         checkSeq = (store && canonicalArcKey)
           ? store.getState().beginArcSyncCheck(canonicalArcKey, { arcName, gitUrl: gitlabURL, targetPath: targetPathNow })
           : 0;
@@ -5836,41 +6085,12 @@ Generated by elab2ARC`
         }
 
         const datahubTokenVal = (document.getElementById("datahubToken")?.value || '').trim();
-        let checkFs = fs;
-        if (silent) {
-          // Silent background check NEVER mutates global `fs`: either read already-cloned
-          // memfs read-only or clone into a private throwaway Volume.
-          const canReadExistingMemfs = Boolean(
-            !force &&
-            canonicalArcKey &&
-            window._clonedArcKey === canonicalArcKey &&
-            fs &&
-            typeof fs.existsSync === 'function' &&
-            fs.existsSync(`./${arcName}/.git`)
-          );
-          if (!canReadExistingMemfs) {
-            if (!datahubTokenVal || !window.FS || typeof window.FS.Volume !== 'function') {
-              return null;
-            }
-            checkFs = window.FS.Volume.fromJSON({ '/': null });
-            await datahubClone(gitlabURL, arcName, datahubTokenVal, { fs: checkFs, silent: true });
-          }
-        } else {
-          // Explicit user-triggered check clones into global memfs (as before)
-          deleteAll();
-          await datahubClone(gitlabURL, arcName, datahubTokenVal);
-          window._clonedArcKey = canonicalArcKey;
-          refreshTree("./" + arcName);
-          setViewArcBtnState(true, gitlabURL.replace(/\.git$/, ''));
-        }
-
         const params = await getParameters();
         const targetPathInput = document.getElementById("targetPath");
         const targetPath = targetPathInput ? targetPathInput.value.trim() : targetPathNow;
 
         let extraEntries;
         if (silent && store) {
-          // Read directly from unified store selection so checkedEntryKeys matches summary 1:1
           const sel = store.getState().selection || { experiments: [], resources: [] };
           extraEntries = [
             ...(sel.experiments || []).filter(Boolean).map(id => ({ type: 'experiment', id })),
@@ -5881,7 +6101,6 @@ Generated by elab2ARC`
             ...(params.elabidList.elabExperimentid || []).filter(Boolean).map(id => ({ type: 'experiment', id })),
             ...(params.elabidList.elabResourceid || []).filter(Boolean).map(id => ({ type: 'resource', id }))
           ];
-          // In side-by-side workbench mode, if no entries are selected yet, compare all currently shown table entries
           if (inlineWorkbench && extraEntries.length === 0) {
             const domRows = document.querySelectorAll('#elabTable tr.elab-entry-row');
             extraEntries = Array.from(domRows).slice(0, 50).map(tr => ({
@@ -5891,24 +6110,293 @@ Generated by elab2ARC`
           }
         }
 
+        let checkFs = fs;
+        let preloadedRecords = null;
+        let resolvedHeadOid = '';
+        let entriesToCheck = extraEntries;
+        let incrementalSubsetOnly = false;
+
+        if (silent) {
+          // Silent background check NEVER mutates global `fs`: uses per-ARC private repo LRU
+          // cache + lightweight remote HEAD SHA probe to stay both frequent AND fast.
+          let cachedRepo = getArcRepoCache(canonicalArcKey);
+          const headAgeMs = existingStoreCache && existingStoreCache.headCheckedAt
+            ? (Date.now() - existingStoreCache.headCheckedAt)
+            : Infinity;
+          const needHeadProbe = force || !cachedRepo || !existingStoreCache || headAgeMs >= ARC_SYNC_FRESHNESS_TTL_MS;
+          let probe = { ok: false };
+
+          if (needHeadProbe && datahubTokenVal) {
+            probe = await probeRemoteArcHead(gitlabURL, datahubTokenVal);
+          }
+
+          // Fast path 1: Brand-new / 0-commit empty ARC detected via API -> 0 git clone, 0 eLab fetches!
+          if (probe.ok && probe.empty) {
+            resolvedHeadOid = 'EMPTY_REPO';
+            setArcRepoCache(canonicalArcKey, {
+              arcKey: canonicalArcKey,
+              arcName,
+              gitUrl: gitlabURL,
+              vol: null,
+              headOid: 'EMPTY_REPO',
+              records: [],
+              invalid: [],
+              clonedAt: Date.now()
+            });
+            const emptyRows = extraEntries.map(e => ({
+              type: window.Elab2ArcStoreFactory?.normalizeEntryType ? window.Elab2ArcStoreFactory.normalizeEntryType(e.type) : String(e.type || 'experiment').toLowerCase(),
+              id: Number(e.id),
+              title: null,
+              record: null,
+              changes: [],
+              status: 'new',
+              needsConversion: true
+            }));
+            const checkedEntryKeys = extraEntries.map(e => (
+              window.Elab2ArcStoreFactory?.entryCacheKey
+                ? window.Elab2ArcStoreFactory.entryCacheKey(e.type, e.id)
+                : `${String(e.type || 'experiment').toLowerCase()}:${String(e.id).trim()}`
+            ));
+            if (store && canonicalArcKey) {
+              store.getState().setArcSyncCache(canonicalArcKey, {
+                checkSeq,
+                arcName,
+                gitUrl: gitlabURL,
+                instance: params.instance,
+                targetPath,
+                headOid: 'EMPTY_REPO',
+                rawRows: emptyRows,
+                arcRecords: [],
+                hasFullArcInventory: true,
+                coversFullArc: true,
+                checkedEntryKeys,
+                invalid: []
+              });
+              cacheSettled = true;
+            }
+            return { rows: emptyRows, rawRows: emptyRows, invalid: [], arcRecords: [] };
+          }
+
+          const headMatchesCachedRepo = Boolean(
+            !force &&
+            cachedRepo &&
+            (
+              (!needHeadProbe) ||
+              (probe.ok && !probe.empty && cachedRepo.headOid && probe.headOid === cachedRepo.headOid)
+            )
+          );
+
+          // Fast path 2: Remote HEAD hasn't changed -> reuse cached private repo & records!
+          if (headMatchesCachedRepo) {
+            resolvedHeadOid = (probe.ok && probe.headOid) || cachedRepo.headOid || '';
+            if (store && canonicalArcKey && probe.ok) {
+              store.getState().touchArcHeadFresh(canonicalArcKey, resolvedHeadOid);
+            }
+            if (cachedRepo.headOid === 'EMPTY_REPO') {
+              const emptyRows = extraEntries.map(e => ({
+                type: window.Elab2ArcStoreFactory?.normalizeEntryType ? window.Elab2ArcStoreFactory.normalizeEntryType(e.type) : String(e.type || 'experiment').toLowerCase(),
+                id: Number(e.id),
+                title: null,
+                record: null,
+                changes: [],
+                status: 'new',
+                needsConversion: true
+              }));
+              if (store && canonicalArcKey) {
+                store.getState().setArcSyncCache(canonicalArcKey, {
+                  checkSeq,
+                  arcName,
+                  gitUrl: gitlabURL,
+                  instance: params.instance,
+                  targetPath,
+                  headOid: 'EMPTY_REPO',
+                  rawRows: emptyRows,
+                  arcRecords: [],
+                  hasFullArcInventory: true,
+                  coversFullArc: true,
+                  checkedEntryKeys: extraEntries.map(e => window.Elab2ArcStoreFactory.entryCacheKey(e.type, e.id)),
+                  invalid: []
+                });
+                cacheSettled = true;
+              }
+              return { rows: emptyRows, rawRows: emptyRows, invalid: [], arcRecords: [] };
+            }
+            // If all selected entries are already verified and not stale, restore checked status with 0 fetches!
+            if (existingStoreCache && existingStoreCache.status === 'checked' && missingSelectedBefore.length === 0) {
+              if (store && canonicalArcKey) {
+                store.getState().abortArcSyncCheck(canonicalArcKey, checkSeq);
+                cacheSettled = true;
+              }
+              return null;
+            }
+            // Otherwise fetch ONLY the missing/edited entries against the cached private Volume!
+            checkFs = cachedRepo.vol;
+            preloadedRecords = { records: cachedRepo.records, invalid: cachedRepo.invalid };
+            if (missingSelectedBefore.length > 0 && existingStoreCache && existingStoreCache.hasFullArcInventory) {
+              entriesToCheck = missingSelectedBefore.map(m => ({ type: m.type, id: m.id }));
+              incrementalSubsetOnly = true;
+            }
+          } else {
+            // Fast path 2b: Remote HEAD matches existing store cache (e.g. right after createNewArc,
+            // conversion push, or cloneARCWithLoading) and no selected entries are missing/stale -> 0 work!
+            if (
+              !force &&
+              probe.ok &&
+              !probe.empty &&
+              existingStoreCache &&
+              existingStoreCache.status === 'checked' &&
+              existingStoreCache.headOid &&
+              probe.headOid === existingStoreCache.headOid &&
+              missingSelectedBefore.length === 0
+            ) {
+              if (store && canonicalArcKey) {
+                store.getState().touchArcHeadFresh(canonicalArcKey, probe.headOid);
+                store.getState().abortArcSyncCheck(canonicalArcKey, checkSeq);
+                cacheSettled = true;
+              }
+              return null;
+            }
+            // Need a fresh clone (new ARC, remote HEAD moved, or explicit Retry/Re-check)
+            const canReadExistingGlobalMemfs = Boolean(
+              !force &&
+              (!probe.ok || !cachedRepo) &&
+              canonicalArcKey &&
+              window._clonedArcKey === canonicalArcKey &&
+              fs &&
+              typeof fs.existsSync === 'function' &&
+              fs.existsSync(`./${arcName}/.git`)
+            );
+            let localGlobalHead = '';
+            if (canReadExistingGlobalMemfs) {
+              localGlobalHead = await readLocalHeadOid(fs, arcName);
+            }
+            if (canReadExistingGlobalMemfs && (!probe.ok || (localGlobalHead && localGlobalHead === probe.headOid))) {
+              checkFs = fs;
+              resolvedHeadOid = localGlobalHead || (probe.ok ? probe.headOid : '');
+              preloadedRecords = await Elab2ArcSync.readAllRecords(checkFs, gitRoot);
+              if (
+                probe.ok &&
+                existingStoreCache &&
+                existingStoreCache.status === 'checked' &&
+                existingStoreCache.headOid === resolvedHeadOid &&
+                existingStoreCache.hasFullArcInventory &&
+                missingSelectedBefore.length > 0
+              ) {
+                entriesToCheck = missingSelectedBefore.map(m => ({ type: m.type, id: m.id }));
+                incrementalSubsetOnly = true;
+              }
+            } else {
+              if (!datahubTokenVal || !window.FS || typeof window.FS.Volume !== 'function') {
+                return null;
+              }
+              checkFs = window.FS.Volume.fromJSON({ '/': null });
+              const cloneOutcome = await datahubClone(gitlabURL, arcName, datahubTokenVal, {
+                fs: checkFs,
+                silent: true,
+                allowEmptyRepo: true
+              });
+              if (cloneOutcome && cloneOutcome.empty) {
+                resolvedHeadOid = 'EMPTY_REPO';
+                setArcRepoCache(canonicalArcKey, {
+                  arcKey: canonicalArcKey,
+                  arcName,
+                  gitUrl: gitlabURL,
+                  vol: null,
+                  headOid: 'EMPTY_REPO',
+                  records: [],
+                  invalid: [],
+                  clonedAt: Date.now()
+                });
+                const emptyRows = extraEntries.map(e => ({
+                  type: window.Elab2ArcStoreFactory?.normalizeEntryType ? window.Elab2ArcStoreFactory.normalizeEntryType(e.type) : String(e.type || 'experiment').toLowerCase(),
+                  id: Number(e.id),
+                  title: null,
+                  record: null,
+                  changes: [],
+                  status: 'new',
+                  needsConversion: true
+                }));
+                if (store && canonicalArcKey) {
+                  store.getState().setArcSyncCache(canonicalArcKey, {
+                    checkSeq,
+                    arcName,
+                    gitUrl: gitlabURL,
+                    instance: params.instance,
+                    targetPath,
+                    headOid: 'EMPTY_REPO',
+                    rawRows: emptyRows,
+                    arcRecords: [],
+                    hasFullArcInventory: true,
+                    coversFullArc: true,
+                    checkedEntryKeys: extraEntries.map(e => window.Elab2ArcStoreFactory.entryCacheKey(e.type, e.id)),
+                    invalid: []
+                  });
+                  cacheSettled = true;
+                }
+                return { rows: emptyRows, rawRows: emptyRows, invalid: [], arcRecords: [] };
+              }
+              resolvedHeadOid = (probe.ok && probe.headOid) || await readLocalHeadOid(checkFs, arcName) || '';
+              preloadedRecords = await Elab2ArcSync.readAllRecords(checkFs, gitRoot);
+              setArcRepoCache(canonicalArcKey, {
+                arcKey: canonicalArcKey,
+                arcName,
+                gitUrl: gitlabURL,
+                vol: checkFs,
+                headOid: resolvedHeadOid,
+                records: preloadedRecords.records,
+                invalid: preloadedRecords.invalid,
+                clonedAt: Date.now()
+              });
+            }
+          }
+        } else {
+          // Explicit user-triggered check clones into global memfs (and refreshes private cache cleanly)
+          evictArcRepoCache(canonicalArcKey);
+          deleteAll();
+          const explicitClone = await datahubClone(gitlabURL, arcName, datahubTokenVal, { allowEmptyRepo: true });
+          window._clonedArcKey = canonicalArcKey;
+          if (explicitClone && explicitClone.empty) {
+            resolvedHeadOid = 'EMPTY_REPO';
+            preloadedRecords = { records: [], invalid: [] };
+          } else {
+            resolvedHeadOid = await readLocalHeadOid(fs, arcName);
+            refreshTree("./" + arcName);
+          }
+          setViewArcBtnState(true, gitlabURL.replace(/\.git$/, ''));
+        }
+
         const useOnlySelected = (opts && typeof opts.onlySelected === 'boolean')
           ? opts.onlySelected
-          : (!inlineWorkbench && extraEntries.length > 0);
-        const result = await Elab2ArcSync.collectStatuses({
-          fs: checkFs, gitRoot, instance: params.instance,
-          fetchEntry: makeSyncEntryFetcher(params.elabtoken, params.instance),
-          extraEntries,
-          onlySelected: useOnlySelected,
-          expectedTargetFor: (type, entry) => entryTargetInArc(targetPath, arcName, entry.title)
-        });
-        // Preserve RAW rows (before dynamic LLM/model policy) in the unified per-ARC Zustand cache
+          : (silent || (!inlineWorkbench && entriesToCheck.length > 0));
+        const result = (silent && entriesToCheck.length === 0)
+          ? {
+              rows: [],
+              invalid: preloadedRecords ? preloadedRecords.invalid : [],
+              arcRecords: preloadedRecords
+                ? preloadedRecords.records.filter(r => r && r.source && r.source.instance === Elab2ArcSync.instanceBaseUrl(params.instance))
+                : []
+            }
+          : await Elab2ArcSync.collectStatuses({
+              fs: checkFs,
+              gitRoot,
+              instance: params.instance,
+              fetchEntry: makeSyncEntryFetcher(params.elabtoken, params.instance),
+              extraEntries: entriesToCheck,
+              onlySelected: useOnlySelected,
+              preloadedRecords,
+              skipFetchForNew: silent,
+              concurrency: 4,
+              expectedTargetFor: (type, entry) => entryTargetInArc(targetPath, arcName, entry.title)
+            });
+
+        // Preserve RAW rows + full ARC sync.json inventory in the unified per-ARC Zustand cache
         const rawRows = Array.isArray(result.rows) ? result.rows.slice() : [];
-        const checkedEntryKeys = extraEntries.map(e => (
+        const checkedEntryKeys = entriesToCheck.map(e => (
           window.Elab2ArcStoreFactory?.entryCacheKey
             ? window.Elab2ArcStoreFactory.entryCacheKey(e.type, e.id)
             : `${String(e.type || 'experiment').toLowerCase()}:${String(e.id).trim()}`
         ));
-        const coversFullArc = !useOnlySelected;
+        const coversFullArc = !useOnlySelected && !incrementalSubsetOnly;
         if (store && canonicalArcKey) {
           store.getState().setArcSyncCache(canonicalArcKey, {
             checkSeq,
@@ -5916,11 +6404,15 @@ Generated by elab2ARC`
             gitUrl: gitlabURL,
             instance: params.instance,
             targetPath,
+            headOid: resolvedHeadOid,
             rawRows,
+            arcRecords: Array.isArray(result.arcRecords) ? result.arcRecords : undefined,
+            hasFullArcInventory: true,
             coversFullArc,
             checkedEntryKeys,
             invalid: Array.isArray(result.invalid) ? result.invalid : []
           });
+          cacheSettled = true;
         }
 
         result.rawRows = rawRows;
@@ -5952,6 +6444,7 @@ Generated by elab2ARC`
             gitUrl: gitlabURL,
             error: error.message || String(error)
           });
+          cacheSettled = true;
         }
         if (!silent) {
           if (body) body.innerHTML = `<div class="alert alert-danger">Check failed: ${escapeSyncHtml(error.message || error)}</div>`;
@@ -5961,6 +6454,10 @@ Generated by elab2ARC`
         }
         return null;
       } finally {
+        // Never leave the store stuck in 'checking' if the check returned early!
+        if (!cacheSettled && store && canonicalArcKey && checkSeq > 0) {
+          store.getState().abortArcSyncCheck(canonicalArcKey, checkSeq);
+        }
         if (silent) {
           silentSyncCheckRunning = false;
         } else {
@@ -10482,11 +10979,27 @@ ${res.uploads && res.uploads.length > 0 ?
     }
 
     async function cloneARC(http_url_to_repo, name) {
-      loading.show()
+      loading.show();
       try {
-
+        // Ensure a clean target directory in memfs so retries (e.g. createNewArc) or
+        // re-clones never collide with a partial or stale previous clone.
+        if (fs && name && typeof fs.existsSync === 'function' && fs.existsSync('./' + name)) {
+          try {
+            if (typeof fs.rmSync === 'function') {
+              fs.rmSync('./' + name, { recursive: true });
+            } else {
+              deleteAll();
+            }
+          } catch (_) {
+            deleteAll();
+          }
+        }
         const token = document.getElementById("datahubToken").value;
-        await datahubClone(http_url_to_repo, name, token)
+        await datahubClone(http_url_to_repo, name, token);
+        const clonedKey = window.Elab2ArcStoreFactory?.normalizeArcKey
+          ? window.Elab2ArcStoreFactory.normalizeArcKey(http_url_to_repo, name)
+          : '';
+        if (clonedKey) window._clonedArcKey = clonedKey;
         refreshTree("./" + name);
         if (http_url_to_repo) {
           setViewArcBtnState(true, String(http_url_to_repo).replace(/\.git$/, ''));
@@ -10494,8 +11007,9 @@ ${res.uploads && res.uploads.length > 0 ?
       } catch (error) {
         console.error(error);
         throw error;  // Re-throw so caller knows clone failed
+      } finally {
+        loading.hide();
       }
-      loading.hide();
     }
 
     async function cloneARCWithLoading(http_url_to_repo, name) {
@@ -10511,9 +11025,21 @@ ${res.uploads && res.uploads.length > 0 ?
 
       const btnContent = btn.querySelector('.btn-content');
       const btnLoading = btn.querySelector('.btn-loading');
+      const arcKey = window.Elab2ArcStoreFactory?.normalizeArcKey
+        ? window.Elab2ArcStoreFactory.normalizeArcKey(http_url_to_repo, name)
+        : '';
 
-      // Check if ARC already exists locally in memfs
-      const alreadyCloned = fs && fs.existsSync('./' + name);
+      // Check if ARC already exists locally in memfs AND matches remote HEAD
+      let alreadyCloned = Boolean(fs && fs.existsSync('./' + name + '/.git'));
+      if (alreadyCloned) {
+        const token = (document.getElementById("datahubToken")?.value || '').trim();
+        const localHead = await readLocalHeadOid(fs, name);
+        const probe = token ? await probeRemoteArcHead(http_url_to_repo, token) : { ok: false };
+        if (probe.ok && !probe.empty && localHead && probe.headOid !== localHead) {
+          console.log('[Clone] Remote ARC has newer commits, re-cloning:', name);
+          alreadyCloned = false;
+        }
+      }
 
       try {
         // Show button loading state
@@ -10522,18 +11048,30 @@ ${res.uploads && res.uploads.length > 0 ?
         btn.disabled = true;
 
         if (alreadyCloned) {
-          // Skip clone — ARC already in memfs
+          // Skip clone — ARC already in memfs and up to date
           console.log('[Clone] ARC already present locally, skipping clone:', name);
           btnLoading.innerHTML = `<span>✅ Using local ARC</span>`;
         } else {
           // Perform the actual clone operation
+          if (arcKey) evictArcRepoCache(arcKey);
           await cloneARC(http_url_to_repo, name);
         }
 
-        // Update UI info (gitlabInfo, arcInfo, targetPath)
+        // Update UI info + unified store (gitlabInfo, arcInfo, targetPath)
         document.getElementById('gitlabInfo').textContent = http_url_to_repo;
         document.getElementById('arcInfo').textContent = name + '/';
         setTargetPath(name + '/');
+        if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
+          window.Elab2ArcStore.getState().setArcTarget({
+            name,
+            gitUrl: http_url_to_repo,
+            webUrl: http_url_to_repo ? String(http_url_to_repo).replace(/\.git$/i, '') : '',
+            targetPath: name + '/assays'
+          });
+        }
+        if (typeof window.scheduleArcSyncCheck === 'function') {
+          window.scheduleArcSyncCheck({ checkFreshness: true });
+        }
 
         // Open file explorer after successful clone/reuse
         fileExplorer.show();
@@ -10577,10 +11115,22 @@ ${res.uploads && res.uploads.length > 0 ?
       if (btn) { btn.disabled = true; btn.innerHTML = '🔄 Cloning...'; }
 
       try {
+        const arcKey = window.Elab2ArcStoreFactory?.normalizeArcKey
+          ? window.Elab2ArcStoreFactory.normalizeArcKey(url, name)
+          : '';
+        if (arcKey) {
+          evictArcRepoCache(arcKey);
+          if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
+            window.Elab2ArcStore.getState().invalidateArcSyncCache(arcKey);
+          }
+        }
         await cloneARC(url, name);
         document.getElementById('gitlabInfo').textContent = url;
         document.getElementById('arcInfo').textContent    = name + '/';
         setTargetPath(name + '/');
+        if (typeof window.scheduleArcSyncCheck === 'function') {
+          window.scheduleArcSyncCheck({ forceRefresh: true, immediate: true });
+        }
         fileExplorer.show();
         showSuccessToast('ARC re-cloned successfully!');
       } catch (error) {

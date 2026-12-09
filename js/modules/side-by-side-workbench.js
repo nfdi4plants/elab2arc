@@ -744,6 +744,8 @@
     const inspected = await inspectClonedArcContents(resolvedName);
     if (opts.autoClone !== false && !inspected.cloned && resolvedGitUrl && hasConfiguredDatahubToken() && typeof root.checkArcForChanges === 'function') {
       root.checkArcForChanges({ inlineWorkbench: true, arcName: resolvedName });
+    } else if (inspected.cloned && resolvedGitUrl && typeof root.scheduleArcSyncCheck === 'function') {
+      root.scheduleArcSyncCheck({ checkFreshness: true });
     }
   }
 
