@@ -1601,6 +1601,12 @@
       const responseBuffer = defaultMaxTokens; // Reserve half of context window for response
       const maxInputTokens = Math.max(4096, contextWindow - promptOverhead - responseBuffer);
 
+      // Clean raw HTML table/style bloat for LLM extraction (saves 55-75% tokens on eLabFTW HTML tables)
+      if (!options.rawPrompt && typeof window !== 'undefined' && window.Elab2ArcAgent && typeof window.Elab2ArcAgent.cleanProtocolTextForExtraction === 'function') {
+        const cleaned = window.Elab2ArcAgent.cleanProtocolTextForExtraction(protocolText);
+        if (cleaned) protocolText = cleaned;
+      }
+
       // Check if chunking is needed
       const estimatedTokens = estimateTokens(protocolText);
       console.log(`[Datamap LLM] Protocol estimated tokens: ${estimatedTokens}`);

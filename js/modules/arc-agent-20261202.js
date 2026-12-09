@@ -963,12 +963,16 @@
       }
     });
 
+    const plainProtocolText = (typeof protocolText === 'string' && protocolText.length > 0)
+      ? cleanProtocolTextForExtraction(protocolText)
+      : '';
+
     // Generalized coverage advisory (no protocol-specific overfitting):
     // extract distinct <number><unit> experimental settings outside Markdown tables
     // (longest-unit-first, skipping versions/dates/genomic bp) and compare against
     // numeric values already captured in parameters, factors, and sample characteristics.
-    if (typeof protocolText === 'string' && protocolText.length > 200) {
-      const nonTableText = protocolText
+    if (plainProtocolText.length > 200) {
+      const nonTableText = plainProtocolText
         .split(/\r?\n/)
         .filter(l => !/^\s*\|.*\|\s*$/.test(l))
         .join('\n');
@@ -1041,8 +1045,8 @@
     }
 
     // Warn if a multi-section protocol (e.g. >= 4 detected sections) was collapsed into <= 2 protocols
-    if (typeof protocolText === 'string' && protocolText.length > 500) {
-      const detectedBranches = segmentProtocolBranches(protocolText, Array.isArray(sourceTables) ? sourceTables : []);
+    if (plainProtocolText.length > 500) {
+      const detectedBranches = segmentProtocolBranches(plainProtocolText, Array.isArray(sourceTables) ? sourceTables : []);
       if (detectedBranches.length >= 4 && protocols.length <= 2) {
         warnings.push({
           code: 'LOW_SECTION_COVERAGE',
@@ -1074,8 +1078,8 @@
         }
       }
     }
-    if (typeof protocolText === 'string' && protocolText.length > 500) {
-      const detectedDates = detectRunDates(protocolText);
+    if (plainProtocolText.length > 500) {
+      const detectedDates = detectRunDates(plainProtocolText);
       const maxRows = protocols.reduce((m, p) => Math.max(m, Array.isArray(p?.inputs) ? p.inputs.length : 0), 0);
       const nSamples = Array.isArray(llmData.samples) ? llmData.samples.length : 0;
       const samplesAlreadyDated = Array.isArray(llmData.samples) &&
@@ -1090,8 +1094,9 @@
     }
 
     // Deterministic source-derived numeric-value coverage check (general scientific regex)
+    // Uses plainProtocolText (HTML-stripped) so inline CSS like style="width:65.2134%;" never triggers false % detections.
     let numericCoverage = null;
-    if (typeof protocolText === 'string' && protocolText.length > 200) {
+    if (plainProtocolText.length > 200) {
       const normNum = (raw) => {
         const n = Number(String(raw || '').replace(',', '.'));
         if (!Number.isFinite(n)) return '';
@@ -1105,12 +1110,12 @@
         .replace(/℃/g, '°C')
         .replace(/μ/g, 'µ');
       const UNIT_NUM_RE = /\b(\d+(?:[.,]\d+)?)\s*(°C|℃|deg(?:rees?)?\s*C(?:elsius)?|mL|µL|μL|uL|mM|µM|μM|uM|mg\/mL|µg\/mL|μg\/mL|ng\/µL|ng\/μL|g\/L|mg|µg|μg|ng|min|hr|hours?|rpm|×\s*g|rcf|nm|%)(?=\s|$|[,.;:)\]/])/gi;
-      for (const m of protocolText.matchAll(UNIT_NUM_RE)) {
+      for (const m of plainProtocolText.matchAll(UNIT_NUM_RE)) {
         const k = normNum(m[1]);
         if (k && !detectedMap.has(k)) detectedMap.set(k, `${m[1]} ${normUnitSym(m[2])}`);
       }
       const OD_RE = /\bOD(?:600)?\s*(?:=|:|~|of|to)?\s*(\d+[.,]\d+)\b/gi;
-      for (const m of protocolText.matchAll(OD_RE)) {
+      for (const m of plainProtocolText.matchAll(OD_RE)) {
         const k = normNum(m[1]);
         if (k && !detectedMap.has(k)) detectedMap.set(k, `OD ${m[1]}`);
       }
@@ -1513,15 +1518,26 @@
 
   function decodeHtmlEntities(s) {
     return String(s || '')
-      .replace(/&nbsp;/gi, ' ')
+      .replace(/\u00a0/g, ' ')
+      .replace(/&nbsp;|&#160;/gi, ' ')
       .replace(/&amp;/gi, '&')
       .replace(/&lt;/gi, '<')
       .replace(/&gt;/gi, '>')
       .replace(/&quot;/gi, '"')
-      .replace(/&#39;/gi, "'")
+      .replace(/&#39;|&apos;/gi, "'")
       .replace(/&mu;|&#181;|&#956;/gi, 'µ')
       .replace(/&deg;|&#176;/gi, '°')
-      .replace(/&times;|&#215;/gi, '×');
+      .replace(/&times;|&#215;/gi, '×')
+      .replace(/&plusmn;|&#177;/gi, '±')
+      .replace(/&minus;|&#8722;|&ndash;|&#8211;/gi, '-')
+      .replace(/&#(\d+);/g, (_, n) => {
+        const code = Number(n);
+        return code >= 32 && code < 0x110000 ? String.fromCodePoint(code) : '';
+      })
+      .replace(/&#x([0-9a-f]+);/gi, (_, h) => {
+        const code = parseInt(h, 16);
+        return code >= 32 && code < 0x110000 ? String.fromCodePoint(code) : '';
+      });
   }
 
   function parseHeaderWithUnit(rawHeader) {
@@ -2098,17 +2114,176 @@
     };
   }
 
+  const KNOWN_HTML_TAG_RE = /<\/?(?:table|thead|tbody|tfoot|tr|td|th|caption|colgroup|col|div|span|p|br|hr|ul|ol|li|h[1-6]|strong|b|em|i|u|s|del|ins|mark|sub|sup|small|big|font|center|blockquote|pre|code|a|img|figure|figcaption|section|article|header|footer|nav|aside|main|dl|dt|dd)\b[^>]*>/gi;
+
+  function cleanInlineHtmlForExtraction(html, inTableCell = false) {
+    let s = String(html || '');
+    // Preserve scientific exponents like 10<sup>6</sup> or 10<sup>-3</sup>
+    s = s.replace(/(\d)\s*<sup\b[^>]*>\s*([+-]?\d+(?:\.\d+)?)\s*<\/sup>/gi, '$1^$2');
+    // Preserve hyperlinks (keeps eLabFTW linked IDs like experiments.php?mode=view&id=56629)
+    s = s.replace(/<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, (_, href, text) => {
+      const cleanHref = decodeHtmlEntities(href).trim();
+      const cleanTxt = cleanInlineHtmlForExtraction(text, inTableCell).trim();
+      if (!cleanHref || /^javascript:/i.test(cleanHref)) return cleanTxt;
+      if (!cleanTxt || cleanTxt === cleanHref) return cleanHref;
+      return `[${cleanTxt}](${cleanHref})`;
+    });
+    // Preserve non-base64 images as Markdown
+    s = s.replace(/<img\b[^>]*>/gi, (tag) => {
+      const srcM = tag.match(/\bsrc\s*=\s*["']([^"']+)["']/i);
+      const altM = tag.match(/\balt\s*=\s*["']([^"']*)["']/i);
+      const src = srcM ? decodeHtmlEntities(srcM[1]).trim() : '';
+      const alt = altM ? decodeHtmlEntities(altM[1]).trim() : '';
+      if (!src || /^data:image\//i.test(src)) return alt ? `[image: ${alt}]` : '';
+      return `![${alt}](${src})`;
+    });
+    if (inTableCell) {
+      s = s.replace(/<br\s*\/?>/gi, ' ');
+      s = s.replace(/<\/(?:p|div|li)>/gi, ' ');
+    } else {
+      s = s.replace(/<br\s*\/?>/gi, '\n');
+      s = s.replace(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi, (_, lvl, inner) => `\n${'#'.repeat(Number(lvl))} ${cleanInlineHtmlForExtraction(inner, true).trim()}\n`);
+      s = s.replace(/<li\b[^>]*>/gi, '\n- ');
+      s = s.replace(/<\/(?:p|div|li|ul|ol|blockquote)>/gi, '\n');
+    }
+    // Strip only known HTML tags (never mangles scientific inequalities like OD < 0.5 or <Sample> placeholders)
+    // and remove <sub>/<sup> without inserting spaces (keeps OD600, H2O, (NH4)2SO4 intact)
+    s = s.replace(KNOWN_HTML_TAG_RE, '');
+    s = decodeHtmlEntities(s);
+    if (inTableCell) {
+      s = s.replace(/\|/g, '/').replace(/\s+/g, ' ').trim();
+    }
+    return s;
+  }
+
+  /**
+   * Convert an HTML <table> body into a compact Markdown pipe table using a 2D occupancy grid
+   * so both colspan and rowspan (e.g. BioLector rowspan="12" or Nanodrop/Qubit colspan="3"
+   * group headers) are preserved cleanly while eliminating 60-75% inline CSS/HTML token bloat.
+   */
+  function htmlTableToMarkdown(tableInnerHtml) {
+    const trRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+    const grid = [];
+    const rowMeta = [];
+    let rIdx = 0;
+    let trm;
+    while ((trm = trRe.exec(tableInnerHtml)) !== null) {
+      const cellRe = /<(th|td)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
+      if (!grid[rIdx]) grid[rIdx] = [];
+      let cIdx = 0;
+      let rawCount = 0;
+      let hasColspan = false;
+      let cm;
+      while ((cm = cellRe.exec(trm[1])) !== null) {
+        while (grid[rIdx][cIdx] !== undefined) cIdx++;
+        const attrs = cm[2] || '';
+        const csM = attrs.match(/\bcolspan\s*=\s*["']?(\d+)/i);
+        const rsM = attrs.match(/\browspan\s*=\s*["']?(\d+)/i);
+        const colspan = Math.max(1, Math.min(20, csM ? parseInt(csM[1], 10) : 1));
+        const rowspan = Math.max(1, Math.min(50, rsM ? parseInt(rsM[1], 10) : 1));
+        if (colspan > 1) hasColspan = true;
+        const text = cleanInlineHtmlForExtraction(cm[3], true);
+        rawCount++;
+        for (let dr = 0; dr < rowspan; dr++) {
+          if (!grid[rIdx + dr]) grid[rIdx + dr] = [];
+          for (let dc = 0; dc < colspan; dc++) {
+            if (grid[rIdx + dr][cIdx + dc] === undefined) {
+              grid[rIdx + dr][cIdx + dc] = { text, colspan, rowspan, isColRepeat: dc > 0, isRowRepeat: dr > 0 };
+            }
+          }
+        }
+        cIdx += colspan;
+      }
+      if (rawCount > 0) {
+        rowMeta[rIdx] = { rawCount, hasColspan };
+        rIdx++;
+      }
+    }
+    if (grid.length === 0) return '';
+    const numCols = Math.max(...grid.map(r => r.length));
+    if (numCols < 2) {
+      return `\n${grid.map(r => r.map(c => c?.text || '').join(' ').trim()).filter(Boolean).join('\n')}\n`;
+    }
+    const rows = grid.map(r => Array.from({ length: numCols }, (_, ci) => r[ci] || { text: '', colspan: 1, rowspan: 1, isColRepeat: false, isRowRepeat: false }));
+    const isBareNum = s => /^[+-]?\d+(?:[.,]\d+)?(?:\s*%)?$/.test(String(s || '').trim());
+
+    let captionLine = '';
+    let headers = rows[0].map(c => c.text);
+    let dataStart = 1;
+
+    if (rows.length >= 3 && rowMeta[0]?.hasColspan) {
+      const r0NonEmpty = rows[0].filter(c => !c.isColRepeat && c.text).map(c => c.text);
+      const r1Texts = rows[1].map(c => c.text);
+      const r1NonEmpty = r1Texts.filter(Boolean);
+      const r1NumCount = r1NonEmpty.filter(isBareNum).length;
+      const r1LooksHeader = r1NonEmpty.length >= 2 && r1NumCount < Math.ceil(r1NonEmpty.length / 2);
+
+      if (r1LooksHeader) {
+        const r0IsBanner = rowMeta[0].rawCount === 1 || rowMeta[1]?.hasColspan || r0NonEmpty.some(isBareNum);
+        if (r0IsBanner) {
+          captionLine = `**${r0NonEmpty.join(' ')}**`;
+          headers = r1Texts;
+          dataStart = 2;
+        } else {
+          headers = r1Texts.map((sub, ci) => {
+            const grp = rows[0][ci].text;
+            if (grp && sub && grp.toLowerCase() !== sub.toLowerCase()) return `${grp} ${sub}`;
+            return sub || grp;
+          });
+          dataStart = 2;
+        }
+      }
+    }
+
+    const dataRows = rows.slice(dataStart).map(r => r.map(c => c.text)).filter(r => r.some(Boolean));
+    // Disambiguate repeated non-empty headers created by colspan (e.g. "stock solution" spanning value + unit cols)
+    const seenHdr = new Map();
+    headers = headers.map((h, ci) => {
+      if (!h) return '';
+      const key = h.toLowerCase();
+      const count = (seenHdr.get(key) || 0) + 1;
+      seenHdr.set(key, count);
+      if (count === 1) return h;
+      const colVals = dataRows.map(r => r[ci]).filter(Boolean);
+      const looksUnit = colVals.length > 0 && colVals.every(v => v.length <= 10 && !/^\d/.test(v));
+      return looksUnit ? `${h} unit` : `${h} (${count})`;
+    });
+
+    const mdLines = [];
+    if (captionLine) mdLines.push(captionLine);
+    mdLines.push(`| ${headers.join(' | ')} |`);
+    mdLines.push(`| ${headers.map(() => '---').join(' | ')} |`);
+    for (const r of dataRows) {
+      mdLines.push(`| ${r.join(' | ')} |`);
+    }
+    return `\n${mdLines.join('\n')}\n`;
+  }
+
   /**
    * Clean protocol text BEFORE table/date/numeric detection so T1..Tk IDs and
    * numeric inventories match the exact text sent to the LLM.
-   * Strips base64 image data URIs and collapses excessive blank lines while
-   * keeping all tables, dates, measurements, sample names, and filenames intact.
+   * Strips base64 image data URIs, <style>/<script> blocks, and inline TinyMCE HTML bloat,
+   * converts HTML <table> blocks (with colspan/rowspan) to compact Markdown pipe tables,
+   * and preserves all dates, measurements, sample names, links, and filenames intact.
    */
   function cleanProtocolTextForExtraction(rawText) {
     let s = String(rawText || '');
     if (!s) return '';
     s = s.replace(/data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+/gi, '[embedded-image-omitted]');
     s = s.replace(/<!--[\s\S]*?-->/g, '');
+    s = s.replace(/<(style|script)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
+    // Convert HTML <table> blocks (innermost-first for nested-table safety) into compact Markdown pipe tables
+    const innerTableRe = /<table\b[^>]*>((?:(?!<table\b)[\s\S])*?)<\/table>/gi;
+    let guard = 0;
+    while (innerTableRe.test(s) && guard < 10) {
+      innerTableRe.lastIndex = 0;
+      s = s.replace(innerTableRe, (_, inner) => htmlTableToMarkdown(inner));
+      guard++;
+    }
+    if (KNOWN_HTML_TAG_RE.test(s) || /&[a-zA-Z#0-9]+;/.test(s) || s.includes('\u00a0')) {
+      KNOWN_HTML_TAG_RE.lastIndex = 0;
+      s = cleanInlineHtmlForExtraction(s, false);
+    }
     s = s.replace(/[ \t]+\n/g, '\n');
     s = s.replace(/\n{4,}/g, '\n\n\n');
     return s.trim();

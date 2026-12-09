@@ -1195,3 +1195,83 @@ test('materializeSequentialIO aligns 1-to-N splits, N-to-1 pools, and 1-row unif
   assert.equal(arrFixRes.report.validationOk, true);
   assert.equal(arrFixRes.llmData.protocols[0].parameters.find(p => p.name === 'Expected fragment sizes').value, '2658; 1982; 5895; 6132; 7368');
 });
+
+test('HTML extraction cleaner converts colspan/rowspan tables to compact Markdown, preserves links/subscripts/inequalities, and prevents CSS % false positives in numericCoverage', async () => {
+  const w = createLlmWindow(null, 'dataplan', true);
+  const rawHtmlProto = [
+    'Protocol: Keep OD<sub>600</sub> < 0.5 in H<sub>2</sub>O at 10<sup>6</sup> cells/mL, incubate at 37 °C for 30 min at 200 rpm in 50 mL.',
+    '<style>.unused { width: 99.123%; }</style>',
+    '<table style="width:65.2134%;height:98px;"><tbody>',
+    '<tr><td style="width:13.5367%;">&nbsp;</td><td style="width:22.1994%;" colspan="2"><strong>Nanodrop</strong></td></tr>',
+    '<tr><td style="width:13.5367%;">sample</td><td style="width:22.1994%;">ng/µl</td><td style="width:29.0684%;">A260/A280</td></tr>',
+    '<tr><td style="width:13.5367%;">B_R1</td><td style="width:22.1994%;">734</td><td style="width:29.0684%;">1.8</td></tr>',
+    '</tbody></table>',
+    '<table style="width:39.6942%;"><tbody>',
+    '<tr><td style="width:28.9013%;">&nbsp;</td><td style="width:40.3701%;">OD<sub>600</sub> (<a href="experiments.php?mode=view&amp;id=56629">Tecan</a>)</td><td style="width:30.7363%;">Inoculation volume</td></tr>',
+    '<tr><td>UMa133</td><td>10.53</td><td rowspan="2">80 µl</td></tr>',
+    '<tr><td>UX264</td><td>10.40</td></tr>',
+    '</tbody></table>'
+  ].join('\n');
+
+  const cleaned = w.Elab2ArcAgent.cleanProtocolTextForExtraction(rawHtmlProto);
+  assert.ok(cleaned.length < rawHtmlProto.length * 0.65, `expected substantial HTML shrinkage, got ${cleaned.length} vs ${rawHtmlProto.length}`);
+  assert.ok(!/<table|<td|<style|65\.2134|99\.123/.test(cleaned), 'raw HTML tags and CSS widths must be removed');
+  assert.ok(cleaned.includes('OD600 < 0.5'), 'subscripts and scientific inequalities must be preserved cleanly');
+  assert.ok(cleaned.includes('H2O') && cleaned.includes('10^6'), 'chemical subscripts and numeric exponents preserved');
+  assert.ok(cleaned.includes('[Tecan](experiments.php?mode=view&id=56629)'), 'eLabFTW linked ID href preserved');
+  // rowspan="2" fills both UMa133 and UX264 rows with 80 µl
+  const tables = w.Elab2ArcAgent.extractSourceTables(cleaned);
+  assert.equal(tables.length, 2);
+  assert.equal(tables[0].headers[1].raw, 'Nanodrop ng/µl');
+  assert.equal(tables[0].headers[1].unit, 'ng/µl');
+  assert.equal(tables[1].rowCount, 2);
+  assert.equal(tables[1].rows[0][2], '80 µl');
+  assert.equal(tables[1].rows[1][2], '80 µl');
+  // Linked ID URL pattern remains discoverable on cleaned text
+  assert.match(cleaned, /experiments\.php\?mode=view&id=56629/);
+
+  // validateLlmDataDraft must NOT flag CSS width percentages (65.2134%, 13.5367%, ...) even when raw HTML is passed directly
+  const htmlWithManyCssWidths = [
+    'Prepare 400 ng DNA in 11 µL at 37 °C for 30 min at 200 rpm in 50 mL buffer with 0.8 % agarose gel (1 µL dye, 10 mM Tris, 100 mM NaCl, 5 mM MgCl2).',
+    '<table style="width:65.2134%;"><tbody><tr><td style="width:13.5367%;">sample</td><td style="width:22.1994%;">ng/µl</td><td style="width:29.0684%;">vol</td><td style="width:35.1955%;">mass</td></tr><tr><td>S1</td><td>45</td><td>11</td><td>495</td></tr></tbody></table>'
+  ].join('\n');
+  const fullDraft = {
+    samples: [{ name: 'S1', organism: '', characteristics: [] }],
+    protocols: [{
+      name: 'Prep',
+      inputs: ['S1'],
+      outputs: ['S1_out'],
+      parameters: [
+        { name: 'DNA', value: '400', unit: 'ng' },
+        { name: 'Vol', value: '11', unit: 'µL' },
+        { name: 'Temp', value: '37', unit: '°C' },
+        { name: 'Time', value: '30', unit: 'min' },
+        { name: 'Speed', value: '200', unit: 'rpm' },
+        { name: 'Buffer', value: '50', unit: 'mL' },
+        { name: 'Agarose', value: '0.8', unit: '%' },
+        { name: 'Dye', value: '1', unit: 'µL' },
+        { name: 'Tris', value: '10', unit: 'mM' },
+        { name: 'NaCl', value: '100', unit: 'mM' },
+        { name: 'MgCl2', value: '5', unit: 'mM' }
+      ]
+    }]
+  };
+  const val = w.Elab2ArcAgent.validateLlmDataDraft(fullDraft, htmlWithManyCssWidths);
+  assert.equal(val.ok, true);
+  assert.equal(val.numericCoverage.pct, 100, `CSS widths must not pollute numericCoverage: ${JSON.stringify(val.numericCoverage)}`);
+  assert.ok(!val.warnings.some(warn => warn.code === 'LOW_NUMERIC_COVERAGE'));
+
+  // callTogetherAI also strips raw HTML tables via Elab2ArcAgent.cleanProtocolTextForExtraction
+  let sentUserPrompt = '';
+  const w2 = createLlmWindow(async (_url, init) => {
+    sentUserPrompt = JSON.parse(init.body).messages[0].content;
+    return makeSseResponse([
+      'data: ' + JSON.stringify({ choices: [{ delta: { content: JSON.stringify(fullDraft) }, finish_reason: null }] }) + '\n',
+      'data: ' + JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] }) + '\n',
+      'data: [DONE]\n'
+    ]);
+  }, 'dataplan', true);
+  await w2.Elab2ArcLLM.callTogetherAI(rawHtmlProto, false, { assayId: 'html_clean_test' });
+  assert.ok(!sentUserPrompt.includes('width:65.2134%'), 'callTogetherAI should strip inline HTML table bloat before sending prompt');
+  assert.ok(sentUserPrompt.includes('| B_R1 | 734 | 1.8 |'), 'callTogetherAI should receive clean Markdown table');
+});
