@@ -209,8 +209,21 @@
 }
 
 .ai-mode-option:has(input:checked) {
-  border-color: #4fb3d9;
-  background-color: #f0f9fc;
+  border-color: #0e7490;
+  background-color: #f0f9ff;
+}
+
+.ai-mode-option .form-check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding-left: 0;
+}
+
+.ai-mode-option .form-check .form-check-input {
+  margin-left: 0;
+  margin-top: 0;
+  flex-shrink: 0;
 }
 
 /* --- A6: Already converted entries box --- */
@@ -310,12 +323,20 @@
   }
 
   .source-card .card-body {
-    padding: 0.5rem 0.45rem !important;
+    display: flex !important;
     flex-direction: column;
     align-items: center !important;
     justify-content: center !important;
     text-align: center;
+    padding: 0.5rem 0.4rem !important;
     min-height: 46px;
+  }
+
+  .source-card .card-body > div,
+  .source-card .card-body .d-flex {
+    justify-content: center !important;
+    align-items: center !important;
+    width: 100%;
   }
 
   .source-card .source-card-title {
@@ -329,35 +350,33 @@
     display: none !important;
   }
 
-  /* ARCs Step 2 mobile toolbar: full-width search row + balanced 3-button action row */
+  /* ARCs Step 2 mobile toolbar: full-width search row + single balanced 3-button action row */
   #arcStep2Card .table-search-toolbar {
     display: grid !important;
-    grid-template-columns: 1fr;
-    gap: 0.45rem !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.4rem !important;
   }
 
-  #arcStep2Card .table-search-toolbar > div:first-child {
-    display: grid !important;
-    grid-template-columns: 1fr;
-    gap: 0.45rem !important;
-    width: 100%;
+  #arcStep2Card .table-search-toolbar > div:first-child,
+  #arcStep2Card .table-search-toolbar .table-search-actions {
+    display: contents !important;
   }
 
   #arcStep2Card .table-search-toolbar #arcSearch {
+    grid-column: 1 / -1;
     max-width: none !important;
     width: 100%;
   }
 
-  #arcStep2Card .table-search-toolbar .table-search-actions {
-    display: grid !important;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.4rem !important;
-    width: 100%;
-  }
-
+  #arcStep2Card #arcSearchBtn,
+  #arcStep2Card #arcSearchResetBtn,
   #arcStep2Card #deselectArcBtn {
     width: 100%;
     min-height: 38px;
+    padding-left: 0.35rem;
+    padding-right: 0.35rem;
+    white-space: nowrap;
+    font-size: 0.8rem;
   }
 
   /* eLabFTW Preview modal clean mobile styling */
