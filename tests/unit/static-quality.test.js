@@ -103,6 +103,31 @@ test('Static gate (Phase 3): js/module-manifest.json matches index.html with one
   assert.ok(nginxConf.includes('Cache-Control "no-cache"'), 'docker/web/nginx.conf must set Cache-Control "no-cache" for static JS/HTML revalidation');
 });
 
+test('Static gate (Phase 4): zero authored MutationObservers, unified table/badge presenter, explicit domain events', () => {
+  const authoredFiles = fs.readdirSync(MODULES_DIR)
+    .filter(f => f.endsWith('.js'))
+    .map(f => path.join(MODULES_DIR, f));
+  authoredFiles.push(path.join(ROOT, 'js', 'elab2arc-core20260504.js'));
+  for (const f of authoredFiles) {
+    const src = fs.readFileSync(f, 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\/\/[^\n]*/g, '');
+    assert.ok(!/\bnew\s+MutationObserver\b/.test(src), `${path.basename(f)} must not use MutationObserver — subscribe to Elab2ArcStore or elab2arc:* domain events instead`);
+  }
+  assert.strictEqual(typeof TablesMod.renderElabWorkbenchRows, 'function', 'Elab2ArcTables must export renderElabWorkbenchRows');
+  assert.strictEqual(typeof TablesMod.renderInlineSyncStatusBadge, 'function', 'Elab2ArcTables must export renderInlineSyncStatusBadge');
+  assert.ok(CORE_SRC.includes('window.Elab2ArcTables.renderElabWorkbenchRows'), 'Core must delegate renderElabWorkbenchRows to Elab2ArcTables');
+  assert.ok(CORE_SRC.includes('window.Elab2ArcTables.renderInlineSyncStatusBadge'), 'Core must delegate renderInlineSyncStatusBadge to Elab2ArcTables');
+  for (const evtName of [
+    'elab2arc:projects-rendered',
+    'elab2arc:elab-table-rendered',
+    'elab2arc:conversion-log',
+    'elab2arc:conversion-progress'
+  ]) {
+    assert.ok(CORE_SRC.includes(`'${evtName}'`), `Core must dispatch explicit domain event ${evtName}`);
+  }
+});
+
 test('Elab2ArcState centralizes ARC target with DOM mirrors and fallback reads', () => {
   const dom = new JSDOM(`<!doctype html><html><body>
     <span id="gitlabInfo">Please select a DataHUB project</span>

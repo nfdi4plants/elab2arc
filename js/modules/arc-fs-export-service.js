@@ -264,7 +264,8 @@
       }
       for (const file of files) {
         if (file === '.git') continue;
-        const filePath = memfsPathJoin(dir, file);
+        const prefix = dir.startsWith('/') ? '/' : '';
+        const filePath = prefix + memfsPathJoin(dir, file);
         let stat;
         try {
           stat = fsImpl.statSync(filePath);
@@ -442,8 +443,9 @@
     }
     try {
       const allFiles = fsImpl.readdirSync(dirPath);
+      const prefix = dirPath.startsWith('/') ? '/' : '';
       for (const file of allFiles) {
-        const filePath = memfsPathJoin(dirPath, file);
+        const filePath = prefix + memfsPathJoin(dirPath, file);
         if (fsImpl.statSync(filePath).isDirectory()) continue;
         if (file.includes('.elab2arc')) {
           try {
@@ -469,12 +471,13 @@
     /** @type {string[]} */
     const migrated = [];
     if (!fsImpl || !datasetPath || !fsImpl.existsSync(datasetPath)) return migrated;
+    const prefix = datasetPath.startsWith('/') ? '/' : '';
     for (const [index, upload] of Object.entries(uploads || [])) {
       const realname = String(upload.real_name || '').replace(/[^a-zA-Z0-9_,.\-+%$|(){}\[\]*=#?&$!^°<>;]/g, '_');
       const oldFileName = `${index}_${realname}`;
       const newFileName = generateUploadFileName(realname, upload.id);
-      const oldPath = memfsPathJoin(datasetPath, oldFileName);
-      const newPath = memfsPathJoin(datasetPath, newFileName);
+      const oldPath = prefix + memfsPathJoin(datasetPath, oldFileName);
+      const newPath = prefix + memfsPathJoin(datasetPath, newFileName);
       if (fsImpl.existsSync(oldPath) && !fsImpl.existsSync(newPath)) {
         fsImpl.renameSync(oldPath, newPath);
         migrated.push(`${oldFileName} → ${newFileName}`);

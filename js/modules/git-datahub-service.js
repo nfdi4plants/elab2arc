@@ -36,7 +36,24 @@
    * @property {'main' | 'master'} branch
    * @property {boolean} [initialized]
    * @property {string} [via]
+   * @property {any} [gitFs]
    */
+
+  /**
+   * Create a fresh per-clone filesystem handle wrapping the same underlying memfs Volume.
+   * Bypasses `isomorphic-git` 1.0.0-beta.36's `GitIndexManager` stale-cache bug where
+   * deleting & re-cloning the same `dir` on the same `fs` leaves `lstat(index) === null`,
+   * causing `isIndexStale()` to return `false` and skip checking out all working-tree files.
+   * @param {any} fsImpl
+   * @returns {any}
+   */
+  function createFreshGitFsHandle(fsImpl) {
+    if (!fsImpl || typeof fsImpl !== 'object') return fsImpl;
+    if (fsImpl.promises && typeof fsImpl.promises === 'object') {
+      return { promises: fsImpl.promises };
+    }
+    return fsImpl;
+  }
 
   /**
    * Extract `owner/repo` (or GitLab group/subgroup/repo) path from an HTTP(S) git URL.
@@ -250,12 +267,14 @@
       }
     };
 
+    const cloneFs = createFreshGitFsHandle(fs);
+
     /**
      * @param {string | undefined} proxy
      * @param {'main' | 'master'} branch
      */
     const runClone = (proxy, branch) => git.clone({
-      fs,
+      fs: cloneFs,
       http,
       dir,
       corsProxy: proxy,
@@ -277,7 +296,7 @@
       }
       if (typeof onReset401 === 'function') onReset401();
       emitInfo(`✓ Clone complete: ${repoName} (main branch${initialProxy ? '' : ', direct'})`);
-      return { empty: false, branch: 'main', via: initialProxy ? 'proxy' : 'direct' };
+      return { empty: false, branch: 'main', via: initialProxy ? 'proxy' : 'direct', gitFs: cloneFs };
     } catch (error) {
       if (isUnauthorizedError(error)) {
         if (!silent && typeof onUnauthorized === 'function') onUnauthorized();
@@ -294,7 +313,7 @@
         try {
           await runClone(workingProxy, 'main');
           emitInfo(`✓ Clone complete: ${repoName} (main branch via proxy)`);
-          return { empty: false, branch: 'main', via: 'proxy' };
+          return { empty: false, branch: 'main', via: 'proxy', gitFs: cloneFs };
         } catch (_) {
           // Fall through to master attempt
         }
@@ -306,7 +325,7 @@
         try {
           await runClone(workingProxy, 'main');
           emitInfo(`✓ Clone complete: ${repoName} (main branch via backup proxy)`);
-          return { empty: false, branch: 'main', via: 'backup-proxy' };
+          return { empty: false, branch: 'main', via: 'backup-proxy', gitFs: cloneFs };
         } catch (_) {
           // Fall through to master attempt
         }
@@ -317,12 +336,12 @@
       try {
         await runClone(masterProxy, 'master');
         emitInfo(`✓ Clone complete: ${repoName} (master branch)`);
-        return { empty: false, branch: 'master', via: masterProxy ? 'proxy' : 'direct' };
+        return { empty: false, branch: 'master', via: masterProxy ? 'proxy' : 'direct', gitFs: cloneFs };
       } catch (masterError) {
         const looksEmpty = isEmptyRepoError(masterError) || isEmptyRepoError(error);
         if (looksEmpty) {
           if (allowEmptyRepo) {
-            return { empty: true, branch: 'main', via: 'empty' };
+            return { empty: true, branch: 'main', via: 'empty', gitFs: cloneFs };
           }
           // Verify via REST API before initializing an empty local git repository
           if (!silent && accessToken && apiBase && typeof fetchFn === 'function') {
@@ -334,10 +353,10 @@
               fetchFn
             });
             if (emptyProbe.ok && emptyProbe.empty) {
-              await git.init({ fs, dir, defaultBranch: 'main' });
-              await git.addRemote({ fs, dir, remote: 'origin', url: gitUrl });
+              await git.init({ fs: cloneFs, dir, defaultBranch: 'main' });
+              await git.addRemote({ fs: cloneFs, dir, remote: 'origin', url: gitUrl });
               emitInfo(`✓ Initialized empty ARC repository: ${repoName} (main branch)`);
-              return { empty: true, branch: 'main', initialized: true, via: 'empty-init' };
+              return { empty: true, branch: 'main', initialized: true, via: 'empty-init', gitFs: cloneFs };
             }
           }
         }
@@ -346,7 +365,7 @@
         if (masterNetErr && typeof switchToBackupProxy === 'function' && switchToBackupProxy()) {
           await runClone(resolveProxy(), 'master');
           emitInfo(`✓ Clone complete: ${repoName} (master branch via backup proxy)`);
-          return { empty: false, branch: 'master', via: 'backup-proxy' };
+          return { empty: false, branch: 'master', via: 'backup-proxy', gitFs: cloneFs };
         }
 
         throw masterError;
@@ -355,6 +374,7 @@
   }
 
   return {
+    createFreshGitFsHandle,
     extractRepoPathFromGitUrl,
     extractRepoName,
     isEmptyRepoError,

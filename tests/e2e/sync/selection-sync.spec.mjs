@@ -116,10 +116,16 @@ test('Real Chromium E2E: SelectionStore fixes all 6 bugs with zero duplicate IDs
     await page.goto(`http://127.0.0.1:${appPort}/index.html?elabURL=http://127.0.0.1:${elabPort}/api/v2/`, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => !!window.Elab2ArcSelection && !!window.Elab2ArcElabClient && !!window.fillElabTable);
 
-    // Populate #elabTable from mock eLabFTW server
+    // Seed TokenStore, switch to eLabFTW tab, and populate #elabTable from mock eLabFTW server
     await page.evaluate(async (elabPort) => {
+      if (window.TokenStore && typeof window.TokenStore.set === 'function') {
+        window.TokenStore.set('elabtoken', 'test-token-123');
+      }
+      const tokEl = document.getElementById('elabToken');
+      if (tokEl) tokEl.value = 'test-token-123';
       const inp = document.getElementById('elabURLInput1');
       if (inp) inp.value = `http://127.0.0.1:${elabPort}/api/v2/`;
+      if (typeof window.showTab === 'function') window.showTab('elabftwTab');
       await window.fillElabTable();
     }, elabPort);
     await page.waitForSelector('#checkExp70');

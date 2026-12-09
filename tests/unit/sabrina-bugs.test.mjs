@@ -447,10 +447,13 @@ test('Bug 4: .eln import uses human-readable folder names, writes sync+metadata,
 
   // 4. Source-aware commit messages
   const coreSrc = fs.readFileSync(path.join(JS_DIR, 'elab2arc-core20260504.js'), 'utf8');
+  const gitCommitPushSrc = fs.readFileSync(path.join(JS_DIR, 'modules', 'git-commit-push-service.js'), 'utf8');
   const coreSandbox = { console, Event, CustomEvent: Event };
   coreSandbox.window = coreSandbox;
+  coreSandbox.globalThis = coreSandbox;
   coreSandbox.document = { getElementById: () => null, querySelectorAll: () => [] };
   vm.createContext(coreSandbox);
+  vm.runInContext(gitCommitPushSrc, coreSandbox);
   vm.runInContext(extractCoreHelperBlock(coreSrc), coreSandbox);
 
   const elnMsg = coreSandbox.Elab2ArcCoreHelpers.buildSourceAwareCommitMessage({

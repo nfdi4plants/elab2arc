@@ -316,3 +316,15 @@ test('GitDatahubService: verifyLocalMatchesRemoteHead detects up-to-date vs behi
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('GitDatahubService: createFreshGitFsHandle isolates isomorphic-git WeakMap index cache per clone', () => {
+  const sharedPromises = { readFile: async () => '' };
+  const vol = { promises: sharedPromises, existsSync: () => true };
+  const h1 = GitService.createFreshGitFsHandle(vol);
+  const h2 = GitService.createFreshGitFsHandle(vol);
+  assert.notEqual(h1, vol);
+  assert.notEqual(h1, h2);
+  assert.equal(h1.promises, sharedPromises);
+  assert.equal(h2.promises, sharedPromises);
+  assert.equal(Object.getOwnPropertyDescriptor(h1, 'promises')?.enumerable, true);
+});

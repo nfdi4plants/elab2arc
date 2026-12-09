@@ -1109,9 +1109,7 @@
     if (elabTbody && !elabTbody.dataset.inlinePillBound) {
       elabTbody.dataset.inlinePillBound = '1';
       elabTbody.addEventListener('change', () => syncElabInlineSelectionStyles());
-      if (typeof MutationObserver !== 'undefined') {
-        new MutationObserver(() => syncElabInlineSelectionStyles()).observe(elabTbody, { childList: true });
-      }
+      root.addEventListener('elab2arc:elab-table-rendered', () => syncElabInlineSelectionStyles());
     }
 
     if (!root.__elab2arcPopstateBound) {

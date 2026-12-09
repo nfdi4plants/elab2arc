@@ -282,9 +282,11 @@
       const s = store.getState();
       const isSelected = arcSelected != null ? Boolean(arcSelected) : hasValidSelectedArc();
       const renderBadge = window.Elab2ArcTables && window.Elab2ArcTables.renderInArcBadge;
-      const renderInlineBadge = typeof window.renderInlineSyncStatusBadge === 'function'
-        ? window.renderInlineSyncStatusBadge
-        : (st) => (st && renderBadge ? renderBadge(st, true) : '');
+      const renderInlineBadge = (window.Elab2ArcTables && typeof window.Elab2ArcTables.renderInlineSyncStatusBadge === 'function')
+        ? window.Elab2ArcTables.renderInlineSyncStatusBadge
+        : (typeof window.renderInlineSyncStatusBadge === 'function'
+          ? window.renderInlineSyncStatusBadge
+          : (st) => (st && renderBadge ? renderBadge(st, true) : ''));
 
       const nextMap = {};
       const resolveStatus = (rawKey) => {
@@ -1801,44 +1803,33 @@
     });
   }
 
-  function bindObservers() {
-    if (typeof MutationObserver === 'undefined') return;
+  function bindDomainEvents() {
+    if (typeof window === 'undefined') return;
 
-    const elabTable = document.getElementById('elabTable');
-    if (elabTable) {
-      new MutationObserver(() => {
-        applyTypeFilter(state.typeFilter);
-        updateConnectionBar();
-        updateSelectionUI();
-      }).observe(elabTable, { childList: true });
-    }
+    window.addEventListener('elab2arc:elab-table-rendered', () => {
+      applyTypeFilter(state.typeFilter);
+      updateConnectionBar();
+      updateSelectionUI();
+      updateTableInArcStatuses();
+    });
 
-    const userProjectsTable = document.getElementById('userProjectsTable');
-    if (userProjectsTable) {
-      new MutationObserver(() => {
-        enhanceArcTableRows();
-        updateArcSelectionUI();
-      }).observe(userProjectsTable, { childList: true });
-    }
+    window.addEventListener('elab2arc:projects-rendered', () => {
+      enhanceArcTableRows();
+      updateArcSelectionUI();
+    });
 
-    const pbarModal = document.getElementById('pbarModal');
-    if (pbarModal) {
-      new MutationObserver(() => syncProgressFromModal()).observe(pbarModal, {
-        attributes: true,
-        attributeFilter: ['style', 'aria-valuenow']
-      });
-    }
+    window.addEventListener('elab2arc:conversion-progress', () => {
+      syncProgressFromModal();
+    });
 
-    const detailedStatus = document.getElementById('detailedStatus');
-    if (detailedStatus) {
-      new MutationObserver(() => {
-        const box = document.getElementById('arcInlineLogContent');
-        if (box && detailedStatus.textContent.trim()) {
-          box.textContent = detailedStatus.textContent.trim();
-          box.scrollTop = box.scrollHeight;
-        }
-      }).observe(detailedStatus, { childList: true, subtree: true, characterData: true });
-    }
+    window.addEventListener('elab2arc:conversion-log', () => {
+      const detailedStatus = document.getElementById('detailedStatus');
+      const box = document.getElementById('arcInlineLogContent');
+      if (box && detailedStatus && detailedStatus.textContent.trim()) {
+        box.textContent = detailedStatus.textContent.trim();
+        box.scrollTop = box.scrollHeight;
+      }
+    });
   }
 
   function refreshAll() {
@@ -1914,7 +1905,7 @@
       }
     }
     bindEvents();
-    bindObservers();
+    bindDomainEvents();
     bindStoreSubscription();
     enhanceArcTableRows();
     updateConnectionBar();

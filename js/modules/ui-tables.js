@@ -62,6 +62,116 @@
     return '<span class="text-muted small">choose an ARC in the ARCs tab</span>';
   }
 
+  function renderInlineSyncStatusBadge(status) {
+    const norm = String(status || '').toLowerCase();
+    if (norm === 'llm-model-changed') {
+      return '<span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle fw-normal" style="font-size:0.7rem;" title="Converted earlier with a different LLM model/provider">Model changed</span>';
+    }
+    if (norm === 'llm-requested') {
+      return '<span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle fw-normal" style="font-size:0.7rem;" title="Converted earlier without AI annotation">Needs AI</span>';
+    }
+    if (norm === 'changed' || norm === 'modified' || norm === 'edited' || norm === 'missing' || norm === 'retargeted' || norm === 'invalid-record') {
+      return '<span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle fw-normal" style="font-size:0.7rem;">Modified</span>';
+    }
+    if (norm === 'unchanged' || norm === 'synced' || norm === 'already converted') {
+      return '<span class="badge bg-success-subtle text-success border border-success-subtle fw-normal" style="font-size:0.7rem;">Synced</span>';
+    }
+    if (norm === 'new') {
+      return '<span class="badge bg-info-subtle text-info-emphasis border border-info-subtle fw-normal" style="font-size:0.7rem;">New</span>';
+    }
+    if (norm === 'checking') {
+      return '<span class="badge bg-light text-muted border fw-normal" style="font-size:0.7rem;">Checking…</span>';
+    }
+    if (norm === 'error') {
+      return '<span class="badge bg-danger-subtle text-danger border border-danger-subtle fw-normal" style="font-size:0.7rem;">Check failed</span>';
+    }
+    return '';
+  }
+
+  function renderElabWorkbenchRows(entries, typeKey, config, opts = {}) {
+    if (!Array.isArray(entries) || !config) return '';
+    const previewCache = opts.previewCache || null;
+    const syncStatusMap = opts.syncStatusMap || null;
+    const normType = String(typeKey || '').toLowerCase();
+    const safeType = escapeHtml(typeKey);
+    const shortPrefix = escapeHtml(config.short || '');
+    const typeBadgeClass = normType === 'resource'
+      ? 'bg-info-subtle text-info-emphasis border border-info-subtle'
+      : 'bg-primary-subtle text-primary-emphasis border border-primary-subtle';
+    const rows = [];
+
+    for (const entry of entries) {
+      if (!entry || !entry.id) continue;
+      const numericId = safeIntId(entry.id);
+      const safeIdAttr = escapeHtml(numericId !== null ? numericId : entry.id);
+      const checkboxId = `check${shortPrefix}${safeIdAttr}`;
+      const statusKey = `${normType}:${safeIdAttr}`;
+      const rowSyncStatus = syncStatusMap ? syncStatusMap[statusKey] : '';
+      const syncBadgeHtml = renderInlineSyncStatusBadge(rowSyncStatus);
+
+      const reviewBtn = config.hasPreview
+        ? `<button class="elab-inline-review-btn" type="button"
+                    data-bs-toggle="modal"
+                    data-bs-target="#elabPreviewCanvas"
+                    data-id="${safeIdAttr}"
+                    data-type="${safeType}"
+                    id="preview${shortPrefix}${safeIdAttr}"
+                    onclick="elabPreview(this)"
+                    title="Review &amp; preview eLabFTW entry">
+              Review
+            </button>`
+        : '';
+
+      const hasCachedGraph = !!(previewCache && previewCache[entry.id]);
+      const graphBtn = (config.hasPreview && numericId !== null)
+        ? `<button class="btn btn-sm btn-outline-primary py-0 px-1${hasCachedGraph ? '' : ' d-none'}" type="button"
+                    data-id="${numericId}"
+                    data-type="${safeType}"
+                    id="graph${shortPrefix}${numericId}"
+                    onclick="openPreviewGraph(${numericId})"
+                    title="View pre-conversion LLM graph">
+              🔮
+            </button>`
+        : '';
+
+      const extraDiv = config.hasPreview
+        ? `<div class="elab-linked-slot" id="linked${safeType}${safeIdAttr}"></div>`
+        : '';
+
+      rows.push(`
+          <tr class="elab-entry-row" data-entry-type="${safeType}" data-entry-id="${safeIdAttr}">
+            <th scope="row" class="elab-col-type" data-col="type" data-label="Type"><span class="badge ${typeBadgeClass} fw-normal">${escapeHtml(config.displayName)}</span></th>
+            <td class="elab-col-id font-monospace text-muted" data-col="id" data-label="ID">${safeIdAttr}</td>
+            <td class="elab-col-name" data-col="name" data-label="Name">
+              <div class="elab-title-inline-wrap">
+                <div class="elab-title-main">
+                  <a class="elab-title-link" href="javascript:void(0)" onclick="elabPreview(this)" data-id="${safeIdAttr}" data-type="${safeType}">${escapeHtml(entry.title)}</a>
+                  <span class="elab-inline-sync-slot" data-sync-key="${escapeHtml(statusKey)}">${syncBadgeHtml}</span>
+                </div>
+                <div class="elab-inline-actions">
+                  <label class="elab-inline-select-pill" for="${checkboxId}">
+                    <input class="form-check-input" type="checkbox"
+                          data-id="${safeIdAttr}"
+                          data-type="${safeType}"
+                          id="${checkboxId}"
+                          onchange="addidToText(this)"
+                          value="option1">
+                    <span class="elab-inline-sel-label">Select</span>
+                  </label>
+                  ${reviewBtn}
+                  ${graphBtn}
+                </div>
+              </div>
+              ${extraDiv}
+            </td>
+            <td class="elab-col-date text-nowrap text-muted" data-col="date" data-label="Date">${escapeHtml(entry.date)}</td>
+            <td class="elab-col-author text-muted" data-col="author" data-label="Author">${escapeHtml(entry.fullname)}</td>
+          </tr>
+        `);
+    }
+    return rows.join('');
+  }
+
   function renderElabTableRows(entries, typeKey, config, opts = {}) {
     if (!Array.isArray(entries) || !config) return '';
     const previewCache = opts.previewCache || null;
@@ -297,7 +407,9 @@
     escapeHtml,
     safeIntId,
     renderInArcBadge,
+    renderInlineSyncStatusBadge,
     renderElabTableRows,
+    renderElabWorkbenchRows,
     renderLinkedItemsHtml,
     renderSyncCheckHtml,
     renderChangedEntryDiffHtml
