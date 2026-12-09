@@ -13,7 +13,9 @@
   },
   "include": [
     "js/modules/arc-workspace-manager.js",
-    "js/modules/git-datahub-service.js"
+    "js/modules/git-datahub-service.js",
+    "js/modules/arc-sync-runner.js",
+    "js/modules/conversion-batch-runner.js"
   ],
   "exclude": [
     "js/node_modules",

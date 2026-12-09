@@ -34,7 +34,18 @@
       targetPath: ''
     };
 
+    function getUnifiedArc() {
+      if (opts.document) return null;
+      if (typeof globalThis !== 'undefined' && globalThis.Elab2ArcStore && typeof globalThis.Elab2ArcStore.getState === 'function') {
+        const arc = globalThis.Elab2ArcStore.getState().arc;
+        if (arc && arc.key) return arc;
+      }
+      return null;
+    }
+
     function getGitUrl() {
+      const unifiedArc = getUnifiedArc();
+      if (unifiedArc && unifiedArc.gitUrl) return unifiedArc.gitUrl;
       const doc = getDoc();
       const domVal = doc && doc.getElementById('gitlabInfo')
         ? String(doc.getElementById('gitlabInfo').textContent || '').trim()
@@ -48,6 +59,10 @@
     }
 
     function getArcInfo() {
+      const unifiedArc = getUnifiedArc();
+      if (unifiedArc && (unifiedArc.targetPath || unifiedArc.name)) {
+        return unifiedArc.targetPath || `${unifiedArc.name}/`;
+      }
       const doc = getDoc();
       const domVal = doc && doc.getElementById('arcInfo')
         ? String(doc.getElementById('arcInfo').textContent || '').trim()
@@ -60,10 +75,14 @@
     }
 
     function getGitRoot() {
+      const unifiedArc = getUnifiedArc();
+      if (unifiedArc && unifiedArc.name) return unifiedArc.name;
       return extractGitRoot(getArcInfo());
     }
 
     function getTargetPath() {
+      const unifiedArc = getUnifiedArc();
+      if (unifiedArc && unifiedArc.targetPath) return unifiedArc.targetPath;
       return state.targetPath;
     }
 

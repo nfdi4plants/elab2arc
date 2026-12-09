@@ -773,6 +773,21 @@
       latestCheckSeqByArc: {},
       activeCheckSeq: 0,
       conversionActive: false,
+      conversionJob: {
+        phase: 'idle', // 'idle' | 'cloning' | 'converting' | 'pushing' | 'completed' | 'aborted' | 'failed'
+        arcKey: '',
+        arcName: '',
+        totalEntries: 0,
+        completedEntries: 0,
+        convertedCount: 0,
+        skippedCount: 0,
+        failedCount: 0,
+        currentEntryLabel: '',
+        startedAt: null,
+        finishedAt: null,
+        error: null,
+        abortReason: ''
+      },
       elabLiveMetaByKey: {},
       elabLiveMetaVersion: 0,
 
@@ -1331,6 +1346,7 @@
           instance: m.instance || (prevEntry && prevEntry.instance) || '',
           targetPath: nextTargetPath,
           status: 'checking',
+          syncPhase: m.syncPhase || 'probing',
           prevStatus: prevEntry && prevEntry.status && prevEntry.status !== 'checking' ? prevEntry.status : 'unchecked',
           checkedAt: prevEntry ? prevEntry.checkedAt : null,
           headOid: prevEntry ? (prevEntry.headOid || '') : '',
@@ -1364,10 +1380,28 @@
         if (checkSeq != null && existing.checkSeq && checkSeq < existing.checkSeq) return;
         const restoredStatus = existing.prevStatus || (existing.checkedAt ? 'checked' : 'unchecked');
         const nextEntry = Object.assign({}, existing, {
-          status: restoredStatus
+          status: restoredStatus,
+          syncPhase: restoredStatus === 'checked' ? 'ready' : (restoredStatus === 'error' ? 'error' : 'idle')
         });
         set({
           syncCacheByArc: Object.assign({}, s.syncCacheByArc, { [key]: nextEntry })
+        });
+      },
+
+      setArcSyncPhase(arcKeyOverride, checkSeq, syncPhase) {
+        const s = get();
+        const key = String(arcKeyOverride || s.arc.key || '').trim();
+        if (!key) return;
+        const existing = s.syncCacheByArc[key];
+        if (!existing || existing.status !== 'checking') return;
+        if (checkSeq != null && existing.checkSeq && checkSeq < existing.checkSeq) return;
+        const valid = ['probing', 'cloning', 'diffing'];
+        const nextPhase = valid.includes(syncPhase) ? syncPhase : existing.syncPhase;
+        if (existing.syncPhase === nextPhase) return;
+        set({
+          syncCacheByArc: Object.assign({}, s.syncCacheByArc, {
+            [key]: Object.assign({}, existing, { syncPhase: nextPhase })
+          })
         });
       },
 
@@ -1487,6 +1521,7 @@
             gitUrl: stripUrlCredentials(p.gitUrl || (existing && existing.gitUrl) || (key === s.arc.key ? s.arc.gitUrl : '')),
             targetPath: payloadTarget || (existing && existing.targetPath) || (key === s.arc.key ? s.arc.targetPath : ''),
             status: 'error',
+            syncPhase: 'error',
             failedAt: Date.now(),
             checkSeq: effectiveSeq,
             error: String(p.error)
@@ -1569,6 +1604,7 @@
           instance: p.instance || (existing && existing.instance) || '',
           targetPath: payloadTarget || (existing && existing.targetPath) || (key === s.arc.key ? s.arc.targetPath : ''),
           status: 'checked',
+          syncPhase: 'ready',
           checkedAt: now,
           headOid: nextHeadOid,
           headCheckedAt: p.headCheckedAt || now,
@@ -1631,6 +1667,7 @@
           instance: '',
           targetPath: key === s.arc.key ? s.arc.targetPath : '',
           status: 'checked',
+          syncPhase: 'ready',
           checkedAt: now,
           headOid: '',
           headCheckedAt: now,
@@ -1672,6 +1709,7 @@
         }
         const nextEntry = Object.assign({}, existing, {
           status: 'checked',
+          syncPhase: 'ready',
           checkedAt: now,
           headOid: m.headOid !== undefined ? String(m.headOid || '') : (existing.headOid || ''),
           headCheckedAt: now,
@@ -1694,9 +1732,129 @@
         });
       },
 
+      isConversionActive() {
+        const s = get();
+        const phase = s.conversionJob ? s.conversionJob.phase : 'idle';
+        return Boolean(s.conversionActive || phase === 'cloning' || phase === 'converting' || phase === 'pushing');
+      },
+
+      beginConversionJob(meta) {
+        const s = get();
+        const m = meta || {};
+        const validActive = ['cloning', 'converting', 'pushing'];
+        const phase = validActive.includes(m.phase) ? m.phase : 'converting';
+        set({
+          conversionActive: true,
+          conversionJob: {
+            phase,
+            arcKey: String(m.arcKey || s.arc.key || ''),
+            arcName: String(m.arcName || s.arc.name || ''),
+            totalEntries: Math.max(0, Number(m.totalEntries) || 0),
+            completedEntries: 0,
+            convertedCount: 0,
+            skippedCount: 0,
+            failedCount: 0,
+            currentEntryLabel: String(m.currentEntryLabel || ''),
+            startedAt: Date.now(),
+            finishedAt: null,
+            error: null,
+            abortReason: ''
+          }
+        });
+      },
+
+      updateConversionJob(patch) {
+        const s = get();
+        const p = patch || {};
+        const prev = s.conversionJob;
+        if (!prev) return;
+        const validPhases = ['cloning', 'converting', 'pushing'];
+        const nextPhase = p.phase && validPhases.includes(p.phase) ? p.phase : prev.phase;
+        set({
+          conversionActive: nextPhase === 'cloning' || nextPhase === 'converting' || nextPhase === 'pushing' ? true : s.conversionActive,
+          conversionJob: Object.assign({}, prev, {
+            phase: nextPhase,
+            ...(p.totalEntries !== undefined ? { totalEntries: Math.max(0, Number(p.totalEntries) || 0) } : {}),
+            ...(p.completedEntries !== undefined ? { completedEntries: Math.max(0, Number(p.completedEntries) || 0) } : {}),
+            ...(p.convertedCount !== undefined ? { convertedCount: Math.max(0, Number(p.convertedCount) || 0) } : {}),
+            ...(p.skippedCount !== undefined ? { skippedCount: Math.max(0, Number(p.skippedCount) || 0) } : {}),
+            ...(p.failedCount !== undefined ? { failedCount: Math.max(0, Number(p.failedCount) || 0) } : {}),
+            ...(p.currentEntryLabel !== undefined ? { currentEntryLabel: String(p.currentEntryLabel || '') } : {})
+          })
+        });
+      },
+
+      finishConversionJob(outcome) {
+        const s = get();
+        const o = outcome || {};
+        const validTerminal = ['completed', 'aborted', 'failed'];
+        const nextPhase = validTerminal.includes(o.phase) ? o.phase : 'completed';
+        const prev = s.conversionJob || {};
+        set({
+          conversionActive: false,
+          conversionJob: Object.assign({}, prev, {
+            phase: nextPhase,
+            ...(o.completedEntries !== undefined ? { completedEntries: Math.max(0, Number(o.completedEntries) || 0) } : {}),
+            ...(o.convertedCount !== undefined ? { convertedCount: Math.max(0, Number(o.convertedCount) || 0) } : {}),
+            ...(o.skippedCount !== undefined ? { skippedCount: Math.max(0, Number(o.skippedCount) || 0) } : {}),
+            ...(o.failedCount !== undefined ? { failedCount: Math.max(0, Number(o.failedCount) || 0) } : {}),
+            currentEntryLabel: '',
+            finishedAt: Date.now(),
+            error: o.error ? String(o.error) : null,
+            abortReason: o.abortReason ? String(o.abortReason) : ''
+          })
+        });
+      },
+
+      resetConversionJob() {
+        set({
+          conversionActive: false,
+          conversionJob: {
+            phase: 'idle',
+            arcKey: '',
+            arcName: '',
+            totalEntries: 0,
+            completedEntries: 0,
+            convertedCount: 0,
+            skippedCount: 0,
+            failedCount: 0,
+            currentEntryLabel: '',
+            startedAt: null,
+            finishedAt: null,
+            error: null,
+            abortReason: ''
+          }
+        });
+      },
+
       setConversionActive(active) {
         const next = Boolean(active);
-        if (get().conversionActive !== next) {
+        const s = get();
+        if (s.conversionActive === next) return;
+        const prevJob = s.conversionJob;
+        if (next && (!prevJob || prevJob.phase === 'idle' || prevJob.phase === 'completed' || prevJob.phase === 'aborted' || prevJob.phase === 'failed')) {
+          set({
+            conversionActive: true,
+            conversionJob: Object.assign({}, prevJob, {
+              phase: 'converting',
+              arcKey: s.arc.key || '',
+              arcName: s.arc.name || '',
+              startedAt: Date.now(),
+              finishedAt: null,
+              error: null,
+              abortReason: ''
+            })
+          });
+        } else if (!next && prevJob && (prevJob.phase === 'cloning' || prevJob.phase === 'converting' || prevJob.phase === 'pushing')) {
+          set({
+            conversionActive: false,
+            conversionJob: Object.assign({}, prevJob, {
+              phase: 'completed',
+              currentEntryLabel: '',
+              finishedAt: Date.now()
+            })
+          });
+        } else {
           set({ conversionActive: next });
         }
       }
