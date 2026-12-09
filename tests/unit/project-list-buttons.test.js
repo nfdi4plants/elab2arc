@@ -45,6 +45,8 @@ console.log = () => {};
 console.info = () => {};
 console.warn = () => {};
 vm.runInThisContext(fs.readFileSync(path.join(APP_JS, 'modules', 'http-proxy-service.js'), 'utf8'));
+vm.runInThisContext(fs.readFileSync(path.join(APP_JS, 'modules', 'datahub-projects-ui.js'), 'utf8'));
+vm.runInThisContext(fs.readFileSync(path.join(APP_JS, 'modules', 'conversion-pipeline.js'), 'utf8'));
 vm.runInThisContext(fs.readFileSync(path.join(APP_JS, 'elab2arc-core20260504.js'), 'utf8'));
 console.log = realLog;
 console.info = realInfo;

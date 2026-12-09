@@ -1,5 +1,5 @@
 {
-  "assetVersion": "20261209m",
+  "assetVersion": "20261209n",
   "layers": {
     "store": [
       "js/vendor/zustand-vanilla.js",
@@ -50,7 +50,9 @@
       "js/modules/readme-ui-controller.js",
       "js/modules/metadata-history-ui.js",
       "js/modules/llm-settings-ui.js",
-      "js/modules/experiment-preview-ui.js"
+      "js/modules/experiment-preview-ui.js",
+      "js/modules/datahub-projects-ui.js",
+      "js/modules/conversion-pipeline.js"
     ],
     "core": [
       "js/elab2arc-core20260504.js"

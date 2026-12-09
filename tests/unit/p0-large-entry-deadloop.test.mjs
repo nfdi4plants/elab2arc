@@ -727,27 +727,28 @@ test('P0-14: DMP bridge handles tool_end, repetition_loop stops agent turns, ste
   assert.ok(diffHtml.includes('Showing first 120 of 500 sheet diff rows'));
 });
 
-test('P0-15: core processExperiment rethrows AbortError, respects study resources/ path, frees PNG cache, and index pins vis-network SRI', () => {
-  const coreSrc = fs.readFileSync(path.join(ROOT, 'js', 'elab2arc-core20260504.js'), 'utf8');
-  assert.match(coreSrc, /catch\s*\(isaError\)\s*\{[\s\S]{0,240}isaError\.isUserAbort\s*\|\|\s*isaError\.name\s*===\s*'AbortError'/, 'catch (isaError) must rethrow user AbortError');
-  assert.equal(coreSrc.includes("const datasetPath = memfsPathJoin(baseAssayPath, 'dataset');"), false, 'must not shadow datasetPath with hardcoded dataset/ for studies');
-  assert.ok(coreSrc.includes('cacheEntry.pngDataUrl = null;'), 'must release multi-MB pngDataUrl after writing to memfs');
+test('P0-15: conversion pipeline processExperiment rethrows AbortError, respects study resources/ path, frees PNG cache, and index pins vis-network SRI', () => {
+  const pipelineSrc = fs.readFileSync(path.join(ROOT, 'js', 'modules', 'conversion-pipeline.js'), 'utf8');
+  assert.match(pipelineSrc, /catch\s*\(isaError\)\s*\{[\s\S]{0,240}isaError\.isUserAbort\s*\|\|\s*isaError\.name\s*===\s*'AbortError'/, 'catch (isaError) must rethrow user AbortError');
+  assert.equal(pipelineSrc.includes("const datasetPath = memfsPathJoin(baseAssayPath, 'dataset');"), false, 'must not shadow datasetPath with hardcoded dataset/ for studies');
+  assert.ok(pipelineSrc.includes('cacheEntry.pngDataUrl = null;'), 'must release multi-MB pngDataUrl after writing to memfs');
   assert.match(INDEX_HTML, /vis-network@\d+\.\d+\.\d+\/standalone\/umd\/vis-network\.min\.js"[^>]*integrity="sha384-/, 'index.html must pin vis-network version with SRI');
 });
 
 test('P0-16: saveExperimentMetadataAndSyncRecord scopes llmModelUsed for sync records & dead core functions stay removed', () => {
   const coreSrc = fs.readFileSync(path.join(ROOT, 'js', 'elab2arc-core20260504.js'), 'utf8');
+  const pipelineSrc = fs.readFileSync(path.join(ROOT, 'js', 'modules', 'conversion-pipeline.js'), 'utf8');
   // llmModel + llmModelUsed must be declared in saveExperimentMetadataAndSyncRecord BEFORE Elab2ArcMetadata/Elab2ArcSync
-  const fnIdx = coreSrc.indexOf('async function saveExperimentMetadataAndSyncRecord(');
+  const fnIdx = pipelineSrc.indexOf('async function saveExperimentMetadataAndSyncRecord(');
   assert.ok(fnIdx > 0, 'saveExperimentMetadataAndSyncRecord helper must exist');
-  const fnSlice = coreSrc.slice(fnIdx, fnIdx + 4500);
+  const fnSlice = pipelineSrc.slice(fnIdx, fnIdx + 4500);
   const modelDeclIdx = fnSlice.indexOf('const llmModelUsed =');
-  const metaIdx = fnSlice.indexOf('if (window.Elab2ArcMetadata)');
-  const syncIdx = fnSlice.indexOf('if (window.Elab2ArcSync)');
+  const metaIdx = fnSlice.indexOf('if (root.Elab2ArcMetadata)');
+  const syncIdx = fnSlice.indexOf('if (root.Elab2ArcSync)');
   assert.ok(modelDeclIdx > 0 && metaIdx > modelDeclIdx && syncIdx > metaIdx,
     'llmModelUsed must be scoped above both Elab2ArcMetadata and Elab2ArcSync blocks');
 
-  // Verify deleted dead functions & shadowing global stay gone
+  // Verify deleted dead functions & shadowing globals stay gone
   for (const deadSymbol of [
     'window.manualGitCommitPush',
     'window.fullAssay2',
@@ -757,7 +758,9 @@ test('P0-16: saveExperimentMetadataAndSyncRecord scopes llmModelUsed for sync re
     'window.ARC2JSON',
     'function setArcRepoCache',
     'const PATH_CONFIG',
-    'function getDirectoryStructure'
+    'function getDirectoryStructure',
+    'async function readDirectory',
+    'function showConversionNotification'
   ]) {
     assert.equal(coreSrc.includes(deadSymbol), false, `dead/shadowing symbol "${deadSymbol}" must not exist in elab2arc-core`);
   }

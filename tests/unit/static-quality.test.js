@@ -48,10 +48,13 @@ test('Static gate: every <script src="./js/modules/..."> and ./js/vendor/... in 
   assert.ok(CORE_SRC.includes('Elab2ArcGitService'), 'Core must delegate Git clone & HEAD probing to Elab2ArcGitService');
   assert.ok(CORE_SRC.includes('Elab2ArcGitCommitPush'), 'Core must delegate Git staging/commit/push/ZIP to Elab2ArcGitCommitPush');
   assert.ok(CORE_SRC.includes('Elab2ArcSyncRunner'), 'Core must delegate sync-check orchestration to Elab2ArcSyncRunner');
-  assert.ok(CORE_SRC.includes('Elab2ArcConversionRunner'), 'Core must delegate batch completion/cache reconciliation to Elab2ArcConversionRunner');
+  const PIPELINE_SRC = fs.readFileSync(path.join(MODULES_DIR, 'conversion-pipeline.js'), 'utf8');
+  assert.ok(CORE_SRC.includes('Elab2ArcConversionPipeline'), 'Core must delegate conversion orchestration to Elab2ArcConversionPipeline');
+  assert.ok(CORE_SRC.includes('Elab2ArcDatahubProjectsUI'), 'Core must delegate DataHUB projects UI to Elab2ArcDatahubProjectsUI');
+  assert.ok((CORE_SRC + PIPELINE_SRC).includes('Elab2ArcConversionRunner'), 'Conversion pipeline must delegate batch completion/cache reconciliation to Elab2ArcConversionRunner');
   assert.ok(CORE_SRC.includes('Elab2ArcFsService'), 'Core must delegate ARCtrl FS/path/ISA-JSON/HEAD-baseline helpers to Elab2ArcFsService');
-  assert.ok(CORE_SRC.includes('Elab2ArcFsService.resolveHeadBaseline'), 'Core must delegate HEAD baseline lookups to Elab2ArcFsService.resolveHeadBaseline');
-  assert.ok(CORE_SRC.includes('Elab2ArcEntryExtraction'), 'Core must delegate entry LLM/agent/OCR extraction to Elab2ArcEntryExtraction');
+  assert.ok((CORE_SRC + PIPELINE_SRC).includes('Elab2ArcFsService.resolveHeadBaseline'), 'Conversion pipeline must delegate HEAD baseline lookups to Elab2ArcFsService.resolveHeadBaseline');
+  assert.ok((CORE_SRC + PIPELINE_SRC).includes('Elab2ArcEntryExtraction'), 'Conversion pipeline must delegate entry LLM/agent/OCR extraction to Elab2ArcEntryExtraction');
   assert.ok(CORE_SRC.includes('Elab2ArcHttpProxy'), 'Core must delegate HTTP/Git proxy fallback to Elab2ArcHttpProxy');
 });
 
@@ -123,13 +126,16 @@ test('Static gate (Phase 4): zero authored MutationObservers, unified table/badg
   assert.strictEqual(typeof TablesMod.renderInlineSyncStatusBadge, 'function', 'Elab2ArcTables must export renderInlineSyncStatusBadge');
   assert.ok(CORE_SRC.includes('window.Elab2ArcTables.renderElabWorkbenchRows'), 'Core must delegate renderElabWorkbenchRows to Elab2ArcTables');
   assert.ok(CORE_SRC.includes('window.Elab2ArcTables.renderInlineSyncStatusBadge'), 'Core must delegate renderInlineSyncStatusBadge to Elab2ArcTables');
+  const DOMAIN_EVT_SRC = CORE_SRC
+    + fs.readFileSync(path.join(MODULES_DIR, 'datahub-projects-ui.js'), 'utf8')
+    + fs.readFileSync(path.join(MODULES_DIR, 'conversion-pipeline.js'), 'utf8');
   for (const evtName of [
     'elab2arc:projects-rendered',
     'elab2arc:elab-table-rendered',
     'elab2arc:conversion-log',
     'elab2arc:conversion-progress'
   ]) {
-    assert.ok(CORE_SRC.includes(`'${evtName}'`), `Core must dispatch explicit domain event ${evtName}`);
+    assert.ok(DOMAIN_EVT_SRC.includes(`'${evtName}'`), `App must dispatch explicit domain event ${evtName}`);
   }
 });
 

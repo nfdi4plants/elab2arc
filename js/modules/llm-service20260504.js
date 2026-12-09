@@ -574,7 +574,7 @@
     }
   }
 
-  // Model fallback event state & listeners (for UI visibility — Sabrina Bug #5)
+  // Model fallback event state & listeners (for UI visibility)
   let lastModelFallback = null;
   const modelFallbackListeners = new Set();
 

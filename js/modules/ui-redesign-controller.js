@@ -1,5 +1,5 @@
 /**
- * elab2ARC Bootstrap-native UI Redesign Controller (Sabrina E1-E8 & A1-A9).
+ * elab2ARC Bootstrap-native UI Redesign Controller (E1-E8 & A1-A9).
  *
  * Strictly disjoint from core workflow/service modules:
  * - Preserves all existing DOM IDs and handlers.
