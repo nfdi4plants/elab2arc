@@ -17,7 +17,9 @@
     "js/modules/git-commit-push-service.js",
     "js/modules/arc-sync-runner.js",
     "js/modules/conversion-batch-runner.js",
-    "js/modules/arc-fs-export-service.js"
+    "js/modules/arc-fs-export-service.js",
+    "js/modules/entry-extraction-runner.js",
+    "js/modules/http-proxy-service.js"
   ],
   "exclude": [
     "js/node_modules",

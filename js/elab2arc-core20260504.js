@@ -210,169 +210,44 @@ var conversionStartTime = null; // Track when conversion starts
     }
 
     // =============================================================================
-    // PROXY CONFIGURATION WITH FALLBACK
+    // PROXY CONFIGURATION WITH FALLBACK (delegated to pure Elab2ArcHttpProxy)
     // =============================================================================
-    // NOTE: primary and backup are deliberately on different physical hosts
-    // (primary: zap/[redacted-ip], backup: luxvps2/[redacted-ip]) so the
-    // fallback is real host-level redundancy, not just a second domain
-    // pointed at the same box. Both are wb-e.com (personal infra) - no more
-    // cplantbox.com proxy usage anywhere in this app.
-    //
-    // Self-host awareness (added August 2026, see docker/TODOs.md): these
-    // wb-e.com URLs are the maintainer's own infrastructure, not something a
-    // self-hosted Docker deployment has access to. Only the two known
-    // production origins get the real wb-e.com config, byte-for-byte
-    // unchanged; every other origin (including a self-hosted `docker compose
-    // up` on any host/port) gets same-origin relative paths that the bundled
-    // docker/proxy service answers - see docker/web/nginx.conf for the
-    // /_corsproxy//_gitproxy reverse-proxy locations. There's only one bundled
-    // proxy container in self-host mode, so "backup" is the same URL as
-    // "primary" there - harmless, matches the pre-existing fallback-to-backup
-    // code path without erroring.
-    // TEMPORARY LOCAL TESTING ONLY (added 2026-09-21, revert before committing):
-    // 'http://localhost:8080' added so this local `python3 -m http.server 8080`
-    // instance uses the real wb-e.com proxies (localhost:8080 is already on
-    // their Origin allowlist) instead of the self-host same-origin
-    // /_corsproxy//_gitproxy paths, which this plain static server doesn't
-    // serve. Needed to exercise a real eLabFTW fetch + DataHub push end to
-    // end against elab2arc_test for mobile-navbar testing.
-    const PRODUCTION_ORIGINS = ['https://nfdi4plants.org', 'https://nfdi4plants.github.io', 'http://localhost:8080'];
-    const IS_PRODUCTION_ORIGIN = PRODUCTION_ORIGINS.includes(window.location.origin);
-
-    const proxyConfig = IS_PRODUCTION_ORIGIN ? {
-      corsProxy: {
-        primary: 'https://proxy.wb-e.com/',
-        backup: 'https://proxy2.wb-e.com/',
-        current: 'https://proxy.wb-e.com/',
-        tryDirectFirst: true  // Try direct access before using proxy
+    const _httpProxyClient = window.Elab2ArcHttpProxy.createHttpProxyClient({
+      origin: window.location.origin,
+      fetchFn: (url, init) => fetch(url, init),
+      getCustomGitProxy: () => {
+        try { return localStorage.getItem('gitProxyURL'); } catch (_) { return null; }
       },
-      gitProxy: {
-        primary: 'https://gitproxy.wb-e.com',
-        backup: 'https://gitproxy2.wb-e.com',
-        current: 'https://gitproxy.wb-e.com'
+      onSwitchToBackup: (proxyType) => {
+        showWarningToast(proxyType === 'cors' ? 'Switched to backup CORS proxy' : 'Switched to backup Git proxy');
       }
-    } : {
-      corsProxy: {
-        primary: window.location.origin + '/_corsproxy/',
-        backup: window.location.origin + '/_corsproxy/',
-        current: window.location.origin + '/_corsproxy/',
-        tryDirectFirst: true
-      },
-      gitProxy: {
-        primary: window.location.origin + '/_gitproxy',
-        backup: window.location.origin + '/_gitproxy',
-        current: window.location.origin + '/_gitproxy'
-      }
-    };
+    });
+    const proxyConfig = _httpProxyClient.proxyConfig;
 
     // Log CORS info message at application startup
     console.info('%c[elab2arc] Note: CORS errors in the console are normal and expected. The application automatically falls back to using a CORS proxy when direct access is blocked.', 'color: #888; font-style: italic;');
 
     function getCorsProxy() {
-      return proxyConfig.corsProxy.current;
+      return _httpProxyClient.getCorsProxy();
     }
     // Exposed so git-lfs-service.js (which loads before this file - see
-    // index.html's script order) can read the current proxy lazily at call
-    // time instead of hardcoding its own copy of the same URL.
+    // index.html's script order) can read the current proxy lazily at call time.
     window.getCorsProxy = getCorsProxy;
 
-    // Both LFS call sites in this file build a proxy URL by hand
-    // (`${lfsProxy}/...`), so they need the trailing slash stripped first -
-    // shared here instead of repeating the same .replace() at each call site.
     function getCorsProxyNoTrailingSlash() {
-      return getCorsProxy().replace(/\/$/, '');
+      return _httpProxyClient.getCorsProxyNoTrailingSlash();
     }
 
     function getGitProxy() {
-      const custom = localStorage.getItem('gitProxyURL');
-      if (custom) return custom;
-      return proxyConfig.gitProxy.current;
+      return _httpProxyClient.getGitProxy();
     }
 
     function switchToBackupProxy(proxyType) {
-      if (proxyType === 'cors' && proxyConfig.corsProxy.current === proxyConfig.corsProxy.primary) {
-        proxyConfig.corsProxy.current = proxyConfig.corsProxy.backup;
-        console.warn('[Proxy] Switched CORS proxy to backup:', proxyConfig.corsProxy.current);
-        showWarningToast('Switched to backup CORS proxy');
-        return true;
-      } else if (proxyType === 'git' && proxyConfig.gitProxy.current === proxyConfig.gitProxy.primary) {
-        proxyConfig.gitProxy.current = proxyConfig.gitProxy.backup;
-        console.warn('[Proxy] Switched Git proxy to backup:', proxyConfig.gitProxy.current);
-        showWarningToast('Switched to backup Git proxy');
-        return true;
-      }
-      return false;
+      return _httpProxyClient.switchToBackupProxy(proxyType);
     }
 
     async function fetchWithProxyFallback(url, options = {}) {
-      // Helper to detect CORS errors - treat any TypeError as CORS error when in direct-first mode
-      // since we're specifically checking if direct browser-to-API access works
-      const isCorsError = (error) => {
-        // CORS errors typically manifest as TypeError with various messages
-        // When tryDirectFirst is enabled, assume TypeError = CORS block
-        return error && error.name === 'TypeError';
-      };
-
-      // Step 1: Try direct fetch (no proxy) - if enabled
-      const method = String(options.method || 'GET').toUpperCase();
-      const isMutating = method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE';
-      if (proxyConfig.corsProxy.tryDirectFirst) {
-        try {
-          console.log('[fetchWithProxyFallback] Trying direct access:', url);
-          const response = await fetch(url, options);
-          if (response.ok) {
-            console.log('[fetchWithProxyFallback] Direct access succeeded');
-            return response;
-          }
-          // A real HTTP 4xx/5xx from a mutating request (e.g. POST /projects) means the
-          // server WAS reached (no CORS block). Never replay it through the proxy, or a
-          // partially-processed/non-idempotent POST can fail with HTTP 400 on the replay.
-          if (isMutating && response.status >= 400) {
-            console.log('[fetchWithProxyFallback] Direct mutating request returned HTTP', response.status, '- returning directly without replay');
-            return response;
-          }
-          // If direct fetch got a response but not OK (e.g., 401, 404), proceed to proxy
-          console.log('[fetchWithProxyFallback] Direct fetch returned non-OK status:', response.status);
-        } catch (directError) {
-          if (!isCorsError(directError)) {
-            // Not a CORS error - rethrow immediately (e.g., network error, invalid URL)
-            console.error('[fetchWithProxyFallback] Non-CORS error on direct fetch:', directError);
-            throw directError;
-          }
-          // CORS error is expected - fall back to proxy silently
-          console.log('[fetchWithProxyFallback] Direct access blocked (CORS), using proxy');
-        }
-      }
-
-      // Step 2: Try primary CORS proxy
-      const corsProxy = getCorsProxy();
-      const fullUrl = corsProxy + url;
-
-      // Add Origin header for CORS proxy (required for the origin-allowlist check)
-      const proxyOptions = {
-        ...options,
-        headers: {
-          ...options.headers,
-          'Origin': window.location.origin
-        }
-      };
-
-      try {
-        console.log('[fetchWithProxyFallback] Trying primary proxy:', fullUrl);
-        const response = await fetch(fullUrl, proxyOptions);
-        if (!response.ok && response.status === 0) {
-          throw new Error('CORS proxy failed');
-        }
-        return response;
-      } catch (error) {
-        // Step 3: Try backup CORS proxy
-        if (switchToBackupProxy('cors')) {
-          const backupUrl = getCorsProxy() + url;
-          console.log('[fetchWithProxyFallback] Retrying with backup proxy:', backupUrl);
-          return fetch(backupUrl, proxyOptions);
-        }
-        throw error;
-      }
+      return _httpProxyClient.fetchWithProxyFallback(url, options);
     }
 
     // =============================================================================
@@ -2913,15 +2788,7 @@ CC BY 4.0
     function providerConsentGiven(provider) {
       const info = CLOUD_LLM_PROVIDERS[provider];
       if (!info) return true; // local providers need no consent
-      if (window.Elab2ArcConsentStore && typeof window.Elab2ArcConsentStore.getState === 'function') {
-        return !!window.Elab2ArcConsentStore.getState().consent[info.group];
-      }
-      try {
-        return window.localStorage.getItem(`llmCloudConsent_${provider}`) === 'true'
-          || window.localStorage.getItem(`llmCloudConsent_${info.group}`) === 'true';
-      } catch (_) {
-        return false;
-      }
+      return !!window.Elab2ArcConsentStore.getState().consent[info.group];
     }
 
     // The status row's only render path. Registered as a store subscriber (see
@@ -3982,24 +3849,11 @@ CC BY 4.0
     }
 
     function toRepoRelPath(gitRoot, filePath) {
-      const rootPrefix = String(gitRoot || '').replace(/\/+$/, '');
-      let rel = String(filePath || '');
-      if (rootPrefix && (rel === rootPrefix || rel.startsWith(`${rootPrefix}/`))) {
-        rel = rel.slice(rootPrefix.length);
-      }
-      return rel.replace(/^\/+/, '').replace(/^\.\//, '').replace(/\/{2,}/g, '/');
+      return window.Elab2ArcFsService.toRepoRelPath(gitRoot, filePath);
     }
 
     async function readHeadFileBytes(gitRoot, relativePath) {
-      try {
-        const cleanRel = toRepoRelPath(gitRoot, relativePath);
-        if (!cleanRel) return null;
-        const oid = await git.resolveRef({ fs, dir: gitRoot, ref: 'HEAD' });
-        const { blob } = await git.readBlob({ fs, dir: gitRoot, oid, filepath: cleanRel });
-        return blob;
-      } catch (_) {
-        return null;
-      }
+      return window.Elab2ArcFsService.readHeadFileBytes({ fs, git, gitRoot, relativePath });
     }
 
     async function extractIsaSnapshotSafe(filePath, bytes, isaType) {
@@ -4027,25 +3881,13 @@ CC BY 4.0
     //  - an entry last converted with a different LLM model/provider (or legacy record after model switch)
     //    is marked 'llm-model-changed' (needsConversion: true) so switching models never silently skips LLM.
     function applyConversionPolicy(result, entryId) {
-      if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
-        return window.Elab2ArcStore.getState().evaluateEntryPolicy(result, entryId, {
-          editedBodies: window.elabEditedBodies
-        });
-      }
-      if (window.elabEditedBodies && window.elabEditedBodies[entryId]) {
-        return { ...result, status: 'edited', needsConversion: true };
-      }
-      const llmSwitch = document.getElementById('enableDatamapSwitch');
-      if (!result.needsConversion && llmSwitch && llmSwitch.checked && result.record && !result.record.llmRequested) {
-        return { ...result, status: 'llm-requested', needsConversion: true };
-      }
-      return result;
+      return window.Elab2ArcStore.getState().evaluateEntryPolicy(result, entryId, {
+        editedBodies: window.elabEditedBodies
+      });
     }
 
     async function checkIncrementalSync(gitRoot, arcName, instance, entryType, res, users) {
-      const useIncremental = (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function')
-        ? window.Elab2ArcStore.getState().shouldUseIncrementalSync()
-        : Boolean(document.getElementById('incrementalSyncSwitch')?.checked);
+      const useIncremental = window.Elab2ArcStore.getState().shouldUseIncrementalSync();
       if (!useIncremental || !window.Elab2ArcSync) return null;
       try {
         const targetPathInput = document.getElementById("targetPath");
@@ -4265,28 +4107,37 @@ CC BY 4.0
           console.warn('[ISA Gen] Could not initialize investigation:', invError);
         }
 
-        // ========== 2. PROCESS EXPERIMENTS (registers to investigation) ==========
-        // Process experiments
-        for (const [expIndex, expId] of Object.entries(params.elabidList.elabExperimentid)) {
-          if (!expId) continue;
+        // ========== 2. PROCESS EXPERIMENTS & RESOURCES (unified loop, registers to investigation) ==========
+        const batchQueue = [
+          ...Object.values(params.elabidList.elabExperimentid || [])
+            .filter(Boolean)
+            .map(id => ({ entryType: 'experiment', endpoint: 'experiments', id })),
+          ...Object.values(params.elabidList.elabResourceid || [])
+            .filter(Boolean)
+            .map(id => ({ entryType: 'resource', endpoint: 'items', id }))
+        ];
+
+        for (const { entryType, endpoint, id: entryId } of batchQueue) {
           assertNotAborted();
           if (window._activeBatchContext) {
-            window._activeBatchContext.currentEntryLabel = `experiment #${expId} (${completedEntries + 1}/${totalEntries})`;
+            window._activeBatchContext.currentEntryLabel = `${entryType} #${entryId} (${completedEntries + 1}/${totalEntries})`;
           }
 
-          let res = await fetchElabJSON(params.elabtoken, `experiments/${expId}`, params.instance);
+          const res = await fetchElabJSON(params.elabtoken, `${endpoint}/${entryId}`, params.instance);
+          assertNotAborted();
 
           // Authorization error
           if (res.code === 403) {
             handleUnauthorized401('elabftw');
-            showErrorToast("Authorization failed on eLabFTW id " + expId + ", please check your Elab2ARC account or credentials");
+            showErrorToast(`Authorization failed on eLabFTW ${entryType} id ${entryId}, please check your Elab2ARC account or credentials`);
             completedEntries++;
             continue;
           }
 
-          // If users not passed, fetch them
+          // If users not passed, fetch them once
           if (!users) {
             users = await fetchElabJSON(params.elabtoken, "users", params.instance);
+            assertNotAborted();
             if (users.code >= 400) {
               console.error("Failed to fetch users:", users);
               showErrorToast("Failed to fetch user data from eLabFTW.");
@@ -4299,12 +4150,11 @@ CC BY 4.0
           const extraFields = gitlabURL || res.metadata_decoded?.extra_fields;
           const datahubURL = gitlabURL || gitUrlCheck(extraFields?.datahub_url?.value);
           if (!datahubURL) {
-            console.warn(`No valid datahub_url found for experiment ${expId}`);
+            console.warn(`No valid datahub_url found for ${entryType} ${entryId}`);
             completedEntries++;
             continue;
           }
 
-          const gitName = datahubURL.slice(0, -4); // Remove .git suffix
           const dir = arcName;
           if (investigation) {
             // eLabFTW owner as investigation contact (e-mail, ORCID, affiliation as far as eLabFTW knows them)
@@ -4314,93 +4164,24 @@ CC BY 4.0
               orcid: res.orcid || '', affiliation: res.team_name || ''
             });
           }
-          const syncCheck = await checkIncrementalSync(gitRoot, arcName, params.instance, 'experiment', res, users);
-          if (syncCheck && !syncCheck.needsConversion) {
-            skippedUnchanged.push(`experiment ${expId}`);
-            completedEntries++;
-            updateInfo(`⏭️ Skipped experiment <b>${expId}</b> (${res.title}): unchanged in eLabFTW since its last conversion into this ARC`, (completedEntries / totalEntries) * 90);
-            continue;
-          }
-          // Process the experiment with progress tracking - pass investigation object
-          try {
-            const pushedRec = await processExperiment(completedEntries, totalEntries, expId, params, res, users, datahubURL, dir, params.instance, 'experiment', investigation);
-            assertNotAborted();
-            convertedEntries.push(`experiment ${expId}`);
-            if (pushedRec) convertedSyncRecords.push({ record: pushedRec, title: res.title });
-          } catch (entryError) {
-            if (entryError?.isUserAbort || batchSignal?.aborted) throw entryError;
-            console.error(`Failed to process experiment ${expId}:`, entryError);
-            showErrorToast(`Skipped eLabFTW experiment ${expId}: ${entryError.message || entryError}`);
-          }
-          completedEntries++;
-          if (window._activeBatchContext) window._activeBatchContext.completedEntries = completedEntries;
-        }
-
-        // Process resources
-        for (const [expIndex, expId] of Object.entries(params.elabidList.elabResourceid)) {
-          if (!expId) continue;
+          const syncCheck = await checkIncrementalSync(gitRoot, arcName, params.instance, entryType, res, users);
           assertNotAborted();
-          if (window._activeBatchContext) {
-            window._activeBatchContext.currentEntryLabel = `resource #${expId} (${completedEntries + 1}/${totalEntries})`;
-          }
-
-          let res = await fetchElabJSON(params.elabtoken, `items/${expId}`, params.instance);
-
-          // Authorization error
-          if (res.code === 403) {
-            handleUnauthorized401('elabftw');
-            showErrorToast("Authorization failed on eLabFTW id " + expId + ", please check your Elab2ARC account or credentials");
-            completedEntries++;
-            continue;
-          }
-
-          // If users not passed, fetch them
-          if (!users) {
-            users = await fetchElabJSON(params.elabtoken, "users", params.instance);
-            if (users.code >= 400) {
-              console.error("Failed to fetch users:", users);
-              showErrorToast("Failed to fetch user data from eLabFTW.");
-              completedEntries++;
-              continue;
-            }
-          }
-
-          // Determine URLs
-          const extraFields = gitlabURL || res.metadata_decoded?.extra_fields;
-          const datahubURL = gitlabURL || gitUrlCheck(extraFields?.datahub_url?.value);
-          if (!datahubURL) {
-            console.warn(`No valid datahub_url found for experiment ${expId}`);
-            completedEntries++;
-            continue;
-          }
-
-          const gitName = datahubURL.slice(0, -4); // Remove .git suffix
-          const dir = arcName;
-          if (investigation) {
-            // eLabFTW owner as investigation contact (e-mail, ORCID, affiliation as far as eLabFTW knows them)
-            Elab2ArcISA.addInvestigationContact(investigation, {
-              firstName: res.firstname, lastName: res.lastname,
-              email: users.find(e => e.fullname === res.fullname)?.email || '',
-              orcid: res.orcid || '', affiliation: res.team_name || ''
-            });
-          }
-          const syncCheck = await checkIncrementalSync(gitRoot, arcName, params.instance, 'resource', res, users);
           if (syncCheck && !syncCheck.needsConversion) {
-            skippedUnchanged.push(`resource ${expId}`);
+            skippedUnchanged.push(`${entryType} ${entryId}`);
             completedEntries++;
-            updateInfo(`⏭️ Skipped resource <b>${expId}</b> (${res.title}): unchanged in eLabFTW since its last conversion into this ARC`, (completedEntries / totalEntries) * 90);
+            updateInfo(`⏭️ Skipped ${entryType} <b>${entryId}</b> (${res.title}): unchanged in eLabFTW since its last conversion into this ARC`, (completedEntries / totalEntries) * 90);
             continue;
           }
-          // Process the resource with progress tracking - pass investigation object
+          // Process the entry with progress tracking - pass investigation object
           try {
-            const pushedRec = await processExperiment(completedEntries, totalEntries, expId, params, res, users, datahubURL, dir, params.instance, 'resource', investigation);
+            const pushedRec = await processExperiment(completedEntries, totalEntries, entryId, params, res, users, datahubURL, dir, params.instance, entryType, investigation);
             assertNotAborted();
-            convertedEntries.push(`resource ${expId}`);
+            convertedEntries.push(`${entryType} ${entryId}`);
             if (pushedRec) convertedSyncRecords.push({ record: pushedRec, title: res.title });
           } catch (entryError) {
             if (entryError?.isUserAbort || batchSignal?.aborted) throw entryError;
-            console.error(`Failed to process resource ${expId}:`, entryError);
-            showErrorToast(`Skipped eLabFTW resource ${expId}: ${entryError.message || entryError}`);
+            console.error(`Failed to process ${entryType} ${entryId}:`, entryError);
+            showErrorToast(`Skipped eLabFTW ${entryType} ${entryId}: ${entryError.message || entryError}`);
           }
           completedEntries++;
           if (window._activeBatchContext) window._activeBatchContext.completedEntries = completedEntries;
@@ -4903,21 +4684,7 @@ Generated by elab2ARC`
     }
 
     function formatConversionCompletionMessage(counts = {}) {
-      if (window.Elab2ArcConversionRunner && typeof window.Elab2ArcConversionRunner.formatCompletionMessage === 'function') {
-        return window.Elab2ArcConversionRunner.formatCompletionMessage(counts);
-      }
-      const { convertedCount = 0, skippedCount = 0, failedCount = 0, totalEntries = 0 } = counts;
-      const entryWord = (n) => (n === 1 ? 'entry' : 'entries');
-      if (convertedCount === 0 && skippedCount > 0 && failedCount === 0) {
-        return `Done. 0 entries converted, ${skippedCount} unchanged ${entryWord(skippedCount)} skipped.`;
-      }
-      if (convertedCount > 0 && skippedCount > 0 && failedCount === 0) {
-        return `Done. ${convertedCount} ${entryWord(convertedCount)} converted, ${skippedCount} unchanged ${entryWord(skippedCount)} skipped.`;
-      }
-      if (failedCount > 0) {
-        return `Done with warnings. ${convertedCount} converted, ${skippedCount} unchanged skipped, ${failedCount} failed.`;
-      }
-      return totalEntries === 0 ? 'Done. 0 entries converted.' : `Done. ${convertedCount} ${entryWord(convertedCount)} converted.`;
+      return window.Elab2ArcConversionRunner.formatCompletionMessage(counts);
     }
 
     // Background-tab execution guard:
@@ -6337,55 +6104,15 @@ Generated by elab2ARC`
     function renderSyncCheck({ rows, invalid }) {
       const body = document.getElementById('syncCheckBody');
       const selectBtn = document.getElementById('syncCheckSelectBtn');
-      if (window.Elab2ArcTables && window.Elab2ArcTables.renderSyncCheckHtml) {
-        const rendered = window.Elab2ArcTables.renderSyncCheckHtml({
-          rows,
-          invalid,
-          statusStyle: SYNC_STATUS_STYLE,
-          formatChanges: formatSyncEntryChanges
-        });
-        body.innerHTML = rendered.bodyHtml;
-        selectBtn.disabled = rendered.toConvertCount === 0;
-        selectBtn.textContent = rendered.buttonText;
-        return;
-      }
-      const counts = {};
-      rows.forEach(r => { counts[r.status] = (counts[r.status] || 0) + 1; });
-      const toConvert = rows.filter(r => r.needsConversion);
-      const summary = Object.entries(counts)
-        .map(([status, n]) => `<span class="badge ${SYNC_STATUS_STYLE[status]?.[0] || 'bg-dark'} me-1">${n} ${escapeSyncHtml(status)}</span>`)
-        .join('') || '<span class="text-muted">No entries selected and no sync records in this ARC yet.</span>';
-      const tableRows = rows.map(r => {
-        const [badge, help] = SYNC_STATUS_STYLE[r.status] || ['bg-dark', r.status];
-        const record = r.record;
-        const targetPath = record?.target || '';
-        const convertedAt = record?.convertedAt || '';
-        const modifiedAt = r.sourceModifiedAt || '';
-        return `<tr data-sync-status="${escapeSyncHtml(r.status)}">
-          <td class="sync-col-entry" data-label="Entry">${escapeSyncHtml(r.type)} ${escapeSyncHtml(r.id)}</td>
-          <td class="sync-col-title" data-label="Title">${escapeSyncHtml(r.title || '')}</td>
-          <td class="sync-col-status" data-label="Status"><span class="badge ${badge}" title="${escapeSyncHtml(help)}">${escapeSyncHtml(r.status)}</span>${r.error ? `<div class="small text-danger mt-1">${escapeSyncHtml(r.error)}</div>` : ''}${formatSyncEntryChanges(r.changes)}</td>
-          <td class="sync-col-folder${targetPath ? '' : ' sync-cell-empty'}" data-label="ARC folder">${targetPath ? `<code>${escapeSyncHtml(targetPath)}</code>` : ''}</td>
-          <td class="small sync-col-converted${convertedAt ? '' : ' sync-cell-empty'}" data-label="Last converted">${escapeSyncHtml(convertedAt)}</td>
-          <td class="small sync-col-modified${modifiedAt ? '' : ' sync-cell-empty'}" data-label="eLabFTW modified">${escapeSyncHtml(modifiedAt)}</td>
-        </tr>`;
-      }).join('');
-      const invalidNote = invalid.length
-        ? `<div class="alert alert-warning small">Unreadable sync records ignored: ${invalid.map(i => escapeSyncHtml(i.path)).join(', ')}</div>`
-        : '';
-      const techDetails = "Technical details: compares against the canonical JSON snapshot stored in each folder's elab2arc-metadata/sync.json at Git HEAD; each conversion commit also records eLabFTW-* git trailers.";
-      body.innerHTML = `
-        <p>${summary}</p>
-        ${invalidNote}
-        <div class="table-responsive"><table class="table table-sm table-hover align-middle mobile-card-table sync-check-table" id="syncCheckTable">
-          <thead><tr><th>Entry</th><th>Title</th><th>Status</th><th>ARC folder</th><th>Last converted</th><th>eLabFTW modified</th></tr></thead>
-          <tbody>${tableRows}</tbody>
-        </table></div>
-        <p class="small text-muted mb-0" style="white-space:normal">Compared with the last conversion stored in the ARC. <span class="text-decoration-underline" style="cursor:help" title="${escapeSyncHtml(techDetails)}">Details ℹ️</span></p>`;
-      selectBtn.disabled = toConvert.length === 0;
-      selectBtn.textContent = toConvert.length
-        ? `Select ${toConvert.length} new/changed ${toConvert.length === 1 ? 'entry' : 'entries'} for conversion`
-        : 'Nothing to convert';
+      const rendered = window.Elab2ArcTables.renderSyncCheckHtml({
+        rows,
+        invalid,
+        statusStyle: SYNC_STATUS_STYLE,
+        formatChanges: formatSyncEntryChanges
+      });
+      body.innerHTML = rendered.bodyHtml;
+      selectBtn.disabled = rendered.toConvertCount === 0;
+      selectBtn.textContent = rendered.buttonText;
     }
     window.renderSyncCheck = renderSyncCheck;
 
@@ -6503,20 +6230,7 @@ Generated by elab2ARC`
     };
 
     function isAdvancedReadmeEnabled() {
-      if (window.Elab2ArcReadme && typeof window.Elab2ArcReadme.isEnabled === 'function') {
-        return Boolean(window.Elab2ArcReadme.isEnabled());
-      }
-      if (window.Elab2ArcReadme && typeof window.Elab2ArcReadme.ADVANCED_README_ENABLED === 'boolean') {
-        return window.Elab2ArcReadme.ADVANCED_README_ENABLED;
-      }
-      if (window.Elab2ArcReadmeGen && typeof window.Elab2ArcReadmeGen.ADVANCED_README_ENABLED === 'boolean') {
-        return window.Elab2ArcReadmeGen.ADVANCED_README_ENABLED;
-      }
-      try {
-        return typeof localStorage !== 'undefined' && localStorage.getItem('elab2arc_enable_advanced_readme') === 'true';
-      } catch (_) {
-        return false;
-      }
+      return Boolean(window.Elab2ArcReadme && window.Elab2ArcReadme.isEnabled());
     }
     window.isAdvancedReadmeEnabled = isAdvancedReadmeEnabled;
 
@@ -7619,16 +7333,22 @@ Generated by elab2ARC`
         }
       }
 
-      // Calculate relative paths for git operations and compare .md with HEAD before writing
+      // Calculate relative paths for git operations and compare .md with HEAD (including rename/retarget fallback)
       const protocolMdPath = memfsPathJoin(protocolPath, protocolFilename);
       const relativeProtocolPath = toRepoRelPath(gitRoot, protocolMdPath);
-      const prevMdHeadBytes = await readHeadFileBytes(gitRoot, relativeProtocolPath);
-      if (prevMdHeadBytes) {
-        const prevMdText = new TextDecoder('utf-8').decode(prevMdHeadBytes);
-        mdStatus = prevMdText === markdown ? 'unchanged' : 'modified';
-      } else {
-        mdStatus = 'new';
-      }
+      const mdBaseline = await window.Elab2ArcFsService.resolveHeadBaseline({
+        fs,
+        git,
+        gitRoot,
+        targetRelPath: relativeProtocolPath,
+        prevSyncRecord,
+        fallbackSubdir: 'protocols',
+        fallbackPattern: new RegExp(`_${elabid}_.*\\.elab2arc\\.md$`)
+      });
+      mdStatus = window.Elab2ArcFsService.classifyTextAgainstHead({
+        baseline: mdBaseline,
+        nextText: markdown
+      }).status;
 
       // Write markdown files
       await fs.promises.writeFile(protocolMdPath, markdown);
@@ -7697,21 +7417,9 @@ ${res.uploads && res.uploads.length > 0 ?
       const conversionStartTime = Date.now();
       let conversionMetadata = null;
       let llmData = null;
-      const datamapSwitch = document.getElementById('enableDatamapSwitch');
       // Capture ONE immutable LLM execution config snapshot at entry start so the LLM gate,
       // _previewLLMCache match, aiMode flags, and sync.json record can NEVER diverge mid-run.
-      const llmConfig = (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function' && typeof window.Elab2ArcStore.getState().getLlmExecutionConfig === 'function')
-        ? window.Elab2ArcStore.getState().getLlmExecutionConfig()
-        : (() => {
-            const on = Boolean(datamapSwitch && datamapSwitch.checked);
-            const provider = window.Elab2ArcLLM?.getSelectedProvider?.() || window.localStorage.getItem('llmApiProvider') || 'dataplan';
-            const modelRequested = on ? (window.Elab2ArcLLM?.getSelectedModel?.() || '') : '';
-            const savedPref = (() => { try { return window.localStorage.getItem('llmAgenticMode'); } catch (_) { return null; } })();
-            const explicitAgentOn = Boolean(document.getElementById('enableAgenticModeSwitch')?.checked);
-            const explicitOneShotOff = savedPref === 'oneshot' && !explicitAgentOn;
-            const aiMode = explicitAgentOn ? 'thorough' : (explicitOneShotOff ? 'fast' : 'auto');
-            return { enabled: on, provider, modelRequested, aiMode, aiFlags: { aiMode, explicitAgentOn, explicitOneShotOff } };
-          })();
+      const llmConfig = window.Elab2ArcStore.getState().getLlmExecutionConfig();
       const hasProtocolText = Boolean(markdown && markdown.trim());
 
       // ========== EXPERIMENTAL: Generate ISA files with Multi-Protocol Support ==========
@@ -7725,120 +7433,52 @@ ${res.uploads && res.uploads.length > 0 ?
         // Check if LLM datamap is enabled (single consent-gated snapshot)
         if (llmConfig.enabled) {
           console.log('[ISA Gen] LLM datamap enabled, extracting protocols from markdown...');
+          const protocolMetadata = {
+            protocolFilename: protocolFilename,
+            protocolPath: `${toRepoRelPath(gitRoot, baseAssayPath)}/protocols/${protocolFilename}`,
+            assayId: assayId
+          };
+          const llmStreamEl = document.getElementById('llmStreamInfo');
+          const submitStatusEl = document.getElementById('submitStatus');
+          let agentUiCtrl = null;
 
-          // Check for cached pre-conversion LLM data (fail closed if unstamped or provider/model/aiMode changed)
-          const cacheKey = elabid;
-          const cached = window._previewLLMCache && window._previewLLMCache[cacheKey];
-          const cacheMatchesActiveModel = Boolean(
-            cached &&
-            cached.llmData &&
-            cached.provider &&
-            cached.model &&
-            cached.provider === llmConfig.provider &&
-            String(cached.model).toLowerCase() === String(llmConfig.modelRequested).toLowerCase() &&
-            (!cached.aiMode || cached.aiMode === llmConfig.aiMode)
-          );
-          if (cacheMatchesActiveModel) {
-            console.log('[ISA Gen] Using cached pre-conversion LLM data for experiment', cacheKey);
-            llmData = JSON.parse(JSON.stringify(cached.llmData));
-            updateInfo(`♻️ Reusing cached LLM analysis for: <b>${assayId}</b>`, baseProgress + 0.3);
-          } else if (!hasProtocolText) {
-            console.log('[ISA Gen] Skipping LLM extraction for empty protocol body:', assayId);
-            updateInfo(`ℹ️ Skipped AI extraction (empty protocol body) for: <b>${assayId}</b>`, baseProgress + 0.5);
-          } else {
-            updateInfo(`🤖 Analyzing protocol with AI for: <b>${assayId}</b>`, baseProgress + 0.3);
-
-            // Clear previous LLM stream content
-            if (window.Elab2ArcLLM && window.Elab2ArcLLM.clearLLMStream) {
-              window.Elab2ArcLLM.clearLLMStream();
-            }
-
-            // Expand LLM Response Stream accordion during analysis
-            const llmStreamEl = document.getElementById('llmStreamInfo');
-            if (llmStreamEl) {
-              const bsCollapse = bootstrap.Collapse.getOrCreateInstance(llmStreamEl);
-              bsCollapse.show();
-            }
-            // Collapse the main status accordion to focus on LLM stream
-            const submitStatusEl = document.getElementById('submitStatus');
-            if (submitStatusEl) {
-              const bsCollapseStatus = bootstrap.Collapse.getOrCreateInstance(submitStatusEl);
-              bsCollapseStatus.hide();
-            }
-
-            // Pass protocol metadata to LLM for better context
-            const protocolMetadata = {
-              protocolFilename: protocolFilename,
-              protocolPath: `${baseAssayPath.replace(gitRoot + '/', '')}/protocols/${protocolFilename}`,
-              assayId: assayId
-            };
-
-            // Edge PDF & Image OCR: extract text from attached PDFs, screenshots, or handwritten notes
-            let protocolTextForLlm = markdown;
-            try {
-              if (window.Elab2ArcEdgeOCR && typeof window.Elab2ArcEdgeOCR.extractContextFromAttachments === 'function' && window.FS?.fs?.existsSync(datasetPath)) {
-                const dsFiles = window.FS.fs.readdirSync(datasetPath)
-                  .filter(fname => window.Elab2ArcEdgeOCR.isOcrCandidate(fname))
-                  .map(fname => ({
-                    name: fname,
-                    path: `${datasetPath}/${fname}`,
-                    getData: async () => window.FS.fs.readFileSync(`${datasetPath}/${fname}`)
-                  }));
-                if (dsFiles.length > 0) {
-                  updateInfo(`🔎 Running edge PDF/OCR on ${dsFiles.length} attachment(s) for: <b>${assayId}</b>`, baseProgress + 0.32);
-                  const ocrRes = await window.Elab2ArcEdgeOCR.extractContextFromAttachments(dsFiles);
-                  if (ocrRes && ocrRes.text) {
-                    protocolTextForLlm = `${markdown}\n\n${ocrRes.text}`;
-                    console.log(`[EdgeOCR] Added ${ocrRes.text.length} chars from ${ocrRes.items.length} attachment(s) to LLM context`);
-                  }
-                }
-              }
-            } catch (ocrErr) {
-              console.warn('[EdgeOCR] Attachment OCR skipped:', ocrErr && ocrErr.message ? ocrErr.message : ocrErr);
-            }
-
-            const agentAvailable = Boolean(window.Elab2ArcAgent && typeof window.Elab2ArcAgent.runExtractionAgent === 'function');
-            const explicitAgentOn = Boolean(llmConfig.aiFlags && llmConfig.aiFlags.explicitAgentOn);
-            const explicitOneShotOff = Boolean(llmConfig.aiFlags && llmConfig.aiFlags.explicitOneShotOff);
-            let autoAgentInfo = null;
-            if (agentAvailable && !explicitAgentOn && !explicitOneShotOff && typeof window.Elab2ArcAgent.shouldAutoUseAgentic === 'function') {
-              const check = window.Elab2ArcAgent.shouldAutoUseAgentic(protocolTextForLlm);
-              if (check && check.recommended) {
-                autoAgentInfo = check;
-              }
-            }
-            const useAgenticMode = Boolean(agentAvailable && (explicitAgentOn || autoAgentInfo));
-            if (useAgenticMode) {
-              if (autoAgentInfo) {
-                const noticeText = `Auto-enabling Agentic Mode for ${assayId} (${autoAgentInfo.summary}) — using SwateDB/OLS4 grounding & live ISA workspace. Toggle Agentic Mode off to force One-Shot.`;
-                updateInfo(`🤖 <b>Auto-enabling Agentic Mode</b> for <b>${assayId}</b> (${autoAgentInfo.summary}) — using SwateDB/OLS4 grounding &amp; live ISA workspace. <span class="text-muted">(Toggle Agentic Mode off to force One-Shot.)</span>`, baseProgress + 0.34);
-                if (typeof showToast === 'function') {
-                  try { showToast(noticeText, 'info'); } catch (_) {}
-                }
-              }
-              updateInfo(`🧠 Running agentic tool_use extraction (SwateDB/OLS4 + ISA check) for: <b>${assayId}</b>`, baseProgress + 0.35);
-              let dmpGuidance = null;
-              try {
-                if (window.Elab2ArcDmpBridge && typeof window.Elab2ArcDmpBridge.readArcDmpFromMemfs === 'function') {
-                  const dmpInfo = window.Elab2ArcDmpBridge.readArcDmpFromMemfs({ fsImpl: fs, repoRoot: gitRoot });
-                  if (dmpInfo && dmpInfo.found && dmpInfo.guidance) {
-                    dmpGuidance = dmpInfo.guidance;
-                    console.log(`[DMP] Injecting DMP guidance from ${dmpInfo.path}:`, dmpGuidance.activeStandards);
-                  } else if (window._pendingLaunchDmp && typeof window.Elab2ArcDmpBridge.extractDmpGuidanceForAgent === 'function') {
-                    dmpGuidance = window.Elab2ArcDmpBridge.extractDmpGuidanceForAgent(window._pendingLaunchDmp);
-                    if (dmpGuidance) {
-                      console.log('[DMP] Injecting DMP guidance from launch #dmp fragment:', dmpGuidance.activeStandards);
-                    }
-                  }
-                }
-              } catch (dmpErr) {
-                console.warn('[DMP] Failed to read ARC DMP guidance:', dmpErr && dmpErr.message ? dmpErr.message : dmpErr);
-              }
-              const steering = typeof window.Elab2ArcAgent.createSteeringController === 'function'
-                ? window.Elab2ArcAgent.createSteeringController()
-                : null;
+          const extractionRes = await window.Elab2ArcEntryExtraction.runEntryExtraction({
+            llmConfig,
+            markdown,
+            assayId,
+            elabid,
+            entryType,
+            protocolMetadata,
+            gitRoot,
+            datasetPath,
+            baseProgress,
+            cachedPreview: window._previewLLMCache && window._previewLLMCache[elabid],
+            fs,
+            edgeOcr: window.Elab2ArcEdgeOCR || null,
+            agent: window.Elab2ArcAgent || null,
+            llm: window.Elab2ArcLLM || null,
+            dmpBridge: window.Elab2ArcDmpBridge || null,
+            pendingLaunchDmp: window._pendingLaunchDmp || null,
+            signal: window._activeBatchAbortController ? window._activeBatchAbortController.signal : null,
+            createAbortError: createUserAbortError,
+            fetchLinkedEntry: async (linkedId, linkedType) => {
+              const kindPath = linkedType === 'resource' ? 'items' : 'experiments';
+              const raw = await fetchElabJSON(params.elabtoken, `${kindPath}/${linkedId}`, params.instance);
+              return { title: raw?.title || '', body: raw?.body || '' };
+            },
+            extraSecrets: [params.elabtoken, params.datahubtoken],
+            onInfo: (msg, pct) => updateInfo(msg, pct),
+            onToast: (msg, level) => { if (typeof showToast === 'function') showToast(msg, level); },
+            onBeforeLlm: () => {
+              if (llmStreamEl) bootstrap.Collapse.getOrCreateInstance(llmStreamEl).show();
+              if (submitStatusEl) bootstrap.Collapse.getOrCreateInstance(submitStatusEl).hide();
+            },
+            onAfterLlm: () => {
+              if (llmStreamEl) bootstrap.Collapse.getOrCreateInstance(llmStreamEl).hide();
+              if (submitStatusEl) bootstrap.Collapse.getOrCreateInstance(submitStatusEl).show();
+            },
+            onAgentStart: ({ steering }) => {
               window._elab2arcActiveSteering = steering;
-              let agentUiCtrl = null;
               const agentAccItem = document.getElementById('agentActivityAccordionItem');
               const agentPanel = document.getElementById('agentActivityPanel');
               const agentCollapseEl = document.getElementById('agentActivityCollapse');
@@ -7853,81 +7493,22 @@ ${res.uploads && res.uploads.length > 0 ?
                   window.bootstrap.Collapse.getOrCreateInstance(agentCollapseEl, { toggle: false }).show();
                 }
               }
-              const activeBatchSignal = window._activeBatchAbortController ? window._activeBatchAbortController.signal : null;
-              if (activeBatchSignal?.aborted) throw createUserAbortError();
-              const onBatchAbortStopSteering = () => { try { steering?.stop(); } catch (_) {} };
-              if (activeBatchSignal && steering) {
-                activeBatchSignal.addEventListener('abort', onBatchAbortStopSteering, { once: true });
-              }
-              let agentRes;
-              try {
-                agentRes = await window.Elab2ArcAgent.runExtractionAgent({
-                  protocolText: protocolTextForLlm,
-                  metadata: protocolMetadata,
-                  dmpGuidance,
-                  steering,
-                  signal: activeBatchSignal,
-                  onEvent: (ev) => {
-                    if (agentUiCtrl) agentUiCtrl.handleEvent(ev);
-                    if (window.Elab2ArcDmpBridge && typeof window.Elab2ArcDmpBridge.recordLiveAgentEvent === 'function') {
-                      window.Elab2ArcDmpBridge.recordLiveAgentEvent(ev);
-                    }
-                  },
-                  context: {
-                    fetchLinkedEntry: async (linkedId, linkedType) => {
-                      const kindPath = linkedType === 'resource' ? 'items' : 'experiments';
-                      const raw = await fetchElabJSON(params.elabtoken, `${kindPath}/${linkedId}`, params.instance);
-                      return { title: raw?.title || '', body: raw?.body || '' };
-                    }
-                  },
-                  extraSecrets: [params.elabtoken, params.datahubtoken]
-                });
-              } finally {
-                if (activeBatchSignal && steering) {
-                  activeBatchSignal.removeEventListener('abort', onBatchAbortStopSteering);
-                }
-                window._elab2arcActiveSteering = null;
-              }
-              if (activeBatchSignal?.aborted || agentRes?.report?.aborted) {
-                throw createUserAbortError('Stopped by user');
-              }
-              llmData = agentRes.llmData;
-              if (agentRes?.report?.completedFromCachedDraft && llmData) {
-                const savedNotice = `Saved last valid agent draft for ${assayId} (turn limit reached — nothing lost). You can re-run to continue refining it.`;
-                updateInfo(`💾 <b>Saved last valid agent draft</b> for <b>${assayId}</b> (turn limit reached — nothing lost; re-run anytime to continue refining).`, baseProgress + 0.39);
-                if (typeof showToast === 'function') {
-                  try { showToast(savedNotice, 'info'); } catch (_) {}
-                }
-              }
-              if (window.Elab2ArcAgent && typeof window.Elab2ArcAgent.compactAgentTrace === 'function') {
-                lastAgentTrace = window.Elab2ArcAgent.compactAgentTrace(agentRes.report, [params.elabtoken, params.datahubtoken]);
-              }
-              if (!Array.isArray(window._lastAgentReports)) window._lastAgentReports = [];
-              window._lastAgentReports.push({ entry: `${entryType} ${elabid}`, ...agentRes.report });
-            } else {
-              const activeBatchSignal = window._activeBatchAbortController ? window._activeBatchAbortController.signal : null;
-              if (activeBatchSignal?.aborted) throw createUserAbortError();
-              llmData = await window.Elab2ArcLLM.callTogetherAI(protocolTextForLlm, false, protocolMetadata, { signal: activeBatchSignal });
-              if (activeBatchSignal?.aborted) throw createUserAbortError();
-              if (llmData && window.Elab2ArcAgent && typeof window.Elab2ArcAgent.verifyAndGroundDraftOntologies === 'function') {
-                try {
-                  await window.Elab2ArcAgent.verifyAndGroundDraftOntologies(llmData);
-                } catch (groundErr) {
-                  console.warn('[ISA Gen] Post-oneshot ontology grounding skipped:', groundErr?.message || groundErr);
-                }
-              }
-              if (activeBatchSignal?.aborted) throw createUserAbortError();
+            },
+            onAgentEnd: () => {
+              window._elab2arcActiveSteering = null;
+            },
+            onAgentEvent: (ev) => {
+              if (agentUiCtrl) agentUiCtrl.handleEvent(ev);
             }
+          });
 
-            // After LLM finishes, collapse stream and re-expand status
-            if (llmStreamEl) {
-              const bsCollapse = bootstrap.Collapse.getOrCreateInstance(llmStreamEl);
-              bsCollapse.hide();
-            }
-            if (submitStatusEl) {
-              const bsCollapseStatus = bootstrap.Collapse.getOrCreateInstance(submitStatusEl);
-              bsCollapseStatus.show();
-            }
+          llmData = extractionRes.llmData;
+          if (extractionRes.agentTrace) {
+            lastAgentTrace = extractionRes.agentTrace;
+          }
+          if (extractionRes.agentReport) {
+            if (!Array.isArray(window._lastAgentReports)) window._lastAgentReports = [];
+            window._lastAgentReports.push({ entry: `${entryType} ${elabid}`, ...extractionRes.agentReport });
           }
 
           if (llmData) {
@@ -7964,32 +7545,24 @@ ${res.uploads && res.uploads.length > 0 ?
               const relativeJsonPath = toRepoRelPath(gitRoot, elab2arcJsonPath);
               jsonRelPath = relativeJsonPath;
 
-              // Compare against previous HEAD JSON (with renamed-target fallback via prevSyncRecord)
-              let prevJsonHeadBytes = await readHeadFileBytes(gitRoot, relativeJsonPath);
-              jsonBaselinePath = relativeJsonPath;
-              if (!prevJsonHeadBytes && prevSyncRecord && prevSyncRecord.target) {
-                try {
-                  const headFiles = await git.listFiles({ fs, dir: gitRoot, ref: 'HEAD' });
-                  const prevPrefix = `${String(prevSyncRecord.target).replace(/^\/+|\/+$/g, '')}/${dataFolderName}/`;
-                  const idRe = new RegExp(`_${elabid}_.*\\.elab2arc\\.json$`);
-                  const oldJsonRel = headFiles.find(f => f.startsWith(prevPrefix) && idRe.test(f));
-                  if (oldJsonRel) {
-                    prevJsonHeadBytes = await readHeadFileBytes(gitRoot, oldJsonRel);
-                    jsonBaselinePath = oldJsonRel;
-                  }
-                } catch (_) {}
-              }
-              if (prevJsonHeadBytes && window.Elab2ArcSync && typeof window.Elab2ArcSync.diffJson === 'function') {
-                try {
-                  const prevJsonObj = JSON.parse(new TextDecoder('utf-8').decode(prevJsonHeadBytes));
-                  jsonDiff = window.Elab2ArcSync.diffJson(prevJsonObj, llmData);
-                  jsonStatus = jsonDiff.length > 0 ? 'modified' : 'unchanged';
-                } catch (_) {
-                  jsonStatus = 'new';
-                }
-              } else {
-                jsonStatus = 'new';
-              }
+              // Compare against previous HEAD JSON via unified baseline resolver
+              const jsonBaseline = await window.Elab2ArcFsService.resolveHeadBaseline({
+                fs,
+                git,
+                gitRoot,
+                targetRelPath: relativeJsonPath,
+                prevSyncRecord,
+                fallbackSubdir: dataFolderName,
+                fallbackPattern: new RegExp(`_${elabid}_.*\\.elab2arc\\.json$`)
+              });
+              const jsonClassified = window.Elab2ArcFsService.classifyJsonAgainstHead({
+                baseline: jsonBaseline,
+                nextJson: llmData,
+                diffJson: window.Elab2ArcSync && window.Elab2ArcSync.diffJson
+              });
+              jsonStatus = jsonClassified.status;
+              jsonDiff = jsonClassified.diff;
+              jsonBaselinePath = jsonClassified.baselinePath;
 
               const jsonContent = JSON.stringify(llmData, null, 2);
               await fs.promises.writeFile(elab2arcJsonPath, jsonContent);
@@ -8025,7 +7598,7 @@ ${res.uploads && res.uploads.length > 0 ?
                   await fs.promises.writeFile(pngPath, pngBytes);
                   console.log(`[ISA Gen] Saved LLM graph PNG to: ${dataFolderName}/${pngFilename}`);
 
-                  const relativePngPath = pngPath.replace(gitRoot + '/', '');
+                  const relativePngPath = toRepoRelPath(gitRoot, pngPath);
                   await git.add({ fs, dir: gitRoot, filepath: relativePngPath });
                   console.log(`[ISA Gen] Added ${pngFilename} to git`);
                 } catch (pngError) {
@@ -8041,7 +7614,7 @@ ${res.uploads && res.uploads.length > 0 ?
                 await fs.promises.writeFile(htmlPath, htmlContent);
                 console.log(`[ISA Gen] Saved interactive graph HTML to: ${dataFolderName}/${htmlFilename}`);
 
-                const relativeHtmlPath = htmlPath.replace(gitRoot + '/', '');
+                const relativeHtmlPath = toRepoRelPath(gitRoot, htmlPath);
                 await git.add({ fs, dir: gitRoot, filepath: relativeHtmlPath });
                 console.log(`[ISA Gen] Added ${htmlFilename} to git`);
               } catch (htmlError) {
@@ -8053,7 +7626,7 @@ ${res.uploads && res.uploads.length > 0 ?
           } else if (!hasProtocolText) {
             console.log('[ISA Gen] Empty protocol body - skipping datamap generation:', assayId);
           } else {
-            const llmFailReason = window.Elab2ArcLLM?.getLastLLMError?.() || 'unknown reason';
+            const llmFailReason = extractionRes.failReason || 'unknown reason';
             console.warn('[ISA Gen] LLM extraction returned no data:', llmFailReason);
             updateInfo(`⚠️ LLM extraction failed (${llmFailReason}), using default structure for: <b>${assayId}</b>`, baseProgress + 0.5);
           }
@@ -8083,20 +7656,18 @@ ${res.uploads && res.uploads.length > 0 ?
 
         updateInfo(`📝 Generating ISA ${isaType} file for: <b>${assayIdentifier}</b>`, baseProgress + 0.6);
 
-        const targetIsaRelPath = toRepoRelPath(gitRoot, `${baseAssayPath}/${isStudy ? 'isa.study.xlsx' : 'isa.assay.xlsx'}`);
+        const isaFileName = isStudy ? 'isa.study.xlsx' : 'isa.assay.xlsx';
+        const targetIsaRelPath = toRepoRelPath(gitRoot, `${baseAssayPath}/${isaFileName}`);
         isaRelPath = targetIsaRelPath;
-        let prevIsaHeadBytes = await readHeadFileBytes(gitRoot, targetIsaRelPath);
-        isaBaselinePath = targetIsaRelPath;
-        if (!prevIsaHeadBytes && prevSyncRecord && prevSyncRecord.target) {
-          const oldIsaRel = toRepoRelPath(gitRoot, `${prevSyncRecord.target}/${isStudy ? 'isa.study.xlsx' : 'isa.assay.xlsx'}`);
-          if (oldIsaRel && oldIsaRel !== targetIsaRelPath) {
-            const oldBytes = await readHeadFileBytes(gitRoot, oldIsaRel);
-            if (oldBytes) {
-              prevIsaHeadBytes = oldBytes;
-              isaBaselinePath = oldIsaRel;
-            }
-          }
-        }
+        const isaBaseline = await window.Elab2ArcFsService.resolveHeadBaseline({
+          fs,
+          git,
+          gitRoot,
+          targetRelPath: targetIsaRelPath,
+          prevSyncRecord,
+          fallbackRelPath: prevSyncRecord && prevSyncRecord.target ? `${prevSyncRecord.target}/${isaFileName}` : ''
+        });
+        isaBaselinePath = isaBaseline.baselinePath;
 
         let isaFilePath;
         if (isStudy) {
@@ -8124,26 +7695,25 @@ ${res.uploads && res.uploads.length > 0 ?
 
         if (isaFilePath) {
           currIsaSnapshot = await extractIsaSnapshotSafe(isaFilePath, null, isaType);
-          if (prevIsaHeadBytes && currIsaSnapshot && window.Elab2ArcSync) {
-            const prevIsaSnap = await extractIsaSnapshotSafe(null, prevIsaHeadBytes, isaType);
-            if (prevIsaSnap) {
-              isaDiff = Elab2ArcSync.diffIsa(prevIsaSnap, currIsaSnapshot);
-              if (!isaDiff.changed) {
-                isaStatus = 'unchanged';
-                if (isaBaselinePath === targetIsaRelPath) {
-                  fs.writeFileSync(isaFilePath, prevIsaHeadBytes);
-                }
-                console.log(`[ISA Diff] ${targetIsaRelPath} unchanged vs. HEAD — skipped binary rewrite`);
-              } else {
-                isaStatus = 'modified';
-                console.log(`[ISA Diff] ${targetIsaRelPath}: ${isaDiff.summary}`);
-              }
-            }
-          } else if (currIsaSnapshot) {
-            isaStatus = 'new';
+          const isaClassified = await window.Elab2ArcFsService.classifyAndReconcileIsaAgainstHead({
+            fs,
+            isaFilePath,
+            targetRelPath: targetIsaRelPath,
+            baseline: isaBaseline,
+            currSnapshot: currIsaSnapshot,
+            extractPrevSnapshot: (bytes) => extractIsaSnapshotSafe(null, bytes, isaType),
+            diffIsa: window.Elab2ArcSync && window.Elab2ArcSync.diffIsa
+          });
+          isaStatus = isaClassified.status;
+          isaDiff = isaClassified.diff;
+          isaBaselinePath = isaClassified.baselinePath;
+          if (isaClassified.restoredHeadBytes) {
+            console.log(`[ISA Diff] ${targetIsaRelPath} unchanged vs. HEAD — skipped binary rewrite`);
+          } else if (isaStatus === 'modified' && isaDiff) {
+            console.log(`[ISA Diff] ${targetIsaRelPath}: ${isaDiff.summary}`);
           }
           // Add ISA file to git
-          const relativeIsaPath = isaFilePath.replace(gitRoot, '');
+          const relativeIsaPath = toRepoRelPath(gitRoot, isaFilePath);
           try {
             await git.add({ fs, dir: gitRoot, filepath: relativeIsaPath });
             console.log(`[ISA Gen] Added to git: ${relativeIsaPath}`);
@@ -8217,9 +7787,9 @@ ${res.uploads && res.uploads.length > 0 ?
           let llmModel = null;
           let llmModelUsed = null;
 
-          if (datamapSwitch && datamapSwitch.checked) {
+          if (llmConfig.enabled) {
             promptData = window.getCustomPromptSections ? window.getCustomPromptSections() : null;
-            llmModel = window.Elab2ArcLLM?.getSelectedModel ? window.Elab2ArcLLM.getSelectedModel() : 'unknown';
+            llmModel = llmConfig.modelRequested || (window.Elab2ArcLLM?.getSelectedModel ? window.Elab2ArcLLM.getSelectedModel() : 'unknown');
             llmModelUsed = window.Elab2ArcLLM?.lastUsedModel || llmModel;
           }
 
@@ -8238,7 +7808,7 @@ ${res.uploads && res.uploads.length > 0 ?
               instance: params.instance,
               type: entryType
             },
-            llmEnabled: datamapSwitch && datamapSwitch.checked,
+            llmEnabled: Boolean(llmConfig.enabled),
             llmModel: llmModel,
             llmModelUsed: llmModelUsed,
             promptSections: promptData,
@@ -8262,7 +7832,7 @@ ${res.uploads && res.uploads.length > 0 ?
             results: {
               status: llmData
                 ? 'success'
-                : (datamapSwitch && datamapSwitch.checked
+                : (llmConfig.enabled
                     ? (hasProtocolText ? 'failed' : 'skipped_empty')
                     : 'llm_disabled'),
               samplesExtracted: llmData?.samples?.length || 0,
@@ -8351,8 +7921,8 @@ ${res.uploads && res.uploads.length > 0 ?
       // ========== END METADATA TRACKING ==========
 
       // Build specific file URL for this entry's protocol file
-      const relativeAssayPath = baseAssayPath.replace(gitRoot, "").replace(/^\//, "");
-      const protocolFileNameForUrl = (datamapSwitch && datamapSwitch.checked && llmData)
+      const relativeAssayPath = toRepoRelPath(gitRoot, baseAssayPath);
+      const protocolFileNameForUrl = (llmConfig.enabled && llmData)
         ? protocolFilename.replace('.md', '.json')
         : protocolFilename;
       const specificFileUrl = buildRepoFileUrl(gitName, mainOrMaster, `${relativeAssayPath}/protocols/${protocolFileNameForUrl}`);
@@ -9022,21 +8592,15 @@ ${res.uploads && res.uploads.length > 0 ?
 
     // Path, ARCtrl contract, and direct ISA-JSON utilities delegate to pure Elab2ArcFsService
     function normalizePathSeparators(str) {
-      return window.Elab2ArcFsService
-        ? window.Elab2ArcFsService.normalizePathSeparators(str)
-        : String(str || '').replace(/\\/g, '/').replace(/([^/])\/+/g, '$1/');
+      return window.Elab2ArcFsService.normalizePathSeparators(str);
     }
 
     function memfsPathDirname(filePath) {
-      return window.Elab2ArcFsService
-        ? window.Elab2ArcFsService.memfsPathDirname(filePath)
-        : String(filePath || '').split('/').slice(0, -1).join('/') || '.';
+      return window.Elab2ArcFsService.memfsPathDirname(filePath);
     }
 
     function memfsPathJoin(...segments) {
-      return window.Elab2ArcFsService
-        ? window.Elab2ArcFsService.memfsPathJoin(...segments)
-        : segments.filter(s => s != null && s !== '').map(s => String(s).replace(/^\/+/, '')).join('/') || '.';
+      return window.Elab2ArcFsService.memfsPathJoin(...segments);
     }
 
     window.normalizePathSeparators = normalizePathSeparators;

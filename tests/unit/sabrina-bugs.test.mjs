@@ -346,9 +346,11 @@ test('Bug 3: ARC slug/description sanitization & boolean GitLab payload prevent 
   assert.ok(desc.includes('My-ARC-2026'));
 
   // Verify GitLab POST payload uses real booleans (not string 'true') and mutating POSTs are not replayed on 4xx
+  const httpProxySrc = fs.readFileSync(path.join(JS_DIR, 'modules', 'http-proxy-service.js'), 'utf8');
   assert.match(coreSrc, /initialize_with_readme:\s*true/);
   assert.match(coreSrc, /lfs_enabled:\s*true/);
-  assert.match(coreSrc, /if \(isMutating && response\.status >= 400\)/);
+  assert.match(coreSrc, /Elab2ArcHttpProxy/);
+  assert.match(httpProxySrc, /if \(isMutating && response\.status >= 400\)/);
 });
 
 // ============================================================================
@@ -574,11 +576,14 @@ test('Bug 6: filterOntologySuggestions keeps relevant valid terms and drops nois
 // ============================================================================
 test('Bug 7: all-skipped conversion emits clear 100% completion message and increments progress before updateInfo', () => {
   const coreSrc = fs.readFileSync(path.join(JS_DIR, 'elab2arc-core20260504.js'), 'utf8');
+  const convRunnerSrc = fs.readFileSync(path.join(JS_DIR, 'modules', 'conversion-batch-runner.js'), 'utf8');
   const snippet = extractCoreHelperBlock(coreSrc);
   const sandbox = { console, Event, CustomEvent: Event };
   sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
   sandbox.document = { getElementById: () => null, querySelectorAll: () => [] };
   vm.createContext(sandbox);
+  vm.runInContext(convRunnerSrc, sandbox);
   vm.runInContext(snippet, sandbox);
 
   const { formatConversionCompletionMessage } = sandbox.Elab2ArcCoreHelpers;
@@ -595,8 +600,7 @@ test('Bug 7: all-skipped conversion emits clear 100% completion message and incr
     'Done. 2 entries converted, 1 unchanged entry skipped.'
   );
 
-  // Verify completedEntries++ occurs BEFORE updateInfo on skipped experiment/resource
-  assert.match(coreSrc, /skippedUnchanged\.push\(`experiment \$\{expId\}`\);\s*completedEntries\+\+;\s*updateInfo\(/);
-  assert.match(coreSrc, /skippedUnchanged\.push\(`resource \$\{expId\}`\);\s*completedEntries\+\+;\s*updateInfo\(/);
+  // Verify completedEntries++ occurs BEFORE updateInfo in the unified experiment/resource batch loop
+  assert.match(coreSrc, /skippedUnchanged\.push\(`\$\{entryType\} \$\{entryId\}`\);\s*completedEntries\+\+;\s*updateInfo\(/);
   assert.match(coreSrc, /updateInfo\(`✓ \$\{completionMessage\}`, 100, successLinks\)/);
 });

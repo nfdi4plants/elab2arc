@@ -43,6 +43,7 @@ function loadApp() {
   console.info = () => {};
   console.warn = () => {};
   try {
+    window.eval(fs.readFileSync(path.join(APP_JS, 'modules', 'http-proxy-service.js'), 'utf8'));
     window.eval(fs.readFileSync(path.join(APP_JS, 'elab2arc-core20260504.js'), 'utf8'));
   } finally {
     Object.assign(console, quiet);

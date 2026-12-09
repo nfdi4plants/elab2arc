@@ -1,0 +1,439 @@
+// @ts-check
+/**
+ * Pure DOM-free Entry LLM / Agentic / Edge-OCR Extraction Runner (Phase 5).
+ *
+ * Centralizes per-entry AI protocol extraction inside `processExperiment`:
+ * - Preview-cache provider/model/aiMode validation (`doesPreviewCacheMatch`)
+ * - Auto vs. Agentic vs. One-Shot mode routing (`selectExtractionMode`)
+ * - Attachment PDF/Image Edge OCR enrichment
+ * - DMP guidance resolution (memfs ARC DMP or pending launch fragment)
+ * - Steering + AbortSignal cancellation across every async stage
+ * - Guaranteed `onBeforeLlm` / `onAfterLlm` lifecycle bracketing
+ *
+ * Strict invariants:
+ * - Zero `document.*` / `localStorage` access
+ * - Never embeds credentials in logs or traces (forwards `extraSecrets` for redaction)
+ * - 100% Node-testable without a browser
+ */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) {
+    module.exports = api;
+  }
+  if (root) {
+    // @ts-ignore - attaches global namespace in browser 0-build mode
+    root.Elab2ArcEntryExtraction = api;
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this), function () {
+  'use strict';
+
+  /**
+   * @typedef {Object} LlmExecutionConfig
+   * @property {boolean} enabled
+   * @property {string} [provider]
+   * @property {string} [modelRequested]
+   * @property {string} [aiMode]
+   * @property {{ aiMode?: string, explicitAgentOn?: boolean, explicitOneShotOff?: boolean }} [aiFlags]
+   */
+
+  /**
+   * @typedef {Object} EntryExtractionResult
+   * @property {'disabled' | 'cached' | 'empty' | 'extracted' | 'failed'} status
+   * @property {'none' | 'cached' | 'agentic' | 'oneshot'} mode
+   * @property {any} llmData
+   * @property {any} agentReport
+   * @property {any} agentTrace
+   * @property {string} failReason
+   * @property {number} ocrCharsAdded
+   * @property {any} autoAgentInfo
+   */
+
+  /**
+   * Create a canonical user-abort Error matching core's AbortError contract.
+   * @param {string} [message]
+   * @returns {Error & { isUserAbort: boolean }}
+   */
+  function makeAbortError(message = 'Stopped by user') {
+    const err = /** @type {Error & { isUserAbort: boolean }} */ (new Error(message));
+    err.name = 'AbortError';
+    err.isUserAbort = true;
+    return err;
+  }
+
+  /**
+   * Fail-closed check verifying whether a cached pre-conversion preview matches
+   * the active LLM provider, model, and aiMode.
+   * @param {any} cached
+   * @param {LlmExecutionConfig | null | undefined} llmConfig
+   * @returns {boolean}
+   */
+  function doesPreviewCacheMatch(cached, llmConfig) {
+    if (!cached || !cached.llmData || !llmConfig || !llmConfig.enabled) return false;
+    if (!cached.provider || !cached.model) return false;
+    if (cached.provider !== llmConfig.provider) return false;
+    if (String(cached.model).toLowerCase() !== String(llmConfig.modelRequested || '').toLowerCase()) return false;
+    if (cached.aiMode && llmConfig.aiMode && cached.aiMode !== llmConfig.aiMode) return false;
+    return true;
+  }
+
+  /**
+   * Resolve whether to run agentic tool-use extraction or one-shot extraction.
+   * @param {Object} opts
+   * @param {boolean} opts.agentAvailable
+   * @param {boolean} [opts.explicitAgentOn=false]
+   * @param {boolean} [opts.explicitOneShotOff=false]
+   * @param {string} [opts.protocolText='']
+   * @param {((text: string) => { recommended?: boolean, summary?: string } | null) | null} [opts.shouldAutoUseAgentic]
+   * @returns {{ mode: 'agentic' | 'oneshot', autoAgentInfo: { recommended?: boolean, summary?: string } | null }}
+   */
+  function selectExtractionMode(opts) {
+    const {
+      agentAvailable,
+      explicitAgentOn = false,
+      explicitOneShotOff = false,
+      protocolText = '',
+      shouldAutoUseAgentic = null
+    } = opts || {};
+
+    let autoAgentInfo = null;
+    if (agentAvailable && !explicitAgentOn && !explicitOneShotOff && typeof shouldAutoUseAgentic === 'function') {
+      const check = shouldAutoUseAgentic(protocolText);
+      if (check && check.recommended) {
+        autoAgentInfo = check;
+      }
+    }
+    const mode = (agentAvailable && (explicitAgentOn || autoAgentInfo)) ? 'agentic' : 'oneshot';
+    return { mode, autoAgentInfo };
+  }
+
+  /**
+   * Run full entry AI extraction (preview cache check -> Edge OCR -> agentic/oneshot + grounding).
+   * @param {Object} opts
+   * @param {LlmExecutionConfig} opts.llmConfig
+   * @param {string} opts.markdown
+   * @param {string} opts.assayId
+   * @param {string | number} opts.elabid
+   * @param {string} opts.entryType
+   * @param {{ protocolFilename: string, protocolPath: string, assayId: string }} opts.protocolMetadata
+   * @param {string} opts.gitRoot
+   * @param {string} opts.datasetPath
+   * @param {number} [opts.baseProgress=0]
+   * @param {any} [opts.cachedPreview=null]
+   * @param {any} [opts.fs=null]
+   * @param {any} [opts.edgeOcr=null]
+   * @param {any} [opts.agent=null]
+   * @param {any} [opts.llm=null]
+   * @param {any} [opts.dmpBridge=null]
+   * @param {any} [opts.pendingLaunchDmp=null]
+   * @param {AbortSignal | null} [opts.signal=null]
+   * @param {() => Error} [opts.createAbortError]
+   * @param {(linkedId: string | number, linkedType: string) => Promise<{ title: string, body: string }>} [opts.fetchLinkedEntry]
+   * @param {string[]} [opts.extraSecrets]
+   * @param {(msg: string, pct?: number) => void} [opts.onInfo]
+   * @param {(msg: string, level?: string) => void} [opts.onToast]
+   * @param {() => void} [opts.onBeforeLlm]
+   * @param {() => void} [opts.onAfterLlm]
+   * @param {(ctx: { steering: any }) => void} [opts.onAgentStart]
+   * @param {() => void} [opts.onAgentEnd]
+   * @param {(ev: any) => void} [opts.onAgentEvent]
+   * @returns {Promise<EntryExtractionResult>}
+   */
+  async function runEntryExtraction(opts) {
+    const {
+      llmConfig,
+      markdown = '',
+      assayId = '',
+      protocolMetadata,
+      gitRoot = '',
+      datasetPath = '',
+      baseProgress = 0,
+      cachedPreview = null,
+      fs = null,
+      edgeOcr = null,
+      agent = null,
+      llm = null,
+      dmpBridge = null,
+      pendingLaunchDmp = null,
+      signal = null,
+      createAbortError = makeAbortError,
+      fetchLinkedEntry = null,
+      extraSecrets = [],
+      onInfo = null,
+      onToast = null,
+      onBeforeLlm = null,
+      onAfterLlm = null,
+      onAgentStart = null,
+      onAgentEnd = null,
+      onAgentEvent = null
+    } = opts || {};
+
+    const emitInfo = (/** @type {string} */ msg, /** @type {number | undefined} */ pct) => {
+      if (typeof onInfo === 'function') onInfo(msg, pct);
+    };
+    const emitToast = (/** @type {string} */ msg, /** @type {string} */ level = 'info') => {
+      if (typeof onToast === 'function') {
+        try { onToast(msg, level); } catch (_) {}
+      }
+    };
+    const checkAborted = (/** @type {string} */ reason = 'Stopped by user') => {
+      if (signal && signal.aborted) {
+        throw createAbortError(reason);
+      }
+    };
+
+    if (!llmConfig || !llmConfig.enabled) {
+      return {
+        status: 'disabled',
+        mode: 'none',
+        llmData: null,
+        agentReport: null,
+        agentTrace: null,
+        failReason: '',
+        ocrCharsAdded: 0,
+        autoAgentInfo: null
+      };
+    }
+
+    if (doesPreviewCacheMatch(cachedPreview, llmConfig)) {
+      const clonedData = JSON.parse(JSON.stringify(cachedPreview.llmData));
+      emitInfo(`♻️ Reusing cached LLM analysis for: <b>${assayId}</b>`, baseProgress + 0.3);
+      return {
+        status: 'cached',
+        mode: 'cached',
+        llmData: clonedData,
+        agentReport: null,
+        agentTrace: null,
+        failReason: '',
+        ocrCharsAdded: 0,
+        autoAgentInfo: null
+      };
+    }
+
+    if (!markdown || !String(markdown).trim()) {
+      emitInfo(`ℹ️ Skipped AI extraction (empty protocol body) for: <b>${assayId}</b>`, baseProgress + 0.5);
+      return {
+        status: 'empty',
+        mode: 'none',
+        llmData: null,
+        agentReport: null,
+        agentTrace: null,
+        failReason: '',
+        ocrCharsAdded: 0,
+        autoAgentInfo: null
+      };
+    }
+
+    checkAborted();
+    emitInfo(`🤖 Analyzing protocol with AI for: <b>${assayId}</b>`, baseProgress + 0.3);
+
+    if (llm && typeof llm.clearLLMStream === 'function') {
+      llm.clearLLMStream();
+    }
+    if (typeof onBeforeLlm === 'function') {
+      onBeforeLlm();
+    }
+
+    let llmData = null;
+    let agentReport = null;
+    let agentTrace = null;
+    let ocrCharsAdded = 0;
+    /** @type {'agentic' | 'oneshot'} */
+    let mode = 'oneshot';
+    let autoAgentInfo = null;
+
+    try {
+      // 1. Edge PDF & image OCR context enrichment
+      let protocolTextForLlm = markdown;
+      try {
+        if (
+          edgeOcr &&
+          typeof edgeOcr.extractContextFromAttachments === 'function' &&
+          typeof edgeOcr.isOcrCandidate === 'function' &&
+          fs &&
+          datasetPath &&
+          fs.existsSync(datasetPath)
+        ) {
+          const dsFiles = fs.readdirSync(datasetPath)
+            .filter((/** @type {string} */ fname) => edgeOcr.isOcrCandidate(fname))
+            .map((/** @type {string} */ fname) => ({
+              name: fname,
+              path: `${datasetPath}/${fname}`,
+              getData: async () => fs.readFileSync(`${datasetPath}/${fname}`)
+            }));
+          if (dsFiles.length > 0) {
+            emitInfo(`🔎 Running edge PDF/OCR on ${dsFiles.length} attachment(s) for: <b>${assayId}</b>`, baseProgress + 0.32);
+            const ocrRes = await edgeOcr.extractContextFromAttachments(dsFiles);
+            checkAborted();
+            if (ocrRes && ocrRes.text) {
+              protocolTextForLlm = `${markdown}\n\n${ocrRes.text}`;
+              ocrCharsAdded = ocrRes.text.length;
+              console.log(`[EdgeOCR] Added ${ocrRes.text.length} chars from ${ocrRes.items.length} attachment(s) to LLM context`);
+            }
+          }
+        }
+      } catch (ocrErr) {
+        if (/** @type {any} */ (ocrErr)?.isUserAbort || (signal && signal.aborted)) throw ocrErr;
+        const msg = ocrErr instanceof Error ? ocrErr.message : String(ocrErr);
+        console.warn('[EdgeOCR] Attachment OCR skipped:', msg);
+      }
+
+      // 2. Mode selection (agentic vs oneshot)
+      const agentAvailable = Boolean(agent && typeof agent.runExtractionAgent === 'function');
+      const selection = selectExtractionMode({
+        agentAvailable,
+        explicitAgentOn: Boolean(llmConfig.aiFlags && llmConfig.aiFlags.explicitAgentOn),
+        explicitOneShotOff: Boolean(llmConfig.aiFlags && llmConfig.aiFlags.explicitOneShotOff),
+        protocolText: protocolTextForLlm,
+        shouldAutoUseAgentic: agentAvailable && typeof agent.shouldAutoUseAgentic === 'function'
+          ? (t) => agent.shouldAutoUseAgentic(t)
+          : null
+      });
+      mode = selection.mode;
+      autoAgentInfo = selection.autoAgentInfo;
+
+      if (mode === 'agentic' && agent) {
+        if (autoAgentInfo) {
+          const noticeText = `Auto-enabling Agentic Mode for ${assayId} (${autoAgentInfo.summary}) — using SwateDB/OLS4 grounding & live ISA workspace. Toggle Agentic Mode off to force One-Shot.`;
+          emitInfo(
+            `🤖 <b>Auto-enabling Agentic Mode</b> for <b>${assayId}</b> (${autoAgentInfo.summary}) — using SwateDB/OLS4 grounding &amp; live ISA workspace. <span class="text-muted">(Toggle Agentic Mode off to force One-Shot.)</span>`,
+            baseProgress + 0.34
+          );
+          emitToast(noticeText, 'info');
+        }
+        emitInfo(`🧠 Running agentic tool_use extraction (SwateDB/OLS4 + ISA check) for: <b>${assayId}</b>`, baseProgress + 0.35);
+
+        // Resolve optional DMP guidance (ARC memfs first, then pending launch fragment)
+        let dmpGuidance = null;
+        try {
+          if (dmpBridge && typeof dmpBridge.readArcDmpFromMemfs === 'function') {
+            const dmpInfo = dmpBridge.readArcDmpFromMemfs({ fsImpl: fs, repoRoot: gitRoot });
+            if (dmpInfo && dmpInfo.found && dmpInfo.guidance) {
+              dmpGuidance = dmpInfo.guidance;
+              console.log(`[DMP] Injecting DMP guidance from ${dmpInfo.path}:`, dmpGuidance.activeStandards);
+            } else if (pendingLaunchDmp && typeof dmpBridge.extractDmpGuidanceForAgent === 'function') {
+              dmpGuidance = dmpBridge.extractDmpGuidanceForAgent(pendingLaunchDmp);
+              if (dmpGuidance) {
+                console.log('[DMP] Injecting DMP guidance from launch #dmp fragment:', dmpGuidance.activeStandards);
+              }
+            }
+          }
+        } catch (dmpErr) {
+          const msg = dmpErr instanceof Error ? dmpErr.message : String(dmpErr);
+          console.warn('[DMP] Failed to read ARC DMP guidance:', msg);
+        }
+
+        const steering = typeof agent.createSteeringController === 'function'
+          ? agent.createSteeringController()
+          : null;
+
+        if (typeof onAgentStart === 'function') {
+          onAgentStart({ steering });
+        }
+
+        checkAborted();
+        const onBatchAbortStopSteering = () => {
+          try { if (steering && typeof steering.stop === 'function') steering.stop(); } catch (_) {}
+        };
+        if (signal && steering) {
+          signal.addEventListener('abort', onBatchAbortStopSteering, { once: true });
+        }
+
+        let agentRes;
+        try {
+          agentRes = await agent.runExtractionAgent({
+            protocolText: protocolTextForLlm,
+            metadata: protocolMetadata,
+            dmpGuidance,
+            steering,
+            signal,
+            onEvent: (/** @type {any} */ ev) => {
+              if (typeof onAgentEvent === 'function') onAgentEvent(ev);
+              if (dmpBridge && typeof dmpBridge.recordLiveAgentEvent === 'function') {
+                dmpBridge.recordLiveAgentEvent(ev);
+              }
+            },
+            context: typeof fetchLinkedEntry === 'function' ? { fetchLinkedEntry } : undefined,
+            extraSecrets
+          });
+        } finally {
+          if (signal && steering) {
+            signal.removeEventListener('abort', onBatchAbortStopSteering);
+          }
+          if (typeof onAgentEnd === 'function') {
+            onAgentEnd();
+          }
+        }
+
+        if ((signal && signal.aborted) || (agentRes && agentRes.report && agentRes.report.aborted)) {
+          throw createAbortError('Stopped by user');
+        }
+
+        llmData = agentRes ? agentRes.llmData : null;
+        agentReport = agentRes ? agentRes.report : null;
+
+        if (agentReport && agentReport.completedFromCachedDraft && llmData) {
+          const savedNotice = `Saved last valid agent draft for ${assayId} (turn limit reached — nothing lost). You can re-run to continue refining it.`;
+          emitInfo(
+            `💾 <b>Saved last valid agent draft</b> for <b>${assayId}</b> (turn limit reached — nothing lost; re-run anytime to continue refining).`,
+            baseProgress + 0.39
+          );
+          emitToast(savedNotice, 'info');
+        }
+        if (agentReport && typeof agent.compactAgentTrace === 'function') {
+          agentTrace = agent.compactAgentTrace(agentReport, extraSecrets);
+        }
+      } else {
+        checkAborted();
+        if (llm && typeof llm.callTogetherAI === 'function') {
+          llmData = await llm.callTogetherAI(protocolTextForLlm, false, protocolMetadata, { signal });
+        }
+        checkAborted();
+        if (llmData && agent && typeof agent.verifyAndGroundDraftOntologies === 'function') {
+          try {
+            await agent.verifyAndGroundDraftOntologies(llmData);
+          } catch (groundErr) {
+            if (/** @type {any} */ (groundErr)?.isUserAbort || (signal && signal.aborted)) throw groundErr;
+            const msg = groundErr instanceof Error ? groundErr.message : String(groundErr);
+            console.warn('[ISA Gen] Post-oneshot ontology grounding skipped:', msg);
+          }
+        }
+        checkAborted();
+      }
+    } finally {
+      if (typeof onAfterLlm === 'function') {
+        onAfterLlm();
+      }
+    }
+
+    if (llmData) {
+      return {
+        status: 'extracted',
+        mode,
+        llmData,
+        agentReport,
+        agentTrace,
+        failReason: '',
+        ocrCharsAdded,
+        autoAgentInfo
+      };
+    }
+
+    const failReason = (llm && typeof llm.getLastLLMError === 'function' && llm.getLastLLMError()) || 'unknown reason';
+    return {
+      status: 'failed',
+      mode,
+      llmData: null,
+      agentReport,
+      agentTrace,
+      failReason,
+      ocrCharsAdded,
+      autoAgentInfo
+    };
+  }
+
+  return {
+    doesPreviewCacheMatch,
+    selectExtractionMode,
+    runEntryExtraction
+  };
+});

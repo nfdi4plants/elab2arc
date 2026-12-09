@@ -1,5 +1,5 @@
 {
-  "assetVersion": "20261209h",
+  "assetVersion": "20261209i",
   "layers": {
     "store": [
       "js/vendor/zustand-vanilla.js",
@@ -22,7 +22,9 @@
       "js/modules/git-commit-push-service.js",
       "js/modules/arc-sync-runner.js",
       "js/modules/conversion-batch-runner.js",
-      "js/modules/arc-fs-export-service.js"
+      "js/modules/arc-fs-export-service.js",
+      "js/modules/entry-extraction-runner.js",
+      "js/modules/http-proxy-service.js"
     ],
     "adapters": [
       "js/modules/eln-adapter-20261201.js",

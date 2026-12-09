@@ -47,6 +47,7 @@ function makeSelectionDom() {
   w.fillElabTable = async () => {};
 
   const storeSrc = fs.readFileSync(path.resolve(__dirname, '..', '..', 'js', 'modules', 'selection-store.js'), 'utf8');
+  const tablesSrc = fs.readFileSync(path.resolve(__dirname, '..', '..', 'js', 'modules', 'ui-tables.js'), 'utf8');
   const listSyncCode = extractFunction(CORE_SRC, 'function elabListSync(newList)', 'window.updateelabList =');
   const helpersCode = extractFunction(CORE_SRC, 'const textToElabid = (text) =>', 'window.elabPreview =');
   const addIdCode = extractFunction(CORE_SRC, 'function addidToText(ele)', 'window.fillElabTable =');
@@ -54,6 +55,7 @@ function makeSelectionDom() {
 
   w.eval(`
     ${storeSrc}
+    ${tablesSrc}
     ${helpersCode}
     ${listSyncCode}
     ${addIdCode}

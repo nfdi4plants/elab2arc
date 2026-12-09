@@ -11,6 +11,8 @@ export const getGitCommitPush = () => g.Elab2ArcGitCommitPush;
 export const getSyncRunner = () => g.Elab2ArcSyncRunner;
 export const getConversionRunner = () => g.Elab2ArcConversionRunner;
 export const getFsService = () => g.Elab2ArcFsService;
+export const getEntryExtraction = () => g.Elab2ArcEntryExtraction;
+export const getHttpProxy = () => g.Elab2ArcHttpProxy;
 export const getSyncEngine = () => g.Elab2ArcSync;
 export const getTablesPresenter = () => g.Elab2ArcTables;
 
@@ -23,6 +25,8 @@ export default {
   getSyncRunner,
   getConversionRunner,
   getFsService,
+  getEntryExtraction,
+  getHttpProxy,
   getSyncEngine,
   getTablesPresenter
 };

@@ -49,7 +49,10 @@ test('Static gate: every <script src="./js/modules/..."> and ./js/vendor/... in 
   assert.ok(CORE_SRC.includes('Elab2ArcGitCommitPush'), 'Core must delegate Git staging/commit/push/ZIP to Elab2ArcGitCommitPush');
   assert.ok(CORE_SRC.includes('Elab2ArcSyncRunner'), 'Core must delegate sync-check orchestration to Elab2ArcSyncRunner');
   assert.ok(CORE_SRC.includes('Elab2ArcConversionRunner'), 'Core must delegate batch completion/cache reconciliation to Elab2ArcConversionRunner');
-  assert.ok(CORE_SRC.includes('Elab2ArcFsService'), 'Core must delegate ARCtrl FS/path/ISA-JSON helpers to Elab2ArcFsService');
+  assert.ok(CORE_SRC.includes('Elab2ArcFsService'), 'Core must delegate ARCtrl FS/path/ISA-JSON/HEAD-baseline helpers to Elab2ArcFsService');
+  assert.ok(CORE_SRC.includes('Elab2ArcFsService.resolveHeadBaseline'), 'Core must delegate HEAD baseline lookups to Elab2ArcFsService.resolveHeadBaseline');
+  assert.ok(CORE_SRC.includes('Elab2ArcEntryExtraction'), 'Core must delegate entry LLM/agent/OCR extraction to Elab2ArcEntryExtraction');
+  assert.ok(CORE_SRC.includes('Elab2ArcHttpProxy'), 'Core must delegate HTTP/Git proxy fallback to Elab2ArcHttpProxy');
 });
 
 test('Static gate: pure domain services (Phase 1+) contain zero document.* or localStorage calls', () => {
@@ -59,7 +62,9 @@ test('Static gate: pure domain services (Phase 1+) contain zero document.* or lo
     'git-commit-push-service.js',
     'arc-sync-runner.js',
     'conversion-batch-runner.js',
-    'arc-fs-export-service.js'
+    'arc-fs-export-service.js',
+    'entry-extraction-runner.js',
+    'http-proxy-service.js'
   ];
   for (const f of pureDomainMods) {
     const src = fs.readFileSync(path.join(MODULES_DIR, f), 'utf8')

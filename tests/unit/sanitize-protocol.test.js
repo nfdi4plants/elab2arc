@@ -55,6 +55,7 @@ globalThis.DOMPurify = createDOMPurify(dom.window);
 
 const realLog = console.log, realInfo = console.info, realWarn = console.warn, realError = console.error;
 console.log = () => {}; console.info = () => {}; console.warn = () => {}; console.error = () => {};
+vm.runInThisContext(fs.readFileSync(path.join(APP_JS, 'modules', 'http-proxy-service.js'), 'utf8'));
 vm.runInThisContext(fs.readFileSync(path.join(APP_JS, 'elab2arc-core20260504.js'), 'utf8'));
 console.log = realLog; console.info = realInfo; console.warn = realWarn; console.error = realError;
 

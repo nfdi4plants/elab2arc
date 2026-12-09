@@ -486,10 +486,219 @@
     return migrated;
   }
 
+  /**
+   * Convert an absolute or `gitRoot`-prefixed path into a clean repo-relative POSIX path.
+   * Never returns a leading `/` or `./`.
+   * @param {string} gitRoot
+   * @param {string} filePath
+   * @returns {string}
+   */
+  function toRepoRelPath(gitRoot, filePath) {
+    const rootPrefix = normalizePathSeparators(String(gitRoot || '')).replace(/^\.\//, '').replace(/^\/+|\/+$/g, '');
+    let rel = normalizePathSeparators(String(filePath || '')).replace(/^\.\//, '').replace(/^\/+/, '');
+    if (rootPrefix && (rel === rootPrefix || rel.startsWith(`${rootPrefix}/`))) {
+      rel = rel.slice(rootPrefix.length);
+    }
+    return rel.replace(/^\/+/, '').replace(/^\.\//, '').replace(/\/{2,}/g, '/');
+  }
+
+  /**
+   * Read raw blob bytes for `relativePath` at Git `HEAD`, or `null` if absent / empty repo.
+   * @param {Object} opts
+   * @param {any} opts.fs
+   * @param {any} opts.git
+   * @param {string} opts.gitRoot
+   * @param {string} opts.relativePath
+   * @returns {Promise<Uint8Array | null>}
+   */
+  async function readHeadFileBytes({ fs, git, gitRoot, relativePath }) {
+    try {
+      const cleanRel = toRepoRelPath(gitRoot, relativePath);
+      if (!cleanRel || !fs || !git) return null;
+      const oid = await git.resolveRef({ fs, dir: gitRoot, ref: 'HEAD' });
+      const { blob } = await git.readBlob({ fs, dir: gitRoot, oid, filepath: cleanRel });
+      return blob || null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /**
+   * Unified HEAD baseline resolver for `.md`, `.elab2arc.json`, and `isa.*.xlsx`.
+   * Checks `targetRelPath` at HEAD first; on miss (e.g. title rename or folder retarget),
+   * falls back cleanly to `prevSyncRecord.target` via `fallbackRelPath` or `fallbackSubdir` + `fallbackPattern`.
+   * @param {Object} opts
+   * @param {any} opts.fs
+   * @param {any} opts.git
+   * @param {string} opts.gitRoot
+   * @param {string} opts.targetRelPath
+   * @param {{ target?: string } | null} [opts.prevSyncRecord]
+   * @param {string} [opts.fallbackRelPath]
+   * @param {string} [opts.fallbackSubdir]
+   * @param {RegExp} [opts.fallbackPattern]
+   * @returns {Promise<{ bytes: Uint8Array | null, baselinePath: string, renamed: boolean }>}
+   */
+  async function resolveHeadBaseline(opts) {
+    const {
+      fs,
+      git,
+      gitRoot,
+      targetRelPath,
+      prevSyncRecord = null,
+      fallbackRelPath = '',
+      fallbackSubdir = '',
+      fallbackPattern = null
+    } = opts || {};
+
+    const cleanTarget = toRepoRelPath(gitRoot, targetRelPath);
+    if (!cleanTarget) return { bytes: null, baselinePath: '', renamed: false };
+
+    const directBytes = await readHeadFileBytes({ fs, git, gitRoot, relativePath: cleanTarget });
+    if (directBytes) {
+      return { bytes: directBytes, baselinePath: cleanTarget, renamed: false };
+    }
+
+    const prevTarget = prevSyncRecord && prevSyncRecord.target
+      ? normalizePathSeparators(String(prevSyncRecord.target)).replace(/^\/+|\/+$/g, '')
+      : '';
+    if (!prevTarget) {
+      return { bytes: null, baselinePath: cleanTarget, renamed: false };
+    }
+
+    // 1. Exact known path under previous target (e.g. isa.assay.xlsx / isa.study.xlsx / exact filename)
+    if (fallbackRelPath) {
+      const cleanFallback = toRepoRelPath(gitRoot, fallbackRelPath);
+      if (cleanFallback && cleanFallback !== cleanTarget) {
+        const prevBytes = await readHeadFileBytes({ fs, git, gitRoot, relativePath: cleanFallback });
+        if (prevBytes) {
+          return { bytes: prevBytes, baselinePath: cleanFallback, renamed: true };
+        }
+      }
+    }
+
+    // 2. Pattern scan under `prevTarget/<fallbackSubdir>/` (handles title-renamed .md / .elab2arc.json)
+    if (fallbackPattern && git && typeof git.listFiles === 'function') {
+      try {
+        const headFiles = await git.listFiles({ fs, dir: gitRoot, ref: 'HEAD' });
+        const subdir = normalizePathSeparators(String(fallbackSubdir || '')).replace(/^\/+|\/+$/g, '');
+        const prevPrefix = subdir ? `${prevTarget}/${subdir}/` : `${prevTarget}/`;
+        const matchedRel = headFiles.find((/** @type {string} */ f) => f.startsWith(prevPrefix) && fallbackPattern.test(f));
+        if (matchedRel && matchedRel !== cleanTarget) {
+          const prevBytes = await readHeadFileBytes({ fs, git, gitRoot, relativePath: matchedRel });
+          if (prevBytes) {
+            return { bytes: prevBytes, baselinePath: matchedRel, renamed: true };
+          }
+        }
+      } catch (_) {}
+    }
+
+    return { bytes: null, baselinePath: cleanTarget, renamed: false };
+  }
+
+  /**
+   * Classify a UTF-8 text artifact (e.g., protocol `.md`) against its HEAD baseline.
+   * @param {Object} opts
+   * @param {{ bytes: Uint8Array | null, baselinePath: string, renamed: boolean }} opts.baseline
+   * @param {string} opts.nextText
+   * @returns {{ status: 'new' | 'unchanged' | 'modified', baselinePath: string }}
+   */
+  function classifyTextAgainstHead({ baseline, nextText }) {
+    if (!baseline || !baseline.bytes) {
+      return { status: 'new', baselinePath: (baseline && baseline.baselinePath) || '' };
+    }
+    const prevText = new TextDecoder('utf-8').decode(baseline.bytes);
+    return {
+      status: prevText === String(nextText == null ? '' : nextText) ? 'unchanged' : 'modified',
+      baselinePath: baseline.baselinePath
+    };
+  }
+
+  /**
+   * Classify a JSON artifact (e.g., `.elab2arc.json`) against its HEAD baseline using `diffJson`.
+   * @param {Object} opts
+   * @param {{ bytes: Uint8Array | null, baselinePath: string, renamed: boolean }} opts.baseline
+   * @param {any} opts.nextJson
+   * @param {((prevObj: any, nextObj: any) => any[]) | null} [opts.diffJson]
+   * @returns {{ status: 'new' | 'unchanged' | 'modified', diff: any[] | null, baselinePath: string }}
+   */
+  function classifyJsonAgainstHead({ baseline, nextJson, diffJson }) {
+    if (!baseline || !baseline.bytes || typeof diffJson !== 'function') {
+      return { status: 'new', diff: null, baselinePath: (baseline && baseline.baselinePath) || '' };
+    }
+    try {
+      const prevObj = JSON.parse(new TextDecoder('utf-8').decode(baseline.bytes));
+      const diff = diffJson(prevObj, nextJson);
+      return {
+        status: Array.isArray(diff) && diff.length > 0 ? 'modified' : 'unchanged',
+        diff: Array.isArray(diff) ? diff : [],
+        baselinePath: baseline.baselinePath
+      };
+    } catch (_) {
+      return { status: 'new', diff: null, baselinePath: baseline.baselinePath };
+    }
+  }
+
+  /**
+   * Classify a freshly generated ISA workbook against its HEAD baseline and, when
+   * semantically unchanged at the exact same path, restore the original HEAD bytes
+   * to prevent noisy binary re-zip commits.
+   * @param {Object} opts
+   * @param {any} opts.fs
+   * @param {string} opts.isaFilePath
+   * @param {string} opts.targetRelPath
+   * @param {{ bytes: Uint8Array | null, baselinePath: string, renamed: boolean }} opts.baseline
+   * @param {any} opts.currSnapshot
+   * @param {(bytes: Uint8Array) => Promise<any>} opts.extractPrevSnapshot
+   * @param {(prevSnap: any, currSnap: any) => { changed: boolean, summary?: string }} opts.diffIsa
+   * @returns {Promise<{ status: 'none' | 'new' | 'unchanged' | 'modified', diff: any, baselinePath: string, restoredHeadBytes: boolean }>}
+   */
+  async function classifyAndReconcileIsaAgainstHead(opts) {
+    const {
+      fs,
+      isaFilePath,
+      targetRelPath,
+      baseline,
+      currSnapshot,
+      extractPrevSnapshot,
+      diffIsa
+    } = opts || {};
+
+    const baselinePath = (baseline && baseline.baselinePath) || targetRelPath || '';
+    if (!currSnapshot) {
+      return { status: 'none', diff: null, baselinePath, restoredHeadBytes: false };
+    }
+    if (!baseline || !baseline.bytes || typeof extractPrevSnapshot !== 'function' || typeof diffIsa !== 'function') {
+      return { status: 'new', diff: null, baselinePath, restoredHeadBytes: false };
+    }
+
+    const prevSnap = await extractPrevSnapshot(baseline.bytes);
+    if (!prevSnap) {
+      return { status: 'new', diff: null, baselinePath, restoredHeadBytes: false };
+    }
+
+    const diff = diffIsa(prevSnap, currSnapshot);
+    if (!diff.changed) {
+      let restoredHeadBytes = false;
+      if (!baseline.renamed && baselinePath === targetRelPath && fs && isaFilePath) {
+        fs.writeFileSync(isaFilePath, baseline.bytes);
+        restoredHeadBytes = true;
+      }
+      return { status: 'unchanged', diff, baselinePath, restoredHeadBytes };
+    }
+
+    return { status: 'modified', diff, baselinePath, restoredHeadBytes: false };
+  }
+
   return {
     normalizePathSeparators,
     memfsPathDirname,
     memfsPathJoin,
+    toRepoRelPath,
+    readHeadFileBytes,
+    resolveHeadBaseline,
+    classifyTextAgainstHead,
+    classifyJsonAgainstHead,
+    classifyAndReconcileIsaAgainstHead,
     formatAssayId,
     generateProtocolFilename,
     generateExperimentFolderName,
