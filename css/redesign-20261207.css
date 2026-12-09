@@ -290,6 +290,15 @@
   .source-card .card-body {
     padding: 0.65rem 0.85rem;
   }
+
+  /* Touch-friendly ID inputs (>=44px height, >=16px font to prevent iOS Safari zoom) */
+  .elab-sticky-bar textarea.form-control-sm {
+    min-height: 44px;
+    height: 44px;
+    font-size: 16px;
+    line-height: 1.4;
+    padding: 0.5rem 0.65rem;
+  }
 }
 
 @media (max-width: 767.98px) {
@@ -307,13 +316,66 @@
     min-height: 44px;
   }
 
-  /* Avoid nested vertical scroll traps on phones; allow clean horizontal table scroll */
+  /* Avoid nested vertical scroll traps on standalone tabs on phones; Side-by-Side keeps bounded top/bottom panes */
+  #elabftwTab #elabEntriesPane .selection-table-wrap,
   #elabftwTab .selection-table-wrap,
   #arcTab .selection-table-wrap {
     max-height: none;
     overflow-y: visible;
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
+  }
+
+  /* Clean checkbox + label spacing across panes and Tokens tab */
+  #elabEntriesPane .form-check,
+  #tokenTab .form-check {
+    display: flex;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 0.35rem 0.5rem;
+    padding-left: 0;
+  }
+
+  #elabEntriesPane .form-check .form-check-input,
+  #tokenTab .form-check .form-check-input {
+    margin-left: 0;
+    margin-top: 0.15rem;
+    flex-shrink: 0;
+  }
+
+  #elabEntriesPane .form-check .form-check-label,
+  #tokenTab .form-check .form-check-label {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  #localModelsToggleBtn {
+    box-shadow: none !important;
+    border: none !important;
+    background: transparent !important;
+    width: 100%;
+    justify-content: space-between;
+    padding: 0.25rem 0 !important;
+  }
+
+  /* Touch-friendly Select & Review pills inside eLabFTW mobile cards */
+  .elab-inline-actions {
+    flex-wrap: wrap;
+    gap: 0.45rem;
+  }
+
+  .elab-inline-select-pill,
+  .elab-inline-review-btn {
+    min-height: 36px;
+    padding: 0.3rem 0.65rem;
+    font-size: 0.82rem;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  #openSideBySideQuickBtn {
+    width: 100%;
+    min-height: 40px;
   }
 
   .elab-connection-bar {
@@ -382,12 +444,35 @@
     font-size: 0.8rem;
   }
 
-  /* Inline new-ARC creation row */
+  /* Primary mobile CTAs: full-width comfortable tap targets */
   .arc-new-inline-row .btn,
   #arcStartBtn,
-  #convertButton {
+  #convertButton,
+  #startConversionBtn,
+  #stopConversionBtn,
+  #extConvertBtn,
+  #kadiConvertBtn,
+  #tokenTab > .row:last-child .btn-primary {
     width: 100%;
     min-height: 44px;
+  }
+
+  /* Clean inline (view details) button in Tokens tab without retro shadow overlap */
+  #llmConsentReviewBtn {
+    box-shadow: none !important;
+    border: none !important;
+    background: transparent !important;
+    padding: 0.2rem 0.35rem !important;
+    min-height: 32px;
+    text-decoration: underline;
+    vertical-align: baseline;
+  }
+
+  /* Prevent #llmApiProvider select text clipping on narrow phones while keeping 16px to avoid iOS zoom */
+  #tokenTab .form-select {
+    font-size: 16px;
+    padding-right: 2rem;
+    text-overflow: ellipsis;
   }
 
   /* AI settings & privacy box */

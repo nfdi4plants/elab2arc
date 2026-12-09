@@ -264,9 +264,9 @@ for (const vp of VIEWPORTS) {
         await assertMinTapHeight(page, '#homeTab table td a', `${vp.name} home pub link`);
       }
 
-      // 3. Tokens tab (oMLX + Custom DataHub expanded)
+      // 3. Tokens tab (Local Models + Custom DataHub expanded)
       await page.evaluate(() => window.showTab('tokenTab'));
-      await page.selectOption('#llmApiProvider', 'omlx');
+      await page.selectOption('#llmApiProvider', 'lmstudio');
       await page.check('#customDatahubCheck');
       await page.waitForSelector('#customDatahubSettings', { state: 'visible' });
       await assertNoDocOverflow(page, `${vp.name} tokenTab`);
@@ -276,7 +276,7 @@ for (const vp of VIEWPORTS) {
           '#elabToken',
           '#datahubToken',
           '#llmApiProvider',
-          '#omlxModel',
+          '#lmstudioModel',
           '#datahubURLInput',
           '#datahubAPISuffixInput',
           '#datahubSSOInput',
@@ -293,7 +293,7 @@ for (const vp of VIEWPORTS) {
       await assertNoDocOverflow(page, `${vp.name} elabftwTab`);
       await assertRectFitsViewport(page, '#elabftwTab .table-scroll-x', `${vp.name} elab table wrapper`);
       await assertNoInnerHorizontalScroll(page, '#elabftwTab .table-scroll-x', `${vp.name} elab selection table`);
-      await assertRectFitsViewport(page, '#previewExp43', `${vp.name} preview button visible without scrolling`);
+      await assertRectFitsViewport(page, '#elabTable .elab-inline-review-btn', `${vp.name} review button visible without scrolling`);
       const elabRowInfo = await page.locator('#elabTable tr').first().evaluate((tr) => ({
         display: getComputedStyle(tr).display,
         titleW: Math.round(tr.querySelector('td:nth-child(3)').getBoundingClientRect().width)
@@ -313,10 +313,7 @@ for (const vp of VIEWPORTS) {
       }
 
       // Open eLabFTW Preview + Linked Items offcanvas
-      await page.evaluate(() => {
-        const btn = document.getElementById('previewExp43');
-        if (btn) btn.click();
-      });
+      await page.locator('#elabTable tr:has(#checkExp43) .elab-inline-review-btn').click();
       await page.waitForSelector('#elabPreviewCanvas.show');
       await page.waitForFunction(() => document.getElementById('expTitle')?.textContent?.includes('Arabidopsis'));
       await assertNoDocOverflow(page, `${vp.name} elabPreviewCanvas`);
@@ -327,55 +324,65 @@ for (const vp of VIEWPORTS) {
       await page.locator('#elabPreviewCanvas .btn-close').click();
       await page.waitForSelector('#elabPreviewCanvas.show', { state: 'hidden' });
 
-      // 5. ARCs tab + Agentic switches + #agenticLocalHint (select lmstudio so local hint is displayed)
+      // 4b. Side-by-Side Workbench tab: top/bottom stack (eLabFTW on top, ARC on bottom) on mobile/tablet; 2-column on desktop
       await page.evaluate(() => {
-        const provider = document.getElementById('llmApiProvider');
-        if (provider) provider.value = 'lmstudio';
-        if (typeof window.saveApiProvider === 'function') window.saveApiProvider(true);
-        window.showTab('arcTab');
+        const projects = [
+          { id: 101, name: 'stress-profiling-arc', visibility: 'public', namespace: { name: 'test' }, http_url_to_repo: 'https://git.nfdi4plants.org/test/stress-profiling-arc.git', web_url: 'https://git.nfdi4plants.org/test/stress-profiling-arc' }
+        ];
+        window._lastLoadedProjects = projects;
         const tbody = document.getElementById('userProjectsTable');
-        tbody.innerHTML = `
-          <tr class="arc-new-row">
-            <th scope="row" class="arc-col-num">New ARC</th>
-            <td class="arc-col-name"><input type="text" class="form-control" id="projectnameInput" placeholder="Project Name" aria-label="Projectname"></td>
-            <td class="arc-col-link arc-cell-empty"></td>
-            <td class="arc-col-actions">
-              <div class="arc-row-actions arc-new-actions" role="group">
-                <input type="text" class="form-control d-none" id="descriptionInput" value="An ARC created by elab2arc tool">
-                <button class="btn btn-outline-primary" onclick="createNewArc()">Create a new ARC</button>
-              </div>
-            </td>
-          </tr>
-          <tr class="arc-project-row">
-            <th scope="row" class="arc-col-num" data-label="#">1</th>
-            <td class="arc-col-name" data-label="Repo Name"><a href="https://git.nfdi4plants.org/test/stress-profiling-arc" target="_blank">stress-profiling-arc</a></td>
-            <td class="arc-col-link" data-label="Link"><a href="https://git.nfdi4plants.org/test/stress-profiling-arc" target="_blank">View</a></td>
-            <td class="arc-col-actions" data-label="Target Directory">
-              <div class="arc-row-actions" role="group">
-                <button type="button" data-action="select-assay" data-name="stress-profiling-arc" data-url="https://git.nfdi4plants.org/test/stress-profiling-arc.git" class="btn btn-success btn-sm">Select assay</button>
-                <button type="button" data-action="select-study" data-name="stress-profiling-arc" data-url="https://git.nfdi4plants.org/test/stress-profiling-arc.git" class="btn btn-success btn-sm">Select study</button>
-                <button type="button" data-action="clone-arc" data-name="stress-profiling-arc" data-url="https://git.nfdi4plants.org/test/stress-profiling-arc.git" class="btn btn-success btn-sm clone-arc-btn btn-loading-state" id="clone-arc-btn-101">
-                  <span class="btn-content">📂 Select a specific ARC folder</span>
-                </button>
-              </div>
-            </td>
-          </tr>`;
-        const sw = document.getElementById('enableAgenticModeSwitch');
-        if (sw && !sw.checked) {
-          sw.checked = true;
-          if (typeof window.toggleAgenticMode === 'function') window.toggleAgenticMode(true);
+        if (tbody && window.projectListRowHtml) {
+          tbody.innerHTML = projects.map((p, i) => window.projectListRowHtml(p, i + 1)).join('');
+          window.initProjectListButtons();
+          window.dispatchEvent(new CustomEvent('elab2arc:projects-rendered'));
         }
+        if (typeof window.navigateToTab === 'function') window.navigateToTab('sideBySideTab');
+        else window.showTab('sideBySideTab');
+        if (typeof window.renderSideBySideArcRepoList === 'function') window.renderSideBySideArcRepoList();
       });
-      await page.waitForSelector('#agenticLocalHint:not(.d-none)');
+      await page.waitForSelector('#sideBySideTab:not(.d-none)');
+      await assertNoDocOverflow(page, `${vp.name} sideBySideTab repo list`);
+      const sbsGeo = await page.evaluate(() => {
+        const e = document.getElementById('sideBySideElabColumn').getBoundingClientRect();
+        const a = document.getElementById('arcSidePane').getBoundingClientRect();
+        return {
+          elab: { x: e.x, y: e.y, w: e.width, h: e.height, right: e.right, bottom: e.bottom },
+          arc: { x: a.x, y: a.y, w: a.width, h: a.height, right: a.right, bottom: a.bottom }
+        };
+      });
+      if (vp.isCompact) {
+        expect(sbsGeo.elab.w, `${vp.name}: Side-by-Side eLabFTW pane must span mobile width`).toBeGreaterThanOrEqual(vp.width - 40);
+        expect(sbsGeo.arc.w, `${vp.name}: Side-by-Side ARC pane must span mobile width`).toBeGreaterThanOrEqual(vp.width - 40);
+        expect(sbsGeo.arc.y, `${vp.name}: Side-by-Side must stack with eLabFTW on TOP and ARC on BOTTOM`).toBeGreaterThanOrEqual(sbsGeo.elab.bottom - 2);
+        await assertTouchInputMetrics(page, '#arcSideRepoSearch', `${vp.name} arcSideRepoSearch`);
+      } else {
+        expect(Math.abs(sbsGeo.arc.y - sbsGeo.elab.y), `${vp.name}: Desktop Side-by-Side panes must align side by side`).toBeLessThanOrEqual(20);
+        expect(sbsGeo.arc.x, `${vp.name}: Desktop ARC pane must sit to the right of eLabFTW pane`).toBeGreaterThanOrEqual(sbsGeo.elab.right - 2);
+      }
+      // Also verify Side-by-Side View 2 (ARC File Explorer) has 0 overflow and stays stacked on mobile
+      await page.evaluate(() => {
+        document.getElementById('arcSideListView')?.classList.add('d-none');
+        const exp = document.getElementById('arcSideExplorerView');
+        if (exp) { exp.classList.remove('d-none'); exp.classList.add('d-flex'); }
+        const body = document.getElementById('arcSidePaneBody');
+        if (body) body.innerHTML = '<div class="arc-explorer-row"><span class="text-truncate">📁 assays/</span><span class="badge bg-light text-secondary border">2</span></div>';
+      });
+      await assertNoDocOverflow(page, `${vp.name} sideBySideTab explorer`);
+
+      // 5. ARCs tab + redesigned step cards + target path box + start conversion button
+      await page.evaluate(() => {
+        if (typeof window.navigateToTab === 'function') window.navigateToTab('arcTab');
+        else window.showTab('arcTab');
+        const radio = document.querySelector('#userProjectsTable input.arc-select-radio');
+        if (radio) radio.click();
+      });
+      await page.waitForSelector('#arcTab:not(.d-none)');
       await assertNoDocOverflow(page, `${vp.name} arcTab`);
       await assertRectFitsViewport(page, '#arcTab .table-scroll-x', `${vp.name} arc table wrapper`);
       await assertNoInnerHorizontalScroll(page, '#arcTab .table-scroll-x', `${vp.name} arc selection table`);
-      await assertRectFitsViewport(page, '#clone-arc-btn-101', `${vp.name} clone ARC folder btn visible without scrolling`);
-      const arcRepoText = await page.locator('#userProjectsTable tr.arc-project-row td:nth-child(2)').textContent();
-      expect(arcRepoText.trim(), `${vp.name}: repo-name cell textContent must remain exact`).toBe('stress-profiling-arc');
       await assertRectFitsViewport(page, '#targetPath', `${vp.name} targetPath`);
       await assertRectFitsViewport(page, '#statusModalBtn', `${vp.name} statusModalBtn`);
-      await assertRectFitsViewport(page, '#syncCheckBtn', `${vp.name} syncCheckBtn`);
+      await assertRectFitsViewport(page, '#startConversionBtn', `${vp.name} startConversionBtn`);
 
       const targetBox = await page.locator('#targetPath').boundingBox();
       expect(targetBox.width, `${vp.name}: #targetPath squished (${targetBox.width}px)`).toBeGreaterThanOrEqual(200);
@@ -383,17 +390,13 @@ for (const vp of VIEWPORTS) {
       if (vp.isCompact) {
         await assertTouchInputMetrics(page, '#arcSearch', `${vp.name} arcSearch`);
         await assertTouchInputMetrics(page, '#targetPath', `${vp.name} targetPath`);
-        await assertMinTapHeight(page, '#switchToOmlxBtn', `${vp.name} switchToOmlxBtn`);
-      } else {
-        // Desktop 1440x900 invariant: .convert-container keeps side-by-side columns
-        const infoBox = await page.locator('#elabFTWInfo').boundingBox();
-        const actionsBox = await page.locator('.arc-convert-actions').boundingBox();
-        expect(Math.abs(infoBox.y - actionsBox.y)).toBeLessThanOrEqual(40);
+        await assertMinTapHeight(page, '#startConversionBtn', `${vp.name} startConversionBtn`);
       }
 
-      // 6. Other ELNs tab (#extensionTab) + Kadi4Mat records table
+      // 6. Other ELNs panel (#sourceCardOtherEln -> Kadi4Mat records table)
       await page.evaluate(() => {
-        window.showTab('extensionTab');
+        window.showTab('elabftwTab');
+        document.getElementById('sourceCardOtherEln')?.click();
         const c = document.getElementById('kadiRecordsContainer');
         const tb = document.getElementById('kadiRecordsTable');
         if (c && tb) {
@@ -407,7 +410,7 @@ for (const vp of VIEWPORTS) {
           </tr>`;
         }
       });
-      await assertNoDocOverflow(page, `${vp.name} extensionTab`);
+      await assertNoDocOverflow(page, `${vp.name} other-eln kadi4mat`);
       await assertNoInnerHorizontalScroll(page, '#kadiRecordsContainer', `${vp.name} kadiRecordsContainer`);
       if (vp.isCompact) {
         await assertTouchInputMetrics(page, '#kadiInstanceUrl', `${vp.name} kadiInstanceUrl`);

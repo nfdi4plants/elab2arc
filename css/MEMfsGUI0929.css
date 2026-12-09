@@ -1180,16 +1180,16 @@ body.dark-mode .explorer-intel-pill {
   }
 
   #back-button {
-    min-height: 40px;
+    min-height: 42px;
     min-width: 56px;
   }
 
   #recloneArcBtn {
-    min-height: 40px;
+    min-height: 42px;
   }
 
   #new-folder-button {
-    min-height: 40px;
+    min-height: 42px;
   }
 
   #current-path {

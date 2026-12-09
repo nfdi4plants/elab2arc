@@ -1374,10 +1374,25 @@ display: block;
   .arc-selection-table > tbody > tr:not(.mobile-empty-row):not(.arc-new-row) > :is(th, td):nth-child(1)::before {
     content: "#";
   }
+  .arc-selection-table > tbody > tr:not(.mobile-empty-row):not(.arc-new-row) > :is(th, td):nth-child(1):has(.arc-select-radio) {
+    background: transparent !important;
+    border: none !important;
+    border-radius: 0;
+    padding: 0 !important;
+    min-width: 36px;
+    min-height: 36px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .arc-selection-table > tbody > tr:not(.mobile-empty-row):not(.arc-new-row) > :is(th, td):nth-child(1):has(.arc-select-radio)::before {
+    content: none !important;
+  }
   .arc-selection-table > tbody > tr:not(.mobile-empty-row):not(.arc-new-row) > :is(th, td):nth-child(2) {
     grid-area: name;
     font-size: 0.96rem;
     font-weight: 600;
+    word-break: normal;
     overflow-wrap: anywhere;
   }
   .arc-selection-table > tbody > tr:not(.mobile-empty-row):not(.arc-new-row) > :is(th, td):nth-child(2) a {
@@ -1953,6 +1968,131 @@ display: block;
 .side-by-side-grid {
   grid-template-columns: minmax(0, 54fr) minmax(360px, 46fr);
   align-items: start;
+}
+
+#sideBySideHeaderMount #openSideBySideQuickBtn {
+  display: none !important;
+}
+
+/* Mobile & Tablet: stack Side-by-Side vertically with eLabFTW on TOP and ARC on BOTTOM */
+@media (max-width: 1199.98px) {
+  .elab-arc-dual-pane,
+  .elab-arc-dual-pane.side-by-side-grid,
+  .side-by-side-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+    align-items: stretch;
+  }
+
+  #sideBySideElabColumn {
+    order: 1;
+    width: 100%;
+    min-width: 0;
+  }
+
+  #arcSidePane {
+    order: 2;
+    width: 100%;
+    min-width: 0;
+  }
+
+  #sideBySideHeaderMount .workbench-toolbar {
+    padding: 0.6rem 0.7rem;
+    gap: 0.5rem;
+  }
+
+  #sideBySideHeaderMount .workbench-toolbar > .ms-auto {
+    width: 100%;
+    margin-left: 0 !important;
+  }
+
+  #sideBySideHeaderMount #elabSearch {
+    max-width: none;
+    min-width: 0;
+    flex: 1 1 100%;
+    font-size: 16px;
+    min-height: 40px;
+  }
+
+  #sideBySideElabMount #elabEntriesPane .selection-table-wrap {
+    max-height: 44vh;
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  #arcSidePane #arcSideRepoTableWrap {
+    max-height: 44vh;
+    overflow-y: auto;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  #arcSidePane .arc-side-body {
+    max-height: 46vh;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  #arcSideRepoSearch {
+    font-size: 16px;
+    min-height: 40px;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  #arcSideRefreshReposBtn,
+  #arcSideRepoSearchReset,
+  #arcSideBackBtn,
+  #arcSideOpenWebBtn,
+  #arcSideBrowseFilesBtn,
+  #arcSideFairBtn,
+  #arcSideCheckAgainBtn,
+  #arcSideSelectChangedBtn,
+  #arcExplorerUpBtn {
+    min-height: 36px;
+    padding: 0.25rem 0.65rem !important;
+  }
+
+  .arc-side-repo-name-cell {
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+
+  .arc-side-repo-name-cell > span,
+  .arc-explorer-row > span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (max-width: 575.98px) {
+  #sideBySideTab #arcSideRepoTable thead th:last-child {
+    width: 78px !important;
+  }
+
+  .arc-side-stats {
+    gap: 0.35rem;
+    padding: 0.5rem 0.6rem;
+  }
+
+  .arc-stat-tile {
+    padding: 0.35rem 0.45rem;
+  }
+
+  .arc-stat-lbl {
+    font-size: 0.68rem;
+  }
+
+  .arc-side-toolbar,
+  .arc-explorer-breadcrumb {
+    padding: 0.5rem 0.65rem !important;
+  }
+
+  #arcSidePaneBody {
+    padding: 0.65rem !important;
+  }
 }
 
 #sideBySideHeaderMount .workbench-toolbar {
