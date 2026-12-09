@@ -83,6 +83,26 @@ test('Static gate: no innerHTML +=, no unescape(), and no un-prefixed multiCheck
   assert.ok(!/document\.getElementById\(tableid\)\.innerHTML\s*\+=/.test(CORE_SRC), 'Found table innerHTML += in core');
 });
 
+test('Static gate (Phase 3): js/module-manifest.json matches index.html with one unified ?v= version and nginx ETag no-cache', () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'js', 'module-manifest.json'), 'utf8'));
+  const expectedVer = manifest.assetVersion;
+  assert.ok(expectedVer && /^[a-zA-Z0-9._-]+$/.test(expectedVer), 'module-manifest.json must declare a valid assetVersion');
+  const allManifestPaths = Object.values(manifest.layers).flat();
+  const coreIdx = INDEX_HTML.indexOf('js/elab2arc-core20260504.js');
+  for (const rel of allManifestPaths) {
+    assert.ok(fs.existsSync(path.join(ROOT, rel)), `Manifest module missing on disk: ${rel}`);
+    const needle = `src="./${rel}?v=${expectedVer}"`;
+    const pos = INDEX_HTML.indexOf(needle);
+    assert.ok(pos > 0, `index.html missing unified versioned tag for ${rel} (expected ${needle}; run npm run sync-versions)`);
+    if (rel !== 'js/elab2arc-core20260504.js') {
+      assert.ok(pos < coreIdx, `Manifest module ${rel} must load before core`);
+    }
+  }
+  assert.ok(fs.existsSync(path.join(ROOT, 'js', 'elab2arc-esm.mjs')), 'Native ESM facade js/elab2arc-esm.mjs must exist');
+  const nginxConf = fs.readFileSync(path.join(ROOT, 'docker', 'web', 'nginx.conf'), 'utf8');
+  assert.ok(nginxConf.includes('Cache-Control "no-cache"'), 'docker/web/nginx.conf must set Cache-Control "no-cache" for static JS/HTML revalidation');
+});
+
 test('Elab2ArcState centralizes ARC target with DOM mirrors and fallback reads', () => {
   const dom = new JSDOM(`<!doctype html><html><body>
     <span id="gitlabInfo">Please select a DataHUB project</span>
