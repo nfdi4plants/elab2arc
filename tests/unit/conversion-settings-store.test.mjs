@@ -221,15 +221,16 @@ test('Model or provider switch dynamically invalidates unchanged skip in BOTH UI
   assert.equal(store.getState().getSelectedSyncSummary().unchangedCount, 4);
   assert.equal(store.getState().evaluateEntryPolicy(rawRows[0], 10).needsConversion, false);
 
-  // Switch provider to dataplan-gemma (google/gemma-4-31B-it) WITHOUT re-selecting ARC
-  store.getState().setProvider('dataplan-gemma', { userInitiated: true });
+  // Switch provider to together (Qwen/Qwen3-235B-A22B-Instruct-2507-tput) WITHOUT re-selecting ARC
+  store.getState().setConsent('together', true);
+  store.getState().setProvider('together', { userInitiated: true });
   let summary = store.getState().getSelectedSyncSummary();
   assert.equal(summary.unchangedCount, 0);
   assert.equal(summary.modelChangedCount, 4);
   assert.equal(summary.willConvertCount, 4);
   assert.equal(summary.showRadio, true);
   assert.match(summary.statusMessage, /MiniMax-M3\.1-Flash/);
-  assert.match(summary.statusMessage, /google\/gemma-4-31B-it/);
+  assert.match(summary.statusMessage, /Qwen\/Qwen3-235B-A22B-Instruct-2507-tput/);
 
   for (const row of rawRows) {
     const decision = store.getState().evaluateEntryPolicy(row, row.id);
@@ -242,6 +243,13 @@ test('Model or provider switch dynamically invalidates unchanged skip in BOTH UI
   summary = store.getState().getSelectedSyncSummary();
   assert.equal(summary.unchangedCount, 4);
   assert.equal(summary.modelChangedCount, 0);
+
+  // Legacy removed 'dataplan-gemma' stored provider cleanly migrates to 'dataplan'
+  const legacyGemmaStorage = makeMemoryStorage({ llmApiProvider: 'dataplan-gemma', llmCloudConsent_community: 'true' });
+  const migratedStore = StoreFactory.createConversionStore({ storage: legacyGemmaStorage });
+  assert.equal(migratedStore.getState().provider, 'dataplan');
+  assert.equal(migratedStore.getState().getActiveModel(), 'MiniMax-M3.1-Flash');
+  assert.equal(legacyGemmaStorage.getItem('llmApiProvider'), 'dataplan');
 });
 
 test('Legacy v2 sync.json (no llmModel): partial push & page reload never drop remaining legacy entries back to unchanged, and consent decline restores snapshot', () => {
@@ -275,7 +283,8 @@ test('Legacy v2 sync.json (no llmModel): partial push & page reload never drop r
   assert.equal(store.getState().evaluateEntryPolicy(legacy41, 41).needsConversion, false);
 
   // Real model switch -> BOTH legacy entries flip to llm-model-changed
-  store.getState().setProvider('dataplan-gemma', { userInitiated: true });
+  store.getState().setConsent('together', true);
+  store.getState().setProvider('together', { userInitiated: true });
   assert.equal(store.getState().evaluateEntryPolicy(legacy41, 41).status, 'llm-model-changed');
   assert.equal(store.getState().evaluateEntryPolicy(legacy42, 42).status, 'llm-model-changed');
 
@@ -287,9 +296,9 @@ test('Legacy v2 sync.json (no llmModel): partial push & page reload never drop r
     targetPath: 'assays/Exp_41',
     llm: true,
     llmRequested: true,
-    llmModel: 'google/gemma-4-31B-it',
-    llmModelRequested: 'google/gemma-4-31B-it',
-    llmProvider: 'dataplan-gemma'
+    llmModel: 'Qwen/Qwen3-235B-A22B-Instruct-2507-tput',
+    llmModelRequested: 'Qwen/Qwen3-235B-A22B-Instruct-2507-tput',
+    llmProvider: 'together'
   });
   store.getState().recordConvertedEntries(arcKey, [{ record: pushed41, title: 'Exp 41' }]);
 
@@ -431,7 +440,7 @@ test('JSDOM integration: UI controller, workbench, consent facade, llm-service, 
     </tbody></table>
     <select id="llmApiProvider">
       <option value="dataplan">DataPlan</option>
-      <option value="dataplan-gemma">DataPlan Gemma</option>
+      <option value="together">Together.AI</option>
       <option value="custom">Custom</option>
     </select>
     <input id="llmCustomModel" value="">
@@ -540,12 +549,12 @@ test('JSDOM integration: UI controller, workbench, consent facade, llm-service, 
   // Real DOM provider change syncs dropdown + store + UI synchronously
   w.Elab2ArcStore.getState().setUnchangedHandling('skip');
   const provSel = w.document.getElementById('llmApiProvider');
-  provSel.value = 'dataplan-gemma';
+  provSel.value = 'together';
   provSel.dispatchEvent(new w.Event('change', { bubbles: true }));
-  assert.equal(w.Elab2ArcLLM.getSelectedModel(), 'google/gemma-4-31B-it');
-  assert.equal(provSel.value, 'dataplan-gemma');
+  assert.equal(w.Elab2ArcLLM.getSelectedModel(), 'Qwen/Qwen3-235B-A22B-Instruct-2507-tput');
+  assert.equal(provSel.value, 'together');
   assert.equal(radioGroup.classList.contains('d-none'), false);
-  assert.match(w.document.getElementById('alreadyConvertedStatusText').textContent, /google\/gemma-4-31B-it/);
+  assert.match(w.document.getElementById('alreadyConvertedStatusText').textContent, /Qwen\/Qwen3-235B-A22B-Instruct-2507-tput/);
   assert.match(w.document.getElementById('startConversionReason').textContent, /11 entries will convert/);
   // Legacy raw statusMap argument is ignored when unified store exists
   w.Elab2ArcRedesign.updateTableInArcStatuses({ 'experiment:1': 'unchanged' }, true);

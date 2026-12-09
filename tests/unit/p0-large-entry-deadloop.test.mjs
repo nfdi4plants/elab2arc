@@ -765,3 +765,108 @@ test('P0-16: saveExperimentMetadataAndSyncRecord scopes llmModelUsed for sync re
     assert.equal(coreSrc.includes(deadSymbol), false, `dead/shadowing symbol "${deadSymbol}" must not exist in elab2arc-core`);
   }
 });
+
+test('P0-17: SSE guard catches >550x scalar dataFiles loops & empty tool_calls bursts, and reconcileProtocolIO clamps runaway repeated dataFiles', async () => {
+  const w = createSandbox(true);
+  w.localStorage.setItem('llmApiProvider', 'omlx');
+  w.localStorage.setItem('omlxModel', 'Test-Model');
+  const LLM = w.Elab2ArcLLM;
+  const ISA = w.Elab2ArcISA;
+
+  // >550 consecutive identical dataFiles items (sdy1 2,515x loop) IS caught
+  const runawayScalar = '"grafik_4355ff27.elab2arc.png", '.repeat(620);
+  const scalarHit = LLM.detectDegenerateRepetition(runawayScalar, 'content');
+  assert.ok(scalarHit && scalarHit.repeats > 550, 'must catch >550x scalar array repetition loop');
+
+  // Empty-argument tool_calls burst (>=6 empty calls in one turn) aborts SSE stream early
+  const emptyToolChunks = Array.from({ length: 24 }, (_, idx) =>
+    'data: ' + JSON.stringify({
+      choices: [{
+        delta: {
+          tool_calls: [{ index: idx, id: `call_${idx}`, type: 'function', function: { name: 'isa_validate_draft', arguments: '{}' } }]
+        },
+        finish_reason: null
+      }]
+    }) + '\n'
+  );
+  const burstResp = makeSseResponse(emptyToolChunks);
+  w.fetch = async () => burstResp;
+  const burstRes = await LLM.chatCompletion({
+    messages: [{ role: 'user', content: 'test' }],
+    tools: [{ type: 'function', function: { name: 'isa_validate_draft', parameters: { type: 'object' } } }],
+    streamContainerId: 'llmStreamContent'
+  });
+  assert.equal(burstRes.streamGuardTripped, 'repetition_loop', 'empty tool_calls burst must trip repetition_loop');
+  assert.ok(burstRes.toolCalls.length <= 8, `must abort early before reading all 24 calls (got ${burstRes.toolCalls.length})`);
+
+  // reconcileProtocolIO clamps 2,515 repeated dataFiles down to the 84-row I/O anchor instead of blowing up to 2,000 rows
+  const io = ISA.reconcileProtocolIO({
+    name: 'Plate Macrograph',
+    inputs: Array.from({ length: 84 }, (_, i) => `S_${i}`),
+    outputs: Array.from({ length: 84 }, (_, i) => `O_${i}`),
+    dataFiles: Array.from({ length: 2515 }, () => 'grafik_4355ff27.elab2arc.png'),
+    parameters: []
+  });
+  assert.equal(io.rowCount, 84, `rowCount must stay at 84, not blow up to ${io.rowCount}`);
+  assert.equal(io.dataFiles.length, 84);
+});
+
+test('P0-18: materializeDesignRows deduplicates synonym factor arrays & expands per-input arrays; swateSearch sanitizes Lucene chars; 403 model_not_allowed fast-fails', async () => {
+  const w = createSandbox(false);
+  const Agent = w.Elab2ArcAgent;
+
+  // BioLector pattern: 12 cultures x 3 sugars = 36 rows, plus synonym pre-design factor "Sugar treatment" & 12-element per-culture OD
+  const bioDraft = {
+    samples: Array.from({ length: 12 }, (_, i) => ({ name: `Culture_${i + 1}` })),
+    protocols: [{
+      name: 'Addition of Sugar',
+      rowDesign: {
+        inputs: Array.from({ length: 12 }, (_, i) => `Culture_${i + 1}`),
+        factors: [{ name: 'Added sugar', values: ['Glucose', 'Maltose', 'Arabinose'] }],
+        outputSuffix: 'sugar'
+      },
+      factors: [{ name: 'Sugar treatment', value: ['Glucose', 'Maltose', 'Arabinose'], unit: '' }],
+      parameters: [{ name: 'Initial OD600', value: Array.from({ length: 12 }, (_, i) => String((0.1 + i * 0.01).toFixed(2))), unit: '' }]
+    }]
+  };
+  Agent.materializeAndNormalizeDraft(bioDraft, []);
+  const p0 = bioDraft.protocols[0];
+  assert.equal(p0.inputs.length, 36);
+  assert.equal(p0.factors.length, 1, 'duplicate pre-design synonym factor array must be deduplicated');
+  assert.equal(p0.factors[0].name, 'Added sugar');
+  assert.equal(p0.factors[0].value.length, 36);
+  assert.equal(p0.parameters[0].value.length, 36, 'per-base-input parameter array (12) must expand cleanly to 36');
+  assert.equal(p0.parameters[0].value[0], '0.10');
+  assert.equal(p0.parameters[0].value[3], '0.11');
+
+  // swateSearch sanitizes Lucene slash/colon metacharacters before POSTing
+  let postedBody = null;
+  const swateRes = await Agent.swateSearch({
+    query: 'Malt/-Glc: [test]',
+    fetchImpl: async (_url, init) => {
+      postedBody = JSON.parse(init.body);
+      return { ok: true, status: 200, json: async () => [[]] };
+    }
+  });
+  assert.equal(swateRes.ok, true);
+  assert.equal(postedBody[0].query, 'Malt -Glc test', 'SwateDB query must strip Lucene metacharacters');
+
+  // 403 model_not_allowed fast-fails without duplicate one-shot request
+  let oneShotCalls = 0;
+  const fastFailRes = await Agent.runExtractionAgent({
+    protocolText: 'Cultivate E. coli K-12 at 37 C for 16 h in LB broth.',
+    forceToolLoop: true,
+    forceTools: true,
+    llmImpl: {
+      getSelectedProvider: () => 'dataplan',
+      getSelectedModel: () => 'unavailable-model',
+      chatCompletion: async () => ({
+        content: '', toolCalls: [], finishReason: 'error',
+        error: 'dataplan API error: 403 - {"error":{"code":"model_not_allowed","message":"Requested model is not available"}}'
+      }),
+      callTogetherAI: async () => { oneShotCalls++; return null; }
+    }
+  });
+  assert.equal(oneShotCalls, 0, 'model_not_allowed 403 must not trigger a duplicate one-shot request');
+  assert.match(fastFailRes.report.fallbackReason || '', /model_not_allowed/);
+});

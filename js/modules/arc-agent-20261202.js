@@ -252,11 +252,17 @@
       ? Math.min(Math.max(rows * 4, 20), 40)
       : (includeObsolete ? rows : Math.min(rows + 5, 25));
 
+    // Strip Lucene query metacharacters that trigger HTTP 500 on SwateDB's Neo4j fulltext backend
+    const safeSwateQuery = query.replace(/[\\/:\[\]{}^"~*?!+&|]+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!safeSwateQuery) {
+      return { ok: false, source: 'swatedb', error: 'query contains no searchable tokens', terms: [] };
+    }
+
     try {
       const resp = await fetchWithTimeout(fetchFn, url.toString(), {
         method: 'POST',
         headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-        body: JSON.stringify([{ n: fetchN, query }])
+        body: JSON.stringify([{ n: fetchN, query: safeSwateQuery }])
       }, opts.timeoutMs ?? 3500);
       if (!resp.ok) {
         return { ok: false, source: 'swatedb', error: `SwateDB returned HTTP ${resp.status}`, terms: [] };
@@ -1945,14 +1951,14 @@
       }
 
       // Compute Cartesian product capped at maxRowsPerProtocol (only set capped when a row is actually dropped)
-      let combos = baseInputs.map(inp => ({ input: inp, vals: [] }));
+      let combos = baseInputs.map((inp, baseInputIdx) => ({ input: inp, baseInputIdx, vals: [] }));
       let capped = false;
       for (const dim of dims) {
         const next = [];
         for (const row of combos) {
           for (const val of dim.values) {
             if (next.length >= maxRowsPerProtocol) { capped = true; break; }
-            next.push({ input: row.input, vals: [...row.vals, String(val ?? '').trim()] });
+            next.push({ input: row.input, baseInputIdx: row.baseInputIdx, vals: [...row.vals, String(val ?? '').trim()] });
           }
           if (capped) break;
         }
@@ -2001,15 +2007,33 @@
       }
 
       const normDesignKey = s => String(s || '').toLowerCase().replace(/[_\s-]+/g, ' ').trim();
-      if (extraParams.length) {
+      const seqSig = arr => (Array.isArray(arr) ? arr.map(v => String(v ?? '').trim().toLowerCase()).join('\x1f') : '');
+      const dimSeqSigs = new Set(dims.map(d => seqSig(d.values)).filter(Boolean));
+      const alignKeptDesignItems = (existing, dropNames) => (Array.isArray(existing) ? existing : [])
+        .filter(item => {
+          if (!item) return false;
+          if (dropNames.has(normDesignKey(item.name))) return false;
+          // Drop duplicate pre-design unexpanded array carrying the exact same values as a materialized dimension
+          // (e.g. factor "Sugar treatment": ["Glucose","Maltose","Arabinose"] alongside rowDesign "Added sugar")
+          if (Array.isArray(item.value) && item.value.length !== combos.length && dimSeqSigs.has(seqSig(item.value))) {
+            return false;
+          }
+          return true;
+        })
+        .map(item => {
+          // Expand per-base-input arrays (e.g. 12 cultures -> 36 treatment rows) to stay aligned with combos
+          if (Array.isArray(item.value) && item.value.length === baseInputs.length && combos.length !== baseInputs.length) {
+            return { ...item, value: combos.map(c => item.value[c.baseInputIdx]) };
+          }
+          return item;
+        });
+      if (extraParams.length || (Array.isArray(proto.parameters) && proto.parameters.length)) {
         const names = new Set(extraParams.map(e => normDesignKey(e.name)));
-        const kept = (Array.isArray(proto.parameters) ? proto.parameters : []).filter(p => !names.has(normDesignKey(p?.name)));
-        proto.parameters = [...kept, ...extraParams];
+        proto.parameters = [...alignKeptDesignItems(proto.parameters, names), ...extraParams];
       }
-      if (extraFactors.length) {
+      if (extraFactors.length || (Array.isArray(proto.factors) && proto.factors.length)) {
         const names = new Set(extraFactors.map(e => normDesignKey(e.name)));
-        const kept = (Array.isArray(proto.factors) ? proto.factors : []).filter(f => !names.has(normDesignKey(f?.name)));
-        proto.factors = [...kept, ...extraFactors];
+        proto.factors = [...alignKeptDesignItems(proto.factors, names), ...extraFactors];
       }
 
       proto._designMaterialized = true;
@@ -4357,7 +4381,13 @@
         return state.finalizeCachedDraftOrFallback('repetition_loop');
       }
       if (resp.error && !resp.content && (!resp.toolCalls || resp.toolCalls.length === 0)) {
-        return state.finalizeCachedDraftOrFallback(`chat_error:${String(resp.error).slice(0, 120)}`);
+        const errStr = String(resp.error);
+        if (/model_not_allowed/i.test(errStr) && !state.getBestPreservedDraft()) {
+          report.fallbackReason = `chat_error:${errStr.slice(0, 140)}`;
+          emit({ type: 'run_end', ok: false, mode: 'agentic', turns: report.turns, fallbackReason: report.fallbackReason });
+          return { llmData: null, report };
+        }
+        return state.finalizeCachedDraftOrFallback(`chat_error:${errStr.slice(0, 120)}`);
       }
 
       if (!resp.toolCalls || resp.toolCalls.length === 0) {

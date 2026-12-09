@@ -72,7 +72,6 @@
   const CONSENT_GROUPS = Object.freeze(['together', 'community']);
   const VALID_PROVIDERS = Object.freeze([
     'dataplan',
-    'dataplan-gemma',
     'together',
     'omlx',
     'lmstudio',
@@ -85,7 +84,6 @@
   ]);
   const DEFAULT_MODELS = Object.freeze({
     dataplan: 'MiniMax-M3.1-Flash',
-    'dataplan-gemma': 'google/gemma-4-31B-it',
     together: 'Qwen/Qwen3-235B-A22B-Instruct-2507-tput',
     omlx: 'Inkling-2-Mini-MLX-4bit',
     lmstudio: 'local-model',
@@ -93,12 +91,10 @@
     custom: 'local-model'
   });
   const PREDEFINED_PROVIDER_MODELS = Object.freeze({
-    dataplan: 'MiniMax-M3.1-Flash',
-    'dataplan-gemma': 'google/gemma-4-31B-it'
+    dataplan: 'MiniMax-M3.1-Flash'
   });
   const PROVIDER_DISPLAY_META = Object.freeze({
     dataplan: { isCommunity: true, server: 'DataPLANT Community Server (h.dataplan.top)' },
-    'dataplan-gemma': { isCommunity: true, server: 'DataPLANT Community Server (h.dataplan.top)' },
     omlx: { isCommunity: false, server: 'oMLX (Local)' },
     lmstudio: { isCommunity: false, server: 'LM Studio (Local)' },
     ollama: { isCommunity: false, server: 'Ollama (Local)' },
@@ -153,7 +149,7 @@
     const p = String(provider || '').trim();
     if (!p || !VALID_PROVIDERS.includes(p)) return 'unknown';
     if (p === 'together') return 'together';
-    if (p === 'dataplan' || p === 'dataplan-gemma') return 'community';
+    if (p === 'dataplan') return 'community';
     return null;
   }
 
@@ -295,7 +291,11 @@
   }
 
   function readStorageSnapshot(storage) {
-    const rawStoredProvider = (safeStorageGet(storage, 'llmApiProvider') || '').trim();
+    let rawStoredProvider = (safeStorageGet(storage, 'llmApiProvider') || '').trim();
+    if (rawStoredProvider === 'dataplan-gemma') {
+      rawStoredProvider = DEFAULT_PROVIDER;
+      safeStorageSet(storage, 'llmApiProvider', DEFAULT_PROVIDER);
+    }
     const unknownStoredProvider = Boolean(rawStoredProvider && !isKnownProvider(rawStoredProvider));
     const provider = rawStoredProvider ? (unknownStoredProvider ? rawStoredProvider : normalizeProvider(rawStoredProvider)) : DEFAULT_PROVIDER;
 
@@ -312,7 +312,6 @@
 
     const models = {
       dataplan: DEFAULT_MODELS.dataplan,
-      'dataplan-gemma': DEFAULT_MODELS['dataplan-gemma'],
       together: togetherModel,
       omlx: (safeStorageGet(storage, 'omlxModel') || '').trim() || DEFAULT_MODELS.omlx,
       lmstudio: (safeStorageGet(storage, 'lmstudioModel') || '').trim() || DEFAULT_MODELS.lmstudio,

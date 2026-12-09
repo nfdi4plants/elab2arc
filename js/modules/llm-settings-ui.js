@@ -19,8 +19,7 @@
 
   const CLOUD_LLM_PROVIDERS = {
     together: { group: 'together', serviceName: 'Together.AI', endpointHost: 'api.together.xyz' },
-    dataplan: { group: 'community', serviceName: 'the DataPLANT Community Server', endpointHost: 'h.dataplan.top' },
-    'dataplan-gemma': { group: 'community', serviceName: 'the DataPLANT Community Server', endpointHost: 'h.dataplan.top' }
+    dataplan: { group: 'community', serviceName: 'the DataPLANT Community Server', endpointHost: 'h.dataplan.top' }
   };
 
   function getActiveProvider() {
@@ -339,7 +338,7 @@
     omlxContainer?.classList.add('d-none');
     lmstudioContainer?.classList.add('d-none');
 
-    const isCommunity = !provider || provider === 'dataplan' || provider === 'dataplan-gemma';
+    const isCommunity = !provider || provider === 'dataplan';
     if (communityInfoBox) communityInfoBox.classList.toggle('d-none', !isCommunity);
 
     if (provider === 'together') {

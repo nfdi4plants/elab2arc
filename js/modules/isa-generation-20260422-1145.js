@@ -790,9 +790,25 @@
     const preCapRowCount = Math.max(rawInputs.length, rawOutputs.length, rawDataFilesLen, 1);
     const inputs = rawInputs.length > MAX_RECONCILE_ROWS ? rawInputs.slice(0, MAX_RECONCILE_ROWS) : rawInputs.slice();
     const outputs = rawOutputs.length > MAX_RECONCILE_ROWS ? rawOutputs.slice(0, MAX_RECONCILE_ROWS) : rawOutputs.slice();
-    const dataFiles = hasDataFilesField
-      ? (protocol.dataFiles.length > MAX_RECONCILE_ROWS ? protocol.dataFiles.slice(0, MAX_RECONCILE_ROWS) : protocol.dataFiles.slice())
-      : null;
+    const ioAnchor = Math.max(inputs.length, outputs.length);
+    let dataFiles = null;
+    if (hasDataFilesField) {
+      let dfSlice = protocol.dataFiles.length > MAX_RECONCILE_ROWS
+        ? protocol.dataFiles.slice(0, MAX_RECONCILE_ROWS)
+        : protocol.dataFiles.slice();
+      // Guard against runaway repeated dataFiles arrays (e.g. 2,500 copies of 1 filename on an 84-row table)
+      if (ioAnchor > 0 && dfSlice.length > ioAnchor * 2) {
+        const uniq = new Set();
+        for (let i = 0; i < dfSlice.length && uniq.size <= 4; i++) uniq.add(safeString(dfSlice[i]));
+        if (uniq.size <= 4) {
+          console.warn(
+            `[IO Reconcile] Protocol "${protocol.name || 'unnamed'}": clamping runaway repeated dataFiles (${rawDataFilesLen} entries, ${uniq.size} unique) to match ${ioAnchor} I/O rows.`
+          );
+          dfSlice = dfSlice.slice(0, ioAnchor);
+        }
+      }
+      dataFiles = dfSlice;
+    }
 
     const rowCount = Math.min(
       MAX_RECONCILE_ROWS,

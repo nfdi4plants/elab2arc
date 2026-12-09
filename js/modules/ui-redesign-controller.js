@@ -789,14 +789,13 @@
     const val = sel ? sel.value : (typeof localStorage !== 'undefined' ? (localStorage.getItem('llmApiProvider') || 'dataplan') : 'dataplan');
     const labels = {
       dataplan: { provider: 'dataplan', isCommunity: true, server: 'DataPLANT Community Server (h.dataplan.top)', model: 'MiniMax-M3.1-Flash' },
-      'dataplan-gemma': { provider: 'dataplan-gemma', isCommunity: true, server: 'DataPLANT Community Server (h.dataplan.top)', model: 'google/gemma-4-31B-it' },
       omlx: { provider: 'omlx', isCommunity: false, server: 'oMLX (Local)', model: (document.getElementById('omlxModel')?.value || 'Inkling-2-Mini-MLX-4bit') },
       lmstudio: { provider: 'lmstudio', isCommunity: false, server: 'LM Studio (Local)', model: (document.getElementById('lmstudioModel')?.value || 'local-model') },
       ollama: { provider: 'ollama', isCommunity: false, server: 'Ollama (Local)', model: 'llama3' },
       together: { provider: 'together', isCommunity: false, server: 'Together.AI', model: (document.getElementById('togetherAIModel')?.value || 'Qwen/Qwen3-235B-A22B-Instruct-2507-tput') },
       custom: { provider: 'custom', isCommunity: false, server: 'Custom API', model: (document.getElementById('llmCustomModel')?.value || 'local-model') }
     };
-    return labels[val] || { provider: val || 'dataplan', isCommunity: !val || val === 'dataplan' || val === 'dataplan-gemma', server: val || 'DataPLANT Community Server (h.dataplan.top)', model: 'MiniMax-M3.1-Flash' };
+    return labels[val] || { provider: val || 'dataplan', isCommunity: !val || val === 'dataplan', server: val || 'DataPLANT Community Server (h.dataplan.top)', model: 'MiniMax-M3.1-Flash' };
   }
 
   function syncAiModeRadiosFromStore() {

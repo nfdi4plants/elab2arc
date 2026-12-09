@@ -72,21 +72,6 @@
         'institution': 'IBG-4'
       }
     },
-    'dataplan-gemma': {
-      name: 'DataPlan Gemma',
-      endpoint: 'https://h.dataplan.top/v1/chat/completions',
-      quotaEndpoint: 'https://h.dataplan.top/v1/quota',
-      requiresApiKey: false,
-      modelPredefined: true,
-      predefinedModel: 'google/gemma-4-31B-it',
-      dailyCommunityTokenLimit: COMMUNITY_QUOTA_DEFAULTS.dailyCommunityTokenLimit,
-      dailyIpTokenLimit: COMMUNITY_QUOTA_DEFAULTS.dailyIpTokenLimit,
-      quotaResetUtc: COMMUNITY_QUOTA_DEFAULTS.resetScheduleUtc,
-      headers: {
-        'Host': 'h.dataplan.top',
-        'institution': 'IBG-4'
-      }
-    },
     together: {
       name: 'Together.AI',
       endpoint: 'https://api.together.xyz/v1/chat/completions',
@@ -117,9 +102,11 @@
   function getSelectedProvider() {
     if (window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
       const p = window.Elab2ArcStore.getState().provider;
-      if (p) return p;
+      if (p) return p === 'dataplan-gemma' ? DEFAULT_PROVIDER : p;
     }
-    return window.localStorage.getItem('llmApiProvider') || DEFAULT_PROVIDER;
+    const stored = window.localStorage.getItem('llmApiProvider');
+    if (!stored || stored === 'dataplan-gemma') return DEFAULT_PROVIDER;
+    return stored;
   }
 
   /**
@@ -221,11 +208,6 @@
       return customModel || 'local-model';
     }
 
-    // For dataplan-gemma provider, hard-wire the Gemma model
-    if (provider === 'dataplan-gemma') {
-      return 'google/gemma-4-31B-it';
-    }
-
     // For dataplan provider, default to MiniMax-M3.1-Flash routed via Higress
     if (provider === 'dataplan') {
       return 'MiniMax-M3.1-Flash';
@@ -267,7 +249,7 @@
     if (isLocalOrCustomProvider(provider)) {
       return [];
     }
-    if (provider === 'dataplan' || provider === 'dataplan-gemma') {
+    if (provider === 'dataplan') {
       // Verified reachable on h.dataplan.top independently of the primary MiniMax-M3.1-Flash model.
       // Put healthy MiniMax-M4 first ahead of Volcengine Ark models (glm-5.3* / kimi) which can hit monthly quota 429s.
       return ['MiniMax-M4', 'glm-5.3-flash', 'glm-5.3', 'kimi-k3.1-pro', 'deepseek-ai/DeepSeek-V4.1-Flash'];
@@ -800,7 +782,7 @@
   }
 
   function isCommunityProvider(provider = getSelectedProvider()) {
-    return provider === 'dataplan' || provider === 'dataplan-gemma';
+    return provider === 'dataplan';
   }
 
   function updateCommunityQuotaFromResponse(response, provider = getSelectedProvider()) {
@@ -1559,6 +1541,14 @@
     }
   }
 
+  function salvageRepetitionDraft(content, chunkInfo, bestRecoveredDraft) {
+    if (!content) return bestRecoveredDraft;
+    const salvage = tryParseJsonResponse(content, chunkInfo);
+    return (salvage.parsed && scoreDraftRichness(salvage.parsed) >= scoreDraftRichness(bestRecoveredDraft))
+      ? salvage.parsed
+      : bestRecoveredDraft;
+  }
+
   /**
    * Call Together.AI API to extract structured data from protocol text
    * Supports chunking for long protocols and model selection
@@ -2111,6 +2101,10 @@ Return ONLY valid JSON, no additional text.`;
             lastLLMError = capError;
             break;
           }
+          if (wasContentRepetitionAbort && !options.rawPrompt) {
+            bestRecoveredDraft = salvageRepetitionDraft(strippedContent ? content : '', chunkInfo, bestRecoveredDraft);
+            parseRetryHint = 'IMPORTANT: Your previous response entered a repetition loop (repeating the same array item or text block hundreds of times). Never repeat an identical value more than once per actual row — use a single string for constant values/files and keep arrays compact and strictly aligned with inputs/outputs.';
+          }
           const isDegenerateFailure = (!strippedContent && (lastFinishReason === 'length' || streamTimedOut)) || wasContentRepetitionAbort;
           if (isDegenerateFailure && attempt < MAX_DEGENERATE_ATTEMPTS) {
             const retryMsg = streamTimedOut
@@ -2421,17 +2415,24 @@ Return ONLY valid JSON, no additional text.`;
       if (tail.charCodeAt(len - 1 - (p >> 1)) !== tail.charCodeAt(len - 1 - p - (p >> 1))) continue;
       const unit = tail.slice(len - p);
       if (unit.trim().length < 8) continue;
-      // On JSON content/tools, legitimate 500-row arrays repeat scalar items like `"file.xlsx", ` or `"30 min", `.
-      // Only flag structured loops that repeat JSON objects (`{`/`}`) or prose sentences (`[.!?] `).
-      if (isStructured && !unit.includes('{') && !unit.includes('}') && !/[.!?]\s/.test(unit)) {
-        continue;
-      }
+      // On JSON content/tools, legitimate <=500-row arrays repeat scalar items like `"file.xlsx", ` or `"30 min", `.
+      // Flag structured loops immediately for JSON objects (`{`/`}`) or prose sentences (`[.!?] `),
+      // and only flag pure scalar-array repetition once it exceeds 550 consecutive identical items
+      // (catches 2,500x runaway `dataFiles` loops without false-positiving on 500-row designs).
+      const isPureScalarJson = isStructured && !unit.includes('{') && !unit.includes('}') && !/[.!?]\s/.test(unit);
       let matched = p;
       while (matched + p <= len && tail.slice(len - matched - p, len - matched) === unit) {
         matched += p;
       }
-      if (matched >= minMatched && Math.floor(matched / p) >= minRepeats) {
-        return { period: p, repeats: Math.floor(matched / p), matchedChars: matched };
+      const repeats = Math.floor(matched / p);
+      if (isPureScalarJson) {
+        if (repeats > 550) {
+          return { period: p, repeats, matchedChars: matched };
+        }
+        continue;
+      }
+      if (matched >= minMatched && repeats >= minRepeats) {
+        return { period: p, repeats, matchedChars: matched };
       }
     }
     return null;
@@ -2479,8 +2480,8 @@ Return ONLY valid JSON, no additional text.`;
             };
           }
         }
-        const maxTail = key === 'reasoning' ? 9600 : 28000;
-        const keepTail = key === 'reasoning' ? 6400 : 25000;
+        const maxTail = key === 'reasoning' ? 9600 : 40000;
+        const keepTail = key === 'reasoning' ? 6400 : 36000;
         const minLen = key === 'reasoning' ? 4800 : 16400;
         let next = tails[key] + str;
         if (next.length > maxTail) next = next.slice(-keepTail);
@@ -2771,7 +2772,31 @@ Return ONLY valid JSON, no additional text.`;
             if (collectToolCalls && Array.isArray(delta.tool_calls) && !streamGuardTripped) {
               for (const tc of delta.tool_calls) {
                 const key = tc.index !== undefined ? tc.index : toolCallMap.size;
-                if (!toolCallMap.has(key)) toolCallMap.set(key, { id: '', name: '', argumentsText: '' });
+                if (!toolCallMap.has(key)) {
+                  toolCallMap.set(key, { id: '', name: '', argumentsText: '' });
+                  if (toolCallMap.size > 16) {
+                    streamGuardTripped = {
+                      reason: 'repetition_loop',
+                      channel: 'tools',
+                      message: `Detected runaway tool_calls burst (${toolCallMap.size} calls in one turn) — aborted stream early`
+                    };
+                    break;
+                  }
+                  let emptyCompleted = 0;
+                  for (const [k2, prev] of toolCallMap.entries()) {
+                    if (k2 === key) continue;
+                    const argT = (prev.argumentsText || '').trim();
+                    if (!argT || argT === '{}') emptyCompleted++;
+                  }
+                  if (emptyCompleted >= 6) {
+                    streamGuardTripped = {
+                      reason: 'repetition_loop',
+                      channel: 'tools',
+                      message: `Detected degenerate empty-argument tool_calls loop (${emptyCompleted} empty calls in one turn) — aborted stream early`
+                    };
+                    break;
+                  }
+                }
                 const acc = toolCallMap.get(key);
                 if (tc.id && !acc.id) acc.id = tc.id;
                 if (tc.function?.name) acc.name += tc.function.name;
@@ -2999,7 +3024,7 @@ Return ONLY valid JSON, no additional text.`;
       }
       return requestBody;
     }
-    if (isLocalOrCustom || provider === 'dataplan' || provider === 'dataplan-gemma') {
+    if (isLocalOrCustom || provider === 'dataplan') {
       if (m.includes('inkling')) {
         requestBody.reasoning_effort = opts.reasoningEffort || (mode === 'agentic' ? 'medium' : 'low');
       } else if (m.includes('gpt-oss')) {

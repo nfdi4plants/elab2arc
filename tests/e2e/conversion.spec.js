@@ -59,7 +59,7 @@ test('elab2arc conversion smoke test (URL-driven, no UI interaction)', async ({ 
   // executePreparedConversion() - the modal open and the auto-convert call
   // race). Real consent, granted once by a human, is what should populate
   // this in practice; this just reproduces "already granted" for the
-  // dataplan/dataplan-gemma provider group (js/modules/llm-consent-store.js).
+  // dataplan community provider group (js/modules/llm-consent-store.js).
   if (llmMode) {
     await page.addInitScript(() => {
       window.localStorage.setItem('llmCloudConsent_community', 'true');
