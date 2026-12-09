@@ -1719,6 +1719,7 @@
 
   function recordLiveAgentEvent(ev) {
     if (!ev || typeof ev !== 'object') return;
+    if (ev.type === 'stream_delta') return;
     liveAgentState.updatedAt = new Date().toISOString();
     if (ev.type === 'run_start') {
       liveAgentState.running = true;

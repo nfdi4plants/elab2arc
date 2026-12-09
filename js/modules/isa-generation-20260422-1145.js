@@ -782,16 +782,24 @@
    * @returns {{rowCount:number, inputs:string[], outputs:string[], dataFiles:string[]|null, paramValues:string[][], mismatched:boolean}}
    */
   function reconcileProtocolIO(protocol) {
-    const inputs = (protocol.inputs || []).slice();
-    const outputs = (protocol.outputs || []).slice();
-    const hasDataFilesField = Array.isArray(protocol.dataFiles);
-    const dataFiles = hasDataFilesField ? protocol.dataFiles.slice() : null;
+    const MAX_RECONCILE_ROWS = 2000;
+    const rawInputs = Array.isArray(protocol?.inputs) ? protocol.inputs : [];
+    const rawOutputs = Array.isArray(protocol?.outputs) ? protocol.outputs : [];
+    const inputs = rawInputs.length > MAX_RECONCILE_ROWS ? rawInputs.slice(0, MAX_RECONCILE_ROWS) : rawInputs.slice();
+    const outputs = rawOutputs.length > MAX_RECONCILE_ROWS ? rawOutputs.slice(0, MAX_RECONCILE_ROWS) : rawOutputs.slice();
+    const hasDataFilesField = Array.isArray(protocol?.dataFiles);
+    const dataFiles = hasDataFilesField
+      ? (protocol.dataFiles.length > MAX_RECONCILE_ROWS ? protocol.dataFiles.slice(0, MAX_RECONCILE_ROWS) : protocol.dataFiles.slice())
+      : null;
 
-    const rowCount = Math.max(
-      inputs.length,
-      outputs.length,
-      dataFiles ? dataFiles.length : 0,
-      1
+    const rowCount = Math.min(
+      MAX_RECONCILE_ROWS,
+      Math.max(
+        inputs.length,
+        outputs.length,
+        dataFiles ? dataFiles.length : 0,
+        1
+      )
     );
 
     const padToLength = (arr, label) => {
@@ -872,12 +880,36 @@
   function resolveProtocolInputs(llmData) {
     const protocols = (llmData && llmData.protocols) || [];
     const normalise = (name) => String(name).toLowerCase().replace(/[^a-z0-9]/g, '').replace(/s$/, '');
-    const known = new Set(((llmData && llmData.samples) || []).map(s => s && s.name).filter(Boolean));
+    const AMBIGUOUS = Symbol('ambiguous');
+    const known = new Set();
+    const knownByNorm = new Map();
 
-    const uniqueNormalisedMatch = (value, candidates) => {
-      const key = normalise(value);
-      const hits = [...new Set(candidates)].filter(c => normalise(c) === key);
-      return hits.length === 1 ? hits[0] : null;
+    const indexMaterial = (name) => {
+      if (!name || known.has(name)) return;
+      known.add(name);
+      const key = normalise(name);
+      if (!knownByNorm.has(key)) {
+        knownByNorm.set(key, name);
+      } else if (knownByNorm.get(key) !== name) {
+        knownByNorm.set(key, AMBIGUOUS);
+      }
+    };
+
+    for (const s of ((llmData && llmData.samples) || [])) {
+      if (s && s.name) indexMaterial(s.name);
+    }
+
+    const buildNormIndex = (candidates) => {
+      const idx = new Map();
+      const seen = new Set();
+      for (const c of candidates) {
+        if (seen.has(c)) continue;
+        seen.add(c);
+        const key = normalise(c);
+        if (!idx.has(key)) idx.set(key, c);
+        else if (idx.get(key) !== c) idx.set(key, AMBIGUOUS);
+      }
+      return idx;
     };
 
     return protocols.map((protocol, i) => {
@@ -891,14 +923,25 @@
           ? prevOutputs.flatMap(name => Array(outputs.length / prevOutputs.length).fill(name))
           : prevOutputs.slice();
       } else {
+        let prevOutputsByNorm = null;
+        const priorRowOutputs = new Set();
         resolved = inputs.map((value, row) => {
-          if (known.has(value) || outputs.slice(0, row).includes(value)) return value;
-          return uniqueNormalisedMatch(value, prevOutputs)
-            || uniqueNormalisedMatch(value, [...known])
-            || value;
+          if (row > 0 && row - 1 < outputs.length) {
+            priorRowOutputs.add(outputs[row - 1]);
+          }
+          if (known.has(value) || priorRowOutputs.has(value)) return value;
+          const key = normalise(value);
+          if (!prevOutputsByNorm && prevOutputs.length > 0) {
+            prevOutputsByNorm = buildNormIndex(prevOutputs);
+          }
+          const prevHit = prevOutputsByNorm ? prevOutputsByNorm.get(key) : undefined;
+          if (prevHit && prevHit !== AMBIGUOUS) return prevHit;
+          const knownHit = knownByNorm.get(key);
+          if (knownHit && knownHit !== AMBIGUOUS) return knownHit;
+          return value;
         });
       }
-      outputs.forEach(o => known.add(o));
+      for (const o of outputs) indexMaterial(o);
       return resolved;
     });
   }

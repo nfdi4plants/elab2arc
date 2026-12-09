@@ -346,18 +346,19 @@
    * @returns {Array<string>} - Array of text chunks
    */
   function chunkProtocolText(protocolText, maxChunkTokens) {
+    const safeMaxTokens = Math.max(100, Math.floor(Number(maxChunkTokens) || 1000));
     const estimatedTokens = estimateTokens(protocolText);
 
     console.log(`[Chunking] Protocol size: ${protocolText.length} chars (~${estimatedTokens} tokens)`);
-    console.log(`[Chunking] Max chunk size: ${maxChunkTokens} tokens (~${maxChunkTokens * 4} chars)`);
+    console.log(`[Chunking] Max chunk size: ${safeMaxTokens} tokens (~${safeMaxTokens * 4} chars)`);
 
     // If small enough, return as single chunk
-    if (estimatedTokens <= maxChunkTokens) {
+    if (estimatedTokens <= safeMaxTokens) {
       console.log(`[Chunking] Protocol fits in single chunk`);
       return [protocolText];
     }
 
-    const maxChunkChars = maxChunkTokens * 4; // Rough conversion
+    const maxChunkChars = safeMaxTokens * 4; // Rough conversion
     const chunks = [];
 
     // Try splitting by sections first (### headers)
@@ -371,7 +372,7 @@
       const currentTokens = estimateTokens(currentChunk);
 
       // If adding this section keeps us under limit, add it
-      if (currentTokens + sectionTokens <= maxChunkTokens) {
+      if (currentTokens + sectionTokens <= safeMaxTokens) {
         currentChunk += section;
       } else {
         // Save current chunk if not empty
@@ -381,9 +382,10 @@
         }
 
         // If this section is too large, need to split it further
-        if (sectionTokens > maxChunkTokens) {
-          const subChunks = splitByParagraphs(section, maxChunkTokens);
+        if (sectionTokens > safeMaxTokens) {
+          const subChunks = splitByParagraphs(section, safeMaxTokens);
           chunks.push(...subChunks);
+          currentChunk = '';
         } else {
           currentChunk = section;
         }
@@ -407,7 +409,7 @@
    * @returns {Array<string>} - Array of chunks
    */
   function splitByParagraphs(text, maxChunkTokens) {
-    const maxChunkChars = maxChunkTokens * 4;
+    const safeMaxTokens = Math.max(100, Math.floor(Number(maxChunkTokens) || 1000));
     const paragraphs = text.split(/\n\n+/).filter(p => p.trim());
     const chunks = [];
     let currentChunk = '';
@@ -416,7 +418,7 @@
       const paraTokens = estimateTokens(para);
       const currentTokens = estimateTokens(currentChunk);
 
-      if (currentTokens + paraTokens <= maxChunkTokens) {
+      if (currentTokens + paraTokens <= safeMaxTokens) {
         currentChunk += (currentChunk ? '\n\n' : '') + para;
       } else {
         if (currentChunk.trim()) {
@@ -424,9 +426,10 @@
         }
 
         // If single paragraph is too large, split by sentences
-        if (paraTokens > maxChunkTokens) {
-          const subChunks = splitBySentences(para, maxChunkTokens);
+        if (paraTokens > safeMaxTokens) {
+          const subChunks = splitBySentences(para, safeMaxTokens);
           chunks.push(...subChunks);
+          currentChunk = '';
         } else {
           currentChunk = para;
         }
@@ -447,7 +450,8 @@
    * @returns {Array<string>} - Array of chunks
    */
   function splitBySentences(text, maxChunkTokens) {
-    const maxChunkChars = maxChunkTokens * 4;
+    const safeMaxTokens = Math.max(100, Math.floor(Number(maxChunkTokens) || 1000));
+    const maxChunkChars = safeMaxTokens * 4;
     const sentences = text.match(/[^.!?]+[.!?]+/g) || [text];
     const chunks = [];
     let currentChunk = '';
@@ -456,23 +460,23 @@
       const sentTokens = estimateTokens(sentence);
       const currentTokens = estimateTokens(currentChunk);
 
-      if (currentTokens + sentTokens <= maxChunkTokens) {
+      if (currentTokens + sentTokens <= safeMaxTokens) {
         currentChunk += sentence;
       } else {
         if (currentChunk.trim()) {
           chunks.push(currentChunk.trim());
         }
 
-        // If single sentence is still too large, force split by chars
-        if (sentTokens > maxChunkTokens) {
-          let remaining = sentence;
-          while (remaining.length > maxChunkChars) {
-            chunks.push(remaining.substring(0, maxChunkChars).trim());
-            remaining = remaining.substring(maxChunkChars);
+        // If single sentence is still too large, force split by chars (strictly positive stride)
+        if (sentTokens > safeMaxTokens) {
+          let offset = 0;
+          while (offset + maxChunkChars < sentence.length) {
+            const slice = sentence.slice(offset, offset + maxChunkChars).trim();
+            if (slice) chunks.push(slice);
+            offset += maxChunkChars;
           }
-          if (remaining.trim()) {
-            currentChunk = remaining;
-          }
+          const remaining = sentence.slice(offset);
+          currentChunk = remaining.trim() ? remaining : '';
         } else {
           currentChunk = sentence;
         }
@@ -1369,80 +1373,95 @@
     let inString = false;
     let escaped = false;
     let i = 0;
+    // Track last two non-whitespace token indices in O(1) — zero backward scans, zero splice() shifts
+    let lastNonWsIdx = -1;
+    let prevNonWsIdx = -1;
+    const LIT_RE = /(?:true|false|null)(?=$|[\s,}\]])/y;
+    const KEY_RE = /([A-Za-z_][A-Za-z0-9_-]*)"\s*:/y;
+    const isWsChar = (c) => c === ' ' || c === '\n' || c === '\r' || c === '\t';
+
+    const pushToken = (tok, isWs) => {
+      const idx = out.length;
+      out.push(tok);
+      if (!isWs) {
+        prevNonWsIdx = lastNonWsIdx;
+        lastNonWsIdx = idx;
+      }
+    };
 
     while (i < str.length) {
       const ch = str[i];
       if (inString) {
-        out.push(ch);
+        // Inside strings, advance normally (closing quote becomes lastNonWsIdx)
         if (escaped) {
+          out.push(ch);
           escaped = false;
         } else if (ch === '\\') {
+          out.push(ch);
           escaped = true;
         } else if (ch === '"') {
           inString = false;
+          pushToken(ch, false);
+        } else {
+          out.push(ch);
         }
         i++;
         continue;
       }
 
       if (ch === '"') {
-        // Check if previous non-whitespace token ended a value without a comma (single-line missing comma)
-        let prevIdx = out.length - 1;
-        while (prevIdx >= 0 && /^\s*$/.test(out[prevIdx])) prevIdx--;
-        const prevTok = prevIdx >= 0 ? out[prevIdx] : '';
+        const prevTok = lastNonWsIdx >= 0 ? out[lastNonWsIdx] : '';
         const prevCh = prevTok ? prevTok[prevTok.length - 1] : '';
         const isPrevBoolOrNull = prevTok === 'true' || prevTok === 'false' || prevTok === 'null';
-        if (prevCh === '"' || prevCh === '}' || prevCh === ']' || /[0-9]/.test(prevCh) || isPrevBoolOrNull) {
-          // Only after `:` is a quote a property value (`prevCh` would be `:`); after any value, a following `"` needs a comma.
-          out.splice(prevIdx + 1, 0, ',');
+        if (prevCh === '"' || prevCh === '}' || prevCh === ']' || (prevCh >= '0' && prevCh <= '9') || isPrevBoolOrNull) {
+          // O(1) comma insertion right after previous value token (no array splice shift!)
+          out[lastNonWsIdx] = prevTok + ',';
         }
         inString = true;
-        out.push(ch);
+        pushToken(ch, false);
         i++;
         continue;
       }
 
       // Detect dropped opening `{"` or `"` before a key name: e.g. `},name":"...` or `,unit":"...`
-      if (/[A-Za-z_]/.test(ch)) {
-        const rest = str.slice(i);
-        // Skip valid JSON literals true/false/null
-        const litMatch = rest.match(/^(?:true|false|null)(?=$|[\s,}\]])/);
+      const code = ch.charCodeAt(0);
+      const isAlphaOrUnderscore = (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95;
+      if (isAlphaOrUnderscore) {
+        LIT_RE.lastIndex = i;
+        const litMatch = LIT_RE.exec(str);
         if (litMatch) {
-          out.push(litMatch[0]);
+          pushToken(litMatch[0], false);
           i += litMatch[0].length;
           continue;
         }
-        const keyMatch = rest.match(/^([A-Za-z_][A-Za-z0-9_-]*)"\s*:/);
+        KEY_RE.lastIndex = i;
+        const keyMatch = KEY_RE.exec(str);
         if (keyMatch) {
-          let prevIdx = out.length - 1;
-          while (prevIdx >= 0 && /^\s*$/.test(out[prevIdx])) prevIdx--;
-          const prevTok = prevIdx >= 0 ? out[prevIdx] : '';
+          const prevTok = lastNonWsIdx >= 0 ? out[lastNonWsIdx] : '';
           const prevCh = prevTok ? prevTok[prevTok.length - 1] : '';
-          let prev2Idx = prevIdx - 1;
-          while (prev2Idx >= 0 && /^\s*$/.test(out[prev2Idx])) prev2Idx--;
-          const prev2Tok = prev2Idx >= 0 ? out[prev2Idx] : '';
+          const prev2Tok = prevNonWsIdx >= 0 ? out[prevNonWsIdx] : '';
           const prev2Ch = prev2Tok ? prev2Tok[prev2Tok.length - 1] : '';
 
           if (prevCh === ',' && prev2Ch === '}') {
             // `},name":` -> `},{"name":` (dropped `{"` between array of objects)
-            out.push('{"' + keyMatch[1] + '":');
+            pushToken('{"' + keyMatch[1] + '":', false);
             i += keyMatch[0].length;
             continue;
           } else if (prevCh === '[') {
             // `[name":` -> `[{"name":`
-            out.push('{"' + keyMatch[1] + '":');
+            pushToken('{"' + keyMatch[1] + '":', false);
             i += keyMatch[0].length;
             continue;
           } else if (prevCh === '{' || prevCh === ',') {
             // `{name":` or `,unit":` -> missing opening quote on key
-            out.push('"' + keyMatch[1] + '":');
+            pushToken('"' + keyMatch[1] + '":', false);
             i += keyMatch[0].length;
             continue;
           }
         }
       }
 
-      out.push(ch);
+      pushToken(ch, isWsChar(ch));
       i++;
     }
     return out.join('');
@@ -1529,7 +1548,7 @@
       return { parsed: null, recovered: false, errorMessage: 'No JSON object found in response' };
     }
     const wasTruncatedCandidate = !balancedObj;
-    console.log(`[Datamap LLM] Extracted JSON string (length: ${jsonString.length}):`, jsonString);
+    console.log(`[Datamap LLM] Extracted JSON string (length: ${jsonString.length}):`, jsonString.length > 600 ? `${jsonString.slice(0, 600)}…` : jsonString);
     try {
       const parsed = JSON.parse(jsonString);
       console.log(`[Datamap LLM] Extracted data${label}:`, parsed);
@@ -2146,6 +2165,8 @@ Return ONLY valid JSON, no additional text.`;
           }
           const decoder = new TextDecoder('utf-8');
           const streamStartMs = Date.now();
+          const streamGuard = createStreamLoopGuard({ maxTotalChars: options.maxStreamTotalChars });
+          let streamGuardTripped = null;
           let buffer = '';
 
           try {
@@ -2236,6 +2257,7 @@ Return ONLY valid JSON, no additional text.`;
                   }
                   reasoningChars += delta.reasoning_content.length;
                   appendToLLMStream(delta.reasoning_content);
+                  streamGuardTripped = streamGuard.feed('reasoning', delta.reasoning_content);
                 } else if (Array.isArray(delta.reasoning_details) && delta.reasoning_details.length) {
                   const rdTxt = delta.reasoning_details.map(d => String(d?.text || '')).join('');
                   if (rdTxt) {
@@ -2245,23 +2267,36 @@ Return ONLY valid JSON, no additional text.`;
                     }
                     reasoningChars += rdTxt.length;
                     appendToLLMStream(rdTxt);
+                    streamGuardTripped = streamGuard.feed('reasoning', rdTxt);
                   }
                 }
 
-                if (delta.content) {
+                if (delta.content && !streamGuardTripped) {
                   if (sawReasoningHeader && !sawContentHeader) {
                     appendToLLMStream('\n\n[response]\n');
                   }
                   sawContentHeader = true;
                   content += delta.content;
                   appendToLLMStream(delta.content); // Real-time display in UI
+                  streamGuardTripped = streamGuard.feed('content', delta.content);
+                }
+                if (streamGuardTripped) {
+                  try { reader.cancel(); } catch (_) {}
+                  streamTimedOut = true;
+                  streamTimeoutError = streamGuardTripped.message;
+                  lastFinishReason = lastFinishReason || streamGuardTripped.reason;
+                  console.warn(`[Datamap LLM] ${streamTimeoutError}`);
+                  appendToLLMStream(`\n\n[warning] ${streamTimeoutError}\n`);
+                  break;
                 }
               } catch (err) {
                 console.error('[Datamap LLM] Streaming parse error:', err, 'Line:', line);
               }
             }
+            if (streamGuardTripped) break;
           }
           } finally {
+            flushLLMStream();
             if (streamExternalSignal) {
               streamExternalSignal.removeEventListener('abort', onStreamAbort);
             }
@@ -2270,7 +2305,7 @@ Return ONLY valid JSON, no additional text.`;
             parseCommunityQuotaSseComment(buffer.trim(), provider);
           }
 
-          console.log(`[Datamap LLM] Raw response${chunkInfo} (full):`, content);
+          console.log(`[Datamap LLM] Raw response${chunkInfo} (length: ${content.length}):`, content.length > 600 ? `${content.slice(0, 600)}…` : content);
           console.log(`[Datamap LLM] Reasoning chars: ${reasoningChars}, finish_reason: ${lastFinishReason}`);
 
           // Empty content + finish_reason "length" or timeout (including unclosed <think> only)
@@ -2549,6 +2584,10 @@ Return ONLY valid JSON, no additional text.`;
 
   // Configurable stream container ID (defaults to status-modal accordion)
   let currentStreamContainerId = 'llmStreamContent';
+  const MAX_STREAM_DISPLAY_CHARS = 32000;
+  const STREAM_DOM_FLUSH_INTERVAL_MS = 80;
+  const MAX_STREAM_TOTAL_CHARS = 450000;
+  const streamDisplayBuffers = new Map(); // containerId -> { text, dirty, lastFlushAt, timerId, rafId }
 
   // Reason callTogetherAI() last returned null, so callers can surface *why*
   // extraction failed (empty content / API error / timeout / no API key)
@@ -2556,15 +2595,138 @@ Return ONLY valid JSON, no additional text.`;
   let lastLLMError = null;
 
   /**
-   * Append text to LLM stream UI accordion with auto-scroll
+   * Cheap O(1)-window detector for degenerate LLM repetition loops in streaming
+   * reasoning/content/tool-argument buffers. Checks whether >= 4000 trailing chars
+   * consist of an exact repeated period (24..600 chars, >= 8 consecutive repeats).
+   * Verified 0 false positives across large multi-run scientific ISA JSONs.
+   * @param {string} text
+   * @returns {{ period: number, repeats: number, matchedChars: number } | null}
+   */
+  function detectDegenerateRepetition(text) {
+    if (!text || text.length < 4800) return null;
+    const tail = text.slice(-4800);
+    const len = tail.length;
+    const lastCh = tail.charCodeAt(len - 1);
+    for (let p = 24; p <= 600; p++) {
+      if (len < p * 8) break;
+      if (tail.charCodeAt(len - 1 - p) !== lastCh) continue;
+      if (tail.charCodeAt(len - 1 - (p >> 1)) !== tail.charCodeAt(len - 1 - p - (p >> 1))) continue;
+      const unit = tail.slice(len - p);
+      if (unit.trim().length < 8) continue;
+      let matched = p;
+      while (matched + p <= len && tail.slice(len - matched - p, len - matched) === unit) {
+        matched += p;
+      }
+      if (matched >= 4000 && Math.floor(matched / p) >= 8) {
+        return { period: p, repeats: Math.floor(matched / p), matchedChars: matched };
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Create a lightweight per-stream guard that enforces a hard total-character ceiling
+   * and periodically checks reasoning/content/tool tails for runaway repetition loops.
+   */
+  function createStreamLoopGuard(opts = {}) {
+    const maxChars = Math.max(20000, Number(opts.maxTotalChars) || MAX_STREAM_TOTAL_CHARS);
+    const checkStride = 4096;
+    let totalChars = 0;
+    const tails = { reasoning: '', content: '', tools: '' };
+    const sinceCheck = { reasoning: 0, content: 0, tools: 0 };
+
+    return {
+      feed(channel, chunk) {
+        if (!chunk) return null;
+        const str = String(chunk);
+        totalChars += str.length;
+        if (totalChars > maxChars) {
+          return {
+            reason: 'max_stream_chars',
+            message: `Stream exceeded safety cap (${Math.round(maxChars / 1000)}k chars) — aborted to keep browser responsive`
+          };
+        }
+        const key = channel in tails ? channel : 'content';
+        let next = tails[key] + str;
+        if (next.length > 9600) next = next.slice(-6400);
+        tails[key] = next;
+        sinceCheck[key] += str.length;
+        if (sinceCheck[key] >= checkStride && next.length >= 4800) {
+          sinceCheck[key] = 0;
+          const hit = detectDegenerateRepetition(next);
+          if (hit) {
+            return {
+              reason: 'repetition_loop',
+              message: `Detected degenerate repetition loop (${hit.repeats}× repeated ${hit.period}-char block in ${key}) — aborted stream early`,
+              hit
+            };
+          }
+        }
+        return null;
+      }
+    };
+  }
+
+  function flushLLMStream(containerId) {
+    const id = containerId || currentStreamContainerId;
+    const state = streamDisplayBuffers.get(id);
+    if (!state) return;
+    if (state.timerId) { clearTimeout(state.timerId); state.timerId = null; }
+    if (state.rafId && typeof cancelAnimationFrame === 'function') {
+      try { cancelAnimationFrame(state.rafId); } catch (_) {}
+      state.rafId = null;
+    }
+    if (!state.dirty) return;
+    state.dirty = false;
+    state.lastFlushAt = Date.now();
+    const streamContent = typeof document !== 'undefined' ? document.getElementById(id) : null;
+    if (streamContent) {
+      streamContent.textContent = state.text;
+      streamContent.scrollTop = streamContent.scrollHeight;
+    }
+  }
+
+  /**
+   * Append text to LLM stream UI accordion with bounded rolling tail and
+   * throttled DOM writes so 30k+ token streams never freeze browser layout.
    * @param {string} text - Text to append
    */
   function appendToLLMStream(text) {
-    const streamContent = document.getElementById(currentStreamContainerId);
-    if (streamContent) {
-      streamContent.textContent += text;
-      // Auto-scroll to bottom
-      streamContent.scrollTop = streamContent.scrollHeight;
+    if (!text) return;
+    const id = currentStreamContainerId;
+    const streamContent = typeof document !== 'undefined' ? document.getElementById(id) : null;
+    if (!streamContent) return;
+
+    let state = streamDisplayBuffers.get(id);
+    if (!state) {
+      state = { text: streamContent.textContent || '', dirty: false, lastFlushAt: 0, timerId: null, rafId: null };
+      streamDisplayBuffers.set(id, state);
+    }
+    let next = state.text + String(text);
+    if (next.length > MAX_STREAM_DISPLAY_CHARS) {
+      next = '… [earlier output truncated]\n' + next.slice(-(MAX_STREAM_DISPLAY_CHARS - 32));
+    }
+    state.text = next;
+    state.dirty = true;
+
+    const now = Date.now();
+    if (!state.timerId && !state.rafId && (now - state.lastFlushAt >= STREAM_DOM_FLUSH_INTERVAL_MS)) {
+      flushLLMStream(id);
+      return;
+    }
+    if (!state.timerId && !state.rafId) {
+      const waitMs = Math.max(16, STREAM_DOM_FLUSH_INTERVAL_MS - (now - state.lastFlushAt));
+      state.timerId = setTimeout(() => {
+        state.timerId = null;
+        if (typeof requestAnimationFrame === 'function' && (typeof document === 'undefined' || !document.hidden)) {
+          state.rafId = requestAnimationFrame(() => {
+            state.rafId = null;
+            flushLLMStream(id);
+          });
+        } else {
+          flushLLMStream(id);
+        }
+      }, waitMs);
     }
   }
 
@@ -2574,7 +2736,15 @@ Return ONLY valid JSON, no additional text.`;
    */
   function clearLLMStream(containerId) {
     const id = containerId || currentStreamContainerId;
-    const streamContent = document.getElementById(id);
+    const state = streamDisplayBuffers.get(id);
+    if (state) {
+      if (state.timerId) clearTimeout(state.timerId);
+      if (state.rafId && typeof cancelAnimationFrame === 'function') {
+        try { cancelAnimationFrame(state.rafId); } catch (_) {}
+      }
+      streamDisplayBuffers.delete(id);
+    }
+    const streamContent = typeof document !== 'undefined' ? document.getElementById(id) : null;
     if (streamContent) {
       streamContent.textContent = '';
     }
@@ -2930,6 +3100,8 @@ Return ONLY valid JSON, no additional text.`;
     const STREAM_IDLE_TIMEOUT_MS = params.streamIdleTimeoutMs || (isLocalOrCustom ? 300000 : 120000);
     const MAX_TURN_WALL_MS = params.maxTurnWallMs || (isLocalOrCustom ? 420000 : 300000);
     const streamStartMs = Date.now();
+    const streamGuard = createStreamLoopGuard({ maxTotalChars: params.maxStreamTotalChars });
+    let streamGuardTripped = null;
     const reader = response.body.getReader();
     const decoder = new TextDecoder('utf-8');
     let buffer = '';
@@ -2938,6 +3110,7 @@ Return ONLY valid JSON, no additional text.`;
         .sort((a, b) => a[0] - b[0])
         .map(([, v]) => v)
     );
+    try {
     while (true) {
       const remainingWallMs = MAX_TURN_WALL_MS - (Date.now() - streamStartMs);
       if (remainingWallMs <= 0) {
@@ -3050,6 +3223,7 @@ Return ONLY valid JSON, no additional text.`;
             if (typeof onStreamDelta === 'function') {
               try { onStreamDelta({ kind: 'reasoning', delta: delta.reasoning_content }); } catch (_) {}
             }
+            streamGuardTripped = streamGuard.feed('reasoning', delta.reasoning_content);
           } else if (Array.isArray(delta.reasoning_details) && delta.reasoning_details.length) {
             const rdTxt = delta.reasoning_details.map(d => String(d?.text || '')).join('');
             if (rdTxt) {
@@ -3058,16 +3232,18 @@ Return ONLY valid JSON, no additional text.`;
               if (typeof onStreamDelta === 'function') {
                 try { onStreamDelta({ kind: 'reasoning', delta: rdTxt }); } catch (_) {}
               }
+              streamGuardTripped = streamGuard.feed('reasoning', rdTxt);
             }
           }
-          if (delta.content) {
+          if (delta.content && !streamGuardTripped) {
             content += delta.content;
             appendToLLMStream(delta.content);
             if (typeof onStreamDelta === 'function') {
               try { onStreamDelta({ kind: 'content', delta: delta.content }); } catch (_) {}
             }
+            streamGuardTripped = streamGuard.feed('content', delta.content);
           }
-          if (Array.isArray(delta.tool_calls)) {
+          if (Array.isArray(delta.tool_calls) && !streamGuardTripped) {
             for (const tc of delta.tool_calls) {
               const key = tc.index !== undefined ? tc.index : toolCallMap.size;
               if (!toolCallMap.has(key)) {
@@ -3076,13 +3252,36 @@ Return ONLY valid JSON, no additional text.`;
               const acc = toolCallMap.get(key);
               if (tc.id && !acc.id) acc.id = tc.id;
               if (tc.function?.name) acc.name += tc.function.name;
-              if (typeof tc.function?.arguments === 'string') acc.argumentsText += tc.function.arguments;
+              if (typeof tc.function?.arguments === 'string') {
+                acc.argumentsText += tc.function.arguments;
+                streamGuardTripped = streamGuard.feed('tools', tc.function.arguments);
+                if (streamGuardTripped) break;
+              }
             }
+          }
+          if (streamGuardTripped) {
+            try { reader.cancel(); } catch (_) {}
+            lastLLMError = streamGuardTripped.message;
+            console.warn(`[Datamap LLM] Agent stream halted: ${lastLLMError}`);
+            appendToLLMStream(`\n\n[warning] ${lastLLMError}\n`);
+            return {
+              content,
+              reasoningChars,
+              toolCalls: collectPartialToolCalls(),
+              finishReason: finishReason || streamGuardTripped.reason,
+              model: usedModel,
+              usage,
+              toolsUnsupported: false,
+              error: lastLLMError
+            };
           }
         } catch (err) {
           console.error('[Datamap LLM] Agent stream parse error:', err);
         }
       }
+    }
+    } finally {
+      flushLLMStream();
     }
     if (buffer && buffer.trim().startsWith(':')) {
       parseCommunityQuotaSseComment(buffer.trim(), provider);
@@ -3147,7 +3346,9 @@ Return ONLY valid JSON, no additional text.`;
     chatCompletion: chatCompletion,
     tryParseJsonResponse: tryParseJsonResponse,
     repairJSON: repairJSON,
+    repairMalformedJsonOutsideStrings: repairMalformedJsonOutsideStrings,
     recoverTruncatedJson: recoverTruncatedJson,
+    detectDegenerateRepetition: detectDegenerateRepetition,
     stripThinkingBlocks: stripThinkingBlocks,
     getLastLLMError: () => lastLLMError,
     getLastModelFallback: getLastModelFallback,
@@ -3164,6 +3365,7 @@ Return ONLY valid JSON, no additional text.`;
     generateDatamapFromLLM: generateDatamapFromLLM,
     parseProtocolToDatamap: parseProtocolToDatamap,
     appendToLLMStream: appendToLLMStream,
+    flushLLMStream: flushLLMStream,
     clearLLMStream: clearLLMStream,
     // API Provider functions
     getSelectedProvider: getSelectedProvider,

@@ -1806,18 +1806,39 @@
     const src = String(text || '');
     const series = [];
     const seen = new Set();
-    // Strictly gated: >=3 distinct numeric values sharing a concentration/dose unit on one line
-    const lineRe = /(\d+(?:\.\d+)?(?:\s*(?:,|\/|;|\band\b|\bund\b)\s*\d+(?:\.\d+)?){2,})\s*(µM|μM|uM|mM|nM|mg\/mL|µg\/mL|μg\/mL|%)(?![a-zA-Z])/gi;
+    // Strictly gated, O(N) unit-anchored scanner (zero O(N^2) regex backtracking on long numeric lines):
+    // finds each concentration/dose unit first, then walks backwards over <=240 chars to collect >=3 numbers.
+    const unitRe = /(µM|μM|uM|mM|nM|mg\/mL|µg\/mL|μg\/mL|%)(?![a-zA-Z])/gi;
+    const numTailRe = /(\d+(?:\.\d+)?)\s*$/;
+    const sepTailRe = /(?:\s*(?:,|\/|;|\band\b|\bund\b)\s*)$/i;
     for (const rawLine of src.split(/\r?\n/)) {
-      let m;
-      while ((m = lineRe.exec(rawLine)) !== null) {
-        const vals = Array.from(new Set(m[1].match(/\d+(?:\.\d+)?/g) || []));
-        const unit = m[2].replace(/μ/g, 'µ');
-        if (vals.length >= 3) {
-          const sig = `${vals.join(',')}|${unit.toLowerCase()}`;
-          if (!seen.has(sig)) {
-            seen.add(sig);
-            series.push({ values: vals, unit });
+      if (series.length >= 4) break;
+      unitRe.lastIndex = 0;
+      let um;
+      while ((um = unitRe.exec(rawLine)) !== null) {
+        const unit = um[1].replace(/μ/g, 'µ');
+        const prefixStart = Math.max(0, um.index - 240);
+        let cursor = rawLine.slice(prefixStart, um.index);
+        const collected = [];
+        for (let step = 0; step < 32; step++) {
+          const nm = numTailRe.exec(cursor);
+          if (!nm) break;
+          collected.push(nm[1]);
+          cursor = cursor.slice(0, nm.index);
+          const sm = sepTailRe.exec(cursor);
+          if (!sm) break;
+          cursor = cursor.slice(0, sm.index);
+        }
+        if (collected.length >= 3) {
+          collected.reverse();
+          const vals = Array.from(new Set(collected));
+          if (vals.length >= 3) {
+            const sig = `${vals.join(',')}|${unit.toLowerCase()}`;
+            if (!seen.has(sig)) {
+              seen.add(sig);
+              series.push({ values: vals, unit });
+              if (series.length >= 4) break;
+            }
           }
         }
       }
@@ -1868,7 +1889,7 @@
       }
 
       const rawDims = Array.isArray(rd.factors)
-        ? rd.factors.filter(d => d && d.name && Array.isArray(d.values) && d.values.length > 0)
+        ? rd.factors.filter(d => d && d.name && Array.isArray(d.values) && d.values.length > 0).slice(0, 8)
         : [];
       // Skip re-crossing dimensions already expanded upstream (matched by name OR normalized value set)
       const dims = inheritedFromPrev
@@ -2162,25 +2183,28 @@
    * group headers) are preserved cleanly while eliminating 60-75% inline CSS/HTML token bloat.
    */
   function htmlTableToMarkdown(tableInnerHtml) {
+    const MAX_TABLE_ROWS = 2000;
+    const MAX_TABLE_COLS = 60;
     const trRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
     const grid = [];
     const rowMeta = [];
     let rIdx = 0;
     let trm;
-    while ((trm = trRe.exec(tableInnerHtml)) !== null) {
+    while ((trm = trRe.exec(tableInnerHtml)) !== null && rIdx < MAX_TABLE_ROWS) {
       const cellRe = /<(th|td)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
       if (!grid[rIdx]) grid[rIdx] = [];
       let cIdx = 0;
       let rawCount = 0;
       let hasColspan = false;
       let cm;
-      while ((cm = cellRe.exec(trm[1])) !== null) {
-        while (grid[rIdx][cIdx] !== undefined) cIdx++;
+      while ((cm = cellRe.exec(trm[1])) !== null && cIdx < MAX_TABLE_COLS) {
+        while (cIdx < MAX_TABLE_COLS && grid[rIdx][cIdx] !== undefined) cIdx++;
+        if (cIdx >= MAX_TABLE_COLS) break;
         const attrs = cm[2] || '';
         const csM = attrs.match(/\bcolspan\s*=\s*["']?(\d+)/i);
         const rsM = attrs.match(/\browspan\s*=\s*["']?(\d+)/i);
-        const colspan = Math.max(1, Math.min(20, csM ? parseInt(csM[1], 10) : 1));
-        const rowspan = Math.max(1, Math.min(50, rsM ? parseInt(rsM[1], 10) : 1));
+        const colspan = Math.max(1, Math.min(20, MAX_TABLE_COLS - cIdx, csM ? parseInt(csM[1], 10) : 1));
+        const rowspan = Math.max(1, Math.min(50, MAX_TABLE_ROWS - rIdx, rsM ? parseInt(rsM[1], 10) : 1));
         if (colspan > 1) hasColspan = true;
         const text = cleanInlineHtmlForExtraction(cm[3], true);
         rawCount++;
@@ -2260,6 +2284,48 @@
   }
 
   /**
+   * Deterministic O(N) innermost-first HTML <table> replacement using a linear token scanner.
+   * Avoids catastrophic regex lookahead backtracking on large or unclosed HTML tables.
+   */
+  function replaceHtmlTablesLinear(raw) {
+    let s = String(raw || '');
+    const MAX_PASSES = 10;
+    const MAX_TABLES_PER_PASS = 250;
+    const tagRe = /<(\/?)table(?:\s[^>]*)?>/gi;
+    for (let pass = 0; pass < MAX_PASSES; pass++) {
+      if (!/<table\b/i.test(s) || !/<\/table>/i.test(s)) break;
+      tagRe.lastIndex = 0;
+      const replacements = [];
+      let openStart = -1;
+      let innerStart = -1;
+      let m;
+      while ((m = tagRe.exec(s)) !== null) {
+        if (m[1] === '') {
+          // Opening <table...>: track innermost open table
+          openStart = m.index;
+          innerStart = tagRe.lastIndex;
+        } else if (openStart !== -1) {
+          // Closing </table> matching the innermost open <table>
+          replacements.push([openStart, tagRe.lastIndex, htmlTableToMarkdown(s.slice(innerStart, m.index))]);
+          openStart = -1;
+          innerStart = -1;
+          if (replacements.length >= MAX_TABLES_PER_PASS) break;
+        }
+      }
+      if (replacements.length === 0) break;
+      const parts = [];
+      let pos = 0;
+      for (const [start, end, md] of replacements) {
+        parts.push(s.slice(pos, start), md);
+        pos = end;
+      }
+      parts.push(s.slice(pos));
+      s = parts.join('');
+    }
+    return s;
+  }
+
+  /**
    * Clean protocol text BEFORE table/date/numeric detection so T1..Tk IDs and
    * numeric inventories match the exact text sent to the LLM.
    * Strips base64 image data URIs, <style>/<script> blocks, and inline TinyMCE HTML bloat,
@@ -2272,14 +2338,8 @@
     s = s.replace(/data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+/gi, '[embedded-image-omitted]');
     s = s.replace(/<!--[\s\S]*?-->/g, '');
     s = s.replace(/<(style|script)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
-    // Convert HTML <table> blocks (innermost-first for nested-table safety) into compact Markdown pipe tables
-    const innerTableRe = /<table\b[^>]*>((?:(?!<table\b)[\s\S])*?)<\/table>/gi;
-    let guard = 0;
-    while (innerTableRe.test(s) && guard < 10) {
-      innerTableRe.lastIndex = 0;
-      s = s.replace(innerTableRe, (_, inner) => htmlTableToMarkdown(inner));
-      guard++;
-    }
+    // Convert HTML <table> blocks (innermost-first via linear O(N) scanner) into compact Markdown pipe tables
+    s = replaceHtmlTablesLinear(s);
     if (KNOWN_HTML_TAG_RE.test(s) || /&[a-zA-Z#0-9]+;/.test(s) || s.includes('\u00a0')) {
       KNOWN_HTML_TAG_RE.lastIndex = 0;
       s = cleanInlineHtmlForExtraction(s, false);
@@ -2767,6 +2827,19 @@
     for (let i = 0; i < draft.protocols.length; i++) {
       const p = draft.protocols[i];
       if (!p || typeof p !== 'object') continue;
+      // Defensive ceiling against runaway hallucinated arrays (e.g. 50,000 repeated entries)
+      const MAX_PROTOCOL_ROWS = 1000;
+      if (Array.isArray(p.inputs) && p.inputs.length > MAX_PROTOCOL_ROWS) {
+        p.inputs = p.inputs.slice(0, MAX_PROTOCOL_ROWS);
+        p._rowCapped = true;
+      }
+      if (Array.isArray(p.outputs) && p.outputs.length > MAX_PROTOCOL_ROWS) {
+        p.outputs = p.outputs.slice(0, MAX_PROTOCOL_ROWS);
+        p._rowCapped = true;
+      }
+      if (Array.isArray(p.dataFiles) && p.dataFiles.length > MAX_PROTOCOL_ROWS) {
+        p.dataFiles = p.dataFiles.slice(0, MAX_PROTOCOL_ROWS);
+      }
       const hasDataFiles = Array.isArray(p.dataFiles) && p.dataFiles.some(f => String(f || '').trim() !== '');
       const dfLen = hasDataFiles ? p.dataFiles.length : 0;
 
@@ -3369,10 +3442,21 @@
     const sessionVerifiedMap = new Map(); // obo_id -> { label, synonyms }
 
     const fallbackToOneShot = async (reason) => {
+      if (signal?.aborted || opts.steering?.isStopped?.()) {
+        report.aborted = true;
+        return { llmData: null, report };
+      }
       report.mode = 'oneshot_fallback';
       report.fallbackReason = reason;
       if (typeof llm.callTogetherAI === 'function') {
-        const llmData = await llm.callTogetherAI(cleanedProtocolText, false, metadata, { streamContainerId: opts.streamContainerId });
+        const llmData = await llm.callTogetherAI(cleanedProtocolText, false, metadata, {
+          streamContainerId: opts.streamContainerId,
+          signal
+        });
+        if (signal?.aborted || opts.steering?.isStopped?.()) {
+          report.aborted = true;
+          return { llmData: null, report };
+        }
         if (llmData && Array.isArray(llmData.protocols) && llmData.protocols.length > 0) {
           materializeAndNormalizeDraft(llmData, sourceTables);
           const ontStats = await verifyAndGroundDraftOntologies(llmData, fetchImpl, sessionVerifiedMap);
@@ -3583,12 +3667,13 @@
         let draft = parseJsonDraft(resp1?.content || '');
         if (draft && Array.isArray(draft.protocols) && draft.protocols.length > 0) {
           parsedTurn1Raw = true;
-        } else if (typeof llm.callTogetherAI === 'function') {
+        } else if (typeof llm.callTogetherAI === 'function' && !signal?.aborted && !fastSteering?.isStopped()) {
           // Safe fallback to callTogetherAI if chatCompletion returned empty/unparseable JSON
           usedOneShotFallback = true;
           recordTrace({ event: 'hybrid_fast_turn1_fallback' });
           draft = await llm.callTogetherAI(cleanedProtocolText, false, metadata, {
-            streamContainerId: opts.streamContainerId
+            streamContainerId: opts.streamContainerId,
+            signal
           });
         }
 
@@ -4029,8 +4114,8 @@
         if (steering) steering.endTurn();
       }
 
-      if (resp.aborted || steering?.isStopped() || steering?.hasInterrupt()) {
-        if (steering?.isStopped()) {
+      if (resp.aborted || steering?.isStopped() || steering?.hasInterrupt() || signal?.aborted) {
+        if (steering?.isStopped() || signal?.aborted || (resp.aborted && !steering?.hasInterrupt())) {
           const bestStopped = getBestPreservedDraft();
           report.aborted = true;
           emit({ type: 'run_end', ok: Boolean(bestStopped), aborted: true, mode: 'agentic', turns: report.turns, draft: bestStopped });
@@ -4116,7 +4201,7 @@
         totalToolCalls++;
         const resolvedName = resolveToolName(rawTc.name);
         const tc = resolvedName !== rawTc.name ? { ...rawTc, name: resolvedName } : rawTc;
-        if (totalToolCalls > maxToolCalls && tc.name !== 'submit_extraction') {
+        if ((totalToolCalls > maxToolCalls && tc.name !== 'submit_extraction') || totalToolCalls > maxToolCalls + 4) {
           return finalizeCachedDraftOrFallback('max_tool_calls_exceeded');
         }
 
@@ -4831,8 +4916,10 @@
     const sourceTables = extractSourceTables(opts.protocolText || '');
     const runs = [];
     for (let i = 0; i < k; i++) {
+      if (opts.signal?.aborted || opts.steering?.isStopped?.()) break;
       const r = await runExtractionAgent(opts);
       runs.push(r);
+      if (r?.report?.aborted) break;
     }
 
     let validDrafts = runs.map(r => r.llmData).filter(Boolean);
@@ -4844,10 +4931,11 @@
     // replacement candidate (up to maxExtraRuns) until we have K clean candidates.
     // Re-evaluating the expanded pool also refines medianRows and can expose
     // additional hidden outliers.
-    while (extraRunsUsed < maxExtraRuns && (validDrafts.length < k || (merged.cleanCount || 0) < k)) {
+    while (extraRunsUsed < maxExtraRuns && !opts.signal?.aborted && !opts.steering?.isStopped?.() && (validDrafts.length < k || (merged.cleanCount || 0) < k)) {
       const extra = await runExtractionAgent(opts);
       runs.push(extra);
       extraRunsUsed++;
+      if (extra?.report?.aborted) break;
       validDrafts = runs.map(r => r.llmData).filter(Boolean);
       merged = mergeExtractionCandidates(validDrafts, opts.protocolText || '', sourceTables);
     }

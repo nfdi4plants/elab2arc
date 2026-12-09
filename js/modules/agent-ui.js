@@ -39,24 +39,45 @@
     if (isa && arctrl && typeof isa.createSampleTable === 'function' && typeof isa.createProcessTable === 'function') {
       try {
         const tables = [];
-        if (Array.isArray(draft.samples) && draft.samples.length > 0) {
-          const st = isa.createSampleTable(draft.samples);
-          if (st) tables.push(st);
+        const rawSamples = Array.isArray(draft.samples) ? draft.samples : [];
+        if (rawSamples.length > 0) {
+          // Only materialize up to MAX_PREVIEW_ROWS into ARCtrl for live preview; keep exact totalRows
+          const st = isa.createSampleTable(rawSamples.slice(0, MAX_PREVIEW_ROWS));
+          if (st) tables.push({ table: st, totalRows: rawSamples.length });
         }
         const resolvedInputs = typeof isa.resolveProtocolInputs === 'function'
           ? isa.resolveProtocolInputs(draft)
           : [];
-        const usedNames = new Set(tables.map(t => t.Name));
+        const usedNames = new Set(tables.map(item => String(item.table.Name || '').toLowerCase()));
         (draft.protocols || []).forEach((proto, idx) => {
-          const pCopy = { ...proto, inputs: resolvedInputs[idx] || proto.inputs || [] };
-          const pt = isa.createProcessTable(pCopy, idx + 1, usedNames);
+          const fullInputs = resolvedInputs[idx] || proto?.inputs || [];
+          const fullOutputs = Array.isArray(proto?.outputs) ? proto.outputs : [];
+          const fullDataFiles = Array.isArray(proto?.dataFiles) ? proto.dataFiles : null;
+          const totalProtoRows = Math.max(fullInputs.length, fullOutputs.length, fullDataFiles ? fullDataFiles.length : 0, 1);
+          const sliceColList = (arr) => Array.isArray(arr)
+            ? arr.map(item => (item && Array.isArray(item.value) && item.value.length === totalProtoRows
+                ? { ...item, value: item.value.slice(0, MAX_PREVIEW_ROWS) }
+                : item))
+            : arr;
+          const pCopy = {
+            ...proto,
+            inputs: fullInputs.slice(0, MAX_PREVIEW_ROWS),
+            outputs: fullOutputs.slice(0, MAX_PREVIEW_ROWS),
+            ...(fullDataFiles ? { dataFiles: fullDataFiles.slice(0, MAX_PREVIEW_ROWS) } : {}),
+            parameters: sliceColList(proto?.parameters),
+            factors: sliceColList(proto?.factors)
+          };
+          const tableName = typeof isa.uniqueTableName === 'function'
+            ? isa.uniqueTableName(proto?.name, idx + 1, usedNames)
+            : (String(proto?.name || '').trim().slice(0, 31) || `process nr. ${idx + 1}`);
+          const pt = isa.createProcessTable(pCopy, idx + 1, null, null, null, tableName);
           if (pt) {
-            usedNames.add(pt.Name);
-            tables.push(pt);
+            usedNames.add(String(pt.Name || '').toLowerCase());
+            tables.push({ table: pt, totalRows: totalProtoRows });
           }
         });
 
-        for (const t of tables) {
+        for (const { table: t, totalRows: exactTotalRows } of tables) {
           const headers = [];
           const colValues = [];
           for (const col of t.Columns) {
@@ -79,8 +100,8 @@
             }
             colValues.push(vals);
           }
-          const totalRows = t.RowCount || 0;
-          const rowLimit = Math.min(totalRows, MAX_PREVIEW_ROWS);
+          const totalRows = Math.max(exactTotalRows || 0, t.RowCount || 0);
+          const rowLimit = Math.min(t.RowCount || 0, MAX_PREVIEW_ROWS);
           const rows = [];
           for (let r = 0; r < rowLimit; r++) {
             rows.push(colValues.map(cv => (r < cv.length ? cv[r] : '')));
@@ -255,7 +276,12 @@
     let activeSteering = null;
     let runStartTs = 0;
     let streamBuffer = '';
+    let streamDirty = false;
+    let streamLastFlushAt = 0;
+    let streamTimerId = null;
+    let streamRafId = null;
     let isRunning = false;
+    const STREAM_FLUSH_INTERVAL_MS = 80;
     const toolNodes = new Map();
     const tableState = { activeSheetIndex: 0 };
 
@@ -288,7 +314,14 @@
       feed.scrollTop = feed.scrollHeight;
     }
 
-    function updateStreamBox() {
+    function flushStreamBox() {
+      if (streamTimerId) { clearTimeout(streamTimerId); streamTimerId = null; }
+      if (streamRafId && typeof cancelAnimationFrame === 'function') {
+        try { cancelAnimationFrame(streamRafId); } catch (_) {}
+        streamRafId = null;
+      }
+      streamDirty = false;
+      streamLastFlushAt = Date.now();
       const pre = q('agentLiveStreamPre');
       if (!pre) return;
       const tail = streamBuffer.length > MAX_STREAM_TAIL
@@ -296,6 +329,33 @@
         : streamBuffer;
       pre.textContent = tail;
       pre.scrollTop = pre.scrollHeight;
+    }
+
+    function updateStreamBox(immediate = false) {
+      if (immediate) {
+        flushStreamBox();
+        return;
+      }
+      streamDirty = true;
+      const now = Date.now();
+      if (!streamTimerId && !streamRafId && (now - streamLastFlushAt >= STREAM_FLUSH_INTERVAL_MS)) {
+        flushStreamBox();
+        return;
+      }
+      if (!streamTimerId && !streamRafId) {
+        const waitMs = Math.max(16, STREAM_FLUSH_INTERVAL_MS - (now - streamLastFlushAt));
+        streamTimerId = setTimeout(() => {
+          streamTimerId = null;
+          if (typeof requestAnimationFrame === 'function' && (typeof document === 'undefined' || !document.hidden)) {
+            streamRafId = requestAnimationFrame(() => {
+              streamRafId = null;
+              if (streamDirty) flushStreamBox();
+            });
+          } else if (streamDirty) {
+            flushStreamBox();
+          }
+        }, waitMs);
+      }
     }
 
     function bindControlListeners() {
@@ -357,7 +417,7 @@
         if (feed) feed.replaceChildren();
         const tables = q('agentDraftTablesContainer');
         if (tables) tables.replaceChildren();
-        updateStreamBox();
+        updateStreamBox(true);
         setControlsEnabled(false);
         setStatusBadge('Idle', 'secondary');
       },
@@ -387,7 +447,7 @@
 
         if (ev.type === 'turn_start') {
           streamBuffer = '';
-          updateStreamBox();
+          updateStreamBox(true);
           setStatusBadge(`Running · Turn ${ev.turn}/${ev.maxTurns}`, 'primary');
           const divider = el('div', 'd-flex align-items-center gap-2 my-1 small text-muted');
           divider.appendChild(el('span', 'badge bg-light text-dark border', `Turn ${ev.turn}/${ev.maxTurns}`));
@@ -400,12 +460,17 @@
         if (ev.type === 'stream_delta') {
           if (ev.delta) {
             streamBuffer += ev.delta;
-            updateStreamBox();
+            // Cap in-memory rolling buffer so 100k+ token streams never bloat RAM
+            if (streamBuffer.length > MAX_STREAM_TAIL * 2) {
+              streamBuffer = streamBuffer.slice(-MAX_STREAM_TAIL);
+            }
+            updateStreamBox(false);
           }
           return;
         }
 
         if (ev.type === 'user_steer') {
+          if (streamDirty) flushStreamBox();
           const card = el('div', `alert ${ev.interrupted ? 'alert-warning' : 'alert-info'} py-1 px-2 mb-1 small`);
           const prefix = ev.interrupted ? '⚡ Interrupted & steered: ' : '💬 Applied user instruction: ';
           card.textContent = `${prefix}${ev.instruction || ''}`;
@@ -414,6 +479,7 @@
         }
 
         if (ev.type === 'tool_start') {
+          if (streamDirty) flushStreamBox();
           const meta = TOOL_META[ev.name] || { icon: '🔧', label: ev.name };
           const card = el('div', 'border rounded px-2 py-1 mb-1 bg-white small');
           const top = el('div', 'd-flex justify-content-between align-items-center');
@@ -455,6 +521,7 @@
         }
 
         if (ev.type === 'run_end') {
+          if (streamDirty) flushStreamBox();
           setControlsEnabled(false);
           const sec = Math.max(0, Math.round(((ev.ts || Date.now()) - runStartTs) / 1000));
           if (ev.aborted) {
