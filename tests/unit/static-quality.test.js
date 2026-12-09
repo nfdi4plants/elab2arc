@@ -42,8 +42,21 @@ test('Static gate: every <script src="./js/modules/..."> and ./js/vendor/... in 
     assert.ok(query && query.startsWith('?v='), `Missing ?v= cache buster on ${relPath}`);
     assert.ok(m.index < coreIdx, `Module ${relPath} must load before elab2arc-core20260504.js`);
   }
-  assert.ok(count >= 18, `Expected >=18 module+vendor script tags, found ${count}`);
+  assert.ok(count >= 20, `Expected >=20 module+vendor script tags, found ${count}`);
   assert.ok(CORE_SRC.includes('shouldUseIncrementalSync()'), 'Core checkIncrementalSync must delegate to unified Elab2ArcStore.shouldUseIncrementalSync()');
+  assert.ok(CORE_SRC.includes('Elab2ArcWorkspace'), 'Core must delegate workspace isolation/cache to Elab2ArcWorkspace');
+  assert.ok(CORE_SRC.includes('Elab2ArcGitService'), 'Core must delegate Git clone & HEAD probing to Elab2ArcGitService');
+});
+
+test('Static gate: pure domain services (Phase 1+) contain zero document.* or localStorage calls', () => {
+  const pureDomainMods = ['arc-workspace-manager.js', 'git-datahub-service.js'];
+  for (const f of pureDomainMods) {
+    const src = fs.readFileSync(path.join(MODULES_DIR, f), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\/\/[^\n]*/g, '');
+    assert.ok(!/\bdocument\./.test(src), `${f} must stay DOM-free (found document.*)`);
+    assert.ok(!/\blocalStorage\b/.test(src), `${f} must not touch localStorage directly`);
+  }
 });
 
 test('Static gate: no innerHTML +=, no unescape(), and no un-prefixed multiCheck IDs in new modules & core sync paths', () => {

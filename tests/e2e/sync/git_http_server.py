@@ -17,7 +17,7 @@ import json
 import os
 import subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 CORS_HEADERS = {
     "Access-Control-Allow-Origin": "*",
@@ -82,6 +82,24 @@ class Handler(BaseHTTPRequestHandler):
                     "visibility": "private", "last_activity_at": "2026-11-30T00:00:00Z", "description": "",
                 })
             return self.send_json(200, projects)
+        if parts.path.startswith("/api/v4/projects/"):
+            rest = parts.path[len("/api/v4/projects/"):]
+            is_commits = rest.endswith("/repository/commits")
+            proj_id = unquote(rest[:-len("/repository/commits")] if is_commits else rest).strip("/")
+            repo_name = proj_id.split("/")[-1]
+            repo_dir = os.path.join(self.root, f"{repo_name}.git")
+            if not os.path.isdir(repo_dir):
+                return self.send_json(404, {"message": "404 Project Not Found"})
+            rev = subprocess.run(["git", "-C", repo_dir, "rev-parse", "--verify", "HEAD"], capture_output=True, text=True)
+            head_sha = rev.stdout.strip() if rev.returncode == 0 else ""
+            if is_commits:
+                return self.send_json(200, [{"id": head_sha}] if head_sha else [])
+            return self.send_json(200, {
+                "id": 1,
+                "name": repo_name,
+                "path": repo_name,
+                "empty_repo": not bool(head_sha),
+            })
         if parts.path.endswith("/info/lfs/objects/batch"):
             return self.send_json(501, {"message": "LFS not available on the local test server"})
         if ".." in parts.path.split("/") or "\\" in parts.path:

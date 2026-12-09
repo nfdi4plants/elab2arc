@@ -2661,165 +2661,54 @@ CC BY 4.0
     async function datahubClone(datahubURL, dir, datahubtoken, cloneOpts = {}) {
       const targetFs = cloneOpts.fs || fs;
       const isSilentClone = Boolean(cloneOpts.silent);
-      // Use clean URL without embedded credentials (more secure)
       console.log('[DataHub Clone] Cloning from:', datahubURL, isSilentClone ? '(isolated silent check)' : '');
 
-      // Get repo name for display
       const repoName = getRepoName(datahubURL);
-
-      // Determine proxy strategy: custom DataHub may allow direct access
       const proxyStrategy = getGitProxyStrategy();
       const initialProxy = proxyStrategy.useProxy ? getGitProxy() : undefined;
       console.log('[DataHub Clone] Proxy strategy:', { useProxy: proxyStrategy.useProxy, initialProxy: initialProxy || '(direct)', cacheKey: proxyStrategy.cacheKey });
 
-      // Reset progress throttle tracker for fresh clone operation
       if (!isSilentClone) lastProgressUpdate = 0;
 
-      const cloneWithProxy = async (proxy, branch) => {
-        return git.clone({
-          fs: targetFs,
-          http,
-          dir,
-          corsProxy: proxy,
-          url: datahubURL,
-          ref: branch,
-          singleBranch: true,
-          depth: 1,                    // Shallow clone - only latest commit
-          noCheckout: false,           // Always checkout files to ensure proper git status
-          onAuth: () => ({ username: 'oauth2', password: datahubtoken }),
-          onProgress: isSilentClone ? undefined : (event) => {
-            // event.phase: current phase (e.g., "fetching", "checkout")
-            // event.loaded: bytes transferred
-            // event.total: total bytes (may be undefined)
-
-            // Throttle progress updates to avoid flooding UI
-            const now = Date.now();
-            if (now - lastProgressUpdate < PROGRESS_THROTTLE_MS) {
-              return; // Skip this update
-            }
-            lastProgressUpdate = now;
-
-            const phase = event.phase || 'Cloning';
-            const loaded = formatBytes(event.loaded || 0);
-
-            let progressText = '';
-            if (event.total) {
-              const total = formatBytes(event.total);
-              const percent = Math.round((event.loaded / event.total) * 100);
-              progressText = `${percent}%`;
-            } else {
-              progressText = loaded;
-            }
-
-            // Update status in Conversion Status accordion
-            updateInfo(
-              `Cloning repository: ${repoName} (${phase}: ${progressText})`,
-              1  // Use minimal progress (1%) to show activity without affecting main progress
-            );
-          }
-        });
+      const onProgress = isSilentClone ? undefined : (event) => {
+        const now = Date.now();
+        if (now - lastProgressUpdate < PROGRESS_THROTTLE_MS) return;
+        lastProgressUpdate = now;
+        const phase = event.phase || 'Cloning';
+        const loaded = formatBytes(event.loaded || 0);
+        const progressText = event.total ? `${Math.round((event.loaded / event.total) * 100)}%` : loaded;
+        updateInfo(`Cloning repository: ${repoName} (${phase}: ${progressText})`, 1);
       };
 
-      try {
-        console.log('[DataHub Clone] Attempting clone with proxy:', initialProxy || '(direct)', 'branch: main');
-        await cloneWithProxy(initialProxy, 'main');
-        cacheGitProxyResult(proxyStrategy.cacheKey, initialProxy ? 'proxy' : 'direct');
-        const arcWebUrl = datahubURL.replace(/\.git$/, '');
-        if (!isSilentClone) {
-          updateInfo(`✓ Clone complete: ${repoName} (main branch${initialProxy ? '' : ', direct'})`, 1, [{ label: '🔗 View ARC', url: arcWebUrl }]);
-          mainOrMaster = "main";
-        }
-        reset401RetryCounter('datahub');
-      } catch (error) {
-        console.error('[DataHub Clone] Clone failed:', error.name, error.message);
-        // Check for 401 authentication errors
-        if (error.message && error.message.includes('401')) {
-          if (!isSilentClone) handleUnauthorized401('datahub');
-          console.warn('[DataHub Clone] 401 Unauthorized: Token may be expired. Please refresh your token.');
-          throw new Error('DataHub token expired - please refresh your token');
-        }
+      const cloneOutcome = await window.Elab2ArcGitService.cloneRepository({
+        fs: targetFs,
+        git,
+        http,
+        gitUrl: datahubURL,
+        dir,
+        accessToken: datahubtoken,
+        initialProxy,
+        useProxy: proxyStrategy.useProxy,
+        getProxy: () => getGitProxy(),
+        switchToBackupProxy: () => switchToBackupProxy('git'),
+        onProxyResolved: (mode) => cacheGitProxyResult(proxyStrategy.cacheKey, mode),
+        onUnauthorized: () => handleUnauthorized401('datahub'),
+        onReset401: () => reset401RetryCounter('datahub'),
+        onProgress,
+        onInfo: (msg, pct, links) => updateInfo(msg, pct, links),
+        allowEmptyRepo: Boolean(cloneOpts.allowEmptyRepo),
+        silent: isSilentClone,
+        isGitHub: isGitHubHost(),
+        apiBase: getDatahubAPIURL(),
+        fetchFn: (url, init) => fetchWithProxyFallback(url, init)
+      });
 
-        // If custom DataHub and direct attempt failed, fall back to proxy
-        // ParseError occurs when CORS blocks the response (empty body from blocked request)
-        if (!proxyStrategy.useProxy && (error.message && (error.message.includes('fetch') || error.message.includes('network') || error.message.includes('CORS') || error.name === 'ParseError' || error.message.includes('Expected')))) {
-          console.log('[DataHub Clone] Direct access failed for custom DataHub, falling back to proxy');
-          cacheGitProxyResult(proxyStrategy.cacheKey, 'proxy');
-          try {
-            await cloneWithProxy(getGitProxy(), 'main');
-            const arcWebUrl = datahubURL.replace(/\.git$/, '');
-            if (!isSilentClone) {
-              updateInfo(`✓ Clone complete: ${repoName} (main branch via proxy)`, 1, [{ label: '🔗 View ARC', url: arcWebUrl }]);
-              mainOrMaster = "main";
-            }
-            return;
-          } catch (proxyError) {
-            console.warn("[DataHub Clone] Proxy also failed for 'main' branch");
-            // Fall through to try master branch
-          }
-        }
-
-        // Try backup proxy if primary fails with network error
-        if (error.message && (error.message.includes('fetch') || error.message.includes('network') || error.message.includes('CORS') || error.name === 'ParseError' || error.message.includes('Expected'))) {
-          if (switchToBackupProxy('git')) {
-            try {
-              await cloneWithProxy(getGitProxy(), 'main');
-              const arcWebUrl = datahubURL.replace(/\.git$/, '');
-              if (!isSilentClone) {
-                updateInfo(`✓ Clone complete: ${repoName} (main branch via backup proxy)`, 1, [{ label: '🔗 View ARC', url: arcWebUrl }]);
-                mainOrMaster = "main";
-              }
-              return;
-            } catch (backupError) {
-              console.warn("[DataHub Clone] Backup proxy also failed for 'main' branch");
-            }
-          }
-        }
-
-        // Branch "main" not found - trying "master" (common for older repositories)
-        console.log("[DataHub Clone] Branch 'main' not found, trying 'master' branch...");
-        try {
-          await cloneWithProxy(getGitProxy(), 'master');
-          const arcWebUrl = datahubURL.replace(/\.git$/, '');
-          if (!isSilentClone) {
-            updateInfo(`✓ Clone complete: ${repoName} (master branch)`, 1, [{ label: '🔗 View ARC', url: arcWebUrl }]);
-            mainOrMaster = "master";
-          }
-        } catch (masterError) {
-          const msg = String(masterError?.message || error?.message || '');
-          const looksEmptyRepo = /empty|Could not find (?:main|master)|NotFoundError|no refs/i.test(msg);
-          if (looksEmptyRepo) {
-            if (cloneOpts.allowEmptyRepo) {
-              return { empty: true };
-            }
-            // Confirm via API whether this is genuinely a brand-new 0-commit repo before initializing locally
-            const emptyProbe = datahubtoken ? await probeRemoteArcHead(datahubURL, datahubtoken) : { ok: false };
-            if (emptyProbe.ok && emptyProbe.empty) {
-              await git.init({ fs: targetFs, dir, defaultBranch: 'main' });
-              await git.addRemote({ fs: targetFs, dir, remote: 'origin', url: datahubURL });
-              const arcWebUrl = datahubURL.replace(/\.git$/, '');
-              if (!isSilentClone) {
-                updateInfo(`✓ Initialized empty ARC repository: ${repoName} (main branch)`, 1, [{ label: '🔗 View ARC', url: arcWebUrl }]);
-                mainOrMaster = "main";
-              }
-              return { empty: true };
-            }
-          }
-          const isNetworkErr = /fetch|network|CORS|Expected|ParseError/i.test(msg);
-          // Only switch to backup proxy on real network/CORS failures, never for missing refs
-          if (isNetworkErr && switchToBackupProxy('git')) {
-            await cloneWithProxy(getGitProxy(), 'master');
-            const arcWebUrl = datahubURL.replace(/\.git$/, '');
-            if (!isSilentClone) {
-              updateInfo(`✓ Clone complete: ${repoName} (master branch via backup proxy)`, 1, [{ label: '🔗 View ARC', url: arcWebUrl }]);
-              mainOrMaster = "master";
-            }
-          } else {
-            throw masterError;
-          }
-        }
+      if (!isSilentClone && cloneOutcome && cloneOutcome.branch) {
+        mainOrMaster = cloneOutcome.branch;
       }
-
-      if (isSilentClone) return { empty: false };
+      if (isSilentClone || (cloneOutcome && cloneOutcome.empty)) {
+        return cloneOutcome;
+      }
 
       // Initialize Git LFS support after clone
       try {
@@ -5348,51 +5237,46 @@ Generated by elab2ARC`
       const convertArcKey = window.Elab2ArcStoreFactory?.normalizeArcKey
         ? window.Elab2ArcStoreFactory.normalizeArcKey(gitlabURL, arcName)
         : '';
+      const wsMgr = getWorkspaceManager();
       let skipCloning = Boolean(
         window.arcClonedViaFolderSelector &&
-        fs &&
-        fs.existsSync(`./${gitRoot}/.git`) &&
+        window.Elab2ArcWorkspace?.hasGitRepo(fs, gitRoot) &&
         (!convertArcKey || !window._clonedArcKey || window._clonedArcKey === convertArcKey)
       );
       if (skipCloning) {
         const tokenForProbe = (document.getElementById("datahubToken")?.value || '').trim();
-        const localHead = await readLocalHeadOid(fs, gitRoot);
-        const probe = tokenForProbe ? await probeRemoteArcHead(gitlabURL, tokenForProbe) : { ok: false };
-        if (probe.ok && !probe.empty && localHead && probe.headOid !== localHead) {
+        const headCheck = await verifyLocalArcMatchesRemoteHead(fs, gitRoot, gitlabURL, tokenForProbe);
+        if (headCheck.behind) {
           console.log('[Convert] Pre-cloned ARC is behind remote HEAD; cloning fresh:', gitRoot);
           skipCloning = false;
         }
       }
 
-      if (!skipCloning) {
-        console.log("Cloning ARC as part of conversion process...");
-        deleteAll();
-        await cloneARC(gitlabURL, gitRoot);
-        window._clonedArcKey = window.Elab2ArcStoreFactory?.normalizeArcKey
-          ? window.Elab2ArcStoreFactory.normalizeArcKey(gitlabURL, arcName)
-          : '';
-        refreshTree("./" + gitRoot);
+      const runConvert = async () => {
+        if (!skipCloning) {
+          console.log("Cloning ARC as part of conversion process...");
+          cleanArcDirectory(fs, gitRoot);
+          await cloneARC(gitlabURL, gitRoot);
+          window._clonedArcKey = convertArcKey;
+          refreshTree("./" + gitRoot);
+        } else {
+          console.log("ARC already cloned via folder selector, skipping clone step");
+          refreshTree("./" + gitRoot);
+          showConversionNotification(`📂 Using pre-cloned ARC: ${gitRoot}`);
+        }
+
+        const params = await getParameters();
+        const users = await fetchElabJSON(params.elabtoken, "users", params.instance);
+        await processElabEntries(params, users, gitlabURL, arcName);
+        refreshTree(gitRoot);
+        window.arcClonedViaFolderSelector = false;
+      };
+
+      if (wsMgr && convertArcKey) {
+        await wsMgr.withWriteLock(convertArcKey, 'conversion', runConvert);
       } else {
-        console.log("ARC already cloned via folder selector, skipping clone step");
-        // Just refresh the tree to ensure it's up to date
-        refreshTree("./" + gitRoot);
-
-        // Show notification that we're using the pre-cloned ARC
-        showConversionNotification(`📂 Using pre-cloned ARC: ${gitRoot}`);
+        await runConvert();
       }
-
-      const params = await getParameters();
-      // const elabtoken = document.getElementById("elabToken").value;
-      // const datahubtoken = document.getElementById("datahubToken").value;
-      // const instance = document.getElementById("elabURLInput").value;
-      const users = await fetchElabJSON(params.elabtoken, "users", params.instance);
-
-      // Process each experiment ID
-      await processElabEntries(params, users, gitlabURL, arcName);
-      refreshTree(gitRoot);
-
-      // Reset the flag after conversion
-      window.arcClonedViaFolderSelector = false;
     }
 
     function formatConversionCompletionMessage({ convertedCount = 0, skippedCount = 0, failedCount = 0, totalEntries = 0 } = {}) {
@@ -5769,102 +5653,71 @@ Generated by elab2ARC`
     let silentSyncCheckRunning = false;
     let _arcSyncCheckTimer = null;
     const ARC_SYNC_FRESHNESS_TTL_MS = 15000;
-    const ARC_REPO_CACHE_MAX = 5;
-    const arcSyncRepoCache = new Map(); // canonicalArcKey -> { arcKey, arcName, gitUrl, vol, headOid, records, invalid, clonedAt }
+
+    function getWorkspaceManager() {
+      return window.Elab2ArcWorkspace && window.Elab2ArcWorkspace.defaultManager
+        ? window.Elab2ArcWorkspace.defaultManager
+        : null;
+    }
 
     function getArcRepoCache(arcKey) {
-      if (!arcKey || !arcSyncRepoCache.has(arcKey)) return null;
-      const entry = arcSyncRepoCache.get(arcKey);
-      // LRU touch
-      arcSyncRepoCache.delete(arcKey);
-      arcSyncRepoCache.set(arcKey, entry);
-      return entry;
+      const mgr = getWorkspaceManager();
+      return mgr ? mgr.getCached(arcKey) : null;
     }
 
     function setArcRepoCache(arcKey, entry) {
-      if (!arcKey || !entry) return;
-      if (arcSyncRepoCache.has(arcKey)) arcSyncRepoCache.delete(arcKey);
-      arcSyncRepoCache.set(arcKey, entry);
-      while (arcSyncRepoCache.size > ARC_REPO_CACHE_MAX) {
-        const oldestKey = arcSyncRepoCache.keys().next().value;
-        arcSyncRepoCache.delete(oldestKey);
-      }
+      const mgr = getWorkspaceManager();
+      if (mgr) mgr.setCached(arcKey, entry);
     }
 
     function evictArcRepoCache(arcKey) {
-      if (arcKey === '*') {
-        arcSyncRepoCache.clear();
-      } else if (arcKey) {
-        arcSyncRepoCache.delete(arcKey);
+      const mgr = getWorkspaceManager();
+      if (mgr) mgr.evict(arcKey);
+    }
+
+    function cleanArcDirectory(fsImpl, dir) {
+      if (window.Elab2ArcWorkspace && typeof window.Elab2ArcWorkspace.cleanDirectory === 'function') {
+        return window.Elab2ArcWorkspace.cleanDirectory(fsImpl, dir);
       }
+      return false;
     }
 
     async function readLocalHeadOid(fsImpl, dir) {
-      if (!fsImpl || !dir || typeof git === 'undefined' || typeof git.resolveRef !== 'function') return '';
-      try {
-        const oid = await git.resolveRef({ fs: fsImpl, dir: String(dir).replace(/\/+$/, ''), ref: 'HEAD' });
-        return oid ? String(oid).trim() : '';
-      } catch (_) {
-        return '';
+      if (window.Elab2ArcWorkspace && typeof window.Elab2ArcWorkspace.readHeadOid === 'function') {
+        return window.Elab2ArcWorkspace.readHeadOid(fsImpl, dir, typeof git !== 'undefined' ? git : null);
       }
+      return '';
     }
 
-    function extractRepoPathFromGitUrl(gitlabURL) {
-      try {
-        const u = new URL(String(gitlabURL || '').trim());
-        return u.pathname.replace(/^\/+|\/+$/g, '').replace(/\.git$/i, '');
-      } catch (_) {
-        return '';
-      }
-    }
-
-    // Lightweight remote HEAD commit SHA probe (1 tiny JSON GET vs full Git clone):
+    // Lightweight remote HEAD commit SHA probe (delegates to pure Elab2ArcGitService):
     // detects empty brand-new ARCs instantly and skips re-cloning whenever HEAD hasn't moved.
     async function probeRemoteArcHead(gitlabURL, accessToken) {
-      const repoPath = extractRepoPathFromGitUrl(gitlabURL);
-      if (!repoPath || !accessToken || typeof fetchWithProxyFallback !== 'function') {
+      if (!window.Elab2ArcGitService || typeof window.Elab2ArcGitService.probeRemoteArcHead !== 'function') {
         return { ok: false };
       }
-      try {
-        const isGitHub = isGitHubHost();
-        const apiBase = getDatahubAPIURL();
-        const commitsUrl = isGitHub
-          ? `${apiBase}/repos/${repoPath}/commits?per_page=1`
-          : `${apiBase}/projects/${encodeURIComponent(repoPath)}/repository/commits?per_page=1`;
-        const resp = await fetchWithProxyFallback(commitsUrl, {
-          method: 'GET',
-          headers: { 'Authorization': `Bearer ${accessToken}` }
-        });
-        if (isGitHub && resp.status === 409) {
-          return { ok: true, empty: true, headOid: 'EMPTY_REPO' };
-        }
-        if (resp.status === 404 && !isGitHub) {
-          // Verify whether the GitLab project exists and is simply an empty 0-commit repo
-          try {
-            const projResp = await fetchWithProxyFallback(`${apiBase}/projects/${encodeURIComponent(repoPath)}`, {
-              method: 'GET',
-              headers: { 'Authorization': `Bearer ${accessToken}` }
-            });
-            if (projResp.ok) {
-              const proj = await projResp.json();
-              if (proj && proj.empty_repo) {
-                return { ok: true, empty: true, headOid: 'EMPTY_REPO' };
-              }
-            }
-          } catch (_) {}
-          return { ok: false };
-        }
-        if (!resp.ok) return { ok: false };
-        const data = await resp.json();
-        if (!Array.isArray(data) || data.length === 0) {
-          return { ok: true, empty: true, headOid: 'EMPTY_REPO' };
-        }
-        const sha = String(isGitHub ? (data[0]?.sha || '') : (data[0]?.id || '')).trim();
-        if (!sha) return { ok: false };
-        return { ok: true, empty: false, headOid: sha };
-      } catch (_) {
-        return { ok: false };
+      return window.Elab2ArcGitService.probeRemoteArcHead({
+        gitUrl: gitlabURL,
+        accessToken,
+        apiBase: getDatahubAPIURL(),
+        isGitHub: isGitHubHost(),
+        fetchFn: (url, init) => fetchWithProxyFallback(url, init)
+      });
+    }
+
+    async function verifyLocalArcMatchesRemoteHead(fsImpl, dir, gitlabURL, accessToken) {
+      if (!window.Elab2ArcGitService || typeof window.Elab2ArcGitService.verifyLocalMatchesRemoteHead !== 'function') {
+        return { probe: { ok: false }, localHead: '', matches: false, behind: false, empty: false };
       }
+      return window.Elab2ArcGitService.verifyLocalMatchesRemoteHead({
+        fs: fsImpl,
+        git,
+        dir,
+        gitUrl: gitlabURL,
+        accessToken,
+        apiBase: getDatahubAPIURL(),
+        isGitHub: isGitHubHost(),
+        fetchFn: (url, init) => fetchWithProxyFallback(url, init)
+      });
     }
 
     window.cancelPendingArcSyncCheck = function () {
@@ -5922,8 +5775,8 @@ Generated by elab2ARC`
       }
 
       // Skip silent background check if credentials are missing and ARC isn't already cached/cloned
-      const datahubToken = (document.getElementById('datahubToken')?.value || '').trim();
-      const elabToken = (document.getElementById('elabToken')?.value || '').trim();
+      const datahubToken = (document.getElementById('datahubToken')?.value || TokenStore.get('datahubtoken') || '').trim();
+      const elabToken = (document.getElementById('elabToken')?.value || TokenStore.get('elabtoken') || '').trim();
       const hasLocalRepo = Boolean(
         getArcRepoCache(s.arc.key) ||
         (window._clonedArcKey && window._clonedArcKey === s.arc.key && s.arc.name && fs && typeof fs.existsSync === 'function' && fs.existsSync(`./${s.arc.name}/.git`))
@@ -6084,8 +5937,8 @@ Generated by elab2ARC`
           inlineCheckBtn.textContent = '⏳ Checking…';
         }
 
-        const datahubTokenVal = (document.getElementById("datahubToken")?.value || '').trim();
         const params = await getParameters();
+        const datahubTokenVal = (params.datahubtoken || document.getElementById("datahubToken")?.value || TokenStore.get('datahubtoken') || '').trim();
         const targetPathInput = document.getElementById("targetPath");
         const targetPath = targetPathInput ? targetPathInput.value.trim() : targetPathNow;
 
@@ -6289,7 +6142,8 @@ Generated by elab2ARC`
               if (!datahubTokenVal || !window.FS || typeof window.FS.Volume !== 'function') {
                 return null;
               }
-              checkFs = window.FS.Volume.fromJSON({ '/': null });
+              const wsMgrSilent = getWorkspaceManager();
+              checkFs = wsMgrSilent ? wsMgrSilent.createIsolatedVolume() : window.FS.Volume.fromJSON({ '/': null });
               const cloneOutcome = await datahubClone(gitlabURL, arcName, datahubTokenVal, {
                 fs: checkFs,
                 silent: true,
@@ -6350,9 +6204,9 @@ Generated by elab2ARC`
             }
           }
         } else {
-          // Explicit user-triggered check clones into global memfs (and refreshes private cache cleanly)
+          // Explicit user-triggered check clones target ARC cleanly without wiping sibling ARCs in memfs
           evictArcRepoCache(canonicalArcKey);
-          deleteAll();
+          cleanArcDirectory(fs, arcName);
           const explicitClone = await datahubClone(gitlabURL, arcName, datahubTokenVal, { allowEmptyRepo: true });
           window._clonedArcKey = canonicalArcKey;
           if (explicitClone && explicitClone.empty) {
@@ -7032,7 +6886,7 @@ Generated by elab2ARC`
           if (body) {
             body.replaceChildren(dmpEl('p', 'text-muted small mb-0', `Cloning ARC "${gitRoot}" locally to inspect ISA & ARC files…`));
           }
-          deleteAll();
+          cleanArcDirectory(fs, gitRoot);
           await cloneARC(gitlabURL, gitRoot);
           refreshTree('./' + gitRoot);
         }
@@ -10379,8 +10233,8 @@ ${res.uploads && res.uploads.length > 0 ?
             return;
           }
 
-          // Clear filesystem and clone
-          deleteAll();
+          // Clean only target ARC directory and clone
+          cleanArcDirectory(fs, gitRoot);
           await cloneARC(gitlabURL, gitRoot);
           refreshTree("./" + gitRoot);
           console.log('[ISA-JSON] ARC cloned successfully');
@@ -10981,18 +10835,9 @@ ${res.uploads && res.uploads.length > 0 ?
     async function cloneARC(http_url_to_repo, name) {
       loading.show();
       try {
-        // Ensure a clean target directory in memfs so retries (e.g. createNewArc) or
-        // re-clones never collide with a partial or stale previous clone.
-        if (fs && name && typeof fs.existsSync === 'function' && fs.existsSync('./' + name)) {
-          try {
-            if (typeof fs.rmSync === 'function') {
-              fs.rmSync('./' + name, { recursive: true });
-            } else {
-              deleteAll();
-            }
-          } catch (_) {
-            deleteAll();
-          }
+        // Ensure a clean target directory in memfs without wiping sibling ARCs
+        if (fs && name && !cleanArcDirectory(fs, name) && typeof fs.existsSync === 'function' && fs.existsSync('./' + name)) {
+          deleteAll();
         }
         const token = document.getElementById("datahubToken").value;
         await datahubClone(http_url_to_repo, name, token);
@@ -11030,12 +10875,11 @@ ${res.uploads && res.uploads.length > 0 ?
         : '';
 
       // Check if ARC already exists locally in memfs AND matches remote HEAD
-      let alreadyCloned = Boolean(fs && fs.existsSync('./' + name + '/.git'));
+      let alreadyCloned = Boolean(window.Elab2ArcWorkspace?.hasGitRepo(fs, name));
       if (alreadyCloned) {
         const token = (document.getElementById("datahubToken")?.value || '').trim();
-        const localHead = await readLocalHeadOid(fs, name);
-        const probe = token ? await probeRemoteArcHead(http_url_to_repo, token) : { ok: false };
-        if (probe.ok && !probe.empty && localHead && probe.headOid !== localHead) {
+        const headCheck = await verifyLocalArcMatchesRemoteHead(fs, name, http_url_to_repo, token);
+        if (headCheck.behind) {
           console.log('[Clone] Remote ARC has newer commits, re-cloning:', name);
           alreadyCloned = false;
         }
