@@ -40,6 +40,7 @@
   function setBatchRunningControls(running) {
     const stopArcBtn = document.getElementById('stopConversionBtn');
     const stopModalBtn = document.getElementById('statusModalStopBtn');
+    const retryModalBtn = document.getElementById('statusModalRetryBtn');
     const startBtn = document.getElementById('startConversionBtn');
     [stopArcBtn, stopModalBtn].forEach(btn => {
       if (!btn) return;
@@ -47,10 +48,115 @@
       btn.disabled = !running;
       btn.textContent = '⏹ Stop Conversion';
     });
+    if (retryModalBtn && running) {
+      retryModalBtn.classList.add('d-none');
+      retryModalBtn.disabled = true;
+    }
+    ['statusBannerRetryLlmBtn', 'arcRetryFailedLlmBtn'].forEach(id => {
+      const btn = document.getElementById(id);
+      if (btn) btn.disabled = Boolean(running);
+    });
     if (startBtn && running) startBtn.disabled = true;
     if (!running && root.Elab2ArcRedesign?.updateStartConversionState) {
       root.Elab2ArcRedesign.updateStartConversionState();
     }
+  }
+
+  function setStatusModalHeaderBadge(text = '', variant = '') {
+    const badge = document.getElementById('statusModalHeaderBadge');
+    if (!badge) return;
+    if (!text) {
+      badge.className = 'badge d-none';
+      badge.textContent = '';
+      return;
+    }
+    badge.className = `badge bg-${variant || 'secondary'}`;
+    badge.textContent = text;
+  }
+
+  function hideLlmFailureUI() {
+    ['statusLlmFailureBanner', 'conversionLlmFailureBanner'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.classList.add('d-none');
+    });
+    const retryModalBtn = document.getElementById('statusModalRetryBtn');
+    if (retryModalBtn) {
+      retryModalBtn.classList.add('d-none');
+      retryModalBtn.disabled = false;
+    }
+    setStatusModalHeaderBadge('', '');
+    ['pbarModal', 'arcInlineProgressBar'].forEach(id => {
+      const bar = document.getElementById(id);
+      if (bar) bar.classList.remove('bg-danger');
+    });
+  }
+
+  function showLlmFailureUI(failedEntries = [], totalEntries = 0) {
+    const list = Array.isArray(failedEntries) ? failedEntries : [];
+    if (list.length === 0) return;
+    const countLabel = totalEntries > 0 ? `${list.length}/${totalEntries}` : String(list.length);
+    const title = `⚠ LLM conversion failed for ${list.length} ${list.length === 1 ? 'entry' : 'entries'} (${countLabel})`;
+    const firstItem = list[0];
+    const firstSummary = `${firstItem.entryType === 'resource' ? 'Resource' : 'Experiment'} #${firstItem.id}: ${String(firstItem.reason || 'LLM returned no valid extraction').slice(0, 120)}`;
+
+    setStatusModalHeaderBadge(`⚠ LLM Failed (${countLabel})`, 'danger');
+    const retryModalBtn = document.getElementById('statusModalRetryBtn');
+    if (retryModalBtn) {
+      retryModalBtn.classList.remove('d-none');
+      retryModalBtn.disabled = false;
+    }
+
+    const maxShown = 5;
+    const rowsHtml = list.slice(0, maxShown).map(item => {
+      const who = `${item.entryType === 'resource' ? 'Resource' : 'Experiment'} #${escapeHtml(item.id)}${item.title ? ` (${escapeHtml(item.title)})` : ''}`;
+      const why = escapeHtml(String(item.reason || 'Model returned empty or unparseable JSON').slice(0, 220));
+      return `<div><strong>${who}</strong>: ${why} <span class="text-muted">(pushed with default structure)</span></div>`;
+    }).join('') + (list.length > maxShown ? `<div class="text-muted">… and ${list.length - maxShown} more failed entry(ies).</div>` : '');
+
+    [
+      ['statusLlmFailureBanner', 'statusLlmFailureTitle', 'statusLlmFailureDetails'],
+      ['conversionLlmFailureBanner', 'conversionLlmFailureTitle', 'conversionLlmFailureDetails']
+    ].forEach(([bannerId, titleId, detailId]) => {
+      const banner = document.getElementById(bannerId);
+      const tEl = document.getElementById(titleId);
+      const dEl = document.getElementById(detailId);
+      if (tEl) tEl.textContent = title;
+      if (dEl) dEl.innerHTML = rowsHtml;
+      if (banner) banner.classList.remove('d-none');
+    });
+
+    const pbarLabel = document.getElementById('pbarLabel');
+    if (pbarLabel) {
+      pbarLabel.innerHTML = `<strong style="color: #b91c1c;">⚠ LLM failed (${escapeHtml(countLabel)}): ${escapeHtml(firstSummary)} — click "↻ Retry LLM"</strong>`;
+    }
+    ['pbarModal', 'arcInlineProgressBar'].forEach(id => {
+      const bar = document.getElementById(id);
+      if (bar) {
+        bar.classList.remove('progress-bar-animated', 'bg-success', 'bg-warning');
+        bar.classList.add('bg-danger');
+      }
+    });
+    const inlineLbl = document.getElementById('arcInlineProgressLabel');
+    if (inlineLbl) inlineLbl.textContent = `⚠ LLM failed (${countLabel}) — click "Retry Failed LLM"`;
+  }
+
+  function recordBatchLlmFailure(info) {
+    const ctx = root._activeBatchContext;
+    if (!ctx || !info) return;
+    if (!Array.isArray(ctx.llmFailedEntries)) ctx.llmFailedEntries = [];
+    const key = `${info.entryType || 'experiment'}:${info.id}`;
+    if (!ctx.llmFailedEntries.some(x => `${x.entryType}:${x.id}` === key)) {
+      ctx.llmFailedEntries.push({
+        entryType: info.entryType || 'experiment',
+        id: info.id,
+        assayId: info.assayId || '',
+        title: info.title || info.assayId || '',
+        reason: String(info.reason || 'Model returned empty or unparseable JSON'),
+        previewCacheKey: info.previewCacheKey || ''
+      });
+    }
+    const n = ctx.llmFailedEntries.length;
+    setStatusModalHeaderBadge(`⚠ LLM Failed (${n})`, 'danger');
   }
 
   function hideConversionInterruptedUI() {
@@ -130,7 +236,33 @@
       return;
     }
     hideConversionInterruptedUI();
-    multiConvert();
+    hideLlmFailureUI();
+    return multiConvert();
+  }
+
+  function retryFailedLlmConversions() {
+    const syncRunning = deps.getSyncCheckRunning ? deps.getSyncCheckRunning() : false;
+    if (root._conversionRunning || syncRunning) {
+      deps.showWarningToast?.('Please wait until the current conversion or check has finished before retrying.');
+      return;
+    }
+    const failedList = Array.isArray(root._lastLlmFailedEntries) ? root._lastLlmFailedEntries : [];
+    if (failedList.length === 0) {
+      return restartCurrentBatch();
+    }
+    const forceEntries = new Set();
+    for (const item of failedList) {
+      if (!item || item.id == null) continue;
+      const type = item.entryType === 'resource' ? 'resource' : 'experiment';
+      forceEntries.add(`${type}:${item.id}`);
+      if (root._previewLLMCache) {
+        if (item.previewCacheKey) delete root._previewLLMCache[item.previewCacheKey];
+        delete root._previewLLMCache[String(item.id)];
+      }
+    }
+    hideConversionInterruptedUI();
+    hideLlmFailureUI();
+    return multiConvert({ forceEntries });
   }
 
   function recordBatchHistoryEntry({ statusHTML, entryCount, success, arcName }) {
@@ -888,9 +1020,10 @@ ${filesDesc}
         } else if (extractionRes.llmStoppedByUser) {
           deps.updateInfo?.(`⏹ LLM stopped by user — proceeding directly to update ARC &amp; DataHub for: <b>${assayId}</b>`, baseProgress + 0.5);
         } else if (hasProtocolText) {
-          const llmFailReason = extractionRes.failReason || 'unknown reason';
+          const llmFailReason = extractionRes.failReason || 'Model returned empty or unparseable JSON';
           console.warn('[ISA Gen] LLM extraction returned no data:', llmFailReason);
-          deps.updateInfo?.(`⚠️ LLM extraction failed (${llmFailReason}), using default structure for: <b>${assayId}</b>`, baseProgress + 0.5);
+          deps.updateInfo?.(`⚠️ LLM extraction failed (${escapeHtml(llmFailReason)}), using default structure for: <b>${escapeHtml(assayId)}</b>`, baseProgress + 0.5);
+          recordBatchLlmFailure({ entryType, id: elabid, assayId, title: res.title || assayId, reason: llmFailReason, previewCacheKey });
         }
       }
 
@@ -905,7 +1038,8 @@ ${filesDesc}
       }
       isaCaughtError = isaError;
       console.error('[ISA Gen] ISA generation failed (experimental feature):', isaError);
-      deps.updateInfo?.(`⚠️ ISA generation error for: <b>${assayId}</b>`, baseProgress + 0.8);
+      deps.updateInfo?.(`⚠️ ISA generation error for: <b>${escapeHtml(assayId)}</b>`, baseProgress + 0.8);
+      recordBatchLlmFailure({ entryType, id: elabid, assayId, title: res.title || assayId, reason: `ISA generation error: ${isaError?.message || isaError}` });
     }
 
     const { syncRecord, specificFileUrl } = await saveExperimentMetadataAndSyncRecord({
@@ -1035,7 +1169,8 @@ ${filesDesc}
 
   async function finalizeBatchSuccess({
     params, gitlabURL, arcName, gitRoot, canonicalArcKey,
-    totalEntries, completedEntries, convertedEntries, skippedUnchanged, convertedSyncRecords
+    totalEntries, completedEntries, convertedEntries, skippedUnchanged, convertedSyncRecords,
+    llmFailedEntries = []
   }) {
     const fs = getFs();
     const git = getGit();
@@ -1051,12 +1186,15 @@ ${filesDesc}
       ...(params.elabidList.elabExperimentid || []).filter(Boolean).map(id => `experiment ${id}`),
       ...(params.elabidList.elabResourceid || []).filter(Boolean).map(id => `resource ${id}`)
     ];
+    const hasLlmFailures = Array.isArray(llmFailedEntries) && llmFailedEntries.length > 0;
+    root._lastLlmFailedEntries = hasLlmFailures ? [...llmFailedEntries] : [];
     root._lastConversionResult = {
       finishedAt: new Date().toISOString(),
       arcName,
       converted: convertedEntries,
       skippedUnchanged: [...skippedUnchanged],
       failed: requestedEntries.filter(e => !convertedEntries.includes(e) && !skippedUnchanged.includes(e)),
+      ...(hasLlmFailures ? { llmFailed: [...llmFailedEntries] } : {}),
       ...(Array.isArray(root._lastAgentReports) && root._lastAgentReports.length ? { agentReports: [...root._lastAgentReports] } : {})
     };
 
@@ -1074,7 +1212,7 @@ ${filesDesc}
       const statusFeedbackEl = document.getElementById('statusAgentFeedbackNotice');
       if (statusFeedbackEl) statusFeedbackEl.replaceChildren();
       await deps.emitAgentFeedback('convert_entries', {
-        ok: root._lastConversionResult.failed.length === 0,
+        ok: root._lastConversionResult.failed.length === 0 && !hasLlmFailures,
         ...root._lastConversionResult,
         ...(profileSummary ? { arc_isa_profile_summary: profileSummary } : {})
       }, statusFeedbackEl).catch(() => {});
@@ -1086,11 +1224,25 @@ ${filesDesc}
       failedCount: root._lastConversionResult.failed.length,
       totalEntries
     });
-    root._lastConversionResult.message = completionMessage;
-    deps.updateInfo?.(`✓ ${completionMessage}`, 100, successLinks);
-    const pbarLabel = document.getElementById('pbarLabel');
-    if (pbarLabel) {
-      pbarLabel.innerHTML = `<strong style="color: #28a745; font-size: 1.1em;">✓ ${escapeHtml(completionMessage)}</strong>`;
+    root._lastConversionResult.message = hasLlmFailures
+      ? `${completionMessage} (${llmFailedEntries.length} LLM extraction failed — used default structure)`
+      : completionMessage;
+    deps.updateInfo?.(
+      hasLlmFailures
+        ? `⚠️ ${escapeHtml(completionMessage)} (${llmFailedEntries.length} LLM extraction failed — click "Retry LLM" to retry)`
+        : `✓ ${completionMessage}`,
+      100,
+      successLinks
+    );
+    if (hasLlmFailures) {
+      showLlmFailureUI(llmFailedEntries, totalEntries);
+    } else {
+      hideLlmFailureUI();
+      setStatusModalHeaderBadge('✓ Done', 'success');
+      const pbarLabel = document.getElementById('pbarLabel');
+      if (pbarLabel) {
+        pbarLabel.innerHTML = `<strong style="color: #28a745; font-size: 1.1em;">✓ ${escapeHtml(completionMessage)}</strong>`;
+      }
     }
 
     if (root.Elab2ArcConversionRunner && typeof root.Elab2ArcConversionRunner.reconcilePostPushCache === 'function') {
@@ -1111,7 +1263,7 @@ ${filesDesc}
         completedEntries,
         convertedCount: convertedEntries.length,
         skippedCount: skippedUnchanged.length,
-        failedCount: root._lastConversionResult.failed.length
+        failedCount: root._lastConversionResult.failed.length + llmFailedEntries.length
       });
     }
     try {
@@ -1121,9 +1273,16 @@ ${filesDesc}
     } catch (_) {}
 
     deps.setViewArcBtnState?.(true, finalFileUrl);
-    recordBatchHistoryEntry({ statusHTML: deps.getStatusInfo ? deps.getStatusInfo() : '', entryCount: totalEntries, success: true, arcName });
+    recordBatchHistoryEntry({ statusHTML: deps.getStatusInfo ? deps.getStatusInfo() : '', entryCount: totalEntries, success: !hasLlmFailures, arcName });
 
     setTimeout(() => {
+      if (hasLlmFailures) {
+        deps.showWarningToast?.(
+          `⚠️ LLM conversion failed for ${llmFailedEntries.length} of ${totalEntries} ${totalEntries === 1 ? 'entry' : 'entries'} (pushed with default structure). Open Conversion Status and click "↻ Retry LLM" to retry.`,
+          12000
+        );
+        return;
+      }
       deps.showSuccessToast?.(
         convertedEntries.length === 0 && skippedUnchanged.length > 0
           ? completionMessage
@@ -1164,12 +1323,23 @@ ${filesDesc}
         currentEntryLabel: ctx.currentEntryLabel || '',
         reason: abortReason
       });
+      setStatusModalHeaderBadge('⏹ Stopped', 'warning text-dark');
       deps.updateInfo?.(`⏹ Conversion stopped immediately (${convertedEntries.length} converted, ${skippedUnchanged.length} skipped of ${totalEntries}). Click "Restart Current Batch" to resume.`);
       deps.showWarningToast?.('⏹ Conversion stopped immediately. Your selection is preserved — click "Restart Current Batch" to resume.', 8000);
       return;
     }
 
     console.error('Error processing eLab entries:', error);
+    setStatusModalHeaderBadge('✗ Failed', 'danger');
+    const pbarLabelErr = document.getElementById('pbarLabel');
+    if (pbarLabelErr) {
+      pbarLabelErr.innerHTML = `<strong style="color: #b91c1c;">✗ Conversion error: ${escapeHtml(error?.message || 'An unexpected error occurred')}</strong>`;
+    }
+    const retryModalBtnErr = document.getElementById('statusModalRetryBtn');
+    if (retryModalBtnErr) {
+      retryModalBtnErr.classList.remove('d-none');
+      retryModalBtnErr.disabled = false;
+    }
     root._clonedArcKey = '';
     if (store) {
       const stErr = store.getState();
@@ -1201,15 +1371,17 @@ ${filesDesc}
     deps.showErrorToast?.('An unexpected error occurred while processing eLabFTW entries.');
   }
 
-  async function processElabEntries(params, users, gitlabURL, arcName) {
+  async function processElabEntries(params, users, gitlabURL, arcName, opts = {}) {
     const skippedUnchanged = [];
     const convertedEntries = [];
     const convertedSyncRecords = [];
+    const forceEntries = opts && opts.forceEntries instanceof Set ? opts.forceEntries : null;
     const canonicalArcKey = root.Elab2ArcStoreFactory?.normalizeArcKey
       ? root.Elab2ArcStoreFactory.normalizeArcKey(gitlabURL, arcName)
       : '';
     root._lastConversionResult = null;
     root._lastAgentReports = [];
+    root._lastLlmFailedEntries = [];
 
     const batchAbortController = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const batchSignal = batchAbortController ? batchAbortController.signal : null;
@@ -1220,9 +1392,10 @@ ${filesDesc}
 
     root._activeBatchAbortController = batchAbortController;
     root._activeBatchContext = {
-      totalEntries, completedEntries: 0, currentEntryLabel: '', arcName, aborted: false, abortReason: ''
+      totalEntries, completedEntries: 0, currentEntryLabel: '', arcName, aborted: false, abortReason: '', llmFailedEntries: []
     };
     hideConversionInterruptedUI();
+    hideLlmFailureUI();
     setBatchRunningControls(true);
 
     const assertNotAborted = () => {
@@ -1306,7 +1479,10 @@ ${filesDesc}
           });
         }
 
-        const syncCheck = await deps.checkIncrementalSync(gitRoot, arcName, params.instance, entryType, res, users);
+        const isForcedRetry = Boolean(forceEntries && forceEntries.has(`${entryType}:${entryId}`));
+        const syncCheck = isForcedRetry
+          ? null
+          : await deps.checkIncrementalSync(gitRoot, arcName, params.instance, entryType, res, users);
         assertNotAborted();
         if (syncCheck && !syncCheck.needsConversion) {
           skippedUnchanged.push(`${entryType} ${entryId}`);
@@ -1324,6 +1500,7 @@ ${filesDesc}
           if (entryError?.isUserAbort || batchSignal?.aborted) throw entryError;
           console.error(`Failed to process ${entryType} ${entryId}:`, entryError);
           deps.showErrorToast?.(`Skipped eLabFTW ${entryType} ${entryId}: ${entryError.message || entryError}`);
+          recordBatchLlmFailure({ entryType, id: entryId, assayId: res.title || String(entryId), title: res.title || '', reason: entryError.message || String(entryError) });
         }
         completedEntries++;
         if (root._activeBatchContext) root._activeBatchContext.completedEntries = completedEntries;
@@ -1336,7 +1513,8 @@ ${filesDesc}
 
       await finalizeBatchSuccess({
         params, gitlabURL, arcName, gitRoot, canonicalArcKey,
-        totalEntries, completedEntries, convertedEntries, skippedUnchanged, convertedSyncRecords
+        totalEntries, completedEntries, convertedEntries, skippedUnchanged, convertedSyncRecords,
+        llmFailedEntries: root._activeBatchContext?.llmFailedEntries || []
       });
     } catch (error) {
       await handleBatchAbortOrFailure({
@@ -1409,20 +1587,21 @@ ${filesDesc}
     const pbarLabel = document.getElementById('pbarLabel');
     if (pbarLabel) pbarLabel.innerHTML = 'Conversion Status';
 
+    hideLlmFailureUI();
     deps.setConversionStartTime?.(Date.now());
     const statusModalEl = document.getElementById('statusModal');
     if (statusModalEl && root.bootstrap?.Modal) {
-      new root.bootstrap.Modal(statusModalEl, { backdrop: true, keyboard: true }).show();
+      root.bootstrap.Modal.getOrCreateInstance(statusModalEl, { backdrop: true, keyboard: true }).show();
     }
     const currentTab = document.getElementById('current-tab');
     if (currentTab && root.bootstrap?.Tab) {
-      new root.bootstrap.Tab(currentTab).show();
+      root.bootstrap.Tab.getOrCreateInstance(currentTab).show();
     }
     root._lastConversionFileUrl = null;
     deps.setViewArcBtnState?.(false, gitlabURL.replace(/\.git$/, ''));
   }
 
-  async function multiConvertUnlocked() {
+  async function multiConvertUnlocked(opts = null) {
     const validated = validateMultiConvertInputs();
     if (!validated) return;
     const { gitlabURL } = validated;
@@ -1467,7 +1646,7 @@ ${filesDesc}
 
       const params = await deps.getParameters();
       const users = await deps.fetchElabJSON(params.elabtoken, 'users', params.instance);
-      await processElabEntries(params, users, gitlabURL, arcName);
+      await processElabEntries(params, users, gitlabURL, arcName, opts || {});
       deps.refreshTree?.(gitRoot);
       root.arcClonedViaFolderSelector = false;
     };
@@ -1479,7 +1658,7 @@ ${filesDesc}
     }
   }
 
-  async function multiConvert() {
+  async function multiConvert(opts = null) {
     if (typeof root.cancelPendingArcSyncCheck === 'function') {
       root.cancelPendingArcSyncCheck();
     }
@@ -1494,7 +1673,7 @@ ${filesDesc}
     try {
       return await root.Elab2ArcBackgroundGuard.runWithBackgroundGuard(
         'elabftw-convert',
-        () => multiConvertUnlocked(),
+        () => multiConvertUnlocked(opts),
         {
           onVisibilityChange(hidden) {
             if (hidden) {
@@ -1553,6 +1732,7 @@ ${filesDesc}
     root.updateAll = updateAll;
     root.abortActiveConversion = abortActiveConversion;
     root.restartCurrentBatch = restartCurrentBatch;
+    root.retryFailedLlmConversions = retryFailedLlmConversions;
   }
 
   const api = {
@@ -1571,7 +1751,10 @@ ${filesDesc}
     multiConvert,
     updateAll,
     abortActiveConversion,
-    restartCurrentBatch
+    restartCurrentBatch,
+    retryFailedLlmConversions,
+    showLlmFailureUI,
+    hideLlmFailureUI
   };
 
   root.Elab2ArcConversionPipeline = api;

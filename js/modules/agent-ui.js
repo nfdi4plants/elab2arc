@@ -717,8 +717,16 @@
             appendTimelineItem(notice);
           } else if (ev.ok) {
             setStatusBadge(`Completed · ${ev.turns || 1} turns (${sec}s)`, 'success');
-          } else {
+          } else if (ev.mode === 'oneshot_fallback' && !ev.failed) {
             setStatusBadge(`Fallback · ${ev.fallbackReason || 'one-shot'} (${sec}s)`, 'warning text-dark');
+          } else {
+            const failDetail = String(ev.error || ev.fallbackReason || 'Model returned empty or unparseable JSON');
+            setStatusBadge(`✗ LLM Failed (${sec}s)`, 'danger');
+            const notice = el('div', 'alert alert-danger py-2 px-2 mb-1 small');
+            notice.appendChild(el('div', 'fw-semibold', `✗ LLM extraction failed (${sec}s)`));
+            notice.appendChild(el('div', '', failDetail));
+            notice.appendChild(el('div', 'text-muted mt-1', 'Entry will use default structure unless retried. Click "↻ Retry LLM" in the header above to run AI extraction again.'));
+            appendTimelineItem(notice);
           }
           if (ev.draft) {
             const tablesEl = q('agentDraftTablesContainer');

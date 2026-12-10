@@ -628,12 +628,17 @@
               }
             }
             checkAborted();
+            const oneShotErr = !llmData
+              ? ((llm && typeof llm.getLastLLMError === 'function' && llm.getLastLLMError()) || 'Model returned empty or unparseable JSON')
+              : '';
             emitOneShot({
               type: 'run_end',
               ok: Boolean(llmData),
+              failed: !llmData,
               mode: 'oneshot',
               turns: 1,
-              draft: llmData || null
+              draft: llmData || null,
+              ...(oneShotErr ? { error: oneShotErr } : {})
             });
           }
         } catch (oneShotErr) {
@@ -698,7 +703,9 @@
       };
     }
 
-    const failReason = (llm && typeof llm.getLastLLMError === 'function' && llm.getLastLLMError()) || 'unknown reason';
+    const failReason = (llm && typeof llm.getLastLLMError === 'function' && llm.getLastLLMError())
+      || (agentReport && (agentReport.error || agentReport.fallbackReason))
+      || 'Model returned empty or unparseable JSON';
     return {
       status: 'failed',
       mode,

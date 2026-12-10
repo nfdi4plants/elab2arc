@@ -2398,7 +2398,15 @@
       KNOWN_HTML_TAG_RE.lastIndex = 0;
       s = cleanInlineHtmlForExtraction(s, false);
     }
-    s = s.replace(/[ \t]+\n/g, '\n');
+    // Strip repeated eLabFTW PDF-export page footers (pure layout noise pasted from PDFs)
+    s = s.replace(/^[ \t]*PDF generated with elabftw[^\n]*\n(?:[ \t]*File generated on [^\n]*\n)?(?:[ \t]*\n)*(?:[ \t]*\d+\s*\/\s*\d+[ \t]*\n)?/gim, '\n');
+    // Collapse redundant horizontal whitespace on non-table lines (trims ~15-20% padding bloat from PDF pastes)
+    s = s.split('\n').map((line) => {
+      const t = line.trim();
+      if (!t) return '';
+      if (t.startsWith('|') && t.endsWith('|')) return t;
+      return t.replace(/[ \t\u00a0]{2,}/g, ' ');
+    }).join('\n');
     s = s.replace(/\n{4,}/g, '\n\n\n');
     return s.trim();
   }
@@ -3763,10 +3771,13 @@
     const nextUncov = (val2.warnings || []).filter(w => w && w.code === 'UNCOVERED_TABLE').length;
     const prevUnexp = unexpandedRuns.length;
     const nextUnexp = (val2.warnings || []).filter(w => w && w.code === 'UNEXPANDED_MULTI_RUN').length;
+    const prevExplosion = (val.warnings || []).some(w => w && w.code === 'ROW_EXPLOSION');
+    const nextExplosion = (val2.warnings || []).some(w => w && w.code === 'ROW_EXPLOSION');
+    const introducedExplosion = !prevExplosion && nextExplosion;
     const prevPct = val.numericCoverage ? val.numericCoverage.pct : 100;
     const nextPct = val2.numericCoverage ? val2.numericCoverage.pct : 100;
     const cleanZeroErrFix = nextErrs === 0 && prevErrs > 0 && nextPct >= prevPct && countPopulatedParamSlots(patched) >= countPopulatedParamSlots(draft);
-    const popOk = hasExplicitRemoval || nextPop >= prevPop || cleanZeroErrFix || (nextErrs < prevErrs && nextPop >= Math.floor(prevPop * 0.9));
+    const popOk = !introducedExplosion && (hasExplicitRemoval || nextPop >= prevPop || cleanZeroErrFix || (nextErrs < prevErrs && nextPop >= Math.floor(prevPop * 0.9)));
     const strictlyImproved = popOk && (
       (nextErrs < prevErrs) ||
       (nextErrs <= prevErrs && nextUncov < prevUncov) ||
@@ -3953,23 +3964,30 @@
 
       let usedOneShotFallback = false;
       let parsedTurn1Raw = false;
+      const turn1Error = resp1?.error || '';
       let draft = parseAgentJsonDraft(llm, resp1?.content || '');
       if (draft && Array.isArray(draft.protocols) && draft.protocols.length > 0) {
         parsedTurn1Raw = true;
       } else if (typeof llm.callTogetherAI === 'function' && !signal?.aborted && !fastSteering?.isStopped()) {
         usedOneShotFallback = true;
-        recordTrace({ event: 'hybrid_fast_turn1_fallback' });
+        recordTrace({ event: 'hybrid_fast_turn1_fallback', turn1Error: turn1Error ? String(turn1Error).slice(0, 120) : undefined });
         const fbSignal = fastSteering ? fastSteering.beginTurn(signal, { stopOnly: true }) : signal;
         try {
-          draft = await llm.callTogetherAI(cleanedProtocolText, false, metadata, { streamContainerId: opts.streamContainerId, signal: fbSignal });
+          draft = await llm.callTogetherAI(cleanedProtocolText, false, metadata, {
+            streamContainerId: opts.streamContainerId,
+            signal: fbSignal,
+            onStreamDelta: (d) => emit({ type: 'stream_delta', turn: 1, kind: d?.kind, delta: d?.delta })
+          });
         } finally {
           if (fastSteering) fastSteering.endTurn();
         }
       }
 
       if (!draft || !Array.isArray(draft.protocols) || draft.protocols.length === 0) {
-        report.fallbackReason = 'hybrid_fast_empty_draft';
-        emit({ type: 'run_end', ok: false, mode: 'hybrid_fast', turns: report.turns, validationOk: false, fallbackReason: report.fallbackReason });
+        const latestErr = (typeof llm.getLastLLMError === 'function' && llm.getLastLLMError()) || turn1Error || '';
+        report.fallbackReason = latestErr ? `hybrid_fast_empty_draft: ${String(latestErr).slice(0, 160)}` : 'hybrid_fast_empty_draft';
+        report.error = latestErr || 'Model returned empty or unparseable JSON';
+        emit({ type: 'run_end', ok: false, failed: true, mode: 'hybrid_fast', turns: report.turns, validationOk: false, fallbackReason: report.fallbackReason, error: report.error });
         return { llmData: null, report };
       }
 

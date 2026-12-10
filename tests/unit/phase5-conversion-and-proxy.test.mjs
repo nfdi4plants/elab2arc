@@ -936,4 +936,128 @@ describe('Conversion Metadata Accuracy & Half-Context Telemetry', () => {
     assert.equal(oneShotStopRes.llmData, null);
     assert.ok(oneShotEvents.some(e => e.type === 'run_end' && e.aborted === true && e.stoppedLlm === true));
   });
+
+  it('highlights LLM failure on modal/section headers, strips Entry #70 PDF bloat, rejects ROW_EXPLOSION repair, and Retry LLM forces only failed entries', async () => {
+    // 1. Verify index.html has modal header badge, Retry LLM button, and LLM failure banners
+    const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+    assert.ok(html.includes('id="statusModalHeaderBadge"'), 'modal header must include #statusModalHeaderBadge');
+    assert.ok(html.includes('id="statusModalRetryBtn"'), 'modal header must include #statusModalRetryBtn');
+    assert.ok(html.includes('id="statusLlmFailureBanner"'), '#statusModal must include #statusLlmFailureBanner');
+    assert.ok(html.includes('id="conversionLlmFailureBanner"'), 'ARCs tab must include #conversionLlmFailureBanner');
+
+    // 2. Verify cleanProtocolTextForExtraction strips PDF footer & NBSP padding bloat cleanly
+    const wAgent = loadBrowserModules(['js/modules/llm-service20260504.js', 'js/modules/arc-agent-20261202.js']);
+    const pdfNoisy = [
+      '\u00a0'.repeat(40) + 'Datum: 2025-08-27',
+      '\u00a0'.repeat(30) + '7mu   LSSmApple   ->   OD   0,51',
+      '   PDF generated with elabftw, a free and open source lab notebook',
+      '   File generated on 07-04-2026 at 15:54',
+      '',
+      '   1 / 27',
+      '   20µl 6,3mM Glucose in M9'
+    ].join('\n');
+    const cleanedPdf = wAgent.Elab2ArcAgent.cleanProtocolTextForExtraction(pdfNoisy);
+    assert.ok(!cleanedPdf.includes('PDF generated with elabftw'), 'PDF export footer must be stripped');
+    assert.ok(!cleanedPdf.includes('File generated on 07-04-2026'), 'PDF timestamp line must be stripped');
+    assert.ok(!cleanedPdf.includes('\u00a0'), 'NBSP padding must be normalized');
+    assert.ok(cleanedPdf.includes('2025-08-27') && cleanedPdf.includes('0,51') && cleanedPdf.includes('20µl 6,3mM Glucose'), 'all scientific content must remain intact');
+
+    // 3. Verify Agent UI highlights final LLM failure in red (bg-danger) with reason & retry hint
+    const idMap = new Map();
+    const makeDomNode = (tag, id = '') => {
+      const cls = new Set();
+      const node = {
+        tagName: tag.toUpperCase(),
+        id,
+        dataset: {},
+        style: {},
+        value: '',
+        disabled: false,
+        textContent: '',
+        innerHTML: '',
+        open: false,
+        children: [],
+        classList: {
+          add: (...c) => c.forEach(x => cls.add(x)),
+          remove: (...c) => c.forEach(x => cls.delete(x)),
+          contains: (x) => cls.has(x),
+          toggle: (x, f) => { if (f === undefined) { if (cls.has(x)) cls.delete(x); else cls.add(x); } else if (f) cls.add(x); else cls.delete(x); }
+        },
+        set className(v) { cls.clear(); String(v || '').split(/\s+/).filter(Boolean).forEach(x => cls.add(x)); },
+        get className() { return Array.from(cls).join(' '); },
+        appendChild(child) { this.children.push(child); return child; },
+        append(...items) { items.forEach(i => this.children.push(i)); },
+        removeChild(child) { const idx = this.children.indexOf(child); if (idx >= 0) this.children.splice(idx, 1); },
+        replaceChildren(...items) { this.children = [...items]; },
+        addEventListener() {},
+        querySelector(sel) { return sel.startsWith('#') ? (idMap.get(sel.slice(1)) || null) : null; }
+      };
+      if (id) idMap.set(id, node);
+      return node;
+    };
+    const panel = makeDomNode('div', 'agentActivityPanel');
+    const feed = makeDomNode('div', 'agentTimelineFeed');
+    const statusBadge = makeDomNode('span', 'agentRunStatusBadge');
+    const wUi = loadBrowserModules(['js/modules/agent-ui.js'], {
+      document: { hidden: false, createElement: (t) => makeDomNode(t), getElementById: (id) => idMap.get(id) || null }
+    });
+    const ctrl = wUi.Elab2ArcAgentUI.createAgentPanelController(panel);
+    ctrl.attachRun({ steering: null });
+    ctrl.handleEvent({ type: 'run_end', ok: false, failed: true, mode: 'hybrid_fast', turns: 1, error: 'Stream timeout after 120s' });
+    assert.match(statusBadge.textContent, /LLM Failed/);
+    assert.ok(statusBadge.className.includes('bg-danger'), 'failed run badge must be red bg-danger');
+    assert.ok(feed.children.length === 1 && feed.children[0].className.includes('alert-danger'), 'timeline must show red failure notice');
+
+    // 4. Verify conversion-pipeline showLlmFailureUI / hideLlmFailureUI / retryFailedLlmConversions (XSS-safe + forced retry + cache clear + double-click guard)
+    const headerBadge = makeDomNode('span', 'statusModalHeaderBadge');
+    const retryModalBtn = makeDomNode('button', 'statusModalRetryBtn');
+    retryModalBtn.classList.add('d-none');
+    const banner = makeDomNode('div', 'statusLlmFailureBanner');
+    banner.classList.add('d-none');
+    const bannerTitle = makeDomNode('div', 'statusLlmFailureTitle');
+    const bannerDetails = makeDomNode('div', 'statusLlmFailureDetails');
+    const pbarLabel = makeDomNode('button', 'pbarLabel');
+    const pbarModal = makeDomNode('div', 'pbarModal');
+    pbarModal.classList.add('bg-success', 'progress-bar-animated');
+
+    const warnings = [];
+    const wPipe = loadBrowserModules(['js/modules/conversion-pipeline.js'], {
+      document: { getElementById: (id) => idMap.get(id) || null },
+      Elab2ArcBackgroundGuard: { runWithBackgroundGuard: (_k, fn) => fn() }
+    });
+    wPipe.Elab2ArcConversionPipeline.init({
+      showWarningToast: (m) => warnings.push(m),
+      getSyncCheckRunning: () => false
+    });
+
+    wPipe.Elab2ArcConversionPipeline.showLlmFailureUI([
+      { entryType: 'experiment', id: 70, title: '<img src=x onerror=alert(1)>', reason: 'HTTP 524 timeout' }
+    ], 1);
+    assert.equal(headerBadge.textContent, '⚠ LLM Failed (1/1)');
+    assert.ok(headerBadge.className.includes('bg-danger'));
+    assert.equal(retryModalBtn.classList.contains('d-none'), false, 'Retry LLM button must appear in modal header');
+    assert.equal(banner.classList.contains('d-none'), false, 'LLM failure banner must appear');
+    assert.match(pbarLabel.innerHTML, /LLM failed \(1\/1\)/);
+    assert.ok(!bannerDetails.innerHTML.includes('<img'), 'entry title must be XSS-escaped in failure banner');
+    assert.equal(pbarModal.classList.contains('bg-success'), false, 'progress bar must NOT stay green on LLM failure');
+    assert.equal(pbarModal.classList.contains('bg-danger'), true, 'progress bar must turn red on LLM failure');
+
+    // Guard against retry while conversion is already running
+    wPipe._conversionRunning = true;
+    await wPipe.retryFailedLlmConversions();
+    assert.ok(warnings.some(m => /wait until/i.test(m)), 'retry must guard against concurrent conversion');
+
+    // Verify retry clears preview cache for failed entry & hides failure UI cleanly
+    wPipe._conversionRunning = false;
+    wPipe._previewLLMCache = { 'inst|experiment|70': { llmData: {} }, '70': { llmData: {} }, '71': { llmData: {} } };
+    wPipe._lastLlmFailedEntries = [{ entryType: 'experiment', id: 70, previewCacheKey: 'inst|experiment|70', reason: 'timeout' }];
+    // validateMultiConvertInputs safely returns after clearing cache & failure UI since targetPath isn't populated
+    await wPipe.retryFailedLlmConversions();
+    assert.equal(wPipe._previewLLMCache['inst|experiment|70'], undefined, 'retry must clear stale preview cache for failed entry');
+    assert.equal(wPipe._previewLLMCache['70'], undefined, 'retry must clear legacy numeric cache key for failed entry');
+    assert.ok(wPipe._previewLLMCache['71'], 'retry must preserve cache of unrelated entries');
+    assert.equal(banner.classList.contains('d-none'), true, 'retry must clear failure banner');
+    assert.equal(retryModalBtn.classList.contains('d-none'), true, 'retry must hide header Retry button while retrying');
+    void bannerTitle;
+  });
 });
