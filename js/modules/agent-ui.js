@@ -288,6 +288,8 @@
    */
   function createAgentPanelController(panelRoot) {
     let activeSteering = null;
+    let activeOnStopLlm = null;
+    let isPausedBetweenTurns = false;
     let runStartTs = 0;
     let streamBuffer = '';
     let streamDirty = false;
@@ -303,6 +305,40 @@
     const q = (id) => (panelRoot && panelRoot.querySelector(`#${id}`))
       || ((panelRoot?.ownerDocument || document).getElementById(id));
 
+    function ensureStreamExpanded() {
+      const details = q('agentLiveStreamDetails');
+      if (details) details.open = true;
+    }
+
+    function hideTooltip(node) {
+      if (!node || !root?.bootstrap?.Tooltip) return;
+      try {
+        const inst = root.bootstrap.Tooltip.getInstance(node);
+        if (inst) inst.hide();
+      } catch (_) {}
+    }
+
+    function initControlTooltips() {
+      if (!root?.bootstrap?.Tooltip) return;
+      ['agentSteerQueueBtn', 'agentSteerInterruptBtn', 'agentStopBtn'].forEach((id) => {
+        const btn = q(id);
+        if (!btn) return;
+        try {
+          root.bootstrap.Tooltip.getOrCreateInstance(btn, {
+            trigger: 'hover focus',
+            placement: 'top',
+            container: '#statusModal'
+          });
+        } catch (_) {}
+      });
+    }
+
+    function setInterruptBtnLabel(paused) {
+      const intBtn = q('agentSteerInterruptBtn');
+      if (!intBtn) return;
+      intBtn.textContent = paused ? '▶ Resume' : '⚡ Interrupt & Redirect';
+    }
+
     function setControlsEnabled(running) {
       isRunning = running;
       const canSteer = Boolean(running && activeSteering);
@@ -310,6 +346,13 @@
       const queueBtn = q('agentSteerQueueBtn');
       const intBtn = q('agentSteerInterruptBtn');
       const stopBtn = q('agentStopBtn');
+      if (!running) {
+        isPausedBetweenTurns = false;
+        setInterruptBtnLabel(false);
+        hideTooltip(queueBtn);
+        hideTooltip(intBtn);
+        hideTooltip(stopBtn);
+      }
       if (input) input.disabled = !canSteer;
       if (queueBtn) queueBtn.disabled = !canSteer;
       if (intBtn) intBtn.disabled = !canSteer;
@@ -385,12 +428,44 @@
       const queueBtn = q('agentSteerQueueBtn');
       const intBtn = q('agentSteerInterruptBtn');
       const stopBtn = q('agentStopBtn');
+      initControlTooltips();
 
       const submitSteer = (interruptNow) => {
         if (!activeSteering || !isRunning || !input) return;
         const text = input.value.trim();
-        if (!text) return;
+        if (!text) {
+          if (!interruptNow) return;
+          hideTooltip(intBtn);
+          if (isPausedBetweenTurns && typeof activeSteering.resume === 'function') {
+            isPausedBetweenTurns = false;
+            setInterruptBtnLabel(false);
+            activeSteering.resume();
+            setStatusBadge('Resuming…', 'primary');
+            return;
+          }
+          if (typeof activeSteering.pauseBetweenTurns === 'function') {
+            activeSteering.pauseBetweenTurns();
+            setStatusBadge('⏸ Pausing after current turn…', 'warning text-dark');
+            const note = el('div', 'alert alert-warning py-1 px-2 mb-1 small');
+            note.textContent = '⏸ Pause requested — LLM will pause after this turn so you can add instructions.';
+            appendTimelineItem(note);
+            if (typeof input.focus === 'function') input.focus();
+          }
+          return;
+        }
         input.value = '';
+        hideTooltip(interruptNow ? intBtn : queueBtn);
+        if (isPausedBetweenTurns && typeof activeSteering.resume === 'function') {
+          isPausedBetweenTurns = false;
+          setInterruptBtnLabel(false);
+          activeSteering.resume(text);
+          setStatusBadge('Resuming with instruction…', 'primary');
+          const bubble = el('div', 'alert alert-primary py-1 px-2 mb-1 small d-flex justify-content-between align-items-center');
+          bubble.appendChild(el('span', '', `💬 Resuming with instruction: ${text}`));
+          bubble.appendChild(el('span', 'badge bg-primary ms-2', 'Applied'));
+          appendTimelineItem(bubble);
+          return;
+        }
         if (interruptNow) {
           activeSteering.interruptAndSteer(text);
           setStatusBadge('Interrupting…', 'warning text-dark');
@@ -408,11 +483,14 @@
       if (stopBtn) {
         stopBtn.addEventListener('click', () => {
           if (!isRunning) return;
-          if (activeSteering) activeSteering.stop();
-          setStatusBadge('⏹ Stopping immediately…', 'danger');
-          if (root && typeof root.abortActiveConversion === 'function') {
-            root.abortActiveConversion('Stopped from Agent Workspace');
+          hideTooltip(stopBtn);
+          isPausedBetweenTurns = false;
+          setInterruptBtnLabel(false);
+          if (activeSteering && typeof activeSteering.stop === 'function') activeSteering.stop();
+          if (typeof activeOnStopLlm === 'function') {
+            try { activeOnStopLlm(); } catch (_) {}
           }
+          setStatusBadge('⏹ Stopping LLM → updating ARC…', 'warning text-dark');
         });
       }
       if (input) {
@@ -493,10 +571,14 @@
         if (details) details.classList.remove('d-none');
       },
 
-      attachRun({ steering } = {}) {
+      attachRun({ steering, onStopLlm } = {}) {
         bindControlListeners();
         this.reset();
         activeSteering = steering || null;
+        activeOnStopLlm = typeof onStopLlm === 'function' ? onStopLlm : null;
+        isPausedBetweenTurns = false;
+        setInterruptBtnLabel(false);
+        ensureStreamExpanded();
         runStartTs = Date.now();
         setControlsEnabled(true);
         setStatusBadge('Starting…', 'primary');
@@ -507,6 +589,9 @@
 
         if (ev.type === 'run_start') {
           runStartTs = ev.ts || Date.now();
+          isPausedBetweenTurns = false;
+          setInterruptBtnLabel(false);
+          ensureStreamExpanded();
           const titleEl = q('agentRunTitle');
           if (titleEl) {
             const modelPart = ev.model ? ` · ${ev.model}` : '';
@@ -520,7 +605,22 @@
           return;
         }
 
+        if (ev.type === 'run_paused') {
+          if (streamDirty) flushStreamBox();
+          isPausedBetweenTurns = true;
+          setInterruptBtnLabel(true);
+          setStatusBadge('⏸ Paused · add instructions & Resume', 'warning text-dark');
+          const notice = el('div', 'alert alert-warning py-1 px-2 mb-1 small');
+          notice.textContent = '⏸ Paused between turns — type instructions below and click Send / Resume, or click Stop LLM to update ARC now.';
+          appendTimelineItem(notice);
+          const input = q('agentSteerInput');
+          if (input && typeof input.focus === 'function') input.focus();
+          return;
+        }
+
         if (ev.type === 'turn_start') {
+          isPausedBetweenTurns = false;
+          setInterruptBtnLabel(false);
           streamBuffer = '';
           updateStreamBox(true);
           setStatusBadge(`Running · Turn ${ev.turn}/${ev.maxTurns}`, 'primary');
@@ -597,13 +697,23 @@
 
         if (ev.type === 'run_end') {
           if (streamDirty) flushStreamBox();
+          activeOnStopLlm = null;
           setControlsEnabled(false);
           const sec = Math.max(0, Math.round(((ev.ts || Date.now()) - runStartTs) / 1000));
           if (ev.aborted) {
-            setStatusBadge(`⏹ Stopped (${sec}s)`, 'warning text-dark');
+            const isBatchAbort = Boolean(ev.batchAborted);
+            setStatusBadge(isBatchAbort ? `⏹ Stopped (${sec}s)` : `⏹ Stopped · updating ARC (${sec}s)`, 'warning text-dark');
             const notice = el('div', 'alert alert-warning py-2 px-2 mb-1 small');
-            notice.appendChild(el('div', 'fw-semibold', `⏹ Model run stopped immediately (${sec}s)`));
-            notice.appendChild(el('div', 'text-muted', 'Your selected entries and target ARC are preserved. Click "Restart Current Batch" or "Start Conversion" to resume.'));
+            notice.appendChild(el('div', 'fw-semibold', isBatchAbort ? `⏹ Conversion stopped immediately (${sec}s)` : `⏹ LLM extraction stopped (${sec}s)`));
+            notice.appendChild(el(
+              'div',
+              'text-muted',
+              isBatchAbort
+                ? 'Your selected entries and target ARC are preserved. Click "Restart Current Batch" or "Start Conversion" to resume.'
+                : (ev.draft
+                  ? 'Proceeding directly to update ARC / DataHub using the latest extracted draft.'
+                  : 'Skipping remaining LLM progress and proceeding directly to update ARC / DataHub.')
+            ));
             appendTimelineItem(notice);
           } else if (ev.ok) {
             setStatusBadge(`Completed · ${ev.turns || 1} turns (${sec}s)`, 'success');

@@ -3406,7 +3406,17 @@
     let activeOuterListener = null;
     let stopRequested = false;
     let interruptRequested = false;
+    let pausedBetweenTurns = false;
+    let pauseResolvers = [];
     const pendingQueue = [];
+
+    const releasePause = () => {
+      if (pauseResolvers.length === 0) return;
+      const waiters = pauseResolvers.splice(0, pauseResolvers.length);
+      for (const resolve of waiters) {
+        try { resolve(); } catch (_) {}
+      }
+    };
 
     const detachOuter = () => {
       if (activeOuterSignal && activeOuterListener) {
@@ -3421,11 +3431,56 @@
         const clean = String(text || '').trim();
         if (!clean) return false;
         pendingQueue.push(clean);
+        if (pausedBetweenTurns) {
+          pausedBetweenTurns = false;
+          releasePause();
+        }
+        return true;
+      },
+      pauseBetweenTurns() {
+        if (stopRequested) return false;
+        pausedBetweenTurns = true;
+        return true;
+      },
+      isPaused() {
+        return pausedBetweenTurns;
+      },
+      resume(text) {
+        const clean = String(text || '').trim();
+        if (clean) pendingQueue.push(clean);
+        pausedBetweenTurns = false;
+        releasePause();
+        return true;
+      },
+      async waitIfPaused(outerSignal, onPauseEnter) {
+        if (!pausedBetweenTurns || stopRequested || outerSignal?.aborted) return false;
+        if (typeof onPauseEnter === 'function') {
+          try { onPauseEnter(); } catch (_) {}
+        }
+        await new Promise((resolve) => {
+          let done = false;
+          const finish = () => {
+            if (done) return;
+            done = true;
+            if (outerSignal) {
+              try { outerSignal.removeEventListener('abort', finish); } catch (_) {}
+            }
+            resolve();
+          };
+          pauseResolvers.push(finish);
+          if (outerSignal) {
+            if (outerSignal.aborted) { finish(); return; }
+            outerSignal.addEventListener('abort', finish, { once: true });
+          }
+          if (!pausedBetweenTurns || stopRequested) finish();
+        });
         return true;
       },
       interruptAndSteer(text) {
         const clean = String(text || '').trim();
         if (clean) pendingQueue.push(clean);
+        pausedBetweenTurns = false;
+        releasePause();
         interruptRequested = true;
         if (activeController && !activeStopOnly) {
           try { activeController.abort(); } catch (_) {}
@@ -3434,6 +3489,8 @@
       },
       stop() {
         stopRequested = true;
+        pausedBetweenTurns = false;
+        releasePause();
         if (activeController) {
           try { activeController.abort(); } catch (_) {}
         }
@@ -3723,16 +3780,25 @@
   async function runHybridFastRepairTurn(ctx, { fastMessages, draft, val, resp1, parsedTurn1Raw, usedOneShotFallback, truncatedTurn1 }) {
     const { llm, opts, report, signal, sourceTables, cleanedProtocolText, emit, recordTrace } = ctx;
     const fastSteering = opts.steering || null;
+    const userInstructions = fastSteering?.hasPending?.() ? fastSteering.consumePending() : [];
+    const hasUserInstruction = userInstructions.length > 0;
     const uncoveredTables = (val.warnings || []).filter(w => w && w.code === 'UNCOVERED_TABLE');
     const unexpandedRuns = (val.warnings || []).filter(w => w && w.code === 'UNEXPANDED_MULTI_RUN');
     const lowNumWarn = (val.warnings || []).find(w => w && w.code === 'LOW_NUMERIC_COVERAGE');
     const severeLowNumeric = Boolean(val.numericCoverage && val.numericCoverage.detected >= 10 && val.numericCoverage.pct < 50);
-    const needsRepair = !val.ok || uncoveredTables.length > 0 || truncatedTurn1 || unexpandedRuns.length > 0 || severeLowNumeric;
+    const needsRepair = hasUserInstruction || !val.ok || uncoveredTables.length > 0 || truncatedTurn1 || unexpandedRuns.length > 0 || severeLowNumeric;
     if (!needsRepair || signal?.aborted || fastSteering?.isStopped()) {
       return { draft, val, aborted: false };
     }
 
+    const userSteerText = userInstructions.join('\n');
+    if (hasUserInstruction) {
+      emit({ type: 'user_steer', turn: 2, instruction: userSteerText, interrupted: false });
+      recordTrace({ type: 'user_steer', turn: 2, interrupted: false, text: String(scrubSecrets(userSteerText, ctx.extraSecrets)).slice(0, 300) });
+    }
+
     const repairIssues = [
+      ...(hasUserInstruction ? [`USER EXTRA INSTRUCTION (highest priority — apply these changes in your JSON patch): ${userSteerText}`] : []),
       ...(truncatedTurn1 ? ['TRUNCATED: Turn 1 output hit max_tokens; add any missing final steps/parameters.'] : []),
       ...(val.errors || []).map(e => `ERROR [${e.code}] ${e.path}: ${e.message}`),
       ...uncoveredTables.map(w => `TABLE [${w.code}]: ${w.message}`),
@@ -3779,7 +3845,8 @@
       }
       if (resp2?.aborted || fastSteering?.isStopped() || signal?.aborted) {
         report.aborted = true;
-        emit({ type: 'run_end', ok: true, mode: 'hybrid_fast', turns: 2, aborted: true, draft });
+        report.stoppedByUser = !signal?.aborted;
+        emit({ type: 'run_end', ok: true, mode: 'hybrid_fast', turns: 2, aborted: true, stoppedLlm: !signal?.aborted, batchAborted: Boolean(signal?.aborted), draft });
         return { draft, val, aborted: true };
       }
       report.turns = 2;
@@ -3806,7 +3873,7 @@
       const cmp = evaluateHybridRepairImprovement(draft, patched, val, val2, {
         truncatedTurn1, severeLowNumeric, uncoveredTables, unexpandedRuns, hasExplicitRemoval
       });
-      if (cmp.strictlyImproved) {
+      if (hasUserInstruction || cmp.strictlyImproved) {
         report.repairAccepted = true;
         recordTrace({ event: 'hybrid_fast_repair_accepted', ...cmp, appliedPatches, rejectedCount: rejectedPatches.length, hasExplicitRemoval });
         emit({ type: 'tool_end', id: 'hybrid_fast_patch_2', turn: 2, name: 'isa_patch_draft', ok: val2.ok, summary: summarizeDraftValidation(patched, val2), errors: val2.errors, warnings: val2.warnings, draft: patched });
@@ -3820,6 +3887,37 @@
       recordTrace({ event: 'hybrid_fast_repair_error', message: String(repairErr?.message || repairErr).slice(0, 120) });
     }
     return { draft, val, aborted: false };
+  }
+
+  async function executeHybridFastTurn1(ctx, fastMessages) {
+    const { llm, opts, signal, emit, recordTrace } = ctx;
+    const fastSteering = opts.steering || null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      emit({ type: 'turn_start', turn: 1, maxTurns: 2 });
+      const turn1Signal = fastSteering ? fastSteering.beginTurn(signal) : signal;
+      let resp1;
+      try {
+        resp1 = await llm.chatCompletion({
+          messages: fastMessages,
+          reasoningEffort: opts.reasoningEffort || 'low',
+          mode: 'hybrid_fast',
+          signal: turn1Signal,
+          streamContainerId: opts.streamContainerId,
+          onStreamDelta: (d) => emit({ type: 'stream_delta', turn: 1, kind: d.kind, delta: d.delta })
+        });
+      } finally {
+        if (fastSteering) fastSteering.endTurn();
+      }
+      if (!signal?.aborted && !fastSteering?.isStopped() && fastSteering?.hasInterrupt?.() && fastSteering.takeInterruptFlag()) {
+        const steerText = fastSteering.consumePending().join('\n') || 'Re-check the current extraction carefully.';
+        fastMessages.push({ role: 'user', content: `USER INTERRUPTED TURN 1 WITH A CORRECTION (highest priority — follow this in your JSON extraction):\n${steerText}` });
+        emit({ type: 'user_steer', turn: 1, instruction: steerText, interrupted: true });
+        recordTrace({ type: 'user_steer', turn: 1, interrupted: true, text: String(scrubSecrets(steerText, ctx.extraSecrets)).slice(0, 300) });
+        continue;
+      }
+      return resp1;
+    }
+    return null;
   }
 
   async function runHybridFastExtraction(ctx) {
@@ -3837,27 +3935,15 @@
     try {
       if (fastSteering?.isStopped() || signal?.aborted) {
         report.aborted = true;
-        emit({ type: 'run_end', ok: false, mode: 'hybrid_fast', turns: 0, aborted: true });
+        report.stoppedByUser = !signal?.aborted;
+        emit({ type: 'run_end', ok: false, mode: 'hybrid_fast', turns: 0, aborted: true, stoppedLlm: !signal?.aborted, batchAborted: Boolean(signal?.aborted) });
         return { llmData: null, report };
       }
-      emit({ type: 'turn_start', turn: 1, maxTurns: 2 });
-      const turn1Signal = fastSteering ? fastSteering.beginTurn(signal) : signal;
-      let resp1;
-      try {
-        resp1 = await llm.chatCompletion({
-          messages: fastMessages,
-          reasoningEffort: opts.reasoningEffort || 'low',
-          mode: 'hybrid_fast',
-          signal: turn1Signal,
-          streamContainerId: opts.streamContainerId,
-          onStreamDelta: (d) => emit({ type: 'stream_delta', turn: 1, kind: d.kind, delta: d.delta })
-        });
-      } finally {
-        if (fastSteering) fastSteering.endTurn();
-      }
+      const resp1 = await executeHybridFastTurn1(ctx, fastMessages);
       if (resp1?.aborted || fastSteering?.isStopped() || signal?.aborted) {
         report.aborted = true;
-        emit({ type: 'run_end', ok: false, mode: 'hybrid_fast', turns: 1, aborted: true });
+        report.stoppedByUser = !signal?.aborted;
+        emit({ type: 'run_end', ok: false, mode: 'hybrid_fast', turns: 1, aborted: true, stoppedLlm: !signal?.aborted, batchAborted: Boolean(signal?.aborted) });
         return { llmData: null, report };
       }
       report.turns = 1;
@@ -3891,6 +3977,16 @@
       materializeAndNormalizeDraft(draft, sourceTables);
       let val = validateLlmDataDraft(draft, cleanedProtocolText, sourceTables);
       emit({ type: 'tool_end', id: 'hybrid_fast_val_1', turn: 1, name: 'isa_validate_draft', ok: val.ok, summary: summarizeDraftValidation(draft, val), errors: val.errors, warnings: val.warnings, draft });
+
+      if (fastSteering?.isPaused?.()) {
+        await fastSteering.waitIfPaused(signal, () => emit({ type: 'run_paused', turn: 1, maxTurns: 2 }));
+      }
+      if (fastSteering?.isStopped() || signal?.aborted) {
+        report.aborted = true;
+        report.stoppedByUser = !signal?.aborted;
+        emit({ type: 'run_end', ok: true, mode: 'hybrid_fast', turns: report.turns, aborted: true, stoppedLlm: !signal?.aborted, batchAborted: Boolean(signal?.aborted), draft });
+        return { llmData: draft, report };
+      }
 
       const repaired = await runHybridFastRepairTurn(ctx, { fastMessages, draft, val, resp1, parsedTurn1Raw, usedOneShotFallback, truncatedTurn1 });
       if (repaired.aborted) return { llmData: repaired.draft, report };
@@ -4320,10 +4416,14 @@
     };
 
     for (let turn = 1; turn <= state.effectiveMaxTurns; turn++) {
-      if (steering?.isStopped()) {
+      if (turn > 1 && steering?.isPaused?.()) {
+        await steering.waitIfPaused(signal, () => emit({ type: 'run_paused', turn, maxTurns: state.effectiveMaxTurns }));
+      }
+      if (steering?.isStopped() || signal?.aborted) {
         const bestStopped = state.getBestPreservedDraft();
         report.aborted = true;
-        emit({ type: 'run_end', ok: Boolean(bestStopped), aborted: true, mode: 'agentic', turns: report.turns, draft: bestStopped });
+        report.stoppedByUser = !signal?.aborted;
+        emit({ type: 'run_end', ok: Boolean(bestStopped), aborted: true, stoppedLlm: !signal?.aborted, batchAborted: Boolean(signal?.aborted), mode: 'agentic', turns: report.turns, draft: bestStopped });
         return { llmData: bestStopped, report };
       }
 
@@ -4359,7 +4459,8 @@
         if (steering?.isStopped() || signal?.aborted || (resp.aborted && !steering?.hasInterrupt())) {
           const bestStopped = state.getBestPreservedDraft();
           report.aborted = true;
-          emit({ type: 'run_end', ok: Boolean(bestStopped), aborted: true, mode: 'agentic', turns: report.turns, draft: bestStopped });
+          report.stoppedByUser = !signal?.aborted;
+          emit({ type: 'run_end', ok: Boolean(bestStopped), aborted: true, stoppedLlm: !signal?.aborted, batchAborted: Boolean(signal?.aborted), mode: 'agentic', turns: report.turns, draft: bestStopped });
           return { llmData: bestStopped, report };
         }
         if (steering?.takeInterruptFlag()) {

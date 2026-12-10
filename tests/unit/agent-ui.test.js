@@ -334,7 +334,127 @@ function makeSseResponse(lines) {
     console.log('ok   compactAgentTrace scrubs secrets, caps storage size, and archives into conversion-metadata');
   }
 
-  console.log('agent-ui: 5/5 test groups passed');
+  // 6. Auto-expanded live stream, hover tooltips, pause-between-turns in hybrid_fast, and LLM-only Stop (no batch abort)
+  {
+    const w = loadUiWindow();
+    const streamDetails = w.document.getElementById('agentLiveStreamDetails');
+    const intBtn = w.document.getElementById('agentSteerInterruptBtn');
+    const stopBtn = w.document.getElementById('agentStopBtn');
+    assert.ok(streamDetails && streamDetails.open === true, '#agentLiveStreamDetails must be expanded by default');
+    assert.equal(intBtn.getAttribute('data-bs-toggle'), 'tooltip', '#agentSteerInterruptBtn must have Bootstrap hover tooltip');
+    assert.match(intBtn.getAttribute('title') || '', /pause.*between turns|user instructions/i);
+    assert.equal(stopBtn.getAttribute('data-bs-toggle'), 'tooltip', '#agentStopBtn must have Bootstrap hover tooltip');
+    assert.match(stopBtn.getAttribute('title') || '', /ARC|DataHub/i);
+
+    let batchAbortCalled = false;
+    w.abortActiveConversion = () => { batchAbortCalled = true; };
+
+    const panel = w.document.getElementById('agentActivityPanel');
+    const ctrl = w.Elab2ArcAgentUI.createAgentPanelController(panel);
+    const steering = w.Elab2ArcAgent.createSteeringController();
+
+    // Even if user collapsed stream details previously, attachRun() / run_start re-expands automatically
+    streamDetails.open = false;
+    ctrl.attachRun({ steering });
+    assert.equal(streamDetails.open, true, 'attachRun must auto-expand live model thinking / token stream');
+    streamDetails.open = false;
+    ctrl.handleEvent({ type: 'run_start', title: 'MiniMax Entry', model: 'MiniMax-M3.1-Flash', maxTurns: 2 });
+    assert.equal(streamDetails.open, true, 'run_start must auto-expand live model thinking / token stream');
+
+    // Test pause-between-turns in hybrid_fast (Turn 1/2): clicking Interrupt & Redirect with empty input pauses between Turn 1 & Turn 2,
+    // then user adds an instruction and clicks Send to resume Turn 2 with that instruction applied!
+    w.localStorage.setItem('llmApiProvider', 'dataplan');
+    const hybridPayloads = [];
+    let hybridTurn = 0;
+    w.fetch = async (_url, opts) => {
+      const body = JSON.parse(opts.body);
+      hybridPayloads.push(body.messages.slice());
+      hybridTurn++;
+      if (hybridTurn === 1) {
+        // Click Interrupt & Redirect with empty input during Turn 1 -> pauses cleanly after Turn 1
+        w.document.getElementById('agentSteerInput').value = '';
+        intBtn.click();
+        return makeSseResponse([
+          'data: ' + JSON.stringify({
+            choices: [{
+              delta: {
+                content: JSON.stringify({
+                  samples: [{ name: 'S1', organism: 'Arabidopsis thaliana', characteristics: [] }],
+                  protocols: [{ name: 'Growth', inputs: ['S1'], outputs: ['S1_grown'], parameters: [{ name: 'Temperature', value: '22', unit: '°C' }] }]
+                })
+              },
+              finish_reason: null
+            }]
+          }) + '\n',
+          'data: ' + JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] }) + '\n',
+          'data: [DONE]\n'
+        ]);
+      }
+      // Turn 2 applies the user's surgical patch
+      return makeSseResponse([
+        'data: ' + JSON.stringify({
+          choices: [{
+            delta: {
+              content: JSON.stringify({
+                patchProtocols: [{ index: 0, addParameters: [{ name: 'Light Intensity', value: '120', unit: 'µmol/m²/s' }] }]
+              })
+            },
+            finish_reason: null
+          }]
+        }) + '\n',
+        'data: ' + JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] }) + '\n',
+        'data: [DONE]\n'
+      ]);
+    };
+
+    const hybridEvents = [];
+    const hybridRes = await w.Elab2ArcAgent.runExtractionAgent({
+      protocolText: 'Grow Arabidopsis thaliana at 22 C under 120 umol/m2/s light.',
+      metadata: { assayId: 'HybridPauseTest', title: 'Hybrid Pause Test' },
+      steering,
+      llmImpl: {
+        ...w.Elab2ArcLLM,
+        getSelectedProvider: () => 'dataplan',
+        getSelectedModel: () => 'MiniMax-M3.1-Flash'
+      },
+      onEvent: (ev) => {
+        hybridEvents.push(ev);
+        ctrl.handleEvent(ev);
+        if (ev.type === 'run_paused') {
+          assert.match(intBtn.textContent, /Resume/, 'button must toggle to Resume while paused between turns');
+          setTimeout(() => {
+            w.document.getElementById('agentSteerInput').value = 'Also add Light Intensity = 120 umol/m2/s';
+            w.document.getElementById('agentSteerQueueBtn').click();
+          }, 10);
+        }
+      },
+      fetchImpl: async () => ({ ok: true, json: async () => ([]) })
+    });
+
+    assert.equal(hybridRes.report.mode, 'hybrid_fast');
+    assert.ok(hybridEvents.some(e => e.type === 'run_paused'), 'must pause cleanly between Turn 1 and Turn 2');
+    assert.equal(hybridPayloads.length, 2, 'must run Turn 2 after user resumes with instruction');
+    assert.ok(
+      hybridPayloads[1].some(m => m.role === 'user' && String(m.content).includes('Light Intensity = 120')),
+      'Turn 2 prompt must include user instruction entered during pause'
+    );
+    assert.ok(
+      hybridRes.llmData.protocols[0].parameters.some(p => p.name === 'Light Intensity'),
+      'user-requested surgical patch must be accepted on Turn 2'
+    );
+
+    // Clicking #agentStopBtn must stop ONLY the LLM (never call window.abortActiveConversion)
+    let onStopLlmCalled = false;
+    const steering2 = w.Elab2ArcAgent.createSteeringController();
+    ctrl.attachRun({ steering: steering2, onStopLlm: () => { onStopLlmCalled = true; } });
+    stopBtn.click();
+    assert.equal(steering2.isStopped(), true, 'Stop LLM must stop activeSteering');
+    assert.equal(onStopLlmCalled, true, 'Stop LLM must invoke onStopLlm');
+    assert.equal(batchAbortCalled, false, 'Stop LLM in Agent Workspace must NOT abort the outer conversion batch');
+    console.log('ok   Auto-expanded stream, tooltips, hybrid_fast pause-between-turns, and LLM-only Stop verified');
+  }
+
+  console.log('agent-ui: 6/6 test groups passed');
 })().catch((err) => {
   console.error(err);
   process.exit(1);

@@ -868,4 +868,72 @@ describe('Conversion Metadata Accuracy & Half-Context Telemetry', () => {
     assert.ok(events.some(e => e.type === 'run_end' && e.ok === true && e.draft?.samples?.length === 1), 'Fast/one-shot must forward extracted draft to Agent Workspace');
     void pre; void tables; void titleEl; void statusBadge; void steerQueueBtn; void steerIntBtn;
   });
+
+  it('Agent Workspace Stop LLM stops LLM extraction without throwing AbortError so ARC/DataHub update runs immediately', async () => {
+    // 1. Agentic / hybrid_fast LLM-only stop (steering.stop() WITHOUT outer signal abort) preserves draft & returns cleanly
+    const outerAc = new AbortController();
+    const preservedDraft = { samples: [{ name: 'S1' }], protocols: [{ name: 'Step 1' }] };
+    const agentResWithDraft = await EntryExt.runEntryExtraction({
+      llmConfig: { enabled: true, provider: 'dataplan', modelRequested: 'MiniMax-M3.1-Flash', aiMode: 'thorough', aiFlags: { explicitAgentOn: true } },
+      markdown: 'Step 1 protocol',
+      assayId: 'StopKeepDraft',
+      elabid: 70,
+      entryType: 'experiment',
+      protocolMetadata: { protocolFilename: 'p.md', protocolPath: 'assays/StopKeepDraft/protocols/p.md', assayId: 'StopKeepDraft' },
+      signal: outerAc.signal,
+      agent: {
+        createSteeringController: () => ({ stop: () => {}, isStopped: () => true }),
+        runExtractionAgent: async () => ({ llmData: preservedDraft, report: { mode: 'hybrid_fast', aborted: true, stoppedByUser: true } })
+      }
+    });
+    assert.equal(agentResWithDraft.status, 'extracted');
+    assert.equal(agentResWithDraft.llmStoppedByUser, true);
+    assert.deepEqual(agentResWithDraft.llmData, preservedDraft);
+
+    // 2. Agentic LLM-only stop before any draft exists returns status='stopped' (does NOT throw AbortError)
+    const agentResNoDraft = await EntryExt.runEntryExtraction({
+      llmConfig: { enabled: true, provider: 'dataplan', modelRequested: 'MiniMax-M3.1-Flash', aiMode: 'thorough', aiFlags: { explicitAgentOn: true } },
+      markdown: 'Step 1 protocol',
+      assayId: 'StopNoDraft',
+      elabid: 71,
+      entryType: 'experiment',
+      protocolMetadata: { protocolFilename: 'p.md', protocolPath: 'assays/StopNoDraft/protocols/p.md', assayId: 'StopNoDraft' },
+      signal: outerAc.signal,
+      agent: {
+        createSteeringController: () => ({ stop: () => {}, isStopped: () => true }),
+        runExtractionAgent: async () => ({ llmData: null, report: { mode: 'hybrid_fast', aborted: true, stoppedByUser: true } })
+      }
+    });
+    assert.equal(agentResNoDraft.status, 'stopped');
+    assert.equal(agentResNoDraft.llmStoppedByUser, true);
+    assert.equal(agentResNoDraft.llmData, null);
+
+    // 3. Fast/one-shot LLM-only stop via onStopLlm aborts only the LLM call and returns status='stopped' without throwing
+    let capturedStopLlm = null;
+    const oneShotEvents = [];
+    const oneShotStopRes = await EntryExt.runEntryExtraction({
+      llmConfig: { enabled: true, provider: 'dataplan', modelRequested: 'MiniMax-M3.1-Flash', aiMode: 'fast', aiFlags: { explicitOneShotOff: true } },
+      markdown: 'Step 1 protocol',
+      assayId: 'StopOneShot',
+      elabid: 72,
+      entryType: 'experiment',
+      protocolMetadata: { protocolFilename: 'p.md', protocolPath: 'assays/StopOneShot/protocols/p.md', assayId: 'StopOneShot' },
+      signal: outerAc.signal,
+      llm: {
+        callTogetherAI: async (_t, _f, _m, opts) => {
+          assert.equal(typeof capturedStopLlm, 'function');
+          capturedStopLlm();
+          assert.equal(opts.signal.aborted, true, 'onStopLlm must abort one-shot LLM signal');
+          assert.equal(outerAc.signal.aborted, false, 'onStopLlm must NOT abort outer batch signal');
+          return null;
+        }
+      },
+      onAgentStart: ({ onStopLlm }) => { capturedStopLlm = onStopLlm; },
+      onAgentEvent: (ev) => oneShotEvents.push(ev)
+    });
+    assert.equal(oneShotStopRes.status, 'stopped');
+    assert.equal(oneShotStopRes.llmStoppedByUser, true);
+    assert.equal(oneShotStopRes.llmData, null);
+    assert.ok(oneShotEvents.some(e => e.type === 'run_end' && e.aborted === true && e.stoppedLlm === true));
+  });
 });

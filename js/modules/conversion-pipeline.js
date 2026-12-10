@@ -691,7 +691,9 @@ ${filesDesc}
           chunkInfo: llmDetails.chunkInfo,
           tokenInfo: llmDetails.tokenInfo,
           results: {
-            status: llmData ? 'success' : (llmRequestedNow ? (hasProtocolText ? 'failed' : 'skipped_empty') : 'llm_disabled'),
+            status: llmData
+              ? (extractionRes?.llmStoppedByUser ? 'partial' : 'success')
+              : (extractionRes?.llmStoppedByUser ? 'stopped' : (llmRequestedNow ? (hasProtocolText ? 'failed' : 'skipped_empty') : 'llm_disabled')),
             samplesExtracted: llmData?.samples?.length || 0,
             protocolsExtracted: llmData?.protocols?.length || 0,
             errors: llmDetails.errors,
@@ -861,10 +863,10 @@ ${filesDesc}
           extraSecrets: [params.elabtoken, params.datahubtoken],
           onInfo: (msg, pct) => deps.updateInfo?.(msg, pct),
           onToast: (msg, level) => deps.showToast?.(msg, level),
-          onAgentStart: ({ steering }) => {
+          onAgentStart: ({ steering, onStopLlm }) => {
             root._elab2arcActiveSteering = steering || null;
             agentUiCtrl = ensureAgentPanelController(true);
-            if (agentUiCtrl) agentUiCtrl.attachRun({ steering });
+            if (agentUiCtrl) agentUiCtrl.attachRun({ steering, onStopLlm });
           },
           onAgentEnd: () => { root._elab2arcActiveSteering = null; },
           onAgentEvent: (ev) => { if (agentUiCtrl) agentUiCtrl.handleEvent(ev); }
@@ -883,6 +885,8 @@ ${filesDesc}
             elabid, assayId, res, baseProgress, entryType, entryInstance, entryContentHash
           });
           ({ llmData, jsonStatus, jsonDiff, jsonRelPath, jsonBaselinePath } = persisted);
+        } else if (extractionRes.llmStoppedByUser) {
+          deps.updateInfo?.(`⏹ LLM stopped by user — proceeding directly to update ARC &amp; DataHub for: <b>${assayId}</b>`, baseProgress + 0.5);
         } else if (hasProtocolText) {
           const llmFailReason = extractionRes.failReason || 'unknown reason';
           console.warn('[ISA Gen] LLM extraction returned no data:', llmFailReason);
