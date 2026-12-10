@@ -655,6 +655,9 @@ test('Test 2: Multi-Entry Switcher + Select-and-Quote + Post-Conversion Refine +
     await page.locator('#agentDraftTablesContainer .sheet-tab').nth(1).click();
     await expect(page.locator('#agentDraftTablesContainer .excel-table')).toContainText('150 mM');
 
+    // Verify no robot emoji in Agent Workspace header
+    await expect(page.locator('#agentActivityHeading')).not.toContainText('🤖');
+
     // Verify #statusModal opens full-screen and toggles to compact + back
     await expect(page.locator('#statusModalDialog')).toHaveClass(/(^|\s)modal-fullscreen(\s|$)/);
     const fsBox = await page.locator('#statusModalDialog').boundingBox();
@@ -671,7 +674,8 @@ test('Test 2: Multi-Entry Switcher + Select-and-Quote + Post-Conversion Refine +
     await page.locator('#agentQuotePromptBtn').click();
     await expect(page.locator('#agentQuoteChips .agent-quote-chip')).toHaveCount(0);
 
-    // Select-and-quote: click a table cell, a row header, and highlight exact text in #agentLiveStreamPre -> 3 removable chips
+    // Select-and-quote: click a column header, a table cell, a row header, and highlight exact text in #agentLiveStreamPre -> 4 removable chips
+    await page.locator('#agentDraftTablesContainer th.agent-quotable-col .agent-th-label').nth(2).click();
     await page.locator('#agentDraftTablesContainer td.agent-quotable-cell').nth(2).click();
     await page.locator('#agentDraftTablesContainer td.agent-quotable-row').nth(1).click();
     await page.evaluate(() => {
@@ -691,9 +695,10 @@ test('Test 2: Multi-Entry Switcher + Select-and-Quote + Post-Conversion Refine +
     await page.locator('#agentQuoteStreamBtn').click();
 
     const chips = page.locator('#agentQuoteChips .agent-quote-chip');
-    await expect(chips).toHaveCount(3);
-    await expect(page.locator('#agentQuoteChips .agent-quote-chip-remove')).toHaveCount(3);
-    await expect(chips.nth(2)).toContainText('NaCl Concentration = 150 mM');
+    await expect(chips).toHaveCount(4);
+    await expect(page.locator('#agentQuoteChips .agent-quote-chip-remove')).toHaveCount(4);
+    await expect(chips.nth(0)).toContainText('Col "Parameter [Temperature]"');
+    await expect(chips.nth(3)).toContainText('NaCl Concentration = 150 mM');
 
     // Post-conversion refine bar must be ENABLED and read "✨ Refine & Update ARC"
     await expect(page.locator('#agentSteerInput')).toBeEnabled();
@@ -721,8 +726,9 @@ test('Test 2: Multi-Entry Switcher + Select-and-Quote + Post-Conversion Refine +
     const payload = await page.evaluate(() => window.__refinePayloads[0]);
     expect(payload.entryKey).toBe(entryA.key);
     expect(payload.instruction).toBe(refineText);
-    expect(payload.quotes).toHaveLength(3);
-    expect(payload.quotes.map((q) => q.kind)).toEqual(['cell', 'row', 'stream']);
+    expect(payload.quotes).toHaveLength(4);
+    expect(payload.quotes.map((q) => q.kind)).toEqual(['column', 'cell', 'row', 'stream']);
+    expect(payload.formattedInstruction).toContain('Table column (');
     expect(payload.formattedInstruction).toContain('Table cell (');
     expect(payload.formattedInstruction).toContain('Table row (');
     expect(payload.formattedInstruction).toContain('Agent stream:');

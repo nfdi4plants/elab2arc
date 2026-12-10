@@ -584,3 +584,103 @@ describe('Elab2ArcEntryExtraction: cache bypass, forwarding, and oneshot refinem
     assert.match(seenOneShotPrompt, /Include 4000 rpm speed parameter\./);
   });
 });
+
+describe('Elab2ArcAgentSessionStore: ARC stream/prompt hydration, column quotes, current-batch tracking & two-tier Project+Personal memory', () => {
+  it('hydrates streamText, protocolText, and timeline from ARC memfs (streamExcerpt, agentTrace fallback, and metadata.llm.prompt.full)', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'elab2arc-memfs-stream-'));
+    try {
+      const arcRoot = path.join(tmp, 'MyARC');
+      // Assay 1: has explicit streamExcerpt + companion markdown
+      const a1Proto = path.join(arcRoot, 'assays', 'Assay_Stream', 'protocols');
+      const a1Meta = path.join(arcRoot, 'assays', 'Assay_Stream', 'elab2arc-metadata');
+      fs.mkdirSync(a1Proto, { recursive: true });
+      fs.mkdirSync(a1Meta, { recursive: true });
+      fs.writeFileSync(path.join(a1Proto, 'p1.elab2arc.json'), JSON.stringify({ samples: [{ name: 'S1' }], protocols: [] }));
+      fs.writeFileSync(path.join(a1Proto, 'p1.md'), '# Protocol 1\nIncubate at 25 C.');
+      fs.writeFileSync(path.join(a1Meta, 'latest.json'), JSON.stringify({
+        source: { elabftw: { experimentId: '501', title: 'Assay Stream Excerpt', type: 'experiment' } },
+        llm: { enabled: true, modelUsed: 'MiniMax-M3.1-Flash', mode: 'hybrid_fast', streamExcerpt: 'Turn 1: extracted S1 with 25 C.' },
+        files: { protocolPath: 'protocols/p1.md' }
+      }));
+
+      // Assay 2: older ARC without streamExcerpt and without .md -> falls back to agentTrace + metadata.llm.prompt.full
+      const a2Proto = path.join(arcRoot, 'assays', 'Assay_Legacy', 'protocols');
+      const a2Meta = path.join(arcRoot, 'assays', 'Assay_Legacy', 'elab2arc-metadata');
+      fs.mkdirSync(a2Proto, { recursive: true });
+      fs.mkdirSync(a2Meta, { recursive: true });
+      fs.writeFileSync(path.join(a2Proto, 'p2.elab2arc.json'), JSON.stringify({ samples: [{ name: 'L1' }], protocols: [] }));
+      fs.writeFileSync(path.join(a2Meta, 'conversion-20261201.json'), JSON.stringify({
+        source: { elabftw: { experimentId: '502', title: 'Legacy ARC Entry', type: 'experiment' } },
+        llm: { enabled: true, modelUsed: 'Qwen3', mode: 'agentic', prompt: { full: 'SYSTEM PROMPT FULL TEXT FOR LEGACY ASSAY' } },
+        results: { status: 'success', samplesExtracted: 1, protocolsExtracted: 0 },
+        agentTrace: { events: [{ turn: 1, tool: 'isa_validate_draft', summary: 'Validated 1 sample' }] }
+      }));
+
+      const store = SessionStoreMod.createSessionStore({ storage: createMockStorage() });
+      const batchId = store.startNewBatch('batch-current');
+      store.upsertSession('elabftw:experiment:999', { title: 'Current Run Entry', status: 'done', batchId });
+
+      const loaded = store.loadSessionsFromArcMemfs({ fs, gitRoot: arcRoot, arcName: 'MyARC' });
+      assert.equal(loaded.length, 2);
+
+      const s1 = store.getSession('elabftw:experiment:501');
+      assert.equal(s1.batchId, null, 'ARC-loaded sessions must have batchId = null');
+      assert.match(s1.streamText, /Turn 1: extracted S1 with 25 C/);
+      assert.match(s1.protocolText, /Incubate at 25 C/);
+
+      const s2 = store.getSession('elabftw:experiment:502');
+      assert.match(s2.streamText, /Archived ARC Conversion.*Qwen3/);
+      assert.match(s2.streamText, /isa_validate_draft/);
+      assert.match(s2.protocolText, /SYSTEM PROMPT FULL TEXT FOR LEGACY ASSAY/);
+      assert.ok(s2.timeline.some((t) => /isa_validate_draft/.test(t.text || '')));
+
+      const cur = store.getSession('elabftw:experiment:999');
+      assert.equal(cur.batchId, 'batch-current');
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('formats column quotes cleanly and persists two-tier Personal (browser) + Project (ARC) learned memory', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'elab2arc-proj-mem-'));
+    try {
+      const arcRoot = path.join(tmp, 'ProjectARC');
+      fs.mkdirSync(arcRoot, { recursive: true });
+      const storage = createMockStorage();
+      const store = SessionStoreMod.createSessionStore({ storage });
+
+      // Column quote formatting
+      const formatted = store.formatQuotedInstruction('Rename this column to Concentration', [
+        { kind: 'column', sheet: 'Assay_1', col: 'Parameter [Conc]', text: 'values: 10 mM, 20 mM' }
+      ]);
+      assert.match(formatted, /Table column \(Assay_1, Col "Parameter \[Conc\]"\): values: 10 mM, 20 mM/);
+
+      // Personal rule stored in localStorage, promoted to Project ARC and persisted to elab2arc-metadata/project-memory.json
+      const r1 = store.recordLearnedInstruction({ instruction: 'Always keep CCCP as a Factor column' });
+      const r2 = store.recordLearnedInstruction({ instruction: 'Use Kelvin only when explicitly written', scope: 'personal' });
+      assert.equal(r1.scope, 'personal');
+      assert.equal(store.getLearnedInstructions().length, 2);
+
+      const moved = store.setLearnedInstructionScope(r1.id, 'project');
+      assert.equal(moved.scope, 'project');
+      const rel = store.saveProjectMemoryToArcMemfs({ fs, gitRoot: arcRoot });
+      assert.equal(rel, 'elab2arc-metadata/project-memory.json');
+      assert.ok(fs.existsSync(path.join(arcRoot, rel)));
+
+      // Fresh store in another browser (empty localStorage!) loads Project memory from ARC memfs
+      const otherBrowserStore = SessionStoreMod.createSessionStore({ storage: createMockStorage() });
+      const loadedProj = otherBrowserStore.loadProjectMemoryFromArcMemfs({ fs, gitRoot: arcRoot, arcName: 'ProjectARC' });
+      assert.equal(loadedProj.length, 1);
+      assert.equal(loadedProj[0].scope, 'project');
+      assert.match(loadedProj[0].instruction, /CCCP as a Factor/);
+
+      // Prompt block merges Project ([Project ARC]) + Personal rules
+      otherBrowserStore.recordLearnedInstruction({ instruction: r2.instruction, scope: 'personal' });
+      const promptBlock = otherBrowserStore.buildLearnedPreferencesPromptBlock();
+      assert.match(promptBlock, /\[Project ARC\] Always keep CCCP as a Factor column/);
+      assert.match(promptBlock, /Use Kelvin only when explicitly written/);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});

@@ -33,6 +33,7 @@
   const MAX_QUOTE_CHARS = 280;
   const MAX_MEMFS_LOAD = 15;
   const FEEDBACK_STORAGE_KEY = 'elab2arc_user_feedback_memory_v1';
+  const PROJECT_MEMORY_REL_PATH = 'elab2arc-metadata/project-memory.json';
 
   // ---------------------------------------------------------------------------
   // Pure helpers: key formatting, secret scrubbing, quote formatting
@@ -149,6 +150,19 @@
       const locParts = [sheet || 'Sheet', row !== null ? `Row ${row}` : ''].filter(Boolean);
       const rowBody = truncateSingleLine(q.text ?? q.value ?? '', MAX_QUOTE_CHARS);
       return truncateSingleLine(`Table row (${locParts.join(', ')}): ${rowBody || '(empty)'}`, MAX_QUOTE_CHARS);
+    }
+    if (kind === 'column') {
+      const locParts = [
+        sheet || 'Sheet',
+        col ? `Col "${truncateSingleLine(col, 80)}"` : ''
+      ].filter(Boolean);
+      const colSummary = truncateSingleLine(q.text ?? q.value ?? '', MAX_QUOTE_CHARS);
+      return truncateSingleLine(
+        colSummary
+          ? `Table column (${locParts.join(', ')}): ${colSummary}`
+          : `Table column (${locParts.join(', ')})`,
+        MAX_QUOTE_CHARS
+      );
     }
     if (kind === 'stream') {
       if (!snippet) return '';
@@ -331,22 +345,141 @@
     };
   }
 
-  function findCompanionMarkdown(fsImpl, protocolsDir, protoFiles, jsonFile) {
+  function readLatestMetadataFromEntryDir(fsImpl, entryDir) {
+    const metaDir = joinMemfsPath(entryDir, 'elab2arc-metadata');
+    const latest = safeReadJson(fsImpl, joinMemfsPath(metaDir, 'latest.json'));
+    if (latest) return latest;
+    const files = safeReaddir(fsImpl, metaDir)
+      .filter((f) => /^conversion-.*\.json$/i.test(f))
+      .sort()
+      .reverse();
+    for (const f of files) {
+      const parsed = safeReadJson(fsImpl, joinMemfsPath(metaDir, f));
+      if (parsed) return parsed;
+    }
+    return null;
+  }
+
+  function findCompanionMarkdown(fsImpl, entryDir, protocolsDir, protoFiles, jsonFile, metadata) {
+    if (metadata && metadata.files && typeof metadata.files.protocolPath === 'string' && metadata.files.protocolPath.trim()) {
+      const directPath = joinMemfsPath(entryDir, metadata.files.protocolPath.trim());
+      const directText = safeReadText(fsImpl, directPath);
+      if (directText !== null && directText.trim()) {
+        return { filename: metadata.files.protocolPath.split('/').pop() || '', path: directPath, text: directText };
+      }
+    }
     const base = jsonFile.replace(/\.elab2arc\.json$/i, '');
+    const metaProtoName = metadata && metadata.files && typeof metadata.files.protocolPath === 'string'
+      ? metadata.files.protocolPath.split('/').pop()
+      : '';
     const candidates = [
+      ...(metaProtoName ? [metaProtoName] : []),
       `${base}.elab2arc.md`,
       `${base}.md`,
       ...protoFiles.filter((f) => /\.md$/i.test(f))
     ];
+    const seen = new Set();
     for (const cand of candidates) {
-      if (!protoFiles.includes(cand)) continue;
+      if (!cand || seen.has(cand) || !protoFiles.includes(cand)) continue;
+      seen.add(cand);
       const fullPath = joinMemfsPath(protocolsDir, cand);
       const text = safeReadText(fsImpl, fullPath);
-      if (text !== null) {
+      if (text !== null && text.trim()) {
         return { filename: cand, path: fullPath, text };
       }
     }
-    return { filename: '', path: '', text: '' };
+    return { filename: metaProtoName || '', path: '', text: '' };
+  }
+
+  function buildArchivedPromptText(mdText, metadata) {
+    const cleanMd = String(mdText || '').trim();
+    const metaPrompt = String(metadata?.llm?.prompt?.full || '').trim();
+    if (cleanMd) return cleanMd;
+    if (metaPrompt) return metaPrompt;
+    return '';
+  }
+
+  function buildArchivedStreamSummary(metadata, draft) {
+    const savedExcerpt = String(metadata?.llm?.streamExcerpt || '').trim();
+    if (savedExcerpt) return savedExcerpt.slice(-MAX_STREAM_CHARS);
+
+    const lines = [];
+    const llm = metadata?.llm;
+    const res = metadata?.results;
+    if (llm && llm.enabled) {
+      const parts = [
+        llm.modelUsed || llm.model ? `Model: ${llm.modelUsed || llm.model}` : '',
+        llm.mode ? `Mode: ${llm.mode}` : '',
+        llm.provider ? `Provider: ${llm.provider}` : ''
+      ].filter(Boolean);
+      if (parts.length > 0) lines.push(`[Archived ARC Conversion] ${parts.join(' · ')}`);
+    } else if (metadata) {
+      lines.push('[Archived ARC Conversion]');
+    }
+
+    const traceEvents = Array.isArray(metadata?.agentTrace?.events) ? metadata.agentTrace.events : [];
+    for (const ev of traceEvents.slice(0, 30)) {
+      if (!ev || typeof ev !== 'object') continue;
+      const turnTag = ev.turn ? `Turn ${ev.turn}` : '';
+      const nameTag = ev.tool || ev.name || ev.type || 'step';
+      const detail = ev.summary || ev.message || ev.argsPreview || ev.error || '';
+      const row = [turnTag, nameTag, detail].filter(Boolean).join(' · ');
+      if (row) lines.push(`- ${row}`);
+    }
+
+    if (res && typeof res === 'object') {
+      lines.push(`Results: status=${res.status || 'unknown'}, samples=${res.samplesExtracted || 0}, protocols=${res.protocolsExtracted || 0}`);
+      if (Array.isArray(res.warnings) && res.warnings.length > 0) {
+        lines.push(`Warnings: ${res.warnings.slice(0, 5).join('; ')}`);
+      }
+    } else if (draft && typeof draft === 'object') {
+      const sCount = Array.isArray(draft.samples) ? draft.samples.length : 0;
+      const pCount = Array.isArray(draft.protocols) ? draft.protocols.length : 0;
+      lines.push(`Loaded ISA draft from ARC: ${sCount} sample(s), ${pCount} protocol step(s).`);
+    }
+
+    const userInstr = Array.isArray(metadata?.userInstructions) ? metadata.userInstructions : [];
+    if (userInstr.length > 0) {
+      lines.push('Recorded user instructions:');
+      for (const item of userInstr.slice(-5)) {
+        const txt = typeof item === 'string' ? item : String(item?.text || item?.instruction || '').trim();
+        if (txt) lines.push(`  • ${txt}`);
+      }
+    }
+
+    return lines.join('\n').slice(-MAX_STREAM_CHARS);
+  }
+
+  function buildArchivedTimeline(container, folder, metadata) {
+    const items = [{
+      kind: 'notice',
+      variant: 'info',
+      text: `Loaded existing conversion from ARC (${container}/${folder})`,
+      ts: Date.now()
+    }];
+    const traceEvents = Array.isArray(metadata?.agentTrace?.events) ? metadata.agentTrace.events : [];
+    for (const ev of traceEvents.slice(-20)) {
+      if (!ev || typeof ev !== 'object') continue;
+      const label = ev.tool || ev.name || ev.type || 'step';
+      const detail = ev.summary || ev.message || ev.argsPreview || '';
+      items.push({
+        kind: 'info',
+        text: `${ev.turn ? `Turn ${ev.turn} · ` : ''}${label}${detail ? `: ${detail}` : ''}`,
+        ts: ev.ts || Date.now()
+      });
+    }
+    const userInstr = Array.isArray(metadata?.userInstructions) ? metadata.userInstructions : [];
+    for (const item of userInstr.slice(-5)) {
+      const txt = typeof item === 'string' ? item : String(item?.text || item?.instruction || '').trim();
+      if (txt) {
+        items.push({ kind: 'user_queue', text: `💬 Previous instruction: ${txt}`, badge: 'Archived', ts: item?.ts || Date.now() });
+      }
+    }
+    return items.slice(-MAX_TIMELINE_ITEMS);
+  }
+
+  function normalizeLearnedScope(scope) {
+    return String(scope || '').trim().toLowerCase() === 'project' ? 'project' : 'personal';
   }
 
   // ---------------------------------------------------------------------------
@@ -357,6 +490,9 @@
     const sessions = new Map();
     const subscribers = new Set();
     let activeKey = null;
+    let currentBatchId = null;
+    let projectRules = [];
+    let activeProjectMeta = { arcName: '', gitRoot: '' };
     let accessSeq = 0;
     let idCounter = 0;
 
@@ -394,6 +530,16 @@
       }
     }
 
+    function startNewBatch(batchId) {
+      currentBatchId = String(batchId || '').trim() || nextId('batch');
+      notify({ type: 'batch_start', batchId: currentBatchId });
+      return currentBatchId;
+    }
+
+    function getCurrentBatchId() {
+      return currentBatchId;
+    }
+
     function createBlankSession(key) {
       const now = Date.now();
       return {
@@ -404,6 +550,7 @@
         title: '',
         assayId: '',
         status: 'idle',
+        batchId: null,
         model: '',
         mode: '',
         startedAt: null,
@@ -432,10 +579,13 @@
       if (!patch || typeof patch !== 'object') return;
       const scalarFields = [
         'sourceType', 'entryType', 'entryId', 'title', 'assayId',
-        'status', 'model', 'mode', 'startedAt', 'diffHtml', 'fileUrl'
+        'status', 'batchId', 'model', 'mode', 'startedAt', 'diffHtml', 'fileUrl'
       ];
       for (const field of scalarFields) {
         if (patch[field] !== undefined) session[field] = patch[field];
+      }
+      if (patch.isCurrentBatch === true && currentBatchId && patch.batchId === undefined) {
+        session.batchId = currentBatchId;
       }
       if (patch.draft !== undefined) session.draft = patch.draft;
       if (patch.metadata !== undefined) session.metadata = patch.metadata;
@@ -512,7 +662,7 @@
     }
 
     // -------------------------------------------------------------------------
-    // Bounded Persistent UserFeedbackMemory
+    // Two-Tier Bounded Learned Memory: Personal (localStorage) + Project (ARC)
     // -------------------------------------------------------------------------
     function readPersistedRules() {
       try {
@@ -522,14 +672,17 @@
         const list = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.rules) ? parsed.rules : []);
         return list
           .filter((r) => r && typeof r === 'object' && typeof r.instruction === 'string' && r.instruction.trim())
-          .slice(0, MAX_LEARNED_RULES);
+          .slice(0, MAX_LEARNED_RULES)
+          .map((r) => ({ ...r, scope: 'personal' }));
       } catch (_) {
         return [];
       }
     }
 
     function writePersistedRules(rules) {
-      const bounded = Array.isArray(rules) ? rules.slice(0, MAX_LEARNED_RULES) : [];
+      const bounded = Array.isArray(rules)
+        ? rules.slice(0, MAX_LEARNED_RULES).map((r) => ({ ...r, scope: 'personal' }))
+        : [];
       try {
         if (bounded.length === 0 && typeof storage.removeItem === 'function') {
           storage.removeItem(FEEDBACK_STORAGE_KEY);
@@ -539,8 +692,7 @@
       } catch (_) {}
     }
 
-    function recordLearnedInstruction(input) {
-      const opts = typeof input === 'string' ? { instruction: input } : (input || {});
+    function upsertRuleIntoList(list, opts, scope, now) {
       const scrubbed = scrubSensitiveText(opts.instruction || '', opts.extraSecrets, storage)
         .replace(/\s+/g, ' ')
         .trim()
@@ -558,17 +710,17 @@
         .slice(0, 120);
       const sourceType = String(opts.sourceType || 'elabftw').trim().toLowerCase() || 'elabftw';
       const phase = String(opts.phase || 'steer').trim().toLowerCase() || 'steer';
-      const now = Date.now();
 
-      const rules = readPersistedRules();
-      const existingIdx = rules.findIndex((r) => String(r.normKey || r.instruction || '').trim().toLowerCase() === normKey);
+      const nextList = list.slice();
+      const existingIdx = nextList.findIndex((r) => String(r.normKey || r.instruction || '').trim().toLowerCase() === normKey);
       let saved;
       if (existingIdx >= 0) {
-        const prev = rules.splice(existingIdx, 1)[0];
+        const prev = nextList.splice(existingIdx, 1)[0];
         saved = {
           ...prev,
           instruction: scrubbed,
           normKey,
+          scope,
           quotesSummary: quotesSummary || prev.quotesSummary || '',
           entryTitle: entryTitle || prev.entryTitle || '',
           sourceType: sourceType || prev.sourceType || 'elabftw',
@@ -578,71 +730,207 @@
         };
       } else {
         saved = {
-          id: nextId('fb'),
+          id: opts.id || nextId(scope === 'project' ? 'pfb' : 'fb'),
           instruction: scrubbed,
           normKey,
+          scope,
           quotesSummary,
           entryTitle,
           sourceType,
           phase,
-          count: 1,
-          createdAt: now,
+          count: Number(opts.count) || 1,
+          createdAt: Number(opts.createdAt) || now,
           updatedAt: now
         };
       }
-
-      // Most-recent first; enforce MAX_LEARNED_RULES cap
-      rules.unshift(saved);
-      if (rules.length > MAX_LEARNED_RULES) {
-        rules.length = MAX_LEARNED_RULES;
-      }
-      writePersistedRules(rules);
-      notify({ type: 'learned_memory', action: 'record', rule: saved });
-      return { ...saved };
+      nextList.unshift(saved);
+      if (nextList.length > MAX_LEARNED_RULES) nextList.length = MAX_LEARNED_RULES;
+      return { saved, list: nextList };
     }
 
-    function getLearnedInstructions() {
-      return readPersistedRules().map((r) => ({ ...r }));
+    function recordLearnedInstruction(input) {
+      const opts = typeof input === 'string' ? { instruction: input } : (input || {});
+      const scope = normalizeLearnedScope(opts.scope);
+      const now = Date.now();
+      const baseList = scope === 'project' ? projectRules : readPersistedRules();
+      const res = upsertRuleIntoList(baseList, opts, scope, now);
+      if (!res) return null;
+
+      if (scope === 'project') {
+        projectRules = res.list;
+      } else {
+        writePersistedRules(res.list);
+      }
+      notify({ type: 'learned_memory', action: 'record', scope, rule: res.saved });
+      return { ...res.saved };
+    }
+
+    function getLearnedInstructions(opts = {}) {
+      const filter = opts && opts.scope ? String(opts.scope).trim().toLowerCase() : 'all';
+      const proj = projectRules.map((r) => ({ ...r, scope: 'project' }));
+      const pers = readPersistedRules().map((r) => ({ ...r, scope: 'personal' }));
+      if (filter === 'project') return proj;
+      if (filter === 'personal') return pers;
+      return [...proj, ...pers];
+    }
+
+    function setLearnedInstructionScope(id, targetScope) {
+      const targetId = String(id || '').trim();
+      const nextScope = normalizeLearnedScope(targetScope);
+      if (!targetId) return null;
+
+      const projIdx = projectRules.findIndex((r) => r.id === targetId);
+      const personalList = readPersistedRules();
+      const persIdx = personalList.findIndex((r) => r.id === targetId);
+
+      if (projIdx >= 0 && nextScope === 'personal') {
+        const [item] = projectRules.splice(projIdx, 1);
+        const res = upsertRuleIntoList(personalList, { ...item, id: item.id }, 'personal', Date.now());
+        if (res) writePersistedRules(res.list);
+        notify({ type: 'learned_memory', action: 'scope_change', id: targetId, scope: 'personal' });
+        return res ? { ...res.saved } : null;
+      }
+      if (persIdx >= 0 && nextScope === 'project') {
+        const [item] = personalList.splice(persIdx, 1);
+        writePersistedRules(personalList);
+        const res = upsertRuleIntoList(projectRules, { ...item, id: item.id }, 'project', Date.now());
+        if (res) projectRules = res.list;
+        notify({ type: 'learned_memory', action: 'scope_change', id: targetId, scope: 'project' });
+        return res ? { ...res.saved } : null;
+      }
+      return null;
     }
 
     function deleteLearnedInstruction(id) {
       const targetId = String(id || '').trim();
       if (!targetId) return false;
+      let removed = false;
+      let scope = 'personal';
+      const nextProj = projectRules.filter((r) => r.id !== targetId);
+      if (nextProj.length !== projectRules.length) {
+        projectRules = nextProj;
+        removed = true;
+        scope = 'project';
+      }
       const rules = readPersistedRules();
-      const next = rules.filter((r) => r.id !== targetId);
-      if (next.length === rules.length) return false;
-      writePersistedRules(next);
-      notify({ type: 'learned_memory', action: 'delete', id: targetId });
+      const nextPers = rules.filter((r) => r.id !== targetId);
+      if (nextPers.length !== rules.length) {
+        writePersistedRules(nextPers);
+        removed = true;
+      }
+      if (!removed) return false;
+      notify({ type: 'learned_memory', action: 'delete', id: targetId, scope });
       return true;
     }
 
-    function clearLearnedInstructions() {
-      writePersistedRules([]);
-      notify({ type: 'learned_memory', action: 'clear' });
+    function clearLearnedInstructions(scopeFilter) {
+      const filter = String(scopeFilter || 'all').trim().toLowerCase();
+      if (filter === 'all' || filter === 'project') {
+        projectRules = [];
+      }
+      if (filter === 'all' || filter === 'personal') {
+        writePersistedRules([]);
+      }
+      notify({ type: 'learned_memory', action: 'clear', scope: filter });
+    }
+
+    function loadProjectMemoryFromArcMemfs({ fs: fsImpl, gitRoot = '', arcName = '' } = {}) {
+      const baseRoot = String(gitRoot || arcName || '').replace(/\/+$/, '');
+      const resolvedArcName = String(arcName || baseRoot.replace(/^\/+/, '').split('/')[0] || '').trim();
+      activeProjectMeta = { arcName: resolvedArcName, gitRoot: baseRoot };
+      if (!fsImpl || !baseRoot) {
+        projectRules = [];
+        notify({ type: 'learned_memory', action: 'load_project', count: 0 });
+        return [];
+      }
+      const memPath = joinMemfsPath(baseRoot, PROJECT_MEMORY_REL_PATH);
+      const parsed = safeReadJson(fsImpl, memPath);
+      const list = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.rules) ? parsed.rules : []);
+      projectRules = list
+        .filter((r) => r && typeof r === 'object' && typeof r.instruction === 'string' && r.instruction.trim())
+        .slice(0, MAX_LEARNED_RULES)
+        .map((r) => ({
+          ...r,
+          id: r.id || nextId('pfb'),
+          instruction: scrubSensitiveText(r.instruction, [], storage).replace(/\s+/g, ' ').trim().slice(0, 500),
+          normKey: String(r.normKey || r.instruction).trim().toLowerCase(),
+          scope: 'project'
+        }))
+        .filter((r) => r.instruction && r.instruction !== '***');
+      notify({ type: 'learned_memory', action: 'load_project', arcName: resolvedArcName, count: projectRules.length });
+      return projectRules.map((r) => ({ ...r }));
+    }
+
+    function saveProjectMemoryToArcMemfs({ fs: fsImpl, gitRoot = '' } = {}) {
+      const baseRoot = String(gitRoot || activeProjectMeta.gitRoot || '').replace(/\/+$/, '');
+      if (!fsImpl || !baseRoot || typeof fsImpl.writeFileSync !== 'function') return null;
+      const metaDir = joinMemfsPath(baseRoot, 'elab2arc-metadata');
+      const memPath = joinMemfsPath(baseRoot, PROJECT_MEMORY_REL_PATH);
+      try {
+        if (projectRules.length === 0) {
+          if (safeExists(fsImpl, memPath) && typeof fsImpl.unlinkSync === 'function') {
+            fsImpl.unlinkSync(memPath);
+          }
+          return null;
+        }
+        if (!safeExists(fsImpl, metaDir) && typeof fsImpl.mkdirSync === 'function') {
+          fsImpl.mkdirSync(metaDir, { recursive: true });
+        }
+        const payload = {
+          schema: 'elab2arc-project-memory/1',
+          arcName: activeProjectMeta.arcName || baseRoot.replace(/^\/+/, '').split('/')[0] || '',
+          updatedAt: new Date().toISOString(),
+          rules: projectRules.slice(0, MAX_LEARNED_RULES).map((r) => ({
+            id: r.id,
+            instruction: scrubSensitiveText(r.instruction, [], storage).replace(/\s+/g, ' ').trim().slice(0, 500),
+            quotesSummary: r.quotesSummary || '',
+            entryTitle: r.entryTitle || '',
+            sourceType: r.sourceType || 'elabftw',
+            phase: r.phase || 'refine',
+            count: Number(r.count) || 1,
+            createdAt: r.createdAt || Date.now(),
+            updatedAt: r.updatedAt || Date.now()
+          }))
+        };
+        fsImpl.writeFileSync(memPath, JSON.stringify(payload, null, 2) + '\n', 'utf8');
+        return PROJECT_MEMORY_REL_PATH;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    function getActiveProjectMemoryMeta() {
+      return { ...activeProjectMeta, relPath: PROJECT_MEMORY_REL_PATH };
     }
 
     function buildLearnedPreferencesPromptBlock(opts = {}) {
-      const maxItems = Math.max(1, Number(opts?.maxItems) || 12);
-      const maxChars = Math.max(80, Number(opts?.maxChars) || 1200);
-      const rules = readPersistedRules();
-      if (rules.length === 0) return '';
+      const maxItems = Math.max(1, Number(opts?.maxItems) || 14);
+      const maxChars = Math.max(80, Number(opts?.maxChars) || 1400);
+      const merged = getLearnedInstructions();
+      if (merged.length === 0) return '';
 
       const header = '## Learned User Preferences (from previous conversions)\nFollow these user-specified rules whenever applicable:';
       if (header.length >= maxChars) return '';
 
       let out = header;
       let added = 0;
-      for (const rule of rules.slice(0, maxItems)) {
+      const seenNorm = new Set();
+      for (const rule of merged) {
+        if (added >= maxItems) break;
         const cleanRule = scrubSensitiveText(rule.instruction, [], storage).replace(/\s+/g, ' ').trim();
         if (!cleanRule) continue;
-        const bullet = `\n- ${cleanRule}`;
+        const norm = cleanRule.toLowerCase();
+        if (seenNorm.has(norm)) continue;
+        seenNorm.add(norm);
+        const scopeTag = rule.scope === 'project' ? '[Project ARC] ' : '';
+        const bullet = `\n- ${scopeTag}${cleanRule}`;
         if (out.length + bullet.length <= maxChars) {
           out += bullet;
           added += 1;
         } else if (added === 0) {
           const remain = maxChars - out.length - 4;
           if (remain >= 10) {
-            out += `\n- ${cleanRule.slice(0, remain).trimEnd()}…`;
+            out += `\n- ${scopeTag}${cleanRule.slice(0, remain).trimEnd()}…`;
             added += 1;
           }
           break;
@@ -761,7 +1049,7 @@
           const jsonFiles = protoFiles.filter((f) => /\.elab2arc\.json$/i.test(f));
           if (jsonFiles.length === 0) continue;
 
-          const metadata = safeReadJson(fsImpl, joinMemfsPath(entryDir, 'elab2arc-metadata', 'latest.json'));
+          const metadata = readLatestMetadataFromEntryDir(fsImpl, entryDir);
 
           for (const jsonFile of jsonFiles) {
             if (loaded.length >= MAX_MEMFS_LOAD) break;
@@ -772,7 +1060,10 @@
             const identity = deriveSessionIdentityFromMemfs({ container, folder, metadata });
             if (hasExistingSessionForTarget(identity.key, folder, entryDir)) continue;
 
-            const mdInfo = findCompanionMarkdown(fsImpl, protocolsDir, protoFiles, jsonFile);
+            const mdInfo = findCompanionMarkdown(fsImpl, entryDir, protocolsDir, protoFiles, jsonFile, metadata);
+            const promptText = buildArchivedPromptText(mdInfo.text, metadata);
+            const streamSummary = buildArchivedStreamSummary(metadata, draft);
+            const archivedTimeline = buildArchivedTimeline(container, folder, metadata);
             const session = upsertSession(identity.key, {
               sourceType: identity.sourceType,
               entryType: identity.entryType,
@@ -780,12 +1071,14 @@
               title: identity.title,
               assayId: folder,
               status: 'loaded',
+              batchId: null,
               model: metadata?.llm?.modelUsed || metadata?.llm?.model || '',
               mode: metadata?.llm?.mode || '',
-              protocolText: mdInfo.text,
+              protocolText: promptText,
+              streamText: streamSummary,
               draft,
               metadata,
-              timeline: [{ type: 'info', text: `Loaded existing conversion from ARC (${container}/${folder})`, ts: Date.now() }],
+              timeline: archivedTimeline,
               arcContext: {
                 gitRoot: baseRoot,
                 arcName: resolvedArcName,
@@ -803,6 +1096,7 @@
         }
       }
 
+      loadProjectMemoryFromArcMemfs({ fs: fsImpl, gitRoot: baseRoot, arcName: resolvedArcName });
       return loaded;
     }
 
@@ -814,9 +1108,12 @@
       MAX_USER_MESSAGES,
       MAX_LEARNED_RULES,
       FEEDBACK_STORAGE_KEY,
+      PROJECT_MEMORY_REL_PATH,
       makeSessionKey,
       formatQuotedInstruction,
       scrubSensitiveText,
+      startNewBatch,
+      getCurrentBatchId,
       upsertSession,
       appendTimeline,
       appendStream,
@@ -828,7 +1125,11 @@
       clearSessions,
       subscribe,
       loadSessionsFromArcMemfs,
+      loadProjectMemoryFromArcMemfs,
+      saveProjectMemoryToArcMemfs,
+      getActiveProjectMemoryMeta,
       recordLearnedInstruction,
+      setLearnedInstructionScope,
       getLearnedInstructions,
       deleteLearnedInstruction,
       clearLearnedInstructions,

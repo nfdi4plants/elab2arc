@@ -518,7 +518,7 @@
     const effectiveLearnedPreferences = resolveEffectiveLearnedPreferences(learnedPreferences, sessionStore);
 
     checkAborted();
-    emitInfo(`🤖 Analyzing protocol with AI for: <b>${assayId}</b>`, baseProgress + 0.3);
+    emitInfo(`Analyzing protocol with AI for: <b>${assayId}</b>`, baseProgress + 0.3);
 
     if (llm && typeof llm.resetLastCallTelemetry === 'function') {
       llm.resetLastCallTelemetry();
@@ -590,7 +590,7 @@
         if (autoAgentInfo) {
           const noticeText = `Auto-enabling Agentic Mode for ${assayId} (${autoAgentInfo.summary}) — using SwateDB/OLS4 grounding & live ISA workspace. Toggle Agentic Mode off to force One-Shot.`;
           emitInfo(
-            `🤖 <b>Auto-enabling Agentic Mode</b> for <b>${assayId}</b> (${autoAgentInfo.summary}) — using SwateDB/OLS4 grounding &amp; live ISA workspace. <span class="text-muted">(Toggle Agentic Mode off to force One-Shot.)</span>`,
+            `<b>Auto-enabling Agentic Mode</b> for <b>${assayId}</b> (${autoAgentInfo.summary}) — using SwateDB/OLS4 grounding &amp; live ISA workspace. <span class="text-muted">(Toggle Agentic Mode off to force One-Shot.)</span>`,
             baseProgress + 0.34
           );
           emitToast(noticeText, 'info');

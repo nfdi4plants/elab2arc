@@ -817,10 +817,34 @@ ${filesDesc}
    * Stage 4 of processExperiment: persist conversion metadata (elab2arc-metadata/),
    * compute specificFileUrl, and write/stage the canonical elab2arc-metadata/sync.json record.
    */
+  function extractBoundedStreamExcerpt(sessionKey, maxChars = 4000) {
+    const store = root.Elab2ArcAgentSessionStore;
+    if (!store || !sessionKey || typeof store.getSession !== 'function') return '';
+    const session = store.getSession(sessionKey);
+    const raw = String(session?.streamText || '').trim();
+    if (!raw) return '';
+    const scrubbed = typeof store.scrubSensitiveText === 'function' ? store.scrubSensitiveText(raw) : raw;
+    return scrubbed.length > maxChars ? scrubbed.slice(-maxChars) : scrubbed;
+  }
+
+  async function syncProjectMemoryToArc({ fs, git, gitRoot }) {
+    const store = root.Elab2ArcAgentSessionStore;
+    if (!store || typeof store.saveProjectMemoryToArcMemfs !== 'function' || !fs || !gitRoot) return null;
+    try {
+      const relPath = store.saveProjectMemoryToArcMemfs({ fs, gitRoot });
+      if (relPath && git?.add) {
+        await git.add({ fs, dir: gitRoot, filepath: relPath }).catch(() => {});
+      }
+      return relPath;
+    } catch (_) {
+      return null;
+    }
+  }
+
   async function saveExperimentMetadataAndSyncRecord({
     elabid, res, users, params, entryType, isStudy, baseAssayPath, gitRoot, gitName,
     protocolFilename, llmConfig, llmData, hasProtocolText, lastAgentTrace, currIsaSnapshot, conversionStartTime,
-    extractionRes = null, markdown = '', isaError = null, userInstructions = null
+    extractionRes = null, markdown = '', isaError = null, userInstructions = null, sessionKey = ''
   }) {
     const fs = getFs();
     const git = getGit();
@@ -885,6 +909,10 @@ ${filesDesc}
         });
         if (Array.isArray(userInstructions) && userInstructions.length > 0) {
           conversionMetadata.userInstructions = userInstructions.slice(-20);
+        }
+        const streamExcerpt = extractBoundedStreamExcerpt(sessionKey);
+        if (streamExcerpt && conversionMetadata.llm) {
+          conversionMetadata.llm.streamExcerpt = streamExcerpt;
         }
         savedConversionMetadata = conversionMetadata;
 
@@ -981,7 +1009,15 @@ ${filesDesc}
     if (ctrl && typeof ctrl.setCallbacks === 'function' && !ctrl._elab2arcCallbacksWired) {
       ctrl.setCallbacks({
         onSwitchEntry: handleSwitchEntrySession,
-        onPostConvertRefine: refineConvertedEntry
+        onPostConvertRefine: refineConvertedEntry,
+        onProjectMemoryChange: () => {
+          const store = root.Elab2ArcAgentSessionStore;
+          const meta = store?.getActiveProjectMemoryMeta?.();
+          const activeFs = getFs();
+          if (meta?.gitRoot && activeFs) {
+            store.saveProjectMemoryToArcMemfs?.({ fs: activeFs, gitRoot: meta.gitRoot });
+          }
+        }
       });
       ctrl._elab2arcCallbacksWired = true;
     }
@@ -995,10 +1031,13 @@ ${filesDesc}
     return ctrl;
   }
 
-  function openUnifiedStatusModal({ gitlabURL = '', title = 'Conversion Status', clearSessions = false } = {}) {
+  function openUnifiedStatusModal({ gitlabURL = '', title = 'Conversion Status', clearSessions = false, startBatch = true } = {}) {
     deps.setStatusInfo?.('');
     if (clearSessions && root.Elab2ArcAgentSessionStore?.clearSessions) {
       try { root.Elab2ArcAgentSessionStore.clearSessions(); } catch (_) {}
+    }
+    if (startBatch && root.Elab2ArcAgentSessionStore?.startNewBatch) {
+      try { root.Elab2ArcAgentSessionStore.startNewBatch(); } catch (_) {}
     }
     if (typeof document !== 'undefined') {
       const detailedInfo = document.getElementById('detailedStatus');
@@ -1367,6 +1406,11 @@ ${filesDesc}
         endTime: Date.now()
       });
       conversionMetadata.userInstructions = userInstructions;
+      const refineStreamExcerpt = extractBoundedStreamExcerpt(ctx.entryKey || makePipelineSessionKey({ sourceType: ctx.sourceType, entryType: ctx.entryType, entryId: ctx.entryId }));
+      if (refineStreamExcerpt && conversionMetadata.llm) {
+        conversionMetadata.llm.streamExcerpt = refineStreamExcerpt;
+      }
+      await syncProjectMemoryToArc({ fs, git, gitRoot });
       const savedPath = root.Elab2ArcMetadata.saveMetadataToARC
         ? await root.Elab2ArcMetadata.saveMetadataToARC(conversionMetadata, baseAssayPath)
         : null;
@@ -1727,6 +1771,7 @@ ${filesDesc}
     protocolText, draft, metadata, diffHtml, fileUrl, arcContext
   }) {
     if (!root.Elab2ArcAgentSessionStore?.upsertSession) return;
+    const activeBatchId = root.Elab2ArcAgentSessionStore.getCurrentBatchId?.() || null;
     root.Elab2ArcAgentSessionStore.upsertSession(sessionKey, {
       sourceType,
       entryType,
@@ -1734,6 +1779,7 @@ ${filesDesc}
       title,
       assayId,
       status,
+      ...(activeBatchId ? { batchId: activeBatchId } : {}),
       protocolText,
       draft,
       metadata,
@@ -1888,8 +1934,9 @@ ${filesDesc}
     const { syncRecord, specificFileUrl, conversionMetadata } = await saveExperimentMetadataAndSyncRecord({
       elabid, res, users, params, entryType, isStudy, baseAssayPath, gitRoot, gitName,
       protocolFilename, llmConfig, llmData, hasProtocolText, lastAgentTrace, currIsaSnapshot, conversionStartTime,
-      extractionRes, markdown, isaError: isaCaughtError
+      extractionRes, markdown, isaError: isaCaughtError, sessionKey
     });
+    await syncProjectMemoryToArc({ fs, git, gitRoot });
 
     const diffHtml = root.Elab2ArcTables?.renderChangedEntryDiffHtml
       ? root.Elab2ArcTables.renderChangedEntryDiffHtml({
@@ -2311,6 +2358,9 @@ ${filesDesc}
       deps.updateInfo?.(`Starting conversion of ${totalEntries} entries (${expIds.length} experiments, ${resIds.length} resources)`, 0);
 
       const gitRoot = arcName.endsWith('/') ? arcName : arcName + '/';
+      if (root.Elab2ArcAgentSessionStore?.loadProjectMemoryFromArcMemfs) {
+        try { root.Elab2ArcAgentSessionStore.loadProjectMemoryFromArcMemfs({ fs: getFs(), gitRoot, arcName }); } catch (_) {}
+      }
       const investigation = await ensureBatchSkeletonAndInvestigation(gitRoot, arcName);
 
       const batchQueue = [

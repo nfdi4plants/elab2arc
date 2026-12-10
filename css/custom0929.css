@@ -3365,6 +3365,26 @@ body.agent-col-resizing * {
   align-items: center;
 }
 
+.agent-entry-group-label,
+.agent-entry-group-sep {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #475569;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.agent-entry-group-label {
+  color: #15803d;
+}
+
+.agent-entry-group-sep {
+  margin-left: 0.35rem;
+  padding-left: 0.5rem;
+  border-left: 1px solid #cbd5e1;
+  color: #64748b;
+}
+
 .agent-entry-pill {
   display: inline-flex;
   align-items: center;
@@ -3383,12 +3403,45 @@ body.agent-col-resizing * {
   transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
 }
 
+.agent-entry-pill.previous-arc:not(.active) {
+  border-color: #dbe2ea;
+  background-color: #f1f5f9;
+  color: #64748b;
+}
+
+.agent-entry-pill.current-batch.status-done:not(.active),
+.agent-entry-pill.current-batch.status-completed:not(.active),
+.agent-entry-pill.current-batch.status-refined:not(.active) {
+  border-color: #16a34a;
+  background-color: #dcfce7;
+  color: #14532d;
+  font-weight: 600;
+}
+
+.agent-entry-pill.current-batch.status-done.active,
+.agent-entry-pill.current-batch.status-completed.active,
+.agent-entry-pill.current-batch.status-refined.active {
+  border-color: #15803d;
+  background-color: #15803d;
+  color: #ffffff;
+  font-weight: 600;
+  box-shadow: 0 1px 5px rgba(21, 128, 61, 0.32);
+}
+
 .agent-entry-pill:hover,
 .agent-entry-pill:focus-visible {
   border-color: #0e7490;
   background-color: #f0f9ff;
   color: #0c4a6e;
   outline: none;
+}
+
+.agent-entry-pill.current-batch.status-done:not(.active):hover,
+.agent-entry-pill.current-batch.status-completed:not(.active):hover,
+.agent-entry-pill.current-batch.status-refined:not(.active):hover {
+  border-color: #15803d;
+  background-color: #bbf7d0;
+  color: #14532d;
 }
 
 .agent-entry-pill.active {
@@ -3405,16 +3458,17 @@ body.agent-col-resizing * {
   color: #991b1b;
 }
 
-.agent-entry-pill.status-refined:not(.active) {
+.agent-entry-pill.status-refined:not(.active):not(.current-batch) {
   border-color: #86efac;
   background-color: #f0fdf4;
   color: #166534;
 }
 
 .agent-entry-pill.status-running:not(.active) {
-  border-color: #7dd3fc;
-  background-color: #f0f9ff;
+  border-color: #38bdf8;
+  background-color: #e0f2fe;
   color: #0369a1;
+  font-weight: 600;
 }
 
 .agent-entry-pill-status {
@@ -3445,7 +3499,56 @@ body.agent-col-resizing * {
   color: #bae6fd;
 }
 
-/* Interactive quotable ISA table cells & row headers */
+/* Interactive quotable ISA table column headers, cells & row headers */
+.agent-quotable-col .agent-th-label {
+  cursor: pointer;
+  border-radius: 0.22rem;
+  padding: 1px 3px;
+  margin: -1px -3px;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.agent-quotable-col .agent-th-label:hover,
+.agent-quotable-col .agent-th-label:focus-visible {
+  background-color: #dbeafe;
+  color: #0369a1;
+  outline: none;
+}
+
+#agentActivityPanel .excel-preview table.agent-resizable-table thead th.agent-quoted-col {
+  background-color: #fef3c7 !important;
+  color: #92400e !important;
+  box-shadow: inset 0 0 0 1.5px #d97706 !important;
+}
+
+.agent-learned-scope-note {
+  font-size: 0.72rem;
+  padding: 0.2rem 0.25rem;
+}
+
+.agent-learned-scope-badge {
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 0.15rem 0.42rem;
+}
+
+.agent-learned-scope-project {
+  background-color: #e0f2fe;
+  color: #075985;
+  border: 1px solid #7dd3fc;
+}
+
+.agent-learned-scope-personal {
+  background-color: #f1f5f9;
+  color: #475569;
+  border: 1px solid #cbd5e1;
+}
+
+.agent-learned-scope-btn {
+  font-size: 0.7rem !important;
+  white-space: nowrap;
+}
+
 .agent-quotable-cell {
   cursor: pointer;
   transition: background-color 0.14s ease, box-shadow 0.14s ease;

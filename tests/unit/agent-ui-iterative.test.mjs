@@ -635,4 +635,61 @@ test('8. Wide multi-sheet ISA table renders colgroup widths, supports drag/doubl
   assert.equal(parseInt(tablesEl.querySelectorAll('colgroup col')[1].style.width, 10), initialColW);
 });
 
+test('9. Column header click quotes column name without resize conflict, switcher highlights current batch vs earlier ARC, scope toggle works, and no robot emoji exists', () => {
+  const w = createWorkspaceDom();
+  const doc = w.document;
+  const panel = doc.getElementById('agentActivityPanel');
+  const store = w.Elab2ArcAgentSessionStore;
+  const ctrl = w.Elab2ArcAgentUI.createAgentPanelController(panel);
+
+  // Zero robot emojis in Agent Workspace header
+  const accordionHeaderText = doc.getElementById('agentActivityHeading').textContent;
+  assert.equal(accordionHeaderText.includes('🤖'), false, 'Agent Workspace heading must not contain robot emoji');
+
+  // Seed 1 earlier ARC session (batchId: null) and 1 current-batch done session
+  store.upsertSession('arc:assay:OldArcAssay', { title: 'Old ARC Assay', status: 'loaded', batchId: null, draft: SAMPLE_DRAFT_B });
+  const batchId = store.startNewBatch('batch-42');
+  ctrl.attachRun({ sessionKey: 'elabftw:experiment:42', title: 'Current Run Assay', protocolText: 'Grow at 37 C' });
+  ctrl.handleEvent({ type: 'run_end', ok: true, turns: 1, draft: SAMPLE_DRAFT_A });
+  store.upsertSession('elabftw:experiment:42', { status: 'done', batchId });
+  ctrl.renderEntrySwitcher();
+
+  const switcher = doc.getElementById('agentEntrySwitcher');
+  assert.match(switcher.textContent, /This run:/);
+  assert.match(switcher.textContent, /Earlier in ARC:/);
+  const currentPill = switcher.querySelector('.agent-entry-pill[data-session-key="elabftw:experiment:42"]');
+  const oldPill = switcher.querySelector('.agent-entry-pill[data-session-key="arc:assay:OldArcAssay"]');
+  assert.equal(currentPill.classList.contains('current-batch'), true);
+  assert.equal(currentPill.classList.contains('status-done'), true);
+  assert.equal(oldPill.classList.contains('previous-arc'), true);
+
+  // Clicking column header label quotes column name; dragging resizer does NOT add a quote
+  const tablesEl = doc.getElementById('agentDraftTablesContainer');
+  const firstColLabel = tablesEl.querySelector('th.agent-quotable-col .agent-th-label');
+  assert.ok(firstColLabel, 'column headers must render clickable .agent-th-label inside .agent-quotable-col');
+  firstColLabel.click();
+  assert.equal(ctrl.getPendingQuotes().length, 1);
+  assert.equal(ctrl.getPendingQuotes()[0].kind, 'column');
+  assert.equal(ctrl.getPendingQuotes()[0].col, 'Source Name');
+  assert.match(doc.getElementById('agentQuoteChips').textContent, /Col "Source Name"/);
+
+  // Clicking resizer must NOT trigger another column quote
+  tablesEl.querySelector('.agent-col-resizer').click();
+  assert.equal(ctrl.getPendingQuotes().length, 1);
+
+  // Two-tier memory scope toggle (Personal -> Project ARC) invokes onProjectMemoryChange
+  const projectChanges = [];
+  ctrl.setCallbacks({ onProjectMemoryChange: (ev) => projectChanges.push(ev) });
+  store.recordLearnedInstruction({ instruction: 'Keep Organism as NCBITaxon term' });
+  ctrl.renderLearnedPreferences();
+  const scopeBtn = doc.querySelector('#agentLearnedList .agent-learned-scope-btn');
+  assert.ok(scopeBtn, 'learned item must render Personal/Project scope toggle button');
+  assert.match(scopeBtn.textContent, /Project ARC/);
+  scopeBtn.click();
+  assert.equal(projectChanges.length, 1);
+  assert.equal(projectChanges[0].scope, 'project');
+  assert.equal(doc.querySelector('#agentLearnedList .agent-learned-item').dataset.learnedScope, 'project');
+});
+
+
 

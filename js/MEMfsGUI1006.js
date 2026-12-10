@@ -230,7 +230,7 @@ function scanActiveArcIntelligence() {
         `<span class="explorer-intel-pill">📑 ${isaWorkbooks} ISA Workbook${isaWorkbooks === 1 ? '' : 's'}</span>`
     ];
     if (agenticJsons > 0) {
-        pills.push(`<span class="explorer-intel-pill pill-accent">🤖 ${agenticJsons} Agentic Protocol JSON${agenticJsons === 1 ? '' : 's'}</span>`);
+        pills.push(`<span class="explorer-intel-pill pill-accent">${agenticJsons} Agentic Protocol JSON${agenticJsons === 1 ? '' : 's'}</span>`);
     }
     if (linkedElabIds.size > 0) {
         pills.push(`<span class="explorer-intel-pill pill-info">🔗 ${linkedElabIds.size} Linked eLabFTW Entr${linkedElabIds.size === 1 ? 'y' : 'ies'}</span>`);
@@ -1489,7 +1489,7 @@ function buildAgenticJsonInspectorCard(filePath, fileName, parsed) {
 
         card.innerHTML = `
             <div class="explorer-agent-card-header">
-                <div class="explorer-agent-title">🤖 Agentic ISA Extraction</div>
+                <div class="explorer-agent-title">Agentic ISA Extraction</div>
                 <div class="d-flex gap-1 flex-wrap">
                     <button type="button" class="btn btn-sm btn-primary" id="explorerOpenProcessGraphBtn">🔮 Visualize Process Graph</button>
                     <button type="button" class="btn btn-sm btn-outline-success" id="explorerCardFairBtn">📊 FAIR Audit</button>

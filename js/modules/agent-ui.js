@@ -51,7 +51,7 @@
 
   function normalizeQuote(quote) {
     if (!quote || typeof quote !== 'object') return null;
-    const kind = ['cell', 'row', 'stream', 'prompt'].includes(quote.kind) ? quote.kind : 'stream';
+    const kind = ['cell', 'row', 'column', 'stream', 'prompt'].includes(quote.kind) ? quote.kind : 'stream';
     if (kind === 'cell') {
       return {
         kind: 'cell',
@@ -69,6 +69,14 @@
         text: truncateStr(quote.text ?? '', MAX_QUOTE_TEXT_LEN)
       };
     }
+    if (kind === 'column') {
+      return {
+        kind: 'column',
+        sheet: truncateStr(quote.sheet || 'Sheet', 80),
+        col: truncateStr(quote.col || 'Column', 80),
+        text: truncateStr(quote.text ?? '', MAX_QUOTE_TEXT_LEN)
+      };
+    }
     const text = truncateStr(quote.text ?? quote.value ?? '', MAX_QUOTE_TEXT_LEN);
     if (!text) return null;
     return { kind, text };
@@ -78,6 +86,7 @@
     if (!q) return '';
     if (q.kind === 'cell') return `cell|${q.sheet}|${q.row}|${q.col}|${q.value}`;
     if (q.kind === 'row') return `row|${q.sheet}|${q.row}|${q.text}`;
+    if (q.kind === 'column') return `column|${q.sheet}|${q.col}`;
     return `${q.kind}|${q.text}`;
   }
 
@@ -88,6 +97,9 @@
     }
     if (q.kind === 'row') {
       return `Table row [${q.sheet} · Row ${q.row}]: ${q.text || '(empty)'}`;
+    }
+    if (q.kind === 'column') {
+      return `Table column [${q.sheet} · Col "${q.col}"]${q.text ? `: ${q.text}` : ''}`;
     }
     if (q.kind === 'prompt') {
       return `Source prompt excerpt: "${q.text}"`;
@@ -103,6 +115,9 @@
     }
     if (q.kind === 'row') {
       return `📋 ${q.sheet} Row ${q.row}: ${truncateStr(q.text, 48)}`;
+    }
+    if (q.kind === 'column') {
+      return `📊 ${q.sheet} · Col "${truncateStr(q.col, 40)}"`;
     }
     if (q.kind === 'prompt') {
       return `📄 Prompt: "${truncateStr(q.text, 48)}"`;
@@ -495,6 +510,19 @@
     return `${sheet.name} · Row ${rIdx + 1}: ${pairs.join('; ') || '(empty row)'}`;
   }
 
+  function buildColumnQuoteSummary(sheet, colIdx) {
+    const vals = [];
+    const seen = new Set();
+    for (const row of (Array.isArray(sheet?.rows) ? sheet.rows : [])) {
+      const v = String(row?.[colIdx] ?? '').trim();
+      if (!v || seen.has(v)) continue;
+      seen.add(v);
+      vals.push(v);
+      if (vals.length >= 4) break;
+    }
+    return vals.length > 0 ? `values: ${vals.join(', ')}` : '';
+  }
+
   function bindQuotableInteraction(node, handler) {
     node.addEventListener('click', handler);
     node.addEventListener('keydown', (e) => {
@@ -652,7 +680,7 @@
         ? `Showing first ${sheet.rows.length} of ${sheet.totalRows} rows × ${sheet.headers.length} col${sheet.headers.length === 1 ? '' : 's'}`
         : `${sheet.totalRows} row${sheet.totalRows === 1 ? '' : 's'} × ${sheet.headers.length} col${sheet.headers.length === 1 ? '' : 's'}`;
       right.textContent = onQuote
-        ? `${baseMeta} · Drag column edge to resize · Click cell/row to quote`
+        ? `${baseMeta} · Drag column edge to resize · Click column/cell/row to quote`
         : `${baseMeta} · Drag column edge to resize`;
 
       const savedWidths = state.colWidthsBySheet[sheet.name];
@@ -686,10 +714,28 @@
       headRow.appendChild(numTh);
 
       sheet.headers.forEach((h, cIdx) => {
-        const th = el('th', 'agent-resizable-th', null, ownerDoc);
+        const headerText = String(h || `Col ${cIdx + 1}`);
+        const th = el('th', 'agent-resizable-th agent-quotable-col', null, ownerDoc);
         th.style.width = `${colWidths[cIdx]}px`;
-        th.title = String(h || '');
-        th.appendChild(el('span', 'agent-th-label', h, ownerDoc));
+        th.title = onQuote ? `${headerText}\n(Click column name to quote in your prompt)` : headerText;
+        const labelSpan = el('span', 'agent-th-label', headerText, ownerDoc);
+        if (onQuote && typeof labelSpan.setAttribute === 'function') {
+          labelSpan.setAttribute('tabindex', '0');
+          labelSpan.setAttribute('role', 'button');
+          labelSpan.setAttribute('aria-label', `Quote column ${headerText}`);
+        }
+        if (onQuote) {
+          bindQuotableInteraction(labelSpan, () => {
+            flashQuotedClass(th, 'agent-quoted-col');
+            onQuote({
+              kind: 'column',
+              sheet: sheet.name,
+              col: headerText,
+              text: buildColumnQuoteSummary(sheet, cIdx)
+            });
+          });
+        }
+        th.appendChild(labelSpan);
         const resizer = el('span', 'agent-col-resizer', null, ownerDoc);
         resizer.title = 'Drag to resize column (double-click to auto-fit)';
         if (typeof resizer.setAttribute === 'function') {
@@ -935,7 +981,7 @@
 
     let activeSteering = null;
     let activeOnStopLlm = null;
-    let activeCallbacks = { onSwitchEntry: null, onPostConvertRefine: null };
+    let activeCallbacks = { onSwitchEntry: null, onPostConvertRefine: null, onProjectMemoryChange: null };
     let isPausedBetweenTurns = false;
     let runStartTs = 0;
     let streamBuffer = '';
@@ -988,11 +1034,13 @@
     }
 
     function computeSwitcherSig(sessions) {
-      return `${viewedSessionKey || ''}|${sessions.map((s) => `${s.key}:${s.status || ''}:${s.title || ''}`).join(';')}`;
+      const store = subscribedStoreRef;
+      const batchId = store && typeof store.getCurrentBatchId === 'function' ? (store.getCurrentBatchId() || '') : '';
+      return `${viewedSessionKey || ''}|${batchId}|${sessions.map((s) => `${s.key}:${s.status || ''}:${s.batchId || ''}:${s.title || ''}`).join(';')}`;
     }
 
     function computeLearnedSig(items) {
-      return items.map((it) => `${it.id}:${it.instruction}`).join(';');
+      return items.map((it) => `${it.id}:${it.scope || 'personal'}:${it.instruction}`).join(';');
     }
 
     function handleStoreMutation(ev) {
@@ -1409,11 +1457,35 @@
       renderLearnedPreferences();
     }
 
+    function buildSwitcherPill(s, isCurrentBatch, ownerDoc) {
+      const meta = statusMetaFor(s.status);
+      const isActive = s.key === viewedSessionKey;
+      const statusCls = `status-${String(s.status || 'idle').replace(/[^a-z0-9_-]/gi, '')}`;
+      const batchCls = isCurrentBatch ? 'current-batch' : 'previous-arc';
+      const btn = el('button', `agent-entry-pill ${batchCls} ${statusCls}${isActive ? ' active' : ''}`, null, ownerDoc);
+      btn.type = 'button';
+      btn.dataset.sessionKey = s.key;
+      btn.dataset.batchGroup = isCurrentBatch ? 'current' : 'previous';
+      btn.title = `${s.title || s.assayId || s.key} (${isCurrentBatch ? 'current session · ' : 'previous in ARC · '}${s.status || 'idle'})`;
+      if (typeof btn.setAttribute === 'function') {
+        btn.setAttribute('role', 'tab');
+        btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+      }
+      const statusSpan = el('span', `agent-entry-pill-status ${meta.dotClass}`, meta.icon, ownerDoc);
+      const titleSpan = el('span', 'agent-entry-pill-title', s.title || s.assayId || s.entryId || s.key, ownerDoc);
+      btn.append(statusSpan, titleSpan);
+      btn.addEventListener('click', () => {
+        loadSession(s.key);
+      });
+      return btn;
+    }
+
     function renderEntrySwitcher() {
       const wrap = q('agentEntrySwitcherWrap');
       const container = q('agentEntrySwitcher');
       const store = getStore();
       const sessions = typeof store.listSessions === 'function' ? store.listSessions() : [];
+      const currentBatchId = typeof store.getCurrentBatchId === 'function' ? store.getCurrentBatchId() : null;
       lastSwitcherSig = computeSwitcherSig(sessions);
       if (!wrap || !container) return;
 
@@ -1424,27 +1496,30 @@
       }
 
       const ownerDoc = getDoc();
-      const pills = sessions.map((s) => {
-        const meta = statusMetaFor(s.status);
-        const isActive = s.key === viewedSessionKey;
-        const statusCls = `status-${String(s.status || 'idle').replace(/[^a-z0-9_-]/gi, '')}`;
-        const btn = el('button', `agent-entry-pill ${statusCls}${isActive ? ' active' : ''}`, null, ownerDoc);
-        btn.type = 'button';
-        btn.dataset.sessionKey = s.key;
-        btn.title = `${s.title || s.assayId || s.key} (${s.status || 'idle'})`;
-        if (typeof btn.setAttribute === 'function') {
-          btn.setAttribute('role', 'tab');
-          btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+      const isCurrentSession = (s) => Boolean(
+        (currentBatchId && s.batchId === currentBatchId)
+        || (!currentBatchId && s.status && s.status !== 'loaded')
+      );
+      const currentSessions = sessions.filter(isCurrentSession);
+      const previousSessions = sessions.filter((s) => !isCurrentSession(s));
+      const nodes = [];
+
+      if (currentSessions.length > 0 && previousSessions.length > 0) {
+        nodes.push(el('span', 'agent-entry-group-label', 'This run:', ownerDoc));
+      }
+      for (const s of currentSessions) {
+        nodes.push(buildSwitcherPill(s, true, ownerDoc));
+      }
+      if (previousSessions.length > 0) {
+        if (currentSessions.length > 0) {
+          nodes.push(el('span', 'agent-entry-group-sep', 'Earlier in ARC:', ownerDoc));
         }
-        const statusSpan = el('span', `agent-entry-pill-status ${meta.dotClass}`, meta.icon, ownerDoc);
-        const titleSpan = el('span', 'agent-entry-pill-title', s.title || s.assayId || s.entryId || s.key, ownerDoc);
-        btn.append(statusSpan, titleSpan);
-        btn.addEventListener('click', () => {
-          loadSession(s.key);
-        });
-        return btn;
-      });
-      container.replaceChildren(...pills);
+        for (const s of previousSessions) {
+          nodes.push(buildSwitcherPill(s, false, ownerDoc));
+        }
+      }
+
+      container.replaceChildren(...nodes);
       wrap.classList.remove('d-none');
     }
 
@@ -1468,15 +1543,59 @@
       }
 
       const ownerDoc = getDoc();
+      const note = el(
+        'div',
+        'agent-learned-scope-note text-muted mb-1',
+        'Personal rules stay in this browser · Project rules are saved in elab2arc-metadata/project-memory.json inside the ARC and injected into future prompts.',
+        ownerDoc
+      );
       const rows = items.map((item) => {
-        const row = el('div', 'agent-learned-item', null, ownerDoc);
+        const isProject = item.scope === 'project';
+        const row = el('div', `agent-learned-item ${isProject ? 'scope-project' : 'scope-personal'}`, null, ownerDoc);
         row.dataset.learnedId = String(item.id || '');
+        row.dataset.learnedScope = isProject ? 'project' : 'personal';
+
         const body = el('div', 'agent-learned-item-body', null, ownerDoc);
-        body.appendChild(el('div', 'agent-learned-item-text', item.instruction || '', ownerDoc));
+        const topLine = el('div', 'd-flex flex-wrap align-items-center gap-1', null, ownerDoc);
+        const scopeBadge = el(
+          'span',
+          `badge agent-learned-scope-badge ${isProject ? 'agent-learned-scope-project' : 'agent-learned-scope-personal'}`,
+          isProject ? 'Project (ARC)' : 'Personal (Browser)',
+          ownerDoc
+        );
+        topLine.append(scopeBadge, el('span', 'agent-learned-item-text', item.instruction || '', ownerDoc));
+        body.appendChild(topLine);
+
         const metaParts = [item.entryTitle, item.quotesSummary].filter(Boolean);
         if (metaParts.length > 0) {
           body.appendChild(el('div', 'agent-learned-item-meta text-muted', truncateStr(metaParts.join(' · '), 120), ownerDoc));
         }
+
+        const actions = el('div', 'd-flex align-items-center gap-1 flex-shrink-0', null, ownerDoc);
+        if (typeof store.setLearnedInstructionScope === 'function') {
+          const toggleBtn = el(
+            'button',
+            'btn btn-outline-secondary btn-xs agent-learned-scope-btn',
+            isProject ? '→ Personal' : '→ Project ARC',
+            ownerDoc
+          );
+          toggleBtn.type = 'button';
+          toggleBtn.title = isProject
+            ? 'Move to Personal (browser localStorage only)'
+            : 'Save to Project ARC (elab2arc-metadata/project-memory.json)';
+          toggleBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const nextScope = isProject ? 'personal' : 'project';
+            store.setLearnedInstructionScope(item.id, nextScope);
+            if (typeof activeCallbacks.onProjectMemoryChange === 'function') {
+              try { activeCallbacks.onProjectMemoryChange({ action: 'scope_change', id: item.id, scope: nextScope }); } catch (_) {}
+            }
+            renderLearnedPreferences();
+          });
+          actions.appendChild(toggleBtn);
+        }
+
         const delBtn = el('button', 'agent-learned-delete-btn', '×', ownerDoc);
         delBtn.type = 'button';
         delBtn.title = 'Delete this learned instruction';
@@ -1487,12 +1606,17 @@
           if (typeof store.deleteLearnedInstruction === 'function') {
             store.deleteLearnedInstruction(item.id);
           }
+          if (isProject && typeof activeCallbacks.onProjectMemoryChange === 'function') {
+            try { activeCallbacks.onProjectMemoryChange({ action: 'delete', id: item.id, scope: 'project' }); } catch (_) {}
+          }
           renderLearnedPreferences();
         });
-        row.append(body, delBtn);
+        actions.appendChild(delBtn);
+
+        row.append(body, actions);
         return row;
       });
-      listEl.replaceChildren(...rows);
+      listEl.replaceChildren(note, ...rows);
       if (details) details.classList.remove('d-none');
     }
 
@@ -2121,12 +2245,15 @@
     renderLearnedPreferences();
 
     return {
-      setCallbacks({ onSwitchEntry, onPostConvertRefine } = {}) {
+      setCallbacks({ onSwitchEntry, onPostConvertRefine, onProjectMemoryChange } = {}) {
         if (onSwitchEntry !== undefined) {
           activeCallbacks.onSwitchEntry = typeof onSwitchEntry === 'function' ? onSwitchEntry : null;
         }
         if (onPostConvertRefine !== undefined) {
           activeCallbacks.onPostConvertRefine = typeof onPostConvertRefine === 'function' ? onPostConvertRefine : null;
+        }
+        if (onProjectMemoryChange !== undefined) {
+          activeCallbacks.onProjectMemoryChange = typeof onProjectMemoryChange === 'function' ? onProjectMemoryChange : null;
         }
         setControlsEnabled(isRunning);
       },
@@ -2237,9 +2364,11 @@
         viewedSessionKey = resolvedKey;
 
         const nextProtocolText = protocolText !== undefined ? protocolText : (existing?.protocolText || '');
+        const activeBatchId = typeof store.getCurrentBatchId === 'function' ? store.getCurrentBatchId() : null;
         sessionBadges.set(resolvedKey, { status: 'running', text: 'Starting…', variant: 'primary' });
         const patch = {
           status: 'running',
+          ...(activeBatchId ? { batchId: activeBatchId } : {}),
           startedAt: runStartTs,
           streamText: '',
           ...(title ? { title } : {}),

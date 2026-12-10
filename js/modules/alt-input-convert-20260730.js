@@ -709,6 +709,18 @@
           meta.source.file = { id: entryIdStr, title: exp.title || assayName, format: exp.sourceFormat || 'eln' };
         }
       }
+      const sessStore = window.Elab2ArcAgentSessionStore;
+      if (meta && meta.llm && sessStore && typeof sessStore.getSession === 'function') {
+        const sk = sessStore.makeSessionKey
+          ? sessStore.makeSessionKey({ sourceType: isKadi ? 'kadi4mat' : 'file', entryId: entryIdStr })
+          : `${isKadi ? 'kadi4mat' : 'file'}:${entryIdStr}`;
+        const sess = sessStore.getSession(sk);
+        const rawStream = String(sess?.streamText || '').trim();
+        if (rawStream) {
+          const cleanStream = typeof sessStore.scrubSensitiveText === 'function' ? sessStore.scrubSensitiveText(rawStream) : rawStream;
+          meta.llm.streamExcerpt = cleanStream.slice(-4000);
+        }
+      }
       await window.Elab2ArcMetadata.saveMetadataToARC(meta, baseAssayPath);
       if (typeof window.displayConversionMetadata === 'function') {
         try { window.displayConversionMetadata(meta); } catch (_) {}
@@ -1032,6 +1044,7 @@
     }
 
     if (window.Elab2ArcAgentSessionStore?.upsertSession) {
+      const activeBatchId = window.Elab2ArcAgentSessionStore.getCurrentBatchId?.() || null;
       window.Elab2ArcAgentSessionStore.upsertSession(sessionKey, {
         sourceType,
         entryType: exp.sourceFormat || sourceType,
@@ -1039,6 +1052,7 @@
         title: exp.title || assayName,
         assayId: assayName,
         status: llmData ? 'done' : (extractionRes?.llmStoppedByUser ? 'stopped' : (ctx.llmEnabled && combinedMarkdown.trim().length >= 40 ? 'failed' : 'done')),
+        ...(activeBatchId ? { batchId: activeBatchId } : {}),
         protocolText: combinedMarkdown,
         draft: llmData,
         metadata: savedMeta,
@@ -1245,6 +1259,9 @@
 
       if (window.Elab2ArcSkeleton && typeof window.Elab2ArcSkeleton.ensureArcSkeleton === 'function') {
         await window.Elab2ArcSkeleton.ensureArcSkeleton(fs, window.git, gitRoot);
+      }
+      if (window.Elab2ArcAgentSessionStore?.loadProjectMemoryFromArcMemfs) {
+        try { window.Elab2ArcAgentSessionStore.loadProjectMemoryFromArcMemfs({ fs, gitRoot, arcName }); } catch (_) {}
       }
 
       const investigation = await window.Elab2ArcISA.readOrCreateInvestigation(gitRoot, arcName, {
