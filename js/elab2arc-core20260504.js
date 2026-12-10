@@ -2909,7 +2909,7 @@ CC BY 4.0
       return { gitlabURL, arcName, canonicalArcKey, targetPathNow };
     }
 
-    function collectSyncCheckEntries({ silent, inlineWorkbench, store, params }) {
+    function collectSyncCheckEntries({ silent, store, params }) {
       if (silent && store) {
         const sel = store.getState().selection || { experiments: [], resources: [] };
         return [
@@ -2917,18 +2917,10 @@ CC BY 4.0
           ...(sel.resources || []).filter(Boolean).map(id => ({ type: 'resource', id }))
         ];
       }
-      const extraEntries = [
+      return [
         ...(params.elabidList.elabExperimentid || []).filter(Boolean).map(id => ({ type: 'experiment', id })),
         ...(params.elabidList.elabResourceid || []).filter(Boolean).map(id => ({ type: 'resource', id }))
       ];
-      if (inlineWorkbench && extraEntries.length === 0) {
-        const domRows = document.querySelectorAll('#elabTable tr.elab-entry-row');
-        return Array.from(domRows).slice(0, 50).map(tr => ({
-          type: String(tr.dataset.entryType || 'experiment').toLowerCase(),
-          id: tr.dataset.entryId
-        })).filter(item => item.id);
-      }
-      return extraEntries;
     }
 
     function setSyncCheckUiBusy({ inlineWorkbench, arcName, gitlabURL, body, modalEl, checkBtn, inlineCheckBtn }) {
@@ -3053,10 +3045,14 @@ CC BY 4.0
             await window.renderSideBySideArcPane({ arcName, gitUrl: gitlabURL, syncResult: result, cloned: true });
           }
           if (inlineWorkbench) {
-            const changedN = result.rows.filter(r => r.status === 'changed' || r.status === 'llm-model-changed' || r.status === 'llm-requested').length;
-            const syncedN = result.rows.filter(r => r.status === 'unchanged').length;
-            const newN = result.rows.filter(r => r.status === 'new').length;
-            showSuccessToast(`ARC analyzed: ${changedN} modified, ${syncedN} synced, ${newN} new.`, 5000);
+            if (extraEntries.length === 0) {
+              showSuccessToast(`ARC "${arcName}" loaded & indexed. Select eLabFTW entries to see modified, synced, and new items.`, 4500);
+            } else {
+              const changedN = result.rows.filter(r => r.status === 'changed' || r.status === 'edited' || r.status === 'llm-model-changed' || r.status === 'llm-requested' || r.status === 'missing' || r.status === 'retargeted' || r.status === 'invalid-record').length;
+              const syncedN = result.rows.filter(r => r.status === 'unchanged').length;
+              const newN = result.rows.filter(r => r.status === 'new').length;
+              showSuccessToast(`ARC analyzed (${extraEntries.length} selected): ${newN} new, ${changedN} modified, ${syncedN} synced.`, 5000);
+            }
           }
         }
         return result;
@@ -3144,12 +3140,25 @@ CC BY 4.0
 
     // Puts exactly the entries that need conversion into the selection fields.
     window.selectEntriesNeedingSync = function () {
-      const check = window._lastSyncCheck;
-      if (!check) return;
-      const pick = type => check.rows.filter(r => r.needsConversion && r.type === type).map(r => Number(r.id));
-      elabListSync({ elabExperimentid: pick('experiment'), elabResourceid: pick('resource') });
-      showInfoToast(`Selected ${pick('experiment').length} experiment(s) and ${pick('resource').length} resource(s). Start the conversion to sync them.`);
-      bootstrap.Modal.getOrCreateInstance(document.getElementById('syncCheckModal')).hide();
+      const modalEl = document.getElementById('syncCheckModal');
+      const isModalOpen = Boolean(modalEl && modalEl.classList.contains('show'));
+      let rows = [];
+      if (!isModalOpen && window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function') {
+        const summary = window.Elab2ArcStore.getState().getSelectedSyncSummary({ editedBodies: window.elabEditedBodies });
+        rows = Object.values(summary?.entryResults || {});
+      }
+      if (!rows.length && window._lastSyncCheck && Array.isArray(window._lastSyncCheck.rows)) {
+        rows = window._lastSyncCheck.rows;
+      }
+      if (!rows.length) return;
+      const pick = type => rows.filter(r => r.needsConversion && r.type === type).map(r => Number(r.id)).filter(n => Number.isSafeInteger(n) && n > 0);
+      const exps = pick('experiment');
+      const ress = pick('resource');
+      elabListSync({ elabExperimentid: exps, elabResourceid: ress });
+      showInfoToast(`Selected ${exps.length} experiment(s) and ${ress.length} resource(s). Start the conversion to sync them.`);
+      if (isModalOpen && window.bootstrap?.Modal) {
+        bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+      }
     };
 
     // =============================================================================

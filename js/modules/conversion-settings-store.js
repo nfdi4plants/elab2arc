@@ -1144,7 +1144,7 @@
         );
         const cache = targetMismatch ? null : rawCache;
         if (!cache) return 'unchecked';
-        if (cache.status === 'checking' || cache.status === 'error' || cache.status === 'unchecked') {
+        if (cache.status === 'checking' || cache.status === 'unchecked') {
           return cache.status;
         }
         const k = entryCacheKey(type, id);
@@ -1152,6 +1152,30 @@
         const liveMeta = s.elabLiveMetaByKey ? s.elabLiveMetaByKey[k] : null;
         const rawRow = cache.rowsByEntryKey ? cache.rowsByEntryKey[k] : null;
         const arcRec = cache.arcRecordsByKey ? cache.arcRecordsByKey[k] : null;
+
+        // An ARC-level sync error is surfaced in the ARC sync banner with Retry;
+        // never stamp every eLabFTW accession row with a spurious "Check failed" badge.
+        if (cache.status === 'error') {
+          if (rawRow && rawRow.status && rawRow.status !== 'error') {
+            return evaluateEntryPolicyFromState(s, rawRow, id, policyOpts).status;
+          }
+          if (arcRec) {
+            if (liveMeta && liveMeta.modified_at && arcRec.sourceModifiedAt &&
+                String(liveMeta.modified_at) !== String(arcRec.sourceModifiedAt)) {
+              return 'changed';
+            }
+            const synthetic = {
+              type: normalizeEntryType(type),
+              id: Number(id) || id,
+              status: 'unchanged',
+              needsConversion: false,
+              record: arcRec,
+              changes: []
+            };
+            return evaluateEntryPolicyFromState(s, synthetic, id, policyOpts).status;
+          }
+          return 'unchecked';
+        }
 
         if (staleSet && staleSet.has(k)) {
           return (arcRec || (rawRow && rawRow.record)) ? 'changed' : 'unchecked';
@@ -1781,6 +1805,9 @@
           arcRecordsByKey = {};
           for (const rec of p.arcRecords) {
             if (!rec || !rec.source || rec.source.id == null) continue;
+            const rawType = String(rec.source.type || '').trim().toLowerCase();
+            if (!['experiment', 'experiments', 'resource', 'resources', 'item', 'items'].includes(rawType)) continue;
+            if (!/^[1-9]\d*$/.test(String(rec.source.id).trim())) continue;
             arcRecordsByKey[entryCacheKey(rec.source.type, rec.source.id)] = rec;
           }
         }
@@ -1799,7 +1826,7 @@
         }
         const presentInRaw = new Set();
         for (const row of rawRows) {
-          if (!row || row.id == null) continue;
+          if (!row || row.id == null || row.status === 'other-instance') continue;
           const k = entryCacheKey(row.type, row.id);
           rowsByEntryKey[k] = row;
           if (row.record) {

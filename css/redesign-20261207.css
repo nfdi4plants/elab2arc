@@ -446,18 +446,31 @@
   }
 
   /* Touch-friendly Select & Review pills inside eLabFTW mobile cards */
+  .elab-title-inline-wrap {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 0.45rem;
+  }
+
   .elab-inline-actions {
-    flex-wrap: wrap;
+    grid-template-columns: 108px 80px;
+    justify-content: start;
     gap: 0.45rem;
   }
 
-  .elab-inline-select-pill,
-  .elab-inline-review-btn {
+  .elab-inline-select-pill {
+    width: 108px;
+    min-width: 108px;
     min-height: 36px;
-    padding: 0.3rem 0.65rem;
+    padding: 0.3rem 0.6rem;
     font-size: 0.82rem;
-    display: inline-flex;
-    align-items: center;
+  }
+
+  .elab-inline-review-btn {
+    width: 80px;
+    min-width: 80px;
+    min-height: 36px;
+    padding: 0.3rem 0.6rem;
+    font-size: 0.82rem;
   }
 
   #openSideBySideQuickBtn {

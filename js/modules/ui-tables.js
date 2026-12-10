@@ -170,6 +170,7 @@
                 <div class="elab-title-main">
                   <a class="elab-title-link" href="javascript:void(0)" onclick="elabPreview(this)" data-id="${safeIdAttr}" data-type="${safeType}">${escapeHtml(entry.title)}</a>
                   <span class="elab-inline-sync-slot" data-sync-key="${escapeHtml(statusKey)}">${syncBadgeHtml}</span>
+                  ${graphBtn}
                 </div>
                 <div class="elab-inline-actions">
                   <label class="elab-inline-select-pill" for="${checkboxId}">
@@ -182,7 +183,6 @@
                     <span class="elab-inline-sel-label">Select</span>
                   </label>
                   ${reviewBtn}
-                  ${graphBtn}
                 </div>
               </div>
               ${extraDiv}

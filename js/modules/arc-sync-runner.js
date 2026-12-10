@@ -27,6 +27,7 @@
   'use strict';
 
   const DEFAULT_FRESHNESS_TTL_MS = 15000;
+  const ERROR_RETRY_COOLDOWN_MS = 10000;
   const DEFAULT_CONCURRENCY = 4;
 
   /**
@@ -96,7 +97,7 @@
     const key = arcKey || (storeState.arc && storeState.arc.key) || '';
     if (!key) return true;
     const cache = typeof storeState.getArcSyncCache === 'function' ? storeState.getArcSyncCache(key) : null;
-    if (cache && cache.status === 'error' && cache.failedAt) {
+    if (cache && cache.status === 'error' && cache.failedAt && (Date.now() - cache.failedAt) < ERROR_RETRY_COOLDOWN_MS) {
       return true;
     }
     if (typeof storeState.isArcSyncFresh === 'function') {
@@ -404,7 +405,7 @@
       setPhase('diffing');
       const useOnlySelected = typeof onlySelected === 'boolean'
         ? onlySelected
-        : (silent || (!inlineWorkbench && entriesToCheck.length > 0));
+        : (silent || inlineWorkbench || entriesToCheck.length > 0);
 
       const result = (silent && entriesToCheck.length === 0)
         ? {

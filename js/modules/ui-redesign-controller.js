@@ -2098,7 +2098,11 @@
         const totalSelected = (nextState.selection?.experiments?.length || 0) + (nextState.selection?.resources?.length || 0);
         const hasTableRows = typeof document !== 'undefined' && Boolean(document.querySelector('#elabTable tr.elab-entry-row'));
         if (nextState.arc?.key && (totalSelected > 0 || hasTableRows) && typeof window.scheduleArcSyncCheck === 'function') {
-          window.scheduleArcSyncCheck({ checkFreshness: true });
+          const arcCache = typeof nextState.getArcSyncCache === 'function' ? nextState.getArcSyncCache(nextState.arc.key) : null;
+          window.scheduleArcSyncCheck({
+            checkFreshness: true,
+            ...(arcCache && arcCache.status === 'error' ? { force: true } : {})
+          });
         }
       }
     });

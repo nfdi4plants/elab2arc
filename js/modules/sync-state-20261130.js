@@ -540,6 +540,17 @@
     return slug + scheme;
   }
 
+  function isSupportedElabEntryType(entryType) {
+    const raw = String(entryType || '').toLowerCase().trim();
+    return raw === 'experiments' || raw === 'experiment' ||
+      raw === 'items' || raw === 'resources' || raw === 'resource';
+  }
+
+  function isCanonicalNumericId(id) {
+    const text = String(id ?? '').trim();
+    return /^[1-9]\d*$/.test(text) && Number.isSafeInteger(Number(text));
+  }
+
   function normalizeEntryType(entryType) {
     const raw = String(entryType || 'experiment').toLowerCase().trim();
     if (raw === 'experiments' || raw === 'experiment') return 'experiment';
@@ -812,7 +823,12 @@
         }
       : await readAllRecords(fs, gitRoot);
 
-    const ownRecords = records.filter(r => r && r.source && r.source.instance === base);
+    const isOwnElabRecord = (r) => Boolean(
+      r && r.source && r.source.instance === base &&
+      isSupportedElabEntryType(r.source.type) &&
+      isCanonicalNumericId(r.source.id)
+    );
+    const ownRecords = records.filter(isOwnElabRecord);
     const keyOf = (type, id) => `${normalizeEntryType(type)}-${String(id).trim()}`;
 
     const suffix = `/${METADATA_DIR}/${SYNC_FILENAME}`;
@@ -860,7 +876,10 @@
       return row;
     };
 
-    if (onlySelected && extraEntries.length > 0) {
+    if (onlySelected) {
+      if (extraEntries.length === 0) {
+        return { rows: [], invalid, arcRecords: ownRecords };
+      }
       const recordByKey = new Map();
       for (const record of ownRecords) {
         recordByKey.set(keyOf(record.source.type, record.source.id), record);
@@ -868,6 +887,7 @@
       const seen = new Set();
       const tasks = [];
       for (const { type, id } of extraEntries) {
+        if (!isSupportedElabEntryType(type) || !isCanonicalNumericId(id)) continue;
         const key = keyOf(type, id);
         if (seen.has(key)) continue;
         seen.add(key);
@@ -881,19 +901,26 @@
     const otherInstanceRows = [];
     const tasks = [];
     for (const record of records) {
-      const key = keyOf(record.source.type, record.source.id);
-      if (record.source.instance !== base) {
+      if (!record || !record.source) continue;
+      if (!isOwnElabRecord(record)) {
         otherInstanceRows.push({
-          type: record.source.type, id: record.source.id, title: null, record, changes: [],
-          status: 'other-instance', needsConversion: false
+          type: record.source.type || 'other',
+          id: record.source.id ?? '',
+          title: record.source.title || (record.entry && record.entry.title) || null,
+          record,
+          changes: [],
+          status: 'other-instance',
+          needsConversion: false
         });
         continue;
       }
+      const key = keyOf(record.source.type, record.source.id);
       seen.add(key);
       tasks.push({ type: record.source.type, id: record.source.id, record });
     }
 
     for (const { type, id } of extraEntries) {
+      if (!isSupportedElabEntryType(type) || !isCanonicalNumericId(id)) continue;
       const key = keyOf(type, id);
       if (seen.has(key)) continue;
       seen.add(key);

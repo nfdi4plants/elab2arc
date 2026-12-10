@@ -35,7 +35,8 @@
     gitUrl: '',
     webUrl: '',
     currentPath: '',
-    syncResult: null
+    syncResult: null,
+    expandedSections: { assays: true, studies: true }
   };
   root._sideBySideState = sideState;
 
@@ -364,7 +365,10 @@
     else if (arcChanged) sideState.gitUrl = '';
     if (resolvedWebUrl) sideState.webUrl = resolvedWebUrl;
     else if (arcChanged) sideState.webUrl = '';
-    if (arcChanged) sideState.syncResult = null;
+    if (arcChanged) {
+      sideState.syncResult = null;
+      sideState.expandedSections = { assays: true, studies: true };
+    }
 
     if (resolvedGitUrl) {
       cacheArcUrlEntry({ name: canonicalName, path: matched?.path, pathWithNamespace: matched?.path_with_namespace, gitUrl: resolvedGitUrl, webUrl: resolvedWebUrl });
@@ -537,9 +541,31 @@
     }
   }
 
-  async function inspectClonedArcContents(arcName) {
+  function resolveArcReadFs(arcName, arcKey = '') {
+    const globalFs = root.FS?.fs || root.fs;
+    if (arcName && globalFs && typeof globalFs.existsSync === 'function') {
+      try {
+        if (globalFs.existsSync(`./${arcName}`)) return globalFs;
+      } catch (_) {}
+    }
+    const wsMgr = root.Elab2ArcWorkspace && root.Elab2ArcWorkspace.defaultManager;
+    if (wsMgr && typeof wsMgr.getCached === 'function') {
+      const candidateKey = arcKey || (root.Elab2ArcStoreFactory?.normalizeArcKey
+        ? root.Elab2ArcStoreFactory.normalizeArcKey(sideState.gitUrl, arcName)
+        : '');
+      const cached = candidateKey ? wsMgr.getCached(candidateKey) : null;
+      if (cached && cached.vol && typeof cached.vol.existsSync === 'function') {
+        try {
+          if (cached.vol.existsSync(`./${arcName}`)) return cached.vol;
+        } catch (_) {}
+      }
+    }
+    return globalFs || null;
+  }
+
+  async function inspectClonedArcContents(arcName, arcKey = '') {
     const info = { cloned: false, commitSha: '', commitDate: '', assays: [], studies: [], rootFiles: [], hasInvestigation: false };
-    const fsImpl = root.FS?.fs || root.fs;
+    const fsImpl = resolveArcReadFs(arcName, arcKey);
     if (!arcName || !fsImpl || typeof fsImpl.existsSync !== 'function') return info;
     const dir = `./${arcName}`;
     if (!fsImpl.existsSync(dir)) return info;
@@ -582,7 +608,8 @@
           relPath: `${section}/${folder}`,
           entryId: syncRec?.source?.id ?? null,
           entryType: syncRec?.source?.type ?? null,
-          convertedAt: syncRec?.convertedAt ? String(syncRec.convertedAt).slice(0, 10) : ''
+          convertedAt: syncRec?.convertedAt ? String(syncRec.convertedAt).slice(0, 10) : '',
+          syncRec
         });
       }
       return out;
@@ -660,7 +687,10 @@
     const wrap = document.getElementById('arcExplorerFilePreview');
     const titleEl = document.getElementById('arcExplorerPreviewTitle');
     const codeEl = document.getElementById('arcExplorerPreviewCode');
-    const fsImpl = root.FS?.fs || root.fs;
+    const arcKey = root.Elab2ArcStoreFactory?.normalizeArcKey
+      ? root.Elab2ArcStoreFactory.normalizeArcKey(sideState.gitUrl, arcName)
+      : '';
+    const fsImpl = resolveArcReadFs(arcName, arcKey);
     if (!wrap || !codeEl || !fsImpl) return;
     const full = `./${arcName}/${relFilePath}`;
     if (!fsImpl.existsSync(full)) return;
@@ -757,6 +787,368 @@
     }
   }
 
+  function normalizeEntryKey(type, id) {
+    if (root.Elab2ArcStoreFactory && typeof root.Elab2ArcStoreFactory.entryCacheKey === 'function') {
+      return root.Elab2ArcStoreFactory.entryCacheKey(type, id);
+    }
+    const t = String(type || 'experiment').trim().toLowerCase();
+    const normT = (t === 'resource' || t === 'resources' || t === 'item' || t === 'items') ? 'resource' : 'experiment';
+    return `${normT}:${String(id).trim()}`;
+  }
+
+  function isSupportedElabType(type) {
+    const t = String(type || '').trim().toLowerCase();
+    return t === 'experiment' || t === 'experiments' || t === 'resource' || t === 'resources' || t === 'item' || t === 'items';
+  }
+
+  function lookupElabTitle(type, id, storeState) {
+    const normT = String(type || 'experiment').trim().toLowerCase() === 'resource' ? 'resource' : 'experiment';
+    const idStr = String(id).trim();
+    if (typeof document !== 'undefined') {
+      for (const tr of document.querySelectorAll('#elabTable tr.elab-entry-row')) {
+        const rType = String(tr.dataset.entryType || '').trim().toLowerCase();
+        if (String(tr.dataset.entryId || '').trim() === idStr && (rType === normT || rType.startsWith(normT.slice(0, 3)))) {
+          const link = tr.querySelector('.elab-title-link, .elab-col-name a');
+          const txt = link ? link.textContent.trim() : '';
+          if (txt) return txt;
+        }
+      }
+    }
+    const k = normalizeEntryKey(normT, idStr);
+    const meta = storeState?.elabLiveMetaByKey?.[k];
+    if (meta && meta.title) return meta.title;
+    return `${normT === 'resource' ? 'Resource' : 'Experiment'} #${idStr}`;
+  }
+
+  function getSelectedElabEntries(storeApi) {
+    const storeState = storeApi ? storeApi.getState() : null;
+    let expIds = [];
+    let resIds = [];
+    if (storeState && storeState.selection) {
+      expIds = Array.isArray(storeState.selection.experiments) ? storeState.selection.experiments : [];
+      resIds = Array.isArray(storeState.selection.resources) ? storeState.selection.resources : [];
+    } else if (root.Elab2ArcSelection?.defaultStore) {
+      const snap = root.Elab2ArcSelection.defaultStore.get();
+      expIds = Array.isArray(snap?.elabExperimentid) ? snap.elabExperimentid : [];
+      resIds = Array.isArray(snap?.elabResourceid) ? snap.elabResourceid : [];
+    } else if (typeof document !== 'undefined') {
+      document.querySelectorAll('#elabTable tr.elab-entry-row input[type="checkbox"]:checked').forEach((cb) => {
+        const t = String(cb.dataset.type || '').toLowerCase();
+        if (t === 'resource') resIds.push(String(cb.dataset.id));
+        else if (cb.dataset.id) expIds.push(String(cb.dataset.id));
+      });
+    }
+    const seen = new Set();
+    const out = [];
+    const pushItem = (type, rawId) => {
+      const id = String(rawId ?? '').trim();
+      if (!id) return;
+      const key = normalizeEntryKey(type, id);
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push({ type, id, key, title: lookupElabTitle(type, id, storeState) });
+    };
+    for (const id of expIds) pushItem('experiment', id);
+    for (const id of resIds) pushItem('resource', id);
+    return out;
+  }
+
+  function classifySideStatus(status) {
+    const norm = String(status || '').toLowerCase();
+    if (norm === 'new') {
+      return { bucket: 'new', rank: 0, label: 'New', badgeCls: 'bg-info text-dark', rowCls: 'status-new' };
+    }
+    if (norm === 'llm-model-changed') {
+      return { bucket: 'modified', rank: 1, label: 'Model changed', badgeCls: 'bg-warning text-dark', rowCls: 'status-changed' };
+    }
+    if (norm === 'llm-requested') {
+      return { bucket: 'modified', rank: 1, label: 'Needs AI', badgeCls: 'bg-warning text-dark', rowCls: 'status-changed' };
+    }
+    if (norm === 'changed' || norm === 'modified' || norm === 'edited' || norm === 'missing' || norm === 'retargeted' || norm === 'invalid-record') {
+      return { bucket: 'modified', rank: 1, label: 'Modified', badgeCls: 'bg-warning text-dark', rowCls: 'status-changed' };
+    }
+    if (norm === 'unchanged' || norm === 'synced' || norm === 'already converted') {
+      return { bucket: 'synced', rank: 2, label: 'Synced', badgeCls: 'bg-success-subtle text-success border', rowCls: 'status-unchanged' };
+    }
+    if (norm === 'checking') {
+      return { bucket: 'checking', rank: 3, label: 'Checking…', badgeCls: 'bg-light text-muted border', rowCls: '' };
+    }
+    return { bucket: 'other', rank: 4, label: '', badgeCls: '', rowCls: '' };
+  }
+
+  function resolveTargetSectionForEntry(relPath, targetPath) {
+    const cleanRel = String(relPath || '').replace(/^\/+/, '');
+    if (cleanRel.startsWith('studies/')) return 'studies';
+    if (cleanRel.startsWith('assays/')) return 'assays';
+    const tp = String(targetPath || '').trim();
+    if (/(?:^|\/)studies(?:\/|$)/i.test(tp)) return 'studies';
+    return 'assays';
+  }
+
+  function computeSelectedSideItems({ selectedEntries, storeApi, normArcKey, fallbackRows, targetPath, inspected, isCloned }) {
+    const storeState = storeApi ? storeApi.getState() : null;
+    const cache = (storeState && normArcKey && typeof storeState.getArcSyncCache === 'function')
+      ? storeState.getArcSyncCache(normArcKey)
+      : null;
+    const summary = (storeState && normArcKey && storeState.arc?.key === normArcKey && typeof storeState.getSelectedSyncSummary === 'function')
+      ? storeState.getSelectedSyncSummary({ editedBodies: root.elabEditedBodies })
+      : null;
+
+    const fallbackByKey = {};
+    for (const r of (Array.isArray(fallbackRows) ? fallbackRows : [])) {
+      if (!r || r.id == null || r.status === 'other-instance') continue;
+      const k = normalizeEntryKey(r.type, r.id);
+      fallbackByKey[k] = storeState && typeof storeState.evaluateEntryPolicy === 'function'
+        ? storeState.evaluateEntryPolicy(r, r.id, { editedBodies: root.elabEditedBodies })
+        : r;
+    }
+
+    const inspectedByKey = {};
+    for (const item of [...(inspected?.assays || []), ...(inspected?.studies || [])]) {
+      if (item.entryId != null && isSupportedElabType(item.entryType) && /^[1-9]\d*$/.test(String(item.entryId).trim())) {
+        inspectedByKey[normalizeEntryKey(item.entryType, item.entryId)] = item;
+      }
+    }
+
+    const items = [];
+    const byTarget = {};
+    const bySection = { assays: [], studies: [] };
+    let modCount = 0, syncedCount = 0, newCount = 0, needSyncCount = 0;
+
+    for (const sel of selectedEntries) {
+      const sumRow = summary?.entryResults?.[sel.key] || null;
+      const rawCacheRow = cache?.rowsByEntryKey?.[sel.key] || null;
+      const evalCacheRow = rawCacheRow && storeState && typeof storeState.evaluateEntryPolicy === 'function'
+        ? storeState.evaluateEntryPolicy(rawCacheRow, sel.id, { editedBodies: root.elabEditedBodies })
+        : rawCacheRow;
+      const fbRow = fallbackByKey[sel.key] || null;
+      const arcRec = sumRow?.record || evalCacheRow?.record || fbRow?.record || cache?.arcRecordsByKey?.[sel.key] || inspectedByKey[sel.key]?.syncRec || null;
+      const matchedRow = (sumRow && sumRow.status !== 'unchecked' && sumRow.status !== 'error')
+        ? sumRow
+        : (evalCacheRow || fbRow || sumRow || null);
+
+      const inspectedFolder = inspectedByKey[sel.key] || null;
+      let status = matchedRow?.status || '';
+      if ((!status || status === 'unchecked') && arcRec && storeState && typeof storeState.evaluateEntryPolicy === 'function') {
+        const synthetic = { type: sel.type, id: Number(sel.id) || sel.id, status: 'unchanged', needsConversion: false, record: arcRec, changes: [] };
+        status = storeState.evaluateEntryPolicy(synthetic, sel.id, { editedBodies: root.elabEditedBodies }).status;
+      } else if ((!status || status === 'unchecked') && !arcRec && !inspectedFolder && (cache?.hasFullArcInventory || isCloned)) {
+        status = 'new';
+      } else if (status === 'error' && cache?.status === 'error') {
+        status = arcRec ? 'unchanged' : (isCloned ? 'new' : '');
+      } else if ((!status || status === 'unchecked') && cache?.status === 'checking') {
+        status = 'checking';
+      }
+
+      const relPath = String(arcRec?.target || inspectedFolder?.relPath || '').replace(/^\/+/, '');
+      const existsInArc = Boolean(relPath && (inspectedFolder || arcRec));
+      const section = resolveTargetSectionForEntry(relPath, targetPath);
+      const folderName = existsInArc
+        ? (inspectedFolder?.name || relPath.split('/').pop() || sel.title)
+        : sel.title;
+      const meta = classifySideStatus(status);
+      const needsConversion = Boolean(matchedRow?.needsConversion || meta.bucket === 'new' || meta.bucket === 'modified');
+
+      if (meta.bucket === 'new') newCount++;
+      else if (meta.bucket === 'modified') modCount++;
+      else if (meta.bucket === 'synced') syncedCount++;
+      if (needsConversion) needSyncCount++;
+
+      const entryItem = {
+        type: sel.type,
+        id: sel.id,
+        key: sel.key,
+        title: matchedRow?.title || sel.title,
+        section,
+        status,
+        meta,
+        existsInArc,
+        folderName,
+        relPath,
+        convertedAt: inspectedFolder?.convertedAt || (arcRec?.convertedAt ? String(arcRec.convertedAt).slice(0, 10) : ''),
+        changes: Array.isArray(matchedRow?.changes) ? matchedRow.changes : [],
+        needsConversion
+      };
+      items.push(entryItem);
+      if (relPath) byTarget[relPath] = entryItem;
+      bySection[section].push(entryItem);
+    }
+
+    const sortItems = (list) => list.sort((a, b) => (
+      (a.meta.rank - b.meta.rank) || String(a.folderName || '').localeCompare(String(b.folderName || ''))
+    ));
+    sortItems(bySection.assays);
+    sortItems(bySection.studies);
+
+    return { items, byTarget, bySection, modCount, syncedCount, newCount, needSyncCount };
+  }
+
+  function renderSelectedSubfolderRow(item, fsImpl, arcName) {
+    const badgeHtml = item.meta.label
+      ? `<span class="badge ${item.meta.badgeCls}">${escapeHtml(item.meta.label)}</span>`
+      : '';
+    const linkBtn = `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1" style="font-size:0.7rem;" data-highlight-type="${escapeHtml(item.type)}" data-highlight-id="${escapeHtml(item.id)}" title="Highlight matching eLabFTW entry">← eLab</button>`;
+
+    if (!item.existsInArc) {
+      return `<div class="arc-explorer-row arc-explorer-subrow ${item.meta.rowCls}" data-elab-type="${escapeHtml(item.type)}" data-elab-id="${escapeHtml(item.id)}">
+        <div class="min-w-0">
+          <div class="arc-side-card-path">✨ ${escapeHtml(item.title)}</div>
+          <div class="arc-side-card-sub">eLab ${escapeHtml(item.type)} #${escapeHtml(item.id)} · Not in ARC yet · Ready to convert</div>
+        </div>
+        <div class="d-flex align-items-center gap-1 flex-shrink-0">${badgeHtml}${linkBtn}</div>
+      </div>`;
+    }
+
+    let childCount = 0;
+    if (fsImpl && item.relPath) {
+      try {
+        const full = `./${arcName}/${item.relPath}`;
+        if (fsImpl.existsSync(full)) {
+          childCount = (fsImpl.readdirSync(full) || []).filter(c => c && !c.startsWith('.')).length;
+        }
+      } catch (_) {}
+    }
+    const subParts = [];
+    if (childCount > 0) subParts.push(`${childCount} item${childCount === 1 ? '' : 's'}`);
+    subParts.push(`eLab #${item.id}`);
+    if (item.convertedAt) subParts.push(`pushed ${item.convertedAt}`);
+    if (item.changes.length) {
+      subParts.push(item.changes.slice(0, 2).map(c => c.label || c.path || c.type).join(', '));
+    }
+
+    return `<div class="arc-explorer-row arc-explorer-subrow ${item.meta.rowCls}" data-explorer-kind="dir" data-explorer-path="${escapeHtml(item.relPath)}">
+      <div class="min-w-0">
+        <div class="arc-side-card-path">📁 ${escapeHtml(item.folderName)}/</div>
+        <div class="arc-side-card-sub">${escapeHtml(subParts.join(' · '))}</div>
+      </div>
+      <div class="d-flex align-items-center gap-1 flex-shrink-0">${badgeHtml}${linkBtn}<span class="text-muted small">›</span></div>
+    </div>`;
+  }
+
+  function renderAutoExpandedSectionHtml({ sectionName, items, totalOnDisk, selectedTotal, targetSection, fsImpl, arcName }) {
+    const expanded = sideState.expandedSections[sectionName] !== false;
+    const newN = items.filter(i => i.meta.bucket === 'new').length;
+    const modN = items.filter(i => i.meta.bucket === 'modified').length;
+    const syncN = items.filter(i => i.meta.bucket === 'synced').length;
+    const shownExistingCount = items.filter(i => i.existsInArc).length;
+    const hiddenExistingCount = Math.max(0, totalOnDisk - shownExistingCount);
+
+    const pills = [];
+    if (newN > 0) pills.push(`<span class="badge bg-info text-dark">${newN} new</span>`);
+    if (modN > 0) pills.push(`<span class="badge bg-warning text-dark">${modN} modified</span>`);
+    if (syncN > 0) pills.push(`<span class="badge bg-success-subtle text-success border">${syncN} synced</span>`);
+    if (pills.length === 0) {
+      pills.push(`<span class="badge bg-light text-secondary border fw-normal">${selectedTotal > 0 ? '0 selected' : `${totalOnDisk} in ARC`}</span>`);
+    }
+
+    let childrenHtml = '';
+    if (expanded) {
+      if (items.length > 0) {
+        childrenHtml = items.map(it => renderSelectedSubfolderRow(it, fsImpl, arcName)).join('');
+      } else if (selectedTotal === 0 && sectionName === targetSection) {
+        childrenHtml = '<div class="arc-explorer-section-empty">Select eLabFTW entries on the left to see New, Modified, and Synced subfolders here.</div>';
+      } else {
+        childrenHtml = `<div class="arc-explorer-section-empty">No selected entries in <code>${escapeHtml(sectionName)}/</code>.</div>`;
+      }
+      if (hiddenExistingCount > 0) {
+        childrenHtml += `<div class="arc-explorer-hidden-note"><span>${hiddenExistingCount} unselected folder${hiddenExistingCount === 1 ? '' : 's'} not shown</span><button type="button" class="btn btn-link btn-sm p-0" data-browse-section="${escapeHtml(sectionName)}">Browse all →</button></div>`;
+      }
+    }
+
+    return `<div class="arc-explorer-section" data-arc-section="${escapeHtml(sectionName)}">
+      <div class="arc-explorer-section-header${expanded ? ' is-expanded' : ''}">
+        <button type="button" class="arc-explorer-toggle-btn" data-toggle-section="${escapeHtml(sectionName)}" aria-expanded="${expanded ? 'true' : 'false'}" title="${expanded ? 'Collapse' : 'Expand'} ${escapeHtml(sectionName)}/">${expanded ? '▾' : '▸'}</button>
+        <div class="arc-explorer-section-title min-w-0" data-explorer-kind="dir" data-explorer-path="${escapeHtml(sectionName)}">
+          <span class="arc-side-card-path">${expanded ? '📂' : '📁'} ${escapeHtml(sectionName)}/</span>
+        </div>
+        <div class="d-flex align-items-center gap-1 flex-shrink-0">${pills.join('')}</div>
+      </div>
+      ${expanded ? `<div class="arc-explorer-section-children">${childrenHtml}</div>` : ''}
+    </div>`;
+  }
+
+  function renderRootExplorerHtml({ entries, selectedData, selectedTotal, targetSection, inspected, fsImpl, arcName }) {
+    const entryByName = {};
+    for (const ent of entries) entryByName[ent.name] = ent;
+
+    const sectionParts = [];
+    for (const sec of ['assays', 'studies']) {
+      const hasOnDisk = Boolean(entryByName[sec] && entryByName[sec].isDir);
+      const secItems = selectedData.bySection[sec] || [];
+      if (!hasOnDisk && secItems.length === 0) continue;
+      const totalOnDisk = sec === 'assays' ? (inspected.assays?.length || 0) : (inspected.studies?.length || 0);
+      sectionParts.push(renderAutoExpandedSectionHtml({
+        sectionName: sec,
+        items: secItems,
+        totalOnDisk,
+        selectedTotal,
+        targetSection,
+        fsImpl,
+        arcName
+      }));
+    }
+
+    const otherEntries = entries.filter(ent => !(ent.isDir && (ent.name === 'assays' || ent.name === 'studies')));
+    const otherHtml = otherEntries.map(ent => {
+      const subText = ent.isDir ? `${ent.childCount} item${ent.childCount === 1 ? '' : 's'}` : formatExplorerSize(ent.size);
+      return `<div class="arc-explorer-row arc-explorer-row-compact" data-explorer-kind="${ent.isDir ? 'dir' : 'file'}" data-explorer-path="${escapeHtml(ent.rel)}">
+        <div class="min-w-0">
+          <div class="arc-side-card-path">${ent.isDir ? '📁' : fileIconForName(ent.name)} ${escapeHtml(ent.name)}${ent.isDir ? '/' : ''}</div>
+          <div class="arc-side-card-sub">${escapeHtml(subText)}</div>
+        </div>
+        <div class="d-flex align-items-center gap-1 flex-shrink-0">${ent.isDir ? '<span class="text-muted small">›</span>' : ''}</div>
+      </div>`;
+    }).join('');
+
+    return `<div class="arc-explorer-list">${sectionParts.join('')}${otherHtml}</div>`;
+  }
+
+  function renderDrilldownExplorerHtml({ curRel, entries, selectedData, syncMetaByRel, fsImpl, arcName }) {
+    const isIsaSectionRoot = curRel === 'assays' || curRel === 'studies';
+    const newItemsHtml = isIsaSectionRoot
+      ? (selectedData.bySection[curRel] || [])
+          .filter(it => !it.existsInArc)
+          .map(it => renderSelectedSubfolderRow(it, fsImpl, arcName))
+          .join('')
+      : '';
+
+    const decorated = entries.map(ent => {
+      const selItem = selectedData.byTarget[ent.rel] || null;
+      const sm = syncMetaByRel[ent.rel] || null;
+      const rank = selItem ? selItem.meta.rank : 5;
+      return { ent, selItem, sm, rank };
+    });
+    if (isIsaSectionRoot) {
+      decorated.sort((a, b) => (a.rank - b.rank) || a.ent.name.localeCompare(b.ent.name));
+    }
+
+    const rowsHtml = decorated.map(({ ent, selItem, sm }) => {
+      const badgeHtml = selItem && selItem.meta.label
+        ? `<span class="badge ${selItem.meta.badgeCls}">${escapeHtml(selItem.meta.label)}</span>`
+        : '';
+      const subParts = [ent.isDir ? `${ent.childCount} item${ent.childCount === 1 ? '' : 's'}` : formatExplorerSize(ent.size)];
+      if (sm?.entryId) subParts.push(`eLab #${sm.entryId}`);
+      if (sm?.convertedAt) subParts.push(`pushed ${sm.convertedAt}`);
+      if (selItem?.changes?.length) subParts.push(selItem.changes.slice(0, 2).map(c => c.label || c.path || c.type).join(', '));
+      const linkBtn = sm?.entryId && isSupportedElabType(sm.entryType)
+        ? `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1" style="font-size:0.7rem;" data-highlight-type="${escapeHtml(sm.entryType || 'experiment')}" data-highlight-id="${escapeHtml(sm.entryId)}" title="Highlight matching eLabFTW entry">← eLab</button>`
+        : '';
+      const statusCls = selItem?.meta?.rowCls ? ` ${selItem.meta.rowCls}` : '';
+      return `<div class="arc-explorer-row${statusCls}" data-explorer-kind="${ent.isDir ? 'dir' : 'file'}" data-explorer-path="${escapeHtml(ent.rel)}">
+        <div class="min-w-0">
+          <div class="arc-side-card-path">${ent.isDir ? '📁' : fileIconForName(ent.name)} ${escapeHtml(ent.name)}${ent.isDir ? '/' : ''}</div>
+          <div class="arc-side-card-sub">${escapeHtml(subParts.join(' · '))}</div>
+        </div>
+        <div class="d-flex align-items-center gap-1 flex-shrink-0">${badgeHtml}${linkBtn}${ent.isDir ? '<span class="text-muted small">›</span>' : ''}</div>
+      </div>`;
+    }).join('');
+
+    if (!newItemsHtml && !rowsHtml) {
+      return `<div class="text-muted small py-2">Empty folder (<code>${escapeHtml(curRel || '/')}</code>).</div>`;
+    }
+    return `<div class="arc-explorer-list">${newItemsHtml}${rowsHtml}</div>`;
+  }
+
   async function renderSideBySideArcPane({ arcName = '', gitUrl = '', syncResult = null, cloned = false, error = '' } = {}) {
     const titleEl = document.getElementById('arcSidePaneTitle');
     const badgeEl = document.getElementById('arcSidePaneStatusBadge');
@@ -796,6 +1188,12 @@
     if (titleEl) titleEl.textContent = `📦 ${arcName}`;
     renderExplorerBreadcrumb(arcName, sideState.currentPath);
 
+    const storeApi = root.Elab2ArcStore && typeof root.Elab2ArcStore.getState === 'function' ? root.Elab2ArcStore : null;
+    const normArcKey = root.Elab2ArcStoreFactory && typeof root.Elab2ArcStoreFactory.normalizeArcKey === 'function'
+      ? root.Elab2ArcStoreFactory.normalizeArcKey(gitUrl || sideState.gitUrl, arcName)
+      : '';
+    const storeCache = (storeApi && normArcKey) ? storeApi.getState().getArcSyncCache(normArcKey) : null;
+
     if (error) {
       if (badgeEl) {
         badgeEl.className = 'badge bg-danger-subtle text-danger border fw-normal flex-shrink-0';
@@ -806,64 +1204,60 @@
       return;
     }
 
-    const inspected = await inspectClonedArcContents(arcName);
-    const isCloned = Boolean(cloned || inspected.cloned);
+    const inspected = await inspectClonedArcContents(arcName, normArcKey);
+    const isCloned = Boolean(cloned || inspected.cloned || (storeCache && storeCache.headOid === 'EMPTY_REPO'));
     if (badgeEl) {
-      badgeEl.className = isCloned
-        ? 'badge bg-success-subtle text-success border fw-normal flex-shrink-0'
-        : 'badge bg-secondary-subtle text-secondary border fw-normal flex-shrink-0';
-      badgeEl.textContent = isCloned ? (inspected.commitSha ? `HEAD ${inspected.commitSha}` : 'Cloned') : 'Not cloned';
+      if (storeCache && storeCache.status === 'checking') {
+        badgeEl.className = 'badge bg-warning-subtle text-warning-emphasis border fw-normal flex-shrink-0';
+        badgeEl.textContent = 'Checking…';
+      } else if (isCloned) {
+        badgeEl.className = 'badge bg-success-subtle text-success border fw-normal flex-shrink-0';
+        badgeEl.textContent = inspected.commitSha ? `HEAD ${inspected.commitSha}` : (storeCache?.headOid === 'EMPTY_REPO' ? 'Empty ARC' : 'Cloned');
+      } else {
+        badgeEl.className = 'badge bg-secondary-subtle text-secondary border fw-normal flex-shrink-0';
+        badgeEl.textContent = 'Not cloned';
+      }
     }
 
-    // Pure read-only evaluation from unified Zustand sync cache so model/LLM switches
-    // immediately update badges & stats without mutating store state inside render.
-    const storeApi = root.Elab2ArcStore && typeof root.Elab2ArcStore.getState === 'function' ? root.Elab2ArcStore : null;
-    const normArcKey = root.Elab2ArcStoreFactory && typeof root.Elab2ArcStoreFactory.normalizeArcKey === 'function'
-      ? root.Elab2ArcStoreFactory.normalizeArcKey(gitUrl || sideState.gitUrl, arcName)
-      : '';
-    const evaluatedFromStore = (storeApi && normArcKey)
-      ? storeApi.getState().getEvaluatedArcRows(normArcKey, { editedBodies: root.elabEditedBodies })
-      : [];
+    const selectedEntries = getSelectedElabEntries(storeApi);
     const fallbackRows = Array.isArray(effectiveSync?.rawRows)
       ? effectiveSync.rawRows
       : (Array.isArray(effectiveSync?.rows) ? effectiveSync.rows : []);
-    const rows = evaluatedFromStore.length > 0
-      ? evaluatedFromStore
-      : (storeApi
-          ? fallbackRows.map((r) => storeApi.getState().evaluateEntryPolicy(r, r.id, { editedBodies: root.elabEditedBodies }))
-          : fallbackRows);
-    const statusMap = {};
-    const rowByTarget = {};
-    let modCount = 0, syncedCount = 0, newCount = 0;
+    const targetPath = (document.getElementById('targetPath')?.value || storeApi?.getState()?.arc?.targetPath || `${arcName}/assays`).trim();
+    const targetSection = resolveTargetSectionForEntry('', targetPath);
 
-    for (const r of rows) {
-      const normKey = root.Elab2ArcStoreFactory?.entryCacheKey
-        ? root.Elab2ArcStoreFactory.entryCacheKey(r.type, r.id)
-        : `${String(r.type || 'experiment').toLowerCase()}:${r.id}`;
-      statusMap[normKey] = r.status;
-      if (r.record?.target) rowByTarget[String(r.record.target).replace(/^\/+/, '')] = r;
-      if (r.status === 'unchanged') syncedCount++;
-      else if (r.status === 'new') newCount++;
-      else if (r.needsConversion || r.status === 'changed' || r.status === 'llm-model-changed' || r.status === 'llm-requested' || r.status === 'edited' || r.status === 'missing' || r.status === 'retargeted' || r.status === 'invalid-record') modCount++;
-    }
+    const selectedData = computeSelectedSideItems({
+      selectedEntries,
+      storeApi,
+      normArcKey,
+      fallbackRows,
+      targetPath,
+      inspected,
+      isCloned
+    });
 
-    if (rows.length > 0) {
+    if (storeApi && root.Elab2ArcRedesign?.updateTableInArcStatuses) {
+      root.Elab2ArcRedesign.updateTableInArcStatuses();
+    } else if (!storeApi && selectedData.items.length > 0) {
+      const statusMap = {};
+      for (const it of selectedData.items) statusMap[it.key] = it.status;
       applyInlineSyncBadges(statusMap);
-      if (!storeApi && root.Elab2ArcRedesign?.updateAlreadyConvertedUI) {
-        root.Elab2ArcRedesign.updateAlreadyConvertedUI({ unchangedCount: syncedCount, arcName });
+      if (root.Elab2ArcRedesign?.updateAlreadyConvertedUI) {
+        root.Elab2ArcRedesign.updateAlreadyConvertedUI({ unchangedCount: selectedData.syncedCount, arcName });
       }
     }
-    if (statMod) statMod.textContent = String(modCount);
-    if (statSync) statSync.textContent = String(syncedCount);
-    if (statNew) statNew.textContent = String(newCount);
 
-    const needSyncCount = rows.filter(r => r.needsConversion).length;
+    if (statMod) statMod.textContent = String(selectedData.modCount);
+    if (statSync) statSync.textContent = String(selectedData.syncedCount);
+    if (statNew) statNew.textContent = String(selectedData.newCount);
+
     if (selChangedBtn) {
-      selChangedBtn.classList.toggle('d-none', needSyncCount === 0);
-      selChangedBtn.textContent = `Select ${needSyncCount} modified & new`;
+      const showNarrowBtn = selectedData.needSyncCount > 0 && selectedData.syncedCount > 0;
+      selChangedBtn.classList.toggle('d-none', !showNarrowBtn);
+      selChangedBtn.textContent = `Keep ${selectedData.needSyncCount} modified & new`;
     }
 
-    if (!isCloned && rows.length === 0) {
+    if (!isCloned && selectedData.items.length === 0) {
       const hasToken = hasConfiguredDatahubToken();
       const effectiveGitUrl = gitUrl || sideState.gitUrl || (findProjectByName(arcName)?.http_url_to_repo) || '';
 
@@ -895,7 +1289,7 @@
       if (metaEl) metaEl.textContent = effectiveGitUrl ? 'Ready to clone & explore ARC.' : 'ARC selected via URL — click Check to resolve & clone.';
       bodyEl.innerHTML = `<div class="border rounded p-3 bg-light small">
         <div class="fw-semibold mb-1">ARC selected: <code>${escapeHtml(arcName)}</code></div>
-        <p class="text-muted mb-2">Click <strong>🔄 Clone &amp; Explore ARC Now</strong> to clone this ARC into browser memory, browse its folders like a file explorer, and compare against your eLabFTW entries.</p>
+        <p class="text-muted mb-2">Click <strong>🔄 Clone &amp; Explore ARC Now</strong> to clone this ARC into browser memory, browse its folders like a file explorer, and compare against your selected eLabFTW entries.</p>
         <button type="button" class="btn btn-sm elab-check-changes-cta" id="arcSideCloneNowBtn" data-arc-name="${escapeHtml(arcName)}">
           🔄 Clone &amp; Explore ARC Now
         </button>
@@ -904,7 +1298,7 @@
       if (cloneNowBtn) {
         cloneNowBtn.addEventListener('click', () => {
           if (typeof root.checkArcForChanges === 'function') {
-            root.checkArcForChanges({ inlineWorkbench: true, arcName });
+            root.checkArcForChanges({ inlineWorkbench: true, force: true, arcName });
           }
         });
       }
@@ -912,15 +1306,18 @@
     }
 
     if (metaEl) {
+      const selSuffix = selectedEntries.length > 0
+        ? ` · showing ${selectedEntries.length} selected`
+        : ' · select eLabFTW entries to compare';
       metaEl.textContent = inspected.commitSha
-        ? `HEAD ${inspected.commitSha}${inspected.commitDate ? ` (${inspected.commitDate})` : ''} · ${inspected.assays.length} assay(s), ${inspected.studies.length} study(ies)`
-        : `${inspected.assays.length} assay(s), ${inspected.studies.length} study(ies) in browser memfs`;
+        ? `HEAD ${inspected.commitSha}${inspected.commitDate ? ` (${inspected.commitDate})` : ''}${selSuffix}`
+        : `${inspected.assays.length} assay(s), ${inspected.studies.length} study(ies)${selSuffix}`;
     }
 
     const syncMetaByRel = {};
     for (const item of [...inspected.assays, ...inspected.studies]) syncMetaByRel[item.relPath] = item;
 
-    const fsImpl = root.FS?.fs || root.fs;
+    const fsImpl = resolveArcReadFs(arcName, normArcKey);
     const curRel = sanitizeExplorerPath(sideState.currentPath);
     const dirPath = curRel ? `./${arcName}/${curRel}` : `./${arcName}`;
     let entries = [];
@@ -944,49 +1341,26 @@
       } catch (_) {}
     }
 
-    const explorerHtml = entries.length
-      ? entries.map(ent => {
-          const sm = syncMetaByRel[ent.rel];
-          const matchedRow = rowByTarget[ent.rel] || (sm?.entryId ? rows.find(r => String(r.id) === String(sm.entryId)) : null);
-          const status = matchedRow ? matchedRow.status : (sm ? 'unchanged' : '');
-          const badgeHtml = status === 'changed'
-            ? '<span class="badge bg-warning text-dark">Modified</span>'
-            : status === 'unchanged'
-              ? '<span class="badge bg-success-subtle text-success border">Synced</span>'
-              : status === 'new' ? '<span class="badge bg-info text-dark">New</span>' : '';
-          const subParts = [ent.isDir ? `${ent.childCount} item${ent.childCount === 1 ? '' : 's'}` : formatExplorerSize(ent.size)];
-          if (sm?.entryId) subParts.push(`eLab #${sm.entryId}`);
-          if (sm?.convertedAt) subParts.push(`pushed ${sm.convertedAt}`);
-          if (matchedRow?.changes?.length) subParts.push(matchedRow.changes.slice(0, 2).map(c => c.label || c.path || c.type).join(', '));
-          const linkBtn = sm?.entryId
-            ? `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1" style="font-size:0.7rem;" data-highlight-type="${escapeHtml(sm.entryType || 'experiment')}" data-highlight-id="${escapeHtml(sm.entryId)}" title="Highlight matching eLabFTW entry">← eLab</button>`
-            : '';
-          return `<div class="arc-explorer-row${status ? ` status-${escapeHtml(status)}` : ''}" data-explorer-kind="${ent.isDir ? 'dir' : 'file'}" data-explorer-path="${escapeHtml(ent.rel)}">
-            <div class="min-w-0">
-              <div class="arc-side-card-path">${ent.isDir ? '📁' : fileIconForName(ent.name)} ${escapeHtml(ent.name)}${ent.isDir ? '/' : ''}</div>
-              <div class="arc-side-card-sub">${escapeHtml(subParts.join(' · '))}</div>
-            </div>
-            <div class="d-flex align-items-center gap-1 flex-shrink-0">${badgeHtml}${linkBtn}${ent.isDir ? '<span class="text-muted small">›</span>' : ''}</div>
-          </div>`;
-        }).join('')
-      : `<div class="text-muted small py-2">Empty folder (<code>${escapeHtml(curRel || '/')}</code>).</div>`;
-
-    const newEntries = !curRel ? rows.filter(r => r.status === 'new') : [];
-    const newSectionHtml = newEntries.length
-      ? `<div class="arc-side-group mt-3 mb-0">
-          <div class="arc-side-group-title"><span>Not in ARC yet (${newEntries.length})</span></div>
-          ${newEntries.slice(0, 8).map(r => `
-            <div class="arc-side-card status-new" data-elab-type="${escapeHtml(r.type || 'experiment')}" data-elab-id="${escapeHtml(r.id)}">
-              <div class="min-w-0">
-                <div class="arc-side-card-path">${escapeHtml(r.title || `${r.type} #${r.id}`)}</div>
-                <div class="arc-side-card-sub">eLab ${escapeHtml(r.type)} #${escapeHtml(r.id)} · Ready to convert</div>
-              </div>
-              <span class="badge bg-info-subtle text-info-emphasis border">New</span>
-            </div>`).join('')}
-        </div>`
-      : '';
-
-    bodyEl.innerHTML = `<div class="arc-explorer-list">${explorerHtml}</div>${newSectionHtml}`;
+    if (!curRel) {
+      bodyEl.innerHTML = renderRootExplorerHtml({
+        entries,
+        selectedData,
+        selectedTotal: selectedEntries.length,
+        targetSection,
+        inspected,
+        fsImpl,
+        arcName
+      });
+    } else {
+      bodyEl.innerHTML = renderDrilldownExplorerHtml({
+        curRel,
+        entries,
+        selectedData,
+        syncMetaByRel,
+        fsImpl,
+        arcName
+      });
+    }
   }
 
   async function hydratePendingSideBySideArc() {
@@ -1087,12 +1461,35 @@
           highlightElabRowByKey(hlBtn.dataset.highlightType, hlBtn.dataset.highlightId);
           return;
         }
+        const toggleBtn = e.target.closest('[data-toggle-section]');
+        if (toggleBtn) {
+          e.stopPropagation();
+          const sec = toggleBtn.dataset.toggleSection;
+          if (sec) {
+            sideState.expandedSections[sec] = sideState.expandedSections[sec] === false;
+            renderSideBySideArcPane({ arcName: sideState.arcName, gitUrl: sideState.gitUrl, syncResult: sideState.syncResult });
+          }
+          return;
+        }
+        const browseSecBtn = e.target.closest('[data-browse-section]');
+        if (browseSecBtn) {
+          e.stopPropagation();
+          const sec = browseSecBtn.dataset.browseSection;
+          if (sec) navigateArcExplorerPath(sec);
+          return;
+        }
+        const secTitle = e.target.closest('.arc-explorer-section-title[data-explorer-path]');
+        if (secTitle) {
+          navigateArcExplorerPath(secTitle.dataset.explorerPath || '');
+          return;
+        }
         const expRow = e.target.closest('.arc-explorer-row');
         if (expRow) {
           const kind = expRow.dataset.explorerKind;
           const rel = expRow.dataset.explorerPath || '';
           if (kind === 'dir') navigateArcExplorerPath(rel);
           else if (kind === 'file') previewArcExplorerFile(sideState.arcName, rel);
+          else if (expRow.dataset.elabId) highlightElabRowByKey(expRow.dataset.elabType, expRow.dataset.elabId);
           return;
         }
         const card = e.target.closest('.arc-side-card[data-elab-id]');
@@ -1103,7 +1500,12 @@
     const elabTbody = document.getElementById('elabTable');
     if (elabTbody && !elabTbody.dataset.inlinePillBound) {
       elabTbody.dataset.inlinePillBound = '1';
-      elabTbody.addEventListener('change', () => syncElabInlineSelectionStyles());
+      elabTbody.addEventListener('change', () => {
+        syncElabInlineSelectionStyles();
+        if (sideState.view === 'explorer' && sideState.arcName) {
+          renderSideBySideArcPane({ arcName: sideState.arcName, gitUrl: sideState.gitUrl, syncResult: sideState.syncResult });
+        }
+      });
       root.addEventListener('elab2arc:elab-table-rendered', () => syncElabInlineSelectionStyles());
     }
 
@@ -1118,10 +1520,18 @@
     if (root.Elab2ArcStore && typeof root.Elab2ArcStore.subscribe === 'function' && !root.__elab2arcSideStoreSub) {
       root.__elab2arcSideStoreSub = true;
       let prevSig = '';
+      let prevSelSig = '';
       let prevCacheRef = null;
       root.Elab2ArcStore.subscribe((st) => {
         const curCacheRef = st.arc.key ? (st.syncCacheByArc[st.arc.key] || null) : null;
-        const sig = `${st.arc.key}|${st.provider}|${st.getActiveModel()}|${st.isLlmActive ? st.isLlmActive() : st.llmEnabled}|${st.modelChangedAt || ''}|${st.editedBodiesVersion || 0}`;
+        const expSig = Array.isArray(st.selection?.experiments) ? st.selection.experiments.join(',') : '';
+        const resSig = Array.isArray(st.selection?.resources) ? st.selection.resources.join(',') : '';
+        const selSig = `${expSig}|${resSig}`;
+        if (selSig !== prevSelSig) {
+          prevSelSig = selSig;
+          syncElabInlineSelectionStyles();
+        }
+        const sig = `${st.arc.key}|${st.arc.targetPath || ''}|${selSig}|${st.provider}|${st.getActiveModel()}|${st.isLlmActive ? st.isLlmActive() : st.llmEnabled}|${st.modelChangedAt || ''}|${st.editedBodiesVersion || 0}|${curCacheRef?.status || ''}`;
         if (sig === prevSig && curCacheRef === prevCacheRef) return;
         prevSig = sig;
         prevCacheRef = curCacheRef;
