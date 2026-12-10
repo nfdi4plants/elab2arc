@@ -3152,3 +3152,371 @@ hr {
   }
 }
 
+/* ==========================================================================
+ * Agent Workspace: Multi-Entry Switcher, Interactive Table/Stream Quoting,
+ * Post-Conversion Refinement Bar & Learned User Instructions Drawer
+ * ========================================================================== */
+
+#agentActivityPanel {
+  max-width: 100%;
+  overflow-x: clip;
+}
+
+#agentLiveStreamPre,
+#agentPromptPreviewPre {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.btn-xs {
+  padding: 0.14rem 0.48rem;
+  font-size: 0.74rem;
+  line-height: 1.3;
+  border-radius: 0.35rem;
+}
+
+.agent-quote-trigger {
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* Multi-entry conversion switcher */
+.agent-entry-switcher-wrap {
+  background-color: #ffffff;
+  border: 1px solid #dbe2ea;
+  border-radius: 0.5rem;
+  padding: 0.45rem 0.55rem;
+  max-width: 100%;
+}
+
+.agent-entry-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  max-width: 100%;
+  max-height: 82px;
+  overflow-y: auto;
+  align-items: center;
+}
+
+.agent-entry-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  max-width: 230px;
+  min-width: 0;
+  padding: 0.24rem 0.6rem;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background-color: #f8fafc;
+  color: #334155;
+  font-size: 0.78rem;
+  font-weight: 500;
+  line-height: 1.25;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.agent-entry-pill:hover,
+.agent-entry-pill:focus-visible {
+  border-color: #0e7490;
+  background-color: #f0f9ff;
+  color: #0c4a6e;
+  outline: none;
+}
+
+.agent-entry-pill.active {
+  border-color: #0e7490;
+  background-color: #0e7490;
+  color: #ffffff;
+  font-weight: 600;
+  box-shadow: 0 1px 4px rgba(14, 116, 144, 0.26);
+}
+
+.agent-entry-pill.status-failed:not(.active) {
+  border-color: #fca5a5;
+  background-color: #fef2f2;
+  color: #991b1b;
+}
+
+.agent-entry-pill.status-refined:not(.active) {
+  border-color: #86efac;
+  background-color: #f0fdf4;
+  color: #166534;
+}
+
+.agent-entry-pill.status-running:not(.active) {
+  border-color: #7dd3fc;
+  background-color: #f0f9ff;
+  color: #0369a1;
+}
+
+.agent-entry-pill-status {
+  flex-shrink: 0;
+  font-size: 0.75rem;
+  line-height: 1;
+}
+
+.agent-entry-pill-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+@keyframes agentStatusPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+.agent-status-dot-running {
+  display: inline-block;
+  color: #0284c7;
+  animation: agentStatusPulse 1.15s ease-in-out infinite;
+}
+
+.agent-entry-pill.active .agent-status-dot-running {
+  color: #bae6fd;
+}
+
+/* Interactive quotable ISA table cells & row headers */
+.agent-quotable-cell {
+  cursor: pointer;
+  transition: background-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.agent-quotable-cell:hover,
+.agent-quotable-cell:focus-visible {
+  background-color: #e0f2fe !important;
+  box-shadow: inset 0 0 0 1.5px #0284c7;
+  outline: none;
+}
+
+.agent-quotable-row {
+  cursor: pointer;
+  font-weight: 600;
+  user-select: none;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.agent-quotable-row:hover,
+.agent-quotable-row:focus-visible {
+  background-color: #dbeafe !important;
+  color: #0369a1 !important;
+  box-shadow: inset 0 0 0 1.5px #0284c7;
+  outline: none;
+}
+
+.agent-quoted-cell,
+tr.agent-quoted-row > td,
+#agentActivityPanel .excel-table td.agent-quoted-cell,
+#agentActivityPanel .excel-table td.agent-quoted-cell:hover,
+#agentActivityPanel .excel-table tr.agent-quoted-row > td {
+  --bs-table-bg: #fef3c7;
+  --bs-table-accent-bg: #fef3c7;
+  --bs-table-hover-bg: #fde68a;
+  background-color: #fef3c7 !important;
+  color: #0f172a !important;
+  box-shadow: inset 0 0 0 1.5px #d97706 !important;
+}
+
+#agentTimelineFeed .alert-primary {
+  background-color: #edf7fa;
+  border-color: #9dd4e4;
+  border-left: 3px solid #0e7490;
+  color: #0f172a;
+}
+
+/* Removable quote reference chips above steering/refinement bar */
+.agent-quote-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.35rem 0.45rem;
+  background-color: #f0f9ff;
+  border: 1px solid #bae6fd;
+  border-radius: 0.45rem;
+  max-width: 100%;
+}
+
+.agent-quote-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0.18rem 0.48rem;
+  background-color: #ffffff;
+  border: 1px solid #7dd3fc;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  color: #0c4a6e;
+  line-height: 1.25;
+}
+
+.agent-quote-chip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  max-width: 300px;
+}
+
+.agent-quote-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  color: #0369a1;
+  font-size: 0.9rem;
+  font-weight: 700;
+  line-height: 1;
+  padding: 0 0.22rem;
+  border-radius: 999px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.agent-quote-chip-remove:hover,
+.agent-quote-chip-remove:focus-visible {
+  background-color: #fee2e2;
+  color: #b91c1c;
+  outline: none;
+}
+
+/* Learned user instructions drawer */
+#agentLearnedMemoryDetails {
+  background-color: #ffffff;
+  border: 1px solid #dbe2ea;
+  border-radius: 0.5rem;
+  padding: 0.38rem 0.55rem;
+  max-width: 100%;
+}
+
+.agent-learned-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  max-height: 170px;
+  overflow-y: auto;
+  max-width: 100%;
+}
+
+.agent-learned-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.35rem 0.5rem;
+  background-color: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 0.38rem;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  min-width: 0;
+}
+
+.agent-learned-item-body {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  color: #0f172a;
+}
+
+.agent-learned-item-meta {
+  font-size: 0.71rem;
+  margin-top: 0.12rem;
+}
+
+.agent-learned-delete-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #64748b;
+  font-size: 0.92rem;
+  font-weight: 700;
+  line-height: 1;
+  padding: 0.12rem 0.36rem;
+  border-radius: 0.3rem;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.agent-learned-delete-btn:hover,
+.agent-learned-delete-btn:focus-visible {
+  background-color: #fee2e2;
+  border-color: #fecaca;
+  color: #b91c1c;
+  outline: none;
+}
+
+/* Mobile & narrow viewport (390px) responsive polish */
+@media (max-width: 991.98px) {
+  #agentActivityPanel .btn-xs,
+  #agentActivityPanel .agent-quote-trigger,
+  #agentClearLearnedBtn {
+    min-height: 30px;
+    padding: 0.2rem 0.55rem !important;
+    font-size: 0.76rem;
+  }
+
+  #agentActivityPanel .agent-quote-chip-remove,
+  #agentActivityPanel .agent-learned-delete-btn {
+    min-height: 28px;
+    min-width: 28px;
+  }
+
+  .agent-entry-switcher {
+    flex-wrap: nowrap !important;
+    overflow-x: auto;
+    overflow-y: hidden;
+    max-height: none;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 0.2rem;
+  }
+
+  .agent-entry-pill {
+    flex: 0 0 auto;
+    max-width: 190px;
+    min-height: 34px;
+  }
+
+  .agent-quote-chip-label {
+    max-width: calc(100vw - 6.5rem);
+  }
+}
+
+@media (max-width: 479.98px) {
+  .agent-entry-pill {
+    max-width: 165px;
+    font-size: 0.75rem;
+  }
+
+  .agent-steer-bar.agent-refine-mode .agent-steer-actions {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .agent-steer-bar.agent-refine-mode #agentSteerQueueBtn {
+    grid-column: 1 / -1;
+    order: 1;
+    white-space: normal;
+  }
+
+  .agent-steer-bar.agent-refine-mode #agentSteerInterruptBtn {
+    grid-column: auto;
+    order: 2;
+  }
+
+  .agent-steer-bar.agent-refine-mode #agentStopBtn {
+    order: 3;
+  }
+}
+
+

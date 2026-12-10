@@ -286,6 +286,17 @@
             <li><strong>Protocols Extracted:</strong> ${escapeHtml(metadata.results?.protocolsExtracted || 0)}</li>
           </ul>
 
+          ${Array.isArray(metadata.userInstructions) && metadata.userInstructions.length > 0 ? `
+          <h6 class="card-title mt-3">User Instructions &amp; Refinements (${metadata.userInstructions.length})</h6>
+          <ul class="small mb-2">
+            ${metadata.userInstructions.slice(-10).map(item => {
+              const txt = typeof item === 'string' ? item : (item?.text || item?.instruction || '');
+              const phase = typeof item === 'object' && item?.phase ? `[${escapeHtml(item.phase)}] ` : '';
+              return `<li>${phase}${escapeHtml(txt)}</li>`;
+            }).join('')}
+          </ul>
+          ` : ''}
+
           <details class="mt-3">
             <summary style="cursor: pointer;"><strong>Prompt Used (Click to Expand)</strong></summary>
             <pre style="max-height: 300px; overflow-y: auto; background: #f8f9fa; padding: 10px; border-radius: 4px; font-size: 11px;">${escapeHtml(metadata.llm.prompt?.full || 'No prompt available')}</pre>

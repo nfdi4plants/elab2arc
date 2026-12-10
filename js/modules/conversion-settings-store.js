@@ -274,7 +274,121 @@
   }
 
   function normalizeUnchangedHandling(mode) {
-    return String(mode || '').trim().toLowerCase() === 'all' ? 'all' : 'skip';
+    const raw = String(mode || '').trim().toLowerCase();
+    if (raw === 'all' || raw === 'renew') return 'all';
+    if (raw === 'improve') return 'improve';
+    return 'skip';
+  }
+
+  function normalizeActiveSource(source) {
+    const raw = String(source || '').trim().toLowerCase();
+    if (raw === 'file') return 'file';
+    if (raw === 'other-eln' || raw === 'kadi4mat') return 'other-eln';
+    return 'elabftw';
+  }
+
+  function normalizeAltSelection(sel) {
+    if (!sel || typeof sel !== 'object') {
+      return { source: null, label: '', items: [] };
+    }
+    const rawSource = String(sel.source || '').trim().toLowerCase();
+    const source = rawSource === 'file' ? 'file' : (rawSource === 'kadi4mat' ? 'kadi4mat' : null);
+    const label = String(sel.label || '').trim();
+    const rawItems = Array.isArray(sel.items) ? sel.items : [];
+    const seen = new Set();
+    const items = [];
+    for (const item of rawItems) {
+      if (!item || typeof item !== 'object') continue;
+      const id = String(item.id ?? '').trim();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      items.push({
+        id,
+        title: String(item.title || id).trim(),
+        type: String(item.type || (source === 'kadi4mat' ? 'kadi4mat' : 'entry')).trim()
+      });
+    }
+    if (!source || items.length === 0) {
+      return { source: null, label: '', items: [] };
+    }
+    return { source, label, items };
+  }
+
+  function altSelectionsEqual(a, b) {
+    if (!a || !b) return false;
+    if (a.source !== b.source || a.label !== b.label) return false;
+    const itemsA = Array.isArray(a.items) ? a.items : [];
+    const itemsB = Array.isArray(b.items) ? b.items : [];
+    if (itemsA.length !== itemsB.length) return false;
+    return itemsA.every((it, idx) => (
+      it.id === itemsB[idx].id &&
+      it.title === itemsB[idx].title &&
+      it.type === itemsB[idx].type
+    ));
+  }
+
+  function computeEffectiveSelection(state) {
+    const expIds = Array.isArray(state?.selection?.experiments) ? state.selection.experiments : [];
+    const resIds = Array.isArray(state?.selection?.resources) ? state.selection.resources : [];
+    const elabTotal = expIds.length + resIds.length;
+    const alt = state?.altSelection && typeof state.altSelection === 'object'
+      ? state.altSelection
+      : { source: null, label: '', items: [] };
+    const altItems = Array.isArray(alt.items) ? alt.items : [];
+    const altCount = altItems.length;
+    const activeSource = normalizeActiveSource(state?.activeSource);
+
+    if (activeSource === 'file' && alt.source === 'file' && altCount > 0) {
+      return {
+        source: 'file',
+        label: alt.label || 'File Import',
+        items: altItems.slice(),
+        total: altCount,
+        experiments: [],
+        resources: []
+      };
+    }
+    if (activeSource === 'other-eln' && alt.source === 'kadi4mat' && altCount > 0) {
+      return {
+        source: 'kadi4mat',
+        label: alt.label || 'Kadi4Mat',
+        items: altItems.slice(),
+        total: altCount,
+        experiments: [],
+        resources: []
+      };
+    }
+    if (elabTotal > 0) {
+      return {
+        source: 'elabftw',
+        label: 'eLabFTW',
+        items: [
+          ...expIds.map((id) => ({ id, title: `#${id}`, type: 'experiment' })),
+          ...resIds.map((id) => ({ id, title: `#${id}`, type: 'resource' }))
+        ],
+        total: elabTotal,
+        experiments: expIds.slice(),
+        resources: resIds.slice()
+      };
+    }
+    if (altCount > 0 && (alt.source === 'file' || alt.source === 'kadi4mat')) {
+      return {
+        source: alt.source,
+        label: alt.label || (alt.source === 'kadi4mat' ? 'Kadi4Mat' : 'File Import'),
+        items: altItems.slice(),
+        total: altCount,
+        experiments: [],
+        resources: []
+      };
+    }
+    return {
+      source: 'elabftw',
+      label: 'eLabFTW',
+      items: [],
+      total: 0,
+      experiments: [],
+      resources: []
+    };
   }
 
   function pruneArcCache(cacheMap, keepKey) {
@@ -490,6 +604,62 @@
     return rawResult;
   }
 
+  function buildAltSourceSyncSummary(state, effectiveSelection, meta) {
+    const { hasArc, arcKey, arcName, llmActive, activeModel, activeProvider } = meta;
+    const handling = normalizeUnchangedHandling(state.unchangedHandling);
+    const totalSelected = effectiveSelection.total;
+    const isKadi = effectiveSelection.source === 'kadi4mat';
+    const sourceLabel = isKadi ? 'Kadi4Mat' : '.eln / File';
+    const unit = isKadi
+      ? (totalSelected === 1 ? 'record' : 'records')
+      : (totalSelected === 1 ? 'entry' : 'entries');
+    const showRadio = hasArc && totalSelected > 0;
+    const willImproveCount = handling === 'improve' ? totalSelected : 0;
+
+    let statusTone = 'muted';
+    let statusMessage = '';
+    if (!hasArc) {
+      statusMessage = `Select an ARC to convert ${totalSelected} selected ${sourceLabel} ${unit}.`;
+    } else {
+      statusTone = 'info';
+      statusMessage = `${totalSelected} ${sourceLabel} ${unit} ready for ${arcName || 'this ARC'} — choose No convert (skip unchanged), Renew from scratch, or Improve last conversion.`;
+    }
+
+    return {
+      hasArc,
+      arcKey,
+      arcName,
+      totalSelected,
+      effectiveSource: effectiveSelection.source,
+      effectiveTotalSelected: totalSelected,
+      effectiveSelection,
+      cacheStatus: 'unchecked',
+      cacheError: null,
+      alreadyInArcCount: 0,
+      unchangedCount: 0,
+      modelChangedCount: 0,
+      llmRequestedCount: 0,
+      changedCount: 0,
+      newCount: 0,
+      uncheckedCount: totalSelected,
+      terminalCount: 0,
+      previousModels: [],
+      activeProvider,
+      activeModel,
+      llmEnabled: llmActive,
+      llmActive,
+      unchangedHandling: handling,
+      willConvertCount: totalSelected,
+      willSkipCount: 0,
+      willImproveCount,
+      provenNoneInArc: false,
+      showRadio,
+      statusTone,
+      statusMessage,
+      entryResults: {}
+    };
+  }
+
   function computeSelectedSyncSummary(state, opts) {
     const editedBodies = opts && opts.editedBodies ? opts.editedBodies : null;
     const arcKey = state.arc.key;
@@ -498,6 +668,13 @@
     const llmActive = isLlmActiveFromState(state);
     const activeModel = resolveActiveModel(state);
     const activeProvider = isKnownProvider(state.provider) ? normalizeProvider(state.provider) : String(state.provider || '');
+
+    const effectiveSelection = computeEffectiveSelection(state);
+    if (effectiveSelection.source === 'file' || effectiveSelection.source === 'kadi4mat') {
+      return buildAltSourceSyncSummary(state, effectiveSelection, {
+        hasArc, arcKey, arcName, llmActive, activeModel, activeProvider
+      });
+    }
 
     const selectedEntries = [];
     for (const id of state.selection.experiments) {
@@ -637,10 +814,10 @@
       }
     }
 
-    const handling = state.unchangedHandling;
+    const handling = normalizeUnchangedHandling(state.unchangedHandling);
     const willSkipCount = handling === 'skip' ? unchangedCount : 0;
     const convertibleCount = Math.max(0, totalSelected - terminalCount);
-    const willConvertCount = handling === 'all'
+    const willConvertCount = (handling === 'all' || handling === 'improve')
       ? convertibleCount
       : Math.max(0, convertibleCount - unchangedCount);
 
@@ -652,6 +829,10 @@
       cacheStatus === 'checked' &&
       uncheckedCount === 0 &&
       alreadyInArcCount === 0;
+
+    const willImproveCount = handling === 'improve'
+      ? (alreadyInArcCount > 0 ? Math.min(alreadyInArcCount, convertibleCount) : (provenNoneInArc ? 0 : convertibleCount))
+      : 0;
 
     const showRadio = hasArc && totalSelected > 0 && !provenNoneInArc;
 
@@ -703,6 +884,9 @@
       arcKey,
       arcName,
       totalSelected,
+      effectiveSource: 'elabftw',
+      effectiveTotalSelected: totalSelected,
+      effectiveSelection,
       cacheStatus,
       cacheError,
       alreadyInArcCount,
@@ -721,6 +905,7 @@
       unchangedHandling: handling,
       willConvertCount,
       willSkipCount,
+      willImproveCount,
       provenNoneInArc,
       showRadio,
       statusTone,
@@ -762,6 +947,8 @@
         targetMode: 'assays'
       },
       selection: initial.selection,
+      activeSource: 'elabftw',
+      altSelection: { source: null, label: '', items: [] },
 
       // Unchanged-entry handling policy (shared by UI radio + execution path)
       unchangedHandling: 'skip',
@@ -839,6 +1026,14 @@
 
       shouldUseIncrementalSync() {
         return get().unchangedHandling === 'skip';
+      },
+
+      shouldImproveLastConversion() {
+        return get().unchangedHandling === 'improve';
+      },
+
+      getEffectiveSelection() {
+        return computeEffectiveSelection(get());
       },
 
       getAiExecutionFlags() {
@@ -1315,6 +1510,38 @@
           return;
         }
         set({ selection: { experiments: nextExp, resources: nextRes } });
+      },
+
+      setActiveSource(source) {
+        const next = normalizeActiveSource(source);
+        if (get().activeSource === next) return next;
+        set({ activeSource: next });
+        return next;
+      },
+
+      setAltSelection(payload) {
+        const prev = get().altSelection || { source: null, label: '', items: [] };
+        const rawSource = payload && typeof payload === 'object' ? String(payload.source || '').trim().toLowerCase() : '';
+        const normSource = rawSource === 'file' ? 'file' : (rawSource === 'kadi4mat' ? 'kadi4mat' : null);
+        const normalized = normalizeAltSelection(payload);
+        // Empty update for a DIFFERENT source should not wipe the currently active alt source
+        if (normalized.items.length === 0 && normSource && prev.source && prev.source !== normSource) {
+          return prev;
+        }
+        if (altSelectionsEqual(prev, normalized)) return prev;
+        set({ altSelection: normalized });
+        return normalized;
+      },
+
+      clearAltSelection(sourceFilter) {
+        const prev = get().altSelection || { source: null, label: '', items: [] };
+        if (!prev.source && (!prev.items || prev.items.length === 0)) return;
+        if (sourceFilter) {
+          const filter = String(sourceFilter).trim().toLowerCase();
+          const normFilter = filter === 'other-eln' ? 'kadi4mat' : filter;
+          if (prev.source && prev.source !== normFilter) return;
+        }
+        set({ altSelection: { source: null, label: '', items: [] } });
       },
 
       setUnchangedHandling(mode, actionOpts) {
@@ -1874,6 +2101,9 @@
     isKnownProvider,
     normalizeAiMode,
     normalizeEntryType,
+    normalizeUnchangedHandling,
+    normalizeActiveSource,
+    computeEffectiveSelection,
     aiModeToAgenticStorageValue,
     entryCacheKey,
     getConsentGroup,

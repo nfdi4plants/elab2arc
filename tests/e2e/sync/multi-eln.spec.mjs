@@ -115,7 +115,7 @@ test.afterAll(() => {
   if (blocked.size) console.log('Aborted requests:', [...blocked]);
 });
 
-async function openExtensionWithTargetArc(page) {
+async function openExtensionWithTargetArc(page, source = 'file') {
   await page.addInitScript(({ gitUrl, datahubToken }) => {
     try {
       window.localStorage.setItem('datahubURL', gitUrl);
@@ -135,15 +135,22 @@ async function openExtensionWithTargetArc(page) {
   });
 
   await page.goto(`${APP}#arc`, { waitUntil: 'domcontentloaded' });
-  const selectAssayBtn = page.locator('#userProjectsTable button[data-action="select-assay"][data-name="multiarc"]');
-  await selectAssayBtn.waitFor({ state: 'visible', timeout: 30000 });
-  await selectAssayBtn.click();
+  const arcRow = page.locator('#userProjectsTable tr.arc-project-row[data-arc-name="multiarc"]');
+  await arcRow.waitFor({ state: 'visible', timeout: 30000 });
+  await arcRow.click();
   await expect(page.locator('#gitlabInfo')).toContainText(`${GIT}/multiarc.git`);
 
-  // Navigate to #extension via the Advanced dropdown button
+  // Navigate to #extension via the Advanced dropdown (redirects seamlessly to eLabFTW tab source cards)
   await page.locator('#advancedDropdownBtn').click();
   await page.locator('button.dropdown-item', { hasText: 'Other ELNs' }).click();
-  await expect(page.locator('#extensionTab')).toBeVisible();
+  await expect(page.locator('#elabftwTab')).toBeVisible();
+  if (source === 'kadi4mat') {
+    await page.locator('#sourceCardOtherEln').click();
+    await expect(page.locator('#sourcePanelOtherEln')).toBeVisible();
+  } else {
+    await page.locator('#sourceCardFile').click();
+    await expect(page.locator('#sourcePanelFile')).toBeVisible();
+  }
 }
 
 test('imports ELN Consortium .eln archive (RSpace dialect) with attachment and commits isa.investigation.xlsx', async ({ page }) => {
@@ -202,7 +209,7 @@ test('imports standalone Markdown file with YAML front matter directly', async (
 });
 
 test('connects to Kadi4Mat REST API, escapes titles safely, converts record with extras/attachment & sync record, and writes no token cookies', async ({ page }) => {
-  await openExtensionWithTargetArc(page);
+  await openExtensionWithTargetArc(page, 'kadi4mat');
 
   await page.fill('#kadiInstanceUrl', KADI);
   await page.fill('#kadiTokenInput', KADI_TOKEN);
@@ -221,15 +228,15 @@ test('connects to Kadi4Mat REST API, escapes titles safely, converts record with
   await expect(page.locator('#extLogPanel')).toContainText('Committed and pushed isa.investigation.xlsx', { timeout: 60000 });
 
   const tree = gitTree();
-  const kadiMd = tree.find(p => p.includes('501-Catalysis_Screen') && p.endsWith('.altinput.md'));
+  const kadiMd = tree.find(p => p.includes('Catalysis_Screen') && p.endsWith('.altinput.md'));
   expect(kadiMd).toBeTruthy();
   const mdText = gitShow(kadiMd);
   expect(mdText).toContain('Stirred reactor test at 60 C.');
   expect(mdText).toContain('**Catalyst**: Pd/C');
   expect(mdText).toContain('**Temperature**: 60 °C');
-  expect(tree.some(p => p.includes('501-Catalysis_Screen/dataset/kinetics.csv'))).toBe(true);
-  expect(tree.some(p => p.includes('501-Catalysis_Screen/isa.assay.xlsx'))).toBe(true);
-  expect(tree.some(p => p.includes('501-Catalysis_Screen/elab2arc-metadata/sync.json'))).toBe(true);
+  expect(tree.some(p => p.includes('Catalysis_Screen/dataset/kinetics.csv'))).toBe(true);
+  expect(tree.some(p => p.includes('Catalysis_Screen/isa.assay.xlsx'))).toBe(true);
+  expect(tree.some(p => p.includes('Catalysis_Screen/elab2arc-metadata/sync.json'))).toBe(true);
 
   const cookies = await page.evaluate(() => document.cookie);
   expect(cookies).not.toContain(DATAHUB_TOKEN);

@@ -16,7 +16,7 @@
  * - 100% Node-testable without a browser
  */
 (function (root, factory) {
-  const api = factory();
+  const api = factory(root);
   if (typeof module === 'object' && module.exports) {
     module.exports = api;
   }
@@ -24,7 +24,7 @@
     // @ts-ignore - attaches global namespace in browser 0-build mode
     root.Elab2ArcEntryExtraction = api;
   }
-})(typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this), function () {
+})(typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this), function (/** @type {any} */ root) {
   'use strict';
 
   /**
@@ -270,6 +270,108 @@
   }
 
   /**
+   * Decide whether preview cache reuse must be bypassed (e.g. Improve mode,
+   * post-conversion refinement, or explicit bypass flag).
+   * @param {{ bypassPreviewCache?: boolean, existingDraft?: any, refinementInstruction?: string } | null | undefined} opts
+   * @returns {boolean}
+   */
+  function shouldBypassPreviewCache(opts) {
+    if (!opts || typeof opts !== 'object') return false;
+    if (opts.bypassPreviewCache) return true;
+    if (opts.existingDraft && typeof opts.existingDraft === 'object') return true;
+    if (String(opts.refinementInstruction || '').trim().length > 0) return true;
+    return false;
+  }
+
+  /**
+   * Resolve effective learned user preferences block from explicit argument or session store.
+   * @param {string} [learnedPreferences='']
+   * @param {any} [sessionStore=null]
+   * @returns {string}
+   */
+  function resolveEffectiveLearnedPreferences(learnedPreferences = '', sessionStore = null) {
+    const explicit = String(learnedPreferences || '').trim();
+    if (explicit) return explicit;
+    const store = sessionStore || (/** @type {any} */ (root) && /** @type {any} */ (root).Elab2ArcAgentSessionStore) || null;
+    if (store && typeof store.buildLearnedPreferencesPromptBlock === 'function') {
+      try {
+        return String(store.buildLearnedPreferencesPromptBlock() || '').trim();
+      } catch (_) {}
+    }
+    return '';
+  }
+
+  /**
+   * Compactly serialize an existing draft for the one-shot fallback prompt.
+   * @param {any} existingDraft
+   * @param {number} [maxChars=12000]
+   * @returns {string}
+   */
+  function compactDraftJsonForOneShot(existingDraft, maxChars = 12000) {
+    if (!existingDraft || typeof existingDraft !== 'object') return '';
+    try {
+      /** @type {(v: any) => any} */
+      const strip = (v) => {
+        if (Array.isArray(v)) return v.map(strip);
+        if (!v || typeof v !== 'object') return v;
+        /** @type {Record<string, any>} */
+        const out = {};
+        for (const [k, val] of Object.entries(v)) {
+          if (k.startsWith('_')) continue;
+          out[k] = strip(val);
+        }
+        return out;
+      };
+      const serialized = JSON.stringify(strip(existingDraft));
+      if (serialized.length <= maxChars) return serialized;
+      return `${serialized.slice(0, Math.max(200, maxChars - 26))} /* ... truncated ... */`;
+    } catch (_) {
+      return '';
+    }
+  }
+
+  /**
+   * Append concise Improve-mode existing draft, refinement instruction, and learned
+   * preferences to protocol text for the one-shot fallback path.
+   * @param {string} protocolText
+   * @param {{ existingDraft?: any, refinementInstruction?: string, learnedPreferences?: string }} [opts]
+   * @returns {string}
+   */
+  function appendRefinementAppendixForOneShot(protocolText, opts = {}) {
+    const baseText = String(protocolText ?? '');
+    const sections = [];
+    const prefs = String(opts?.learnedPreferences || '').trim();
+    if (prefs) {
+      const boundedPrefs = prefs.length > 1500 ? `${prefs.slice(0, 1499)}…` : prefs;
+      sections.push(
+        /^##\s+/m.test(boundedPrefs)
+          ? boundedPrefs
+          : `## Learned User Preferences (from previous conversions)\nFollow these user-specified rules whenever applicable:\n${boundedPrefs}`
+      );
+    }
+    const compactDraft = opts?.existingDraft ? compactDraftJsonForOneShot(opts.existingDraft, 12000) : '';
+    if (compactDraft) {
+      sections.push([
+        '## Existing Conversion Draft (Improve / Refine on top of this)',
+        'Preserve accurate existing samples, protocols, parameters, and factors rather than restarting from scratch; fix omissions/errors and apply user instructions below.',
+        'BEGIN EXISTING DRAFT JSON',
+        compactDraft,
+        'END EXISTING DRAFT JSON'
+      ].join('\n'));
+    }
+    const instr = String(opts?.refinementInstruction || '').trim();
+    if (instr) {
+      sections.push([
+        '## User Refinement Instruction (Highest Priority)',
+        'Apply the following user feedback directly on top of the conversion:',
+        instr
+      ].join('\n'));
+    }
+    if (sections.length === 0) return baseText;
+    return baseText ? `${baseText}\n\n${sections.join('\n\n')}` : sections.join('\n\n');
+  }
+
+  /**
    * Run full entry AI extraction (preview cache check -> Edge OCR -> agentic/oneshot + grounding).
    * @param {Object} opts
    * @param {LlmExecutionConfig} opts.llmConfig
@@ -280,6 +382,11 @@
    * @param {string} [opts.instance='']
    * @param {string} [opts.contentHash='']
    * @param {boolean} [opts.requireContentHash=false]
+   * @param {any} [opts.existingDraft=null]
+   * @param {string} [opts.refinementInstruction='']
+   * @param {string} [opts.learnedPreferences='']
+   * @param {boolean} [opts.bypassPreviewCache=false]
+   * @param {any} [opts.sessionStore=null]
    * @param {{ protocolFilename: string, protocolPath: string, assayId: string }} opts.protocolMetadata
    * @param {string} opts.gitRoot
    * @param {string} opts.datasetPath
@@ -313,6 +420,11 @@
       instance = '',
       contentHash = '',
       requireContentHash = false,
+      existingDraft = null,
+      refinementInstruction = '',
+      learnedPreferences = '',
+      bypassPreviewCache = false,
+      sessionStore = null,
       protocolMetadata,
       gitRoot = '',
       datasetPath = '',
@@ -365,7 +477,8 @@
       };
     }
 
-    if (doesPreviewCacheMatch(cachedPreview, llmConfig, {
+    const skipPreviewCache = shouldBypassPreviewCache({ bypassPreviewCache, existingDraft, refinementInstruction });
+    if (!skipPreviewCache && doesPreviewCacheMatch(cachedPreview, llmConfig, {
       markdown,
       contentHash: contentHash || undefined,
       entryType: entryType || undefined,
@@ -387,7 +500,7 @@
       };
     }
 
-    if (!markdown || !String(markdown).trim()) {
+    if ((!markdown || !String(markdown).trim()) && !(existingDraft && typeof existingDraft === 'object')) {
       emitInfo(`ℹ️ Skipped AI extraction (empty protocol body) for: <b>${assayId}</b>`, baseProgress + 0.5);
       return {
         status: 'empty',
@@ -401,6 +514,8 @@
         autoAgentInfo: null
       };
     }
+
+    const effectiveLearnedPreferences = resolveEffectiveLearnedPreferences(learnedPreferences, sessionStore);
 
     checkAborted();
     emitInfo(`🤖 Analyzing protocol with AI for: <b>${assayId}</b>`, baseProgress + 0.3);
@@ -524,6 +639,9 @@
             protocolText: protocolTextForLlm,
             metadata: protocolMetadata,
             dmpGuidance,
+            existingDraft,
+            refinementInstruction,
+            learnedPreferences: effectiveLearnedPreferences,
             steering,
             signal,
             onEvent: (/** @type {any} */ ev) => {
@@ -604,9 +722,14 @@
           title: assayId || 'Protocol'
         });
         const oneShotSignal = oneShotAc ? oneShotAc.signal : signal;
+        const oneShotPromptText = appendRefinementAppendixForOneShot(protocolTextForLlm, {
+          existingDraft,
+          refinementInstruction,
+          learnedPreferences: effectiveLearnedPreferences
+        });
         try {
           if (llm && typeof llm.callTogetherAI === 'function') {
-            llmData = await llm.callTogetherAI(protocolTextForLlm, false, protocolMetadata, {
+            llmData = await llm.callTogetherAI(oneShotPromptText, false, protocolMetadata, {
               signal: oneShotSignal,
               onStreamDelta: (/** @type {any} */ d) => emitOneShot({ type: 'stream_delta', turn: 1, kind: d?.kind, delta: d?.delta })
             });
@@ -730,6 +853,8 @@
     findPreviewCacheEntry,
     prunePreviewCache,
     doesPreviewCacheMatch,
+    shouldBypassPreviewCache,
+    appendRefinementAppendixForOneShot,
     selectExtractionMode,
     runEntryExtraction
   };

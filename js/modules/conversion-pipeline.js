@@ -22,7 +22,24 @@
     return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
   function memfsPathJoin(...segments) {
-    return root.Elab2ArcFsService.memfsPathJoin(...segments);
+    if (root.Elab2ArcFsService && typeof root.Elab2ArcFsService.memfsPathJoin === 'function') {
+      return root.Elab2ArcFsService.memfsPathJoin(...segments);
+    }
+    return segments
+      .filter((s) => s !== null && s !== undefined && s !== '')
+      .map((s) => String(s))
+      .join('/')
+      .replace(/\/+/g, '/');
+  }
+  function toRepoRelPathSafe(gitRoot, filePath) {
+    if (deps.toRepoRelPath) return deps.toRepoRelPath(gitRoot, filePath);
+    if (root.Elab2ArcFsService && typeof root.Elab2ArcFsService.toRepoRelPath === 'function') {
+      return root.Elab2ArcFsService.toRepoRelPath(gitRoot, filePath);
+    }
+    const cleanRoot = String(gitRoot || '').replace(/\/+$/, '');
+    let rel = String(filePath || '');
+    if (cleanRoot && rel.startsWith(cleanRoot)) rel = rel.slice(cleanRoot.length);
+    return rel.replace(/^\/+/, '');
   }
   function formatAssayId(title) {
     return root.Elab2ArcFsService?.formatAssayId
@@ -38,6 +55,7 @@
   }
 
   function setBatchRunningControls(running) {
+    if (typeof document === 'undefined') return;
     const stopArcBtn = document.getElementById('stopConversionBtn');
     const stopModalBtn = document.getElementById('statusModalStopBtn');
     const retryModalBtn = document.getElementById('statusModalRetryBtn');
@@ -63,6 +81,7 @@
   }
 
   function setStatusModalHeaderBadge(text = '', variant = '') {
+    if (typeof document === 'undefined') return;
     const badge = document.getElementById('statusModalHeaderBadge');
     if (!badge) return;
     if (!text) {
@@ -75,6 +94,7 @@
   }
 
   function hideLlmFailureUI() {
+    if (typeof document === 'undefined') return;
     ['statusLlmFailureBanner', 'conversionLlmFailureBanner'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.classList.add('d-none');
@@ -92,6 +112,7 @@
   }
 
   function showLlmFailureUI(failedEntries = [], totalEntries = 0) {
+    if (typeof document === 'undefined') return;
     const list = Array.isArray(failedEntries) ? failedEntries : [];
     if (list.length === 0) return;
     const countLabel = totalEntries > 0 ? `${list.length}/${totalEntries}` : String(list.length);
@@ -160,6 +181,7 @@
   }
 
   function hideConversionInterruptedUI() {
+    if (typeof document === 'undefined') return;
     ['conversionInterruptedBanner', 'statusInterruptedBanner'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.classList.add('d-none');
@@ -174,6 +196,7 @@
   }
 
   function showConversionInterruptedUI({ completedCount = 0, totalEntries = 0, currentEntryLabel = '', reason = '' } = {}) {
+    if (typeof document === 'undefined') return;
     const title = '⏹ Conversion stopped immediately';
     const detailParts = [];
     if (currentEntryLabel) detailParts.push(`Interrupted during ${currentEntryLabel}.`);
@@ -237,6 +260,12 @@
     }
     hideConversionInterruptedUI();
     hideLlmFailureUI();
+    if (root._lastConversionSource === 'file' && root.Elab2ArcAltInputConvert?.runConversion) {
+      return root.Elab2ArcAltInputConvert.runConversion();
+    }
+    if (root._lastConversionSource === 'kadi4mat' && root.Elab2ArcAltInputConvert?.convertSelectedKadiRecords) {
+      return root.Elab2ArcAltInputConvert.convertSelectedKadiRecords();
+    }
     return multiConvert();
   }
 
@@ -262,6 +291,12 @@
     }
     hideConversionInterruptedUI();
     hideLlmFailureUI();
+    if (root._lastConversionSource === 'file' && root.Elab2ArcAltInputConvert?.runConversion) {
+      return root.Elab2ArcAltInputConvert.runConversion();
+    }
+    if (root._lastConversionSource === 'kadi4mat' && root.Elab2ArcAltInputConvert?.convertSelectedKadiRecords) {
+      return root.Elab2ArcAltInputConvert.convertSelectedKadiRecords();
+    }
     return multiConvert({ forceEntries });
   }
 
@@ -636,7 +671,7 @@ ${filesDesc}
     deps.updateInfo?.(`📝 Generating ISA ${isaType} file for: <b>${assayIdentifier}</b>`, baseProgress + 0.6);
 
     const isaFileName = isStudy ? 'isa.study.xlsx' : 'isa.assay.xlsx';
-    const isaRelPath = deps.toRepoRelPath(gitRoot, `${baseAssayPath}/${isaFileName}`);
+    const isaRelPath = toRepoRelPathSafe(gitRoot, `${baseAssayPath}/${isaFileName}`);
     const isaBaseline = await root.Elab2ArcFsService.resolveHeadBaseline({
       fs, git, gitRoot, targetRelPath: isaRelPath, prevSyncRecord,
       fallbackRelPath: prevSyncRecord?.target ? `${prevSyncRecord.target}/${isaFileName}` : ''
@@ -651,10 +686,10 @@ ${filesDesc}
       return { currIsaSnapshot: null, isaStatus: 'none', isaDiff: null, isaRelPath, isaBaselinePath: isaBaseline.baselinePath };
     }
 
-    const currIsaSnapshot = await deps.extractIsaSnapshotSafe(isaFilePath, null, isaType);
+    const currIsaSnapshot = deps.extractIsaSnapshotSafe ? await deps.extractIsaSnapshotSafe(isaFilePath, null, isaType) : null;
     const isaClassified = await root.Elab2ArcFsService.classifyAndReconcileIsaAgainstHead({
       fs, isaFilePath, targetRelPath: isaRelPath, baseline: isaBaseline, currSnapshot: currIsaSnapshot,
-      extractPrevSnapshot: (bytes) => deps.extractIsaSnapshotSafe(null, bytes, isaType),
+      extractPrevSnapshot: (bytes) => (deps.extractIsaSnapshotSafe ? deps.extractIsaSnapshotSafe(null, bytes, isaType) : null),
       diffIsa: root.Elab2ArcSync?.diffIsa
     });
     if (isaClassified.restoredHeadBytes) {
@@ -664,7 +699,7 @@ ${filesDesc}
     }
 
     try {
-      await git.add({ fs, dir: gitRoot, filepath: deps.toRepoRelPath(gitRoot, isaFilePath) });
+      await git.add({ fs, dir: gitRoot, filepath: toRepoRelPathSafe(gitRoot, isaFilePath) });
       deps.updateInfo?.(`✓ ISA ${isaType} file created for: <b>${assayIdentifier}</b>`, baseProgress + 0.8);
     } catch (gitError) {
       console.warn('[ISA Gen] Could not add ISA file to git:', gitError);
@@ -785,7 +820,7 @@ ${filesDesc}
   async function saveExperimentMetadataAndSyncRecord({
     elabid, res, users, params, entryType, isStudy, baseAssayPath, gitRoot, gitName,
     protocolFilename, llmConfig, llmData, hasProtocolText, lastAgentTrace, currIsaSnapshot, conversionStartTime,
-    extractionRes = null, markdown = '', isaError = null
+    extractionRes = null, markdown = '', isaError = null, userInstructions = null
   }) {
     const fs = getFs();
     const git = getGit();
@@ -803,6 +838,7 @@ ${filesDesc}
       isaError
     });
     const llmModelUsed = llmRequestedNow ? (llmDetails.resolvedModelUsed || llmModel) : null;
+    let savedConversionMetadata = null;
 
     if (root.Elab2ArcMetadata) {
       try {
@@ -847,6 +883,10 @@ ${filesDesc}
           startTime: conversionStartTime,
           endTime: Date.now()
         });
+        if (Array.isArray(userInstructions) && userInstructions.length > 0) {
+          conversionMetadata.userInstructions = userInstructions.slice(-20);
+        }
+        savedConversionMetadata = conversionMetadata;
 
         const metadataPath = await root.Elab2ArcMetadata.saveMetadataToARC(conversionMetadata, baseAssayPath);
         if (metadataPath) {
@@ -905,7 +945,7 @@ ${filesDesc}
       }
     }
 
-    return { syncRecord, specificFileUrl };
+    return { syncRecord, specificFileUrl, conversionMetadata: savedConversionMetadata };
   }
 
   function finalizeExperimentDisplay(baseProgress, totalEntries, specificFileUrl = null) {
@@ -916,12 +956,34 @@ ${filesDesc}
     deps.updateInfo?.('All files have been added to ARC, starting to push to DataHub', progressStep4);
   }
 
+  function handleSwitchEntrySession(session) {
+    if (!session || typeof session !== 'object') return;
+    if (session.metadata && typeof root.displayConversionMetadata === 'function') {
+      try { root.displayConversionMetadata(session.metadata); } catch (_) {}
+    }
+    if (session.fileUrl) {
+      deps.setViewArcBtnState?.(true, session.fileUrl);
+    }
+  }
+
   function ensureAgentPanelController(reveal = true) {
-    if (typeof document === 'undefined') return null;
+    if (typeof document === 'undefined') {
+      return root._elab2arcAgentUiCtrl || null;
+    }
     const agentPanel = document.getElementById('agentActivityPanel');
-    if (!agentPanel || !root.Elab2ArcAgentUI?.createAgentPanelController) return null;
+    if (!agentPanel || !root.Elab2ArcAgentUI?.createAgentPanelController) {
+      return root._elab2arcAgentUiCtrl || null;
+    }
     if (!root._elab2arcAgentUiCtrl) {
       root._elab2arcAgentUiCtrl = root.Elab2ArcAgentUI.createAgentPanelController(agentPanel);
+    }
+    const ctrl = root._elab2arcAgentUiCtrl;
+    if (ctrl && typeof ctrl.setCallbacks === 'function' && !ctrl._elab2arcCallbacksWired) {
+      ctrl.setCallbacks({
+        onSwitchEntry: handleSwitchEntrySession,
+        onPostConvertRefine: refineConvertedEntry
+      });
+      ctrl._elab2arcCallbacksWired = true;
     }
     if (reveal) {
       document.getElementById('agentActivityAccordionItem')?.classList.remove('d-none');
@@ -930,17 +992,780 @@ ${filesDesc}
         root.bootstrap.Collapse.getOrCreateInstance(agentCollapseEl, { toggle: false }).show();
       }
     }
-    return root._elab2arcAgentUiCtrl;
+    return ctrl;
+  }
+
+  function openUnifiedStatusModal({ gitlabURL = '', title = 'Conversion Status', clearSessions = false } = {}) {
+    deps.setStatusInfo?.('');
+    if (clearSessions && root.Elab2ArcAgentSessionStore?.clearSessions) {
+      try { root.Elab2ArcAgentSessionStore.clearSessions(); } catch (_) {}
+    }
+    if (typeof document !== 'undefined') {
+      const detailedInfo = document.getElementById('detailedStatus');
+      if (detailedInfo) detailedInfo.innerHTML = '';
+      const panelCtrl = ensureAgentPanelController(false);
+      panelCtrl?.clearChanges?.();
+      panelCtrl?.reset?.();
+      document.getElementById('agentActivityAccordionItem')?.classList.add('d-none');
+      const metadataContent = document.getElementById('metadataContent');
+      if (metadataContent) {
+        metadataContent.innerHTML = '<p class="text-muted">No conversion metadata available yet. Metadata is saved after each conversion when LLM is enabled.</p>';
+      }
+      const pbarModal = document.getElementById('pbarModal');
+      if (pbarModal) {
+        pbarModal.classList.remove('bg-danger', 'bg-warning', 'bg-success');
+        pbarModal.classList.add('progress-bar-animated');
+        pbarModal.style.width = '1%';
+        pbarModal.setAttribute('aria-valuenow', '1');
+        try { root.dispatchEvent(new CustomEvent('elab2arc:conversion-progress', { detail: { progress: 1 } })); } catch (_) {}
+      }
+      const pbarLabel = document.getElementById('pbarLabel');
+      if (pbarLabel) pbarLabel.innerHTML = escapeHtml(title || 'Conversion Status');
+      const modalTitle = document.getElementById('statusModalLabel');
+      if (modalTitle) modalTitle.textContent = title || 'Conversion Status';
+      const traceBtn = document.getElementById('traceChangesBtn');
+      if (traceBtn) {
+        traceBtn.classList.add('d-none', 'disabled');
+        traceBtn.disabled = true;
+      }
+    }
+
+    hideLlmFailureUI();
+    hideConversionInterruptedUI();
+    deps.setConversionStartTime?.(Date.now());
+    if (typeof document !== 'undefined') {
+      const statusModalEl = document.getElementById('statusModal');
+      if (statusModalEl && root.bootstrap?.Modal) {
+        root.bootstrap.Modal.getOrCreateInstance(statusModalEl, { backdrop: true, keyboard: true }).show();
+      }
+      const currentTab = document.getElementById('current-tab');
+      if (currentTab && root.bootstrap?.Tab) {
+        root.bootstrap.Tab.getOrCreateInstance(currentTab).show();
+      }
+    }
+    root._lastConversionFileUrl = null;
+    deps.setViewArcBtnState?.(false, String(gitlabURL || '').replace(/\.git$/, ''));
+  }
+
+  function updateUnifiedProgress({ html = '', text = '', pct = null, links = null } = {}) {
+    const msg = text || html || '';
+    if (typeof deps.updateInfo === 'function') {
+      deps.updateInfo(msg, pct != null ? pct : 0, links || undefined);
+      return;
+    }
+    if (typeof document === 'undefined') return;
+    if (pct != null) {
+      const clamped = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+      const pbarModal = document.getElementById('pbarModal');
+      if (pbarModal) {
+        pbarModal.style.width = `${clamped}%`;
+        pbarModal.setAttribute('aria-valuenow', String(clamped));
+      }
+      try { root.dispatchEvent(new CustomEvent('elab2arc:conversion-progress', { detail: { progress: clamped } })); } catch (_) {}
+    }
+    const pbarLabel = document.getElementById('pbarLabel');
+    if (pbarLabel && msg) {
+      const pctSuffix = pct != null ? ` (${Math.round(Number(pct) || 0)}%)` : '';
+      pbarLabel.textContent = `${msg.replace(/<[^>]+>/g, '')}${pctSuffix}`;
+    }
+    const detailed = document.getElementById('detailedStatus');
+    if (detailed && msg) {
+      const row = document.createElement('div');
+      row.className = 'status-log-entry';
+      row.textContent = msg.replace(/<[^>]+>/g, '');
+      detailed.appendChild(row);
+      try { root.dispatchEvent(new CustomEvent('elab2arc:conversion-log', { detail: { text: msg, percent: pct } })); } catch (_) {}
+    }
+  }
+
+  function updateModalExternalButtons(finalFileUrl, traceChangesUrl) {
+    if (deps.setViewArcBtnState) {
+      deps.setViewArcBtnState(Boolean(finalFileUrl), finalFileUrl || '');
+    } else if (typeof document !== 'undefined') {
+      const viewBtn = document.getElementById('viewArcBtn');
+      if (viewBtn && finalFileUrl) {
+        viewBtn.dataset.url = finalFileUrl;
+        viewBtn.disabled = false;
+        viewBtn.classList.remove('d-none', 'disabled');
+      }
+    }
+    if (typeof document !== 'undefined' && traceChangesUrl) {
+      const traceBtn = document.getElementById('traceChangesBtn');
+      if (traceBtn) {
+        traceBtn.dataset.url = traceChangesUrl;
+        traceBtn.disabled = false;
+        traceBtn.classList.remove('d-none', 'disabled');
+      }
+    }
+  }
+
+  function finalizeUnifiedStatusModal({
+    ok = true, message = '', failedEntries = [], totalEntries = 0,
+    finalFileUrl = '', traceChangesUrl = '', arcName = '', aborted = false
+  } = {}) {
+    const resolvedTrace = traceChangesUrl || (finalFileUrl && deps.deriveTraceChangesUrl ? deps.deriveTraceChangesUrl(finalFileUrl) : '');
+    const links = [
+      ...(finalFileUrl ? [{ label: '🔗 View ARC', url: finalFileUrl }] : []),
+      ...(resolvedTrace ? [{ label: '🕒 Trace Changes', url: resolvedTrace }] : [])
+    ];
+    const hasFailedEntries = Array.isArray(failedEntries) && failedEntries.length > 0;
+    const summaryText = message || (aborted ? 'Conversion stopped by user' : (ok ? 'Conversion complete' : 'Conversion failed'));
+
+    if (aborted) {
+      setStatusModalHeaderBadge('⏹ Stopped', 'warning text-dark');
+      updateUnifiedProgress({ text: `⏹ ${summaryText}` });
+    } else if (hasFailedEntries) {
+      updateUnifiedProgress({ text: `⚠️ ${summaryText}`, pct: 100, links });
+      showLlmFailureUI(failedEntries, totalEntries);
+    } else if (!ok) {
+      setStatusModalHeaderBadge('✗ Failed', 'danger');
+      updateUnifiedProgress({ text: `✗ ${summaryText}`, pct: 100, links });
+      if (typeof document !== 'undefined') {
+        const pbarLabel = document.getElementById('pbarLabel');
+        if (pbarLabel) pbarLabel.innerHTML = `<strong style="color: #b91c1c;">✗ ${escapeHtml(summaryText)}</strong>`;
+        const retryBtn = document.getElementById('statusModalRetryBtn');
+        if (retryBtn) {
+          retryBtn.classList.remove('d-none');
+          retryBtn.disabled = false;
+        }
+        const bar = document.getElementById('pbarModal');
+        if (bar) {
+          bar.classList.remove('progress-bar-animated', 'bg-success');
+          bar.classList.add('bg-danger');
+        }
+      }
+    } else {
+      updateUnifiedProgress({ text: `✓ ${summaryText}`, pct: 100, links });
+      hideLlmFailureUI();
+      setStatusModalHeaderBadge('✓ Done', 'success');
+      if (typeof document !== 'undefined') {
+        const pbarLabel = document.getElementById('pbarLabel');
+        if (pbarLabel) {
+          pbarLabel.innerHTML = `<strong style="color: #28a745; font-size: 1.1em;">✓ ${escapeHtml(summaryText)}</strong>`;
+        }
+        const bar = document.getElementById('pbarModal');
+        if (bar) {
+          bar.classList.remove('progress-bar-animated', 'bg-danger', 'bg-warning');
+          bar.classList.add('bg-success');
+        }
+      }
+    }
+
+    updateModalExternalButtons(finalFileUrl, resolvedTrace);
+    if (arcName) {
+      recordBatchHistoryEntry({
+        statusHTML: deps.getStatusInfo ? deps.getStatusInfo() : '',
+        entryCount: totalEntries,
+        success: Boolean(ok && !aborted && !hasFailedEntries),
+        arcName
+      });
+    }
+  }
+
+  function tryParseDraftObject(raw) {
+    if (!raw) return null;
+    try {
+      const text = typeof raw === 'string'
+        ? raw
+        : (raw instanceof Uint8Array ? new TextDecoder('utf-8').decode(raw) : String(raw));
+      const parsed = JSON.parse(text);
+      if (!parsed || typeof parsed !== 'object') return null;
+      if (Array.isArray(parsed.samples) || Array.isArray(parsed.protocols)) return parsed;
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function readDraftFromMemfsDir(fs, protoDir, preferredJsonName) {
+    if (!fs || !protoDir || typeof fs.existsSync !== 'function' || !fs.existsSync(protoDir)) return null;
+    if (preferredJsonName) {
+      const direct = memfsPathJoin(protoDir, preferredJsonName);
+      if (fs.existsSync(direct)) {
+        try {
+          const parsed = tryParseDraftObject(fs.readFileSync(direct, 'utf8'));
+          if (parsed) return parsed;
+        } catch (_) {}
+      }
+    }
+    try {
+      const files = fs.readdirSync(protoDir) || [];
+      const candidate = files.find((f) => /\.(elab2arc|altinput)\.json$/i.test(String(f)))
+        || files.find((f) => /\.json$/i.test(String(f)) && String(f).toLowerCase() !== 'latest.json');
+      if (candidate) {
+        return tryParseDraftObject(fs.readFileSync(memfsPathJoin(protoDir, candidate), 'utf8'));
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  async function readExistingDraftFromArc({ fs, git, gitRoot, baseAssayPath, protocolFilename, prevSyncRecord } = {}) {
+    const activeFs = fs || getFs();
+    const activeGit = git || getGit();
+    const jsonName = protocolFilename
+      ? (/\.json$/i.test(protocolFilename)
+          ? protocolFilename
+          : protocolFilename.replace(/\.altinput\.md$/i, '.elab2arc.json').replace(/\.md$/i, '.json'))
+      : '';
+
+    if (activeFs && baseAssayPath) {
+      const fromMemfs = readDraftFromMemfsDir(activeFs, memfsPathJoin(baseAssayPath, 'protocols'), jsonName);
+      if (fromMemfs) return fromMemfs;
+    }
+
+    if (activeFs && gitRoot && prevSyncRecord?.target) {
+      const prevProtoDir = memfsPathJoin(gitRoot, prevSyncRecord.target, 'protocols');
+      const fromPrevMemfs = readDraftFromMemfsDir(activeFs, prevProtoDir, jsonName);
+      if (fromPrevMemfs) return fromPrevMemfs;
+    }
+
+    if (activeFs && activeGit && gitRoot && root.Elab2ArcFsService?.resolveHeadBaseline) {
+      const directPath = (baseAssayPath && jsonName)
+        ? memfsPathJoin(baseAssayPath, 'protocols', jsonName)
+        : (prevSyncRecord?.target && jsonName ? memfsPathJoin(gitRoot, prevSyncRecord.target, 'protocols', jsonName) : '');
+      const targetRelPath = directPath
+        ? toRepoRelPathSafe(gitRoot, directPath)
+        : (prevSyncRecord?.target ? `${String(prevSyncRecord.target).replace(/^\/+|\/+$/g, '')}/protocols/${jsonName || 'protocol.elab2arc.json'}` : '');
+      if (targetRelPath) {
+        try {
+          const baseline = await root.Elab2ArcFsService.resolveHeadBaseline({
+            fs: activeFs,
+            git: activeGit,
+            gitRoot,
+            targetRelPath,
+            prevSyncRecord: prevSyncRecord || null,
+            fallbackSubdir: 'protocols',
+            fallbackPattern: /\.(elab2arc|altinput)\.json$/i
+          });
+          if (baseline?.bytes) {
+            const fromHead = tryParseDraftObject(baseline.bytes);
+            if (fromHead) return fromHead;
+          }
+        } catch (_) {}
+      }
+    }
+    return null;
+  }
+
+  function resolveRefinementContext(session) {
+    const arcCtx = (session && session.arcContext && typeof session.arcContext === 'object') ? session.arcContext : {};
+    const fs = getFs();
+    const git = getGit();
+    const rawGitRoot = arcCtx.gitRoot || (arcCtx.arcName ? (arcCtx.arcName.endsWith('/') ? arcCtx.arcName : `${arcCtx.arcName}/`) : '');
+    const arcName = arcCtx.arcName || String(rawGitRoot || '').replace(/\/+$/, '');
+    const gitRoot = rawGitRoot || (arcName ? `${arcName}/` : '');
+    const baseAssayPath = arcCtx.baseAssayPath || (gitRoot && arcCtx.targetRelPath ? memfsPathJoin(gitRoot, arcCtx.targetRelPath) : '');
+    const isStudy = Boolean(arcCtx.isStudy || (baseAssayPath && baseAssayPath.toLowerCase().includes('/studies/')));
+    const assayId = arcCtx.assayId || session.assayId || (baseAssayPath ? baseAssayPath.split('/').filter(Boolean).pop() : 'Assay');
+    const sourceType = session.sourceType || arcCtx.sourceType || 'elabftw';
+    const entryType = session.entryType || arcCtx.entryType || (sourceType === 'elabftw' ? 'experiment' : sourceType);
+    const entryId = String(session.entryId || arcCtx.entryId || assayId);
+    const title = session.title || arcCtx.title || assayId;
+    const domGitlab = typeof document !== 'undefined' ? (document.getElementById('gitlabInfo')?.textContent || '').trim() : '';
+    const domToken = typeof document !== 'undefined' ? (document.getElementById('datahubToken')?.value || '').trim() : '';
+    const gitlabURL = arcCtx.gitlabURL || (domGitlab && !domGitlab.includes('Please select') ? domGitlab : '');
+    const datahubtoken = arcCtx.datahubtoken || (deps.getDatahubToken ? deps.getDatahubToken() : '') || domToken;
+
+    let protocolFilename = arcCtx.protocolFilename || '';
+    if (!protocolFilename && fs && baseAssayPath) {
+      const protoDir = memfsPathJoin(baseAssayPath, 'protocols');
+      try {
+        if (fs.existsSync(protoDir)) {
+          const files = fs.readdirSync(protoDir) || [];
+          protocolFilename = files.find((f) => /\.md$/i.test(String(f))) || '';
+        }
+      } catch (_) {}
+    }
+    if (!protocolFilename) {
+      protocolFilename = `${formatAssayId(title)}.elab2arc.md`;
+    }
+
+    return {
+      fs, git, arcName, gitRoot, baseAssayPath, isStudy, assayId,
+      sourceType, entryType, entryId, title, protocolFilename,
+      jsonFilename: arcCtx.jsonFilename || '',
+      gitlabURL, datahubtoken,
+      instance: arcCtx.instance || '',
+      author: arcCtx.author || '',
+      firstName: arcCtx.firstName || '',
+      lastName: arcCtx.lastName || '',
+      email: arcCtx.email || '',
+      teamName: arcCtx.teamName || '',
+      prevSyncRecord: arcCtx.prevSyncRecord || null
+    };
+  }
+
+  async function ensureRefinementWorkspaceAndMarkdown(ctx, session) {
+    const { fs, gitRoot, arcName, baseAssayPath, protocolFilename, gitlabURL, datahubtoken } = ctx;
+    const needsClone = Boolean(fs && gitRoot && (!fs.existsSync(gitRoot) || (baseAssayPath && !fs.existsSync(baseAssayPath))));
+    if (needsClone && gitlabURL && datahubtoken) {
+      if (typeof deps.cloneARC === 'function') {
+        await deps.cloneARC(gitlabURL, arcName);
+      } else if (typeof root.datahubClone === 'function') {
+        const cloneUrl = gitlabURL.endsWith('.git') ? gitlabURL : `${gitlabURL}.git`;
+        await root.datahubClone(cloneUrl, arcName, datahubtoken);
+      }
+    }
+
+    if (session.protocolText && String(session.protocolText).trim()) {
+      return String(session.protocolText);
+    }
+    if (fs && baseAssayPath && protocolFilename) {
+      const mdPath = memfsPathJoin(baseAssayPath, 'protocols', protocolFilename);
+      if (fs.existsSync(mdPath)) {
+        try { return String(fs.readFileSync(mdPath, 'utf8') || ''); } catch (_) {}
+      }
+    }
+    return '';
+  }
+
+  async function writeRefinedMetadataAndSync({
+    ctx, normalizedDraft, extractionRes, markdown, currIsaSnapshot,
+    userInstructions, conversionStartTime, llmConfig
+  }) {
+    const { fs, git, gitRoot, baseAssayPath, isStudy, protocolFilename, entryId, title, author, teamName, instance, entryType } = ctx;
+    const metaDir = memfsPathJoin(baseAssayPath, 'elab2arc-metadata');
+    if (fs && !fs.existsSync(metaDir)) fs.mkdirSync(metaDir, { recursive: true });
+
+    let conversionMetadata = null;
+    const llmDetails = buildMetadataLlmPayload({
+      llmRequestedNow: true,
+      llmConfig,
+      llmModel: llmConfig.modelRequested || root.Elab2ArcLLM?.getSelectedModel?.() || 'unknown',
+      llmModelUsed: root.Elab2ArcLLM?.lastUsedModel || llmConfig.modelRequested || 'unknown',
+      extractionRes,
+      markdown,
+      isaError: null
+    });
+
+    if (root.Elab2ArcMetadata?.createConversionMetadata) {
+      conversionMetadata = root.Elab2ArcMetadata.createConversionMetadata({
+        elabftw: { experimentId: entryId, title, author, team: teamName, instance, type: entryType },
+        llmEnabled: true,
+        llmProvider: llmDetails.llmProvider,
+        llmMode: llmDetails.llmMode || 'refine',
+        llmModel: llmConfig.modelRequested || 'unknown',
+        llmModelUsed: llmDetails.resolvedModelUsed || llmConfig.modelRequested || 'unknown',
+        apiParams: llmDetails.apiParams,
+        chunkInfo: llmDetails.chunkInfo,
+        tokenInfo: llmDetails.tokenInfo,
+        results: {
+          status: 'refined',
+          samplesExtracted: normalizedDraft?.samples?.length || 0,
+          protocolsExtracted: normalizedDraft?.protocols?.length || 0,
+          errors: llmDetails.errors,
+          warnings: llmDetails.warnings
+        },
+        files: {
+          protocolPath: `protocols/${protocolFilename}`,
+          isaPath: isStudy ? 'isa.study.xlsx' : 'isa.assay.xlsx',
+          dataFiles: []
+        },
+        agentTrace: extractionRes?.agentTrace || null,
+        tool: { name: 'elab2arc', version: (deps.getVersion && deps.getVersion()) || '20261210' },
+        startTime: conversionStartTime,
+        endTime: Date.now()
+      });
+      conversionMetadata.userInstructions = userInstructions;
+      const savedPath = root.Elab2ArcMetadata.saveMetadataToARC
+        ? await root.Elab2ArcMetadata.saveMetadataToARC(conversionMetadata, baseAssayPath)
+        : null;
+      if (savedPath && git?.add) {
+        await git.add({ fs, dir: gitRoot, filepath: toRepoRelPathSafe(gitRoot, savedPath) }).catch(() => {});
+        const latestPath = memfsPathJoin(metaDir, 'latest.json');
+        if (fs.existsSync(latestPath)) {
+          await git.add({ fs, dir: gitRoot, filepath: toRepoRelPathSafe(gitRoot, latestPath) }).catch(() => {});
+        }
+      }
+    } else if (fs) {
+      conversionMetadata = {
+        schema: 'elab2arc-metadata/1',
+        refinedAt: new Date().toISOString(),
+        source: { elabftw: { experimentId: entryId, title, type: entryType, instance } },
+        results: {
+          status: 'refined',
+          samplesExtracted: normalizedDraft?.samples?.length || 0,
+          protocolsExtracted: normalizedDraft?.protocols?.length || 0
+        },
+        userInstructions
+      };
+      const latestPath = memfsPathJoin(metaDir, 'latest.json');
+      await fs.promises.writeFile(latestPath, JSON.stringify(conversionMetadata, null, 2) + '\n');
+      if (git?.add) {
+        await git.add({ fs, dir: gitRoot, filepath: toRepoRelPathSafe(gitRoot, latestPath) }).catch(() => {});
+      }
+    }
+    if (conversionMetadata && root.displayConversionMetadata) {
+      try { root.displayConversionMetadata(conversionMetadata); } catch (_) {}
+    }
+
+    let syncRecord = ctx.prevSyncRecord || null;
+    const syncPath = memfsPathJoin(metaDir, 'sync.json');
+    if (fs && fs.existsSync(syncPath)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(syncPath, 'utf8'));
+        syncRecord = {
+          ...parsed,
+          ...(currIsaSnapshot ? { isa: currIsaSnapshot } : {}),
+          llm: true,
+          llmRequested: true,
+          llmModel: llmDetails.resolvedModelUsed || llmConfig.modelRequested || parsed.llmModel,
+          llmModelRequested: llmConfig.modelRequested || parsed.llmModelRequested,
+          llmProvider: llmDetails.llmProvider || llmConfig.provider || parsed.llmProvider,
+          convertedAt: new Date().toISOString()
+        };
+        await fs.promises.writeFile(syncPath, JSON.stringify(syncRecord, null, 2) + '\n');
+        if (git?.add) {
+          await git.add({ fs, dir: gitRoot, filepath: toRepoRelPathSafe(gitRoot, syncPath) }).catch(() => {});
+        }
+      } catch (_) {}
+    }
+
+    return { conversionMetadata, syncRecord };
+  }
+
+  async function commitAndPushRefinedEntry({ ctx, specificFileUrl, syncRecord, instruction }) {
+    const { fs, git, gitRoot, arcName, baseAssayPath, isStudy, protocolFilename, entryId, title, assayId, author, email, teamName, instance, entryType, gitlabURL, datahubtoken } = ctx;
+    const pushFn = deps.commitPush || root.commitPush;
+    if (typeof pushFn === 'function' && gitlabURL && datahubtoken) {
+      await pushFn(
+        datahubtoken, gitlabURL, author, email, arcName, gitRoot, entryId, title,
+        assayId, isStudy, 0, baseAssayPath.replace(gitRoot, ''),
+        protocolFilename, teamName, String(instance || '').replace('api/v2/', ''),
+        0, 1, entryType, specificFileUrl, syncRecord
+      );
+      return;
+    }
+    if (git && typeof git.commit === 'function' && fs && gitRoot) {
+      const summary = String(instruction || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+      await git.commit({
+        fs,
+        dir: gitRoot,
+        author: {
+          name: root.userId?.name || author || 'elab2arc',
+          email: root.userId?.commit_email || email || 'elab@dataplan.top'
+        },
+        message: `refactor: Refine ARC extraction for ${title || assayId}${summary ? ` (${summary})` : ''}\n\nGenerated by elab2ARC`
+      });
+    }
+  }
+
+  async function persistRefinedEntryFiles({
+    ctx, llmData, extractionRes, markdown, instruction, quotes, session, conversionStartTime, llmConfig
+  }) {
+    const { fs, git, gitRoot, baseAssayPath, isStudy, assayId, protocolFilename, title, entryType, email, firstName, lastName, teamName, gitlabURL, prevSyncRecord } = ctx;
+    const protoDir = memfsPathJoin(baseAssayPath, 'protocols');
+    const dataDir = memfsPathJoin(baseAssayPath, isStudy ? 'resources' : 'dataset');
+    if (fs && !fs.existsSync(protoDir)) fs.mkdirSync(protoDir, { recursive: true });
+    if (fs && !fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+
+    const normalizedDraft = deps.normalizeAndCacheLLMData
+      ? deps.normalizeAndCacheLLMData(llmData, `${ctx.sourceType}|${entryType}|${ctx.entryId}`, assayId, title, { entryType, instance: ctx.instance })
+      : llmData;
+
+    const jsonFilename = ctx.jsonFilename
+      || (/\.json$/i.test(protocolFilename)
+        ? protocolFilename
+        : protocolFilename.replace(/\.altinput\.md$/i, '.elab2arc.json').replace(/\.md$/i, '.json'));
+    const jsonFullPath = memfsPathJoin(protoDir, jsonFilename);
+    const jsonRelPath = toRepoRelPathSafe(gitRoot, jsonFullPath);
+    let jsonStatus = 'modified';
+    let jsonDiff = null;
+    let jsonBaselinePath = jsonRelPath;
+    if (root.Elab2ArcFsService?.resolveHeadBaseline && git) {
+      const jsonBase = await root.Elab2ArcFsService.resolveHeadBaseline({
+        fs, git, gitRoot, targetRelPath: jsonRelPath, prevSyncRecord,
+        fallbackSubdir: 'protocols', fallbackPattern: /\.(elab2arc|altinput)\.json$/i
+      });
+      const jsonCls = root.Elab2ArcFsService.classifyJsonAgainstHead({
+        baseline: jsonBase, nextJson: normalizedDraft, diffJson: root.Elab2ArcSync?.diffJson
+      });
+      jsonStatus = jsonCls.status;
+      jsonDiff = jsonCls.diff;
+      jsonBaselinePath = jsonCls.baselinePath;
+    }
+    await fs.promises.writeFile(jsonFullPath, JSON.stringify(normalizedDraft, null, 2));
+    if (git?.add) await git.add({ fs, dir: gitRoot, filepath: jsonRelPath }).catch(() => {});
+
+    if (typeof root.generateLLMGraphHTML === 'function') {
+      try {
+        const htmlPath = memfsPathJoin(protoDir, protocolFilename.replace(/\.md$/i, '.graph.html'));
+        await fs.promises.writeFile(htmlPath, root.generateLLMGraphHTML(normalizedDraft, title || assayId));
+        if (git?.add) await git.add({ fs, dir: gitRoot, filepath: toRepoRelPathSafe(gitRoot, htmlPath) }).catch(() => {});
+      } catch (_) {}
+    }
+
+    let currIsaSnapshot = null;
+    let isaStatus = 'none';
+    let isaDiff = null;
+    let isaRelPath = '';
+    let isaBaselinePath = '';
+    if (root.Elab2ArcISA) {
+      const protocolInfo = root.Elab2ArcISA.extractProtocolInfo ? root.Elab2ArcISA.extractProtocolInfo(protoDir) : null;
+      const datasetInfo = root.Elab2ArcISA.extractDatasetInfo ? root.Elab2ArcISA.extractDatasetInfo(dataDir) : null;
+      const isaRes = await generateAndReconcileExperimentIsa({
+        baseAssayPath,
+        gitRoot,
+        assayId,
+        useExistingStructure: false,
+        isStudy,
+        entryType,
+        res: { firstname: firstName, lastname: lastName, team_name: teamName, title },
+        email,
+        protocolInfo,
+        datasetInfo,
+        llmData: normalizedDraft,
+        prevSyncRecord,
+        investigation: null,
+        baseProgress: 60
+      });
+      ({ currIsaSnapshot, isaStatus, isaDiff, isaRelPath, isaBaselinePath } = isaRes);
+    }
+
+    const priorMsgs = Array.isArray(session.userMessages) ? session.userMessages : [];
+    const trimmedInstr = String(instruction || '').trim();
+    const lastPrior = priorMsgs[priorMsgs.length - 1];
+    const alreadyRecorded = Boolean(trimmedInstr && lastPrior && String(lastPrior.text || '').trim() === trimmedInstr);
+    const currentMsg = {
+      text: trimmedInstr,
+      quotes: Array.isArray(quotes) ? quotes : [],
+      phase: 'post_refine',
+      timestamp: new Date().toISOString()
+    };
+    const userInstructions = (alreadyRecorded || !trimmedInstr ? priorMsgs : [...priorMsgs, currentMsg]).slice(-20);
+
+    const { conversionMetadata, syncRecord } = await writeRefinedMetadataAndSync({
+      ctx, normalizedDraft, extractionRes, markdown, currIsaSnapshot, userInstructions, conversionStartTime, llmConfig
+    });
+
+    const diffHtml = root.Elab2ArcTables?.renderChangedEntryDiffHtml
+      ? root.Elab2ArcTables.renderChangedEntryDiffHtml({
+          mdStatus: 'unchanged', isaStatus, isaDiff, isaRelPath, isaBaselinePath, currIsaSnapshot,
+          jsonStatus, jsonDiff, jsonRelPath, jsonBaselinePath, currJson: normalizedDraft
+        })
+      : '';
+
+    const gitName = gitlabURL ? gitlabURL.replace(/\.git$/i, '') : '';
+    const specificFileUrl = (gitName && deps.buildRepoFileUrl)
+      ? deps.buildRepoFileUrl(gitName, getBranch(), jsonRelPath)
+      : (session.fileUrl || '');
+
+    await commitAndPushRefinedEntry({ ctx, specificFileUrl, syncRecord, instruction });
+
+    return { normalizedDraft, conversionMetadata, syncRecord, diffHtml, specificFileUrl };
+  }
+
+  async function refineConvertedEntry({ entryKey, instruction, quotes = [], formattedInstruction = '' } = {}) {
+    if (root._conversionRunning) {
+      deps.showWarningToast?.('Please wait until the active conversion finishes before refining.');
+      return { ok: false, reason: 'busy' };
+    }
+    const sessionStore = root.Elab2ArcAgentSessionStore;
+    const session = sessionStore?.getSession ? sessionStore.getSession(entryKey) : null;
+    if (!session) {
+      deps.showWarningToast?.('No saved conversion session found for this entry.');
+      return { ok: false, reason: 'session_not_found' };
+    }
+    const refText = String(
+      formattedInstruction ||
+      (sessionStore?.formatQuotedInstruction ? sessionStore.formatQuotedInstruction(instruction, quotes) : instruction) ||
+      ''
+    ).trim();
+    if (!refText) {
+      return { ok: false, reason: 'empty_instruction' };
+    }
+
+    const llmConfig = root.Elab2ArcStore?.getState?.()?.getLlmExecutionConfig
+      ? root.Elab2ArcStore.getState().getLlmExecutionConfig()
+      : { enabled: true, provider: 'dataplan', modelRequested: 'MiniMax-M3.1-Flash', aiMode: 'auto', aiFlags: {} };
+    if (!llmConfig.enabled) {
+      deps.showWarningToast?.('Enable AI / LLM in Step 3 before refining this conversion.');
+      return { ok: false, reason: 'llm_disabled' };
+    }
+
+    const ctx = resolveRefinementContext(session);
+    const abortCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    root._conversionRunning = true;
+    root._activeBatchAbortController = abortCtrl;
+    const conversionStartTime = Date.now();
+    setBatchRunningControls(true);
+    setStatusModalHeaderBadge('✨ Refining…', 'primary');
+    sessionStore?.upsertSession?.(entryKey, { status: 'running', updatedAt: Date.now() });
+
+    let agentUiCtrl = ensureAgentPanelController(true);
+    try {
+      const markdown = await ensureRefinementWorkspaceAndMarkdown(ctx, session);
+      const existingDraft = session.draft || await readExistingDraftFromArc({
+        fs: ctx.fs, git: ctx.git, gitRoot: ctx.gitRoot,
+        baseAssayPath: ctx.baseAssayPath, protocolFilename: ctx.protocolFilename, prevSyncRecord: ctx.prevSyncRecord
+      });
+      const learnedPreferences = sessionStore?.buildLearnedPreferencesPromptBlock?.() || '';
+      const dataDir = memfsPathJoin(ctx.baseAssayPath, ctx.isStudy ? 'resources' : 'dataset');
+
+      updateUnifiedProgress({ text: `✨ Refining <b>${escapeHtml(ctx.title)}</b> with user instruction…`, pct: 20 });
+
+      const extractionRes = await root.Elab2ArcEntryExtraction.runEntryExtraction({
+        llmConfig,
+        markdown: markdown || `Refine existing ARC extraction for ${ctx.title}.`,
+        assayId: ctx.assayId,
+        elabid: ctx.entryId,
+        entryType: ctx.entryType,
+        instance: ctx.instance,
+        protocolMetadata: {
+          protocolFilename: ctx.protocolFilename,
+          protocolPath: toRepoRelPathSafe(ctx.gitRoot, memfsPathJoin(ctx.baseAssayPath, 'protocols', ctx.protocolFilename)),
+          assayId: ctx.assayId
+        },
+        gitRoot: ctx.gitRoot,
+        datasetPath: dataDir,
+        baseProgress: 20,
+        existingDraft,
+        refinementInstruction: refText,
+        learnedPreferences,
+        bypassPreviewCache: true,
+        fs: ctx.fs,
+        edgeOcr: root.Elab2ArcEdgeOCR || null,
+        agent: root.Elab2ArcAgent || null,
+        llm: root.Elab2ArcLLM || null,
+        dmpBridge: root.Elab2ArcDmpBridge || null,
+        signal: abortCtrl ? abortCtrl.signal : null,
+        createAbortError: createUserAbortError,
+        onInfo: (msg, pct) => updateUnifiedProgress({ text: msg, pct }),
+        onToast: (msg, level) => deps.showToast?.(msg, level),
+        onAgentStart: ({ steering, onStopLlm }) => {
+          root._elab2arcActiveSteering = steering || null;
+          agentUiCtrl = ensureAgentPanelController(true);
+          agentUiCtrl?.attachRun?.({
+            steering,
+            onStopLlm,
+            sessionKey: entryKey,
+            title: ctx.title,
+            sourceType: ctx.sourceType,
+            entryType: ctx.entryType,
+            entryId: ctx.entryId,
+            protocolText: markdown
+          });
+        },
+        onAgentEnd: () => { root._elab2arcActiveSteering = null; },
+        onAgentEvent: (ev) => { agentUiCtrl?.handleEvent?.(ev); }
+      });
+
+      if (!extractionRes || !extractionRes.llmData) {
+        const failMsg = extractionRes?.failReason || 'Refinement returned no updated ISA draft.';
+        sessionStore?.upsertSession?.(entryKey, { status: 'failed', updatedAt: Date.now() });
+        setStatusModalHeaderBadge('⚠ Refine Failed', 'danger');
+        updateUnifiedProgress({ text: `⚠️ Refinement failed for <b>${escapeHtml(ctx.title)}</b>: ${escapeHtml(failMsg)}`, pct: 100 });
+        agentUiCtrl?.enterPostConversionMode?.(entryKey);
+        return { ok: false, reason: failMsg };
+      }
+
+      const persisted = await persistRefinedEntryFiles({
+        ctx, llmData: extractionRes.llmData, extractionRes, markdown, instruction, quotes, session, conversionStartTime, llmConfig
+      });
+
+      sessionStore?.upsertSession?.(entryKey, {
+        status: 'refined',
+        draft: persisted.normalizedDraft,
+        metadata: persisted.conversionMetadata,
+        diffHtml: persisted.diffHtml,
+        fileUrl: persisted.specificFileUrl || session.fileUrl || '',
+        updatedAt: Date.now()
+      });
+
+      if (persisted.diffHtml || persisted.specificFileUrl) {
+        agentUiCtrl?.recordEntryChanges?.({
+          sessionKey: entryKey,
+          title: ctx.title,
+          entryLabel: `${ctx.sourceType === 'kadi4mat' ? 'Kadi4Mat' : (ctx.sourceType === 'file' ? 'File' : (ctx.entryType === 'resource' ? 'Resource' : 'Experiment'))} #${ctx.entryId} (Refined)`,
+          fileUrl: persisted.specificFileUrl || '',
+          diffHtml: persisted.diffHtml
+        });
+      }
+
+      agentUiCtrl?.renderEntrySwitcher?.();
+      agentUiCtrl?.enterPostConversionMode?.(entryKey);
+      setStatusModalHeaderBadge('✓ Refined', 'success');
+      updateUnifiedProgress({
+        text: `✓ Refined and updated ARC for <b>${escapeHtml(ctx.title)}</b>`,
+        pct: 100,
+        links: persisted.specificFileUrl ? [{ label: '🔗 View ARC', url: persisted.specificFileUrl }] : null
+      });
+      deps.showSuccessToast?.(`✓ Refined "${ctx.title}" and updated ARC.`);
+      return {
+        ok: true,
+        entryKey,
+        draft: persisted.normalizedDraft,
+        metadata: persisted.conversionMetadata,
+        diffHtml: persisted.diffHtml,
+        fileUrl: persisted.specificFileUrl
+      };
+    } catch (err) {
+      const msg = err?.message || String(err);
+      sessionStore?.upsertSession?.(entryKey, { status: 'failed', updatedAt: Date.now() });
+      setStatusModalHeaderBadge('✗ Refine Error', 'danger');
+      updateUnifiedProgress({ text: `✗ Refinement error: ${escapeHtml(msg)}`, pct: 100 });
+      agentUiCtrl?.enterPostConversionMode?.(entryKey);
+      deps.showErrorToast?.(`Refinement failed: ${msg}`);
+      return { ok: false, reason: msg, error: err };
+    } finally {
+      root._conversionRunning = false;
+      root._activeBatchAbortController = null;
+      root._elab2arcActiveSteering = null;
+      setBatchRunningControls(false);
+    }
+  }
+
+  function makePipelineSessionKey({ sourceType, entryType, entryId }) {
+    if (root.Elab2ArcAgentSessionStore?.makeSessionKey) {
+      return root.Elab2ArcAgentSessionStore.makeSessionKey({ sourceType, entryType, entryId });
+    }
+    return `${sourceType || 'elabftw'}:${entryType || 'experiment'}:${String(entryId ?? '')}`;
+  }
+
+  function recordPipelineSession({
+    sessionKey, sourceType, entryType, entryId, title, assayId, status,
+    protocolText, draft, metadata, diffHtml, fileUrl, arcContext
+  }) {
+    if (!root.Elab2ArcAgentSessionStore?.upsertSession) return;
+    root.Elab2ArcAgentSessionStore.upsertSession(sessionKey, {
+      sourceType,
+      entryType,
+      entryId: String(entryId ?? ''),
+      title,
+      assayId,
+      status,
+      protocolText,
+      draft,
+      metadata,
+      diffHtml,
+      fileUrl,
+      arcContext,
+      updatedAt: Date.now()
+    });
+  }
+
+  async function enterPostConversionWorkspace({ fs, gitRoot, arcName }) {
+    if (root.Elab2ArcAgentSessionStore?.loadSessionsFromArcMemfs && fs && gitRoot) {
+      try {
+        await root.Elab2ArcAgentSessionStore.loadSessionsFromArcMemfs({ fs, gitRoot, arcName });
+      } catch (_) {}
+    }
+    const sessions = root.Elab2ArcAgentSessionStore?.listSessions?.() || [];
+    const panelCtrl = ensureAgentPanelController(sessions.length > 0);
+    panelCtrl?.renderEntrySwitcher?.();
+    panelCtrl?.enterPostConversionMode?.();
   }
 
   async function processExperiment(completedEntries, totalEntries, elabid, params, res, users, datahubURL, arcDir, instance, entryType, investigation = null) {
     const fs = getFs();
+    const git = getGit();
     const baseProgress = (completedEntries / totalEntries) * 90;
     deps.updateInfo?.(`Processing entry ${completedEntries + 1}/${totalEntries}: <b>${elabid}</b>`, baseProgress);
 
     const assayId = formatAssayId(res.title);
     const user = Array.isArray(users) ? users.find(e => e.fullname === res.fullname) : null;
     const email = user?.email || '';
+    const sessionKey = makePipelineSessionKey({ sourceType: 'elabftw', entryType, entryId: String(elabid) });
 
     const prep = await prepareExperimentProtocolAndFiles({
       totalEntries, elabid, params, res, datahubURL, arcDir, instance, entryType, assayId, baseProgress
@@ -951,7 +1776,9 @@ ${filesDesc}
     } = prep;
 
     const conversionStartTime = Date.now();
-    const llmConfig = root.Elab2ArcStore.getState().getLlmExecutionConfig();
+    const storeState = root.Elab2ArcStore.getState();
+    const llmConfig = storeState.getLlmExecutionConfig();
+    const isImproveMode = storeState.unchangedHandling === 'improve';
     const hasProtocolText = Boolean(markdown && markdown.trim());
 
     let llmData = null;
@@ -976,6 +1803,10 @@ ${filesDesc}
         const cachedPreviewMatch = extMod?.findPreviewCacheEntry
           ? extMod.findPreviewCacheEntry(root._previewLLMCache, { id: elabid, entryType, instance: entryInstance })
           : (root._previewLLMCache?.[elabid] ? { key: String(elabid), entry: root._previewLLMCache[elabid] } : null);
+        const existingDraft = isImproveMode
+          ? await readExistingDraftFromArc({ fs, git, gitRoot, baseAssayPath, protocolFilename, prevSyncRecord })
+          : null;
+        const learnedPreferences = root.Elab2ArcAgentSessionStore?.buildLearnedPreferencesPromptBlock?.() || '';
 
         extractionRes = await root.Elab2ArcEntryExtraction.runEntryExtraction({
           llmConfig, markdown, assayId, elabid, entryType,
@@ -983,6 +1814,9 @@ ${filesDesc}
           protocolMetadata: { protocolFilename, protocolPath: `${deps.toRepoRelPath(gitRoot, baseAssayPath)}/protocols/${protocolFilename}`, assayId },
           gitRoot, datasetPath: isaDataPath, baseProgress,
           cachedPreview: cachedPreviewMatch ? cachedPreviewMatch.entry : null,
+          existingDraft,
+          learnedPreferences,
+          bypassPreviewCache: Boolean(existingDraft),
           fs, edgeOcr: root.Elab2ArcEdgeOCR || null, agent: root.Elab2ArcAgent || null,
           llm: root.Elab2ArcLLM || null, dmpBridge: root.Elab2ArcDmpBridge || null,
           pendingLaunchDmp: root._pendingLaunchDmp || null,
@@ -998,7 +1832,16 @@ ${filesDesc}
           onAgentStart: ({ steering, onStopLlm }) => {
             root._elab2arcActiveSteering = steering || null;
             agentUiCtrl = ensureAgentPanelController(true);
-            if (agentUiCtrl) agentUiCtrl.attachRun({ steering, onStopLlm });
+            agentUiCtrl?.attachRun?.({
+              steering,
+              onStopLlm,
+              sessionKey,
+              title: res.title || assayId,
+              sourceType: 'elabftw',
+              entryType,
+              entryId: String(elabid),
+              protocolText: markdown
+            });
           },
           onAgentEnd: () => { root._elab2arcActiveSteering = null; },
           onAgentEvent: (ev) => { if (agentUiCtrl) agentUiCtrl.handleEvent(ev); }
@@ -1042,27 +1885,67 @@ ${filesDesc}
       recordBatchLlmFailure({ entryType, id: elabid, assayId, title: res.title || assayId, reason: `ISA generation error: ${isaError?.message || isaError}` });
     }
 
-    const { syncRecord, specificFileUrl } = await saveExperimentMetadataAndSyncRecord({
+    const { syncRecord, specificFileUrl, conversionMetadata } = await saveExperimentMetadataAndSyncRecord({
       elabid, res, users, params, entryType, isStudy, baseAssayPath, gitRoot, gitName,
       protocolFilename, llmConfig, llmData, hasProtocolText, lastAgentTrace, currIsaSnapshot, conversionStartTime,
       extractionRes, markdown, isaError: isaCaughtError
     });
 
-    if (root.Elab2ArcTables?.renderChangedEntryDiffHtml) {
-      const diffHtml = root.Elab2ArcTables.renderChangedEntryDiffHtml({
-        mdStatus, isaStatus, isaDiff, isaRelPath, isaBaselinePath, currIsaSnapshot,
-        jsonStatus, jsonDiff, jsonRelPath, jsonBaselinePath, currJson: llmData
+    const diffHtml = root.Elab2ArcTables?.renderChangedEntryDiffHtml
+      ? root.Elab2ArcTables.renderChangedEntryDiffHtml({
+          mdStatus, isaStatus, isaDiff, isaRelPath, isaBaselinePath, currIsaSnapshot,
+          jsonStatus, jsonDiff, jsonRelPath, jsonBaselinePath, currJson: llmData
+        })
+      : '';
+    if (diffHtml || specificFileUrl) {
+      const panelCtrl = ensureAgentPanelController(true);
+      panelCtrl?.recordEntryChanges?.({
+        sessionKey,
+        title: res.title || assayId,
+        entryLabel: `${entryType === 'resource' ? 'Resource' : 'Experiment'} #${elabid}`,
+        fileUrl: specificFileUrl || '',
+        diffHtml
       });
-      if (diffHtml || specificFileUrl) {
-        const panelCtrl = ensureAgentPanelController(true);
-        panelCtrl?.recordEntryChanges?.({
-          title: res.title || assayId,
-          entryLabel: `${entryType === 'resource' ? 'Resource' : 'Experiment'} #${elabid}`,
-          fileUrl: specificFileUrl || '',
-          diffHtml
-        });
-      }
     }
+
+    const sessionStatus = llmData
+      ? 'done'
+      : (extractionRes?.llmStoppedByUser ? 'stopped' : (llmConfig.enabled && hasProtocolText ? 'failed' : 'done'));
+    recordPipelineSession({
+      sessionKey,
+      sourceType: 'elabftw',
+      entryType,
+      entryId: String(elabid),
+      title: res.title || assayId,
+      assayId,
+      status: sessionStatus,
+      protocolText: markdown,
+      draft: llmData,
+      metadata: conversionMetadata,
+      diffHtml,
+      fileUrl: specificFileUrl || '',
+      arcContext: {
+        arcName: arcDir,
+        gitRoot,
+        gitlabURL: datahubURL,
+        baseAssayPath,
+        targetRelPath: toRepoRelPathSafe(gitRoot, baseAssayPath),
+        protocolFilename,
+        assayId,
+        isStudy,
+        sourceType: 'elabftw',
+        entryType,
+        entryId: String(elabid),
+        title: res.title || assayId,
+        instance: params.instance || instance || '',
+        author: res.fullname || '',
+        firstName: res.firstname || '',
+        lastName: res.lastname || '',
+        email,
+        teamName: res.team_name || '',
+        prevSyncRecord: syncRecord || prevSyncRecord || null
+      }
+    });
 
     finalizeExperimentDisplay(baseProgress, totalEntries, specificFileUrl);
     await deps.commitPush(
@@ -1274,6 +2157,7 @@ ${filesDesc}
 
     deps.setViewArcBtnState?.(true, finalFileUrl);
     recordBatchHistoryEntry({ statusHTML: deps.getStatusInfo ? deps.getStatusInfo() : '', entryCount: totalEntries, success: !hasLlmFailures, arcName });
+    await enterPostConversionWorkspace({ fs, gitRoot, arcName });
 
     setTimeout(() => {
       if (hasLlmFailures) {
@@ -1567,44 +2451,14 @@ ${filesDesc}
   }
 
   function resetMultiConvertUi(gitlabURL) {
-    deps.setStatusInfo?.('');
-    const detailedInfo = document.getElementById('detailedStatus');
-    if (detailedInfo) detailedInfo.innerHTML = '';
-    const panelCtrl = ensureAgentPanelController(false);
-    panelCtrl?.clearChanges?.();
-    panelCtrl?.reset?.();
-    document.getElementById('agentActivityAccordionItem')?.classList.add('d-none');
-    const metadataContent = document.getElementById('metadataContent');
-    if (metadataContent) {
-      metadataContent.innerHTML = '<p class="text-muted">No conversion metadata available yet. Metadata is saved after each conversion when LLM is enabled.</p>';
-    }
-    const pbarModal = document.getElementById('pbarModal');
-    if (pbarModal) {
-      pbarModal.style.width = '1%';
-      pbarModal.setAttribute('aria-valuenow', '1');
-      try { root.dispatchEvent(new CustomEvent('elab2arc:conversion-progress', { detail: { progress: 1 } })); } catch (_) {}
-    }
-    const pbarLabel = document.getElementById('pbarLabel');
-    if (pbarLabel) pbarLabel.innerHTML = 'Conversion Status';
-
-    hideLlmFailureUI();
-    deps.setConversionStartTime?.(Date.now());
-    const statusModalEl = document.getElementById('statusModal');
-    if (statusModalEl && root.bootstrap?.Modal) {
-      root.bootstrap.Modal.getOrCreateInstance(statusModalEl, { backdrop: true, keyboard: true }).show();
-    }
-    const currentTab = document.getElementById('current-tab');
-    if (currentTab && root.bootstrap?.Tab) {
-      root.bootstrap.Tab.getOrCreateInstance(currentTab).show();
-    }
-    root._lastConversionFileUrl = null;
-    deps.setViewArcBtnState?.(false, gitlabURL.replace(/\.git$/, ''));
+    openUnifiedStatusModal({ gitlabURL, title: 'Conversion Status', clearSessions: false });
   }
 
   async function multiConvertUnlocked(opts = null) {
     const validated = validateMultiConvertInputs();
     if (!validated) return;
     const { gitlabURL } = validated;
+    root._lastConversionSource = 'elabftw';
 
     resetMultiConvertUi(gitlabURL);
 
@@ -1754,7 +2608,18 @@ ${filesDesc}
     restartCurrentBatch,
     retryFailedLlmConversions,
     showLlmFailureUI,
-    hideLlmFailureUI
+    hideLlmFailureUI,
+    showConversionInterruptedUI,
+    hideConversionInterruptedUI,
+    setBatchRunningControls,
+    setStatusModalHeaderBadge,
+    recordBatchLlmFailure,
+    openUnifiedStatusModal,
+    updateUnifiedProgress,
+    finalizeUnifiedStatusModal,
+    ensureAgentPanelController,
+    readExistingDraftFromArc,
+    refineConvertedEntry
   };
 
   root.Elab2ArcConversionPipeline = api;

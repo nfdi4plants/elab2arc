@@ -24,7 +24,7 @@ video {
   <link href="./css/MEMfsGUI0929.css?v=20261210a" rel="stylesheet" />
   <link href="./css/elabGUI1305.css?v=20261210a" rel="stylesheet" />
   <link href="./css/redesign-20261207.css?v=20261209r" rel="stylesheet" />
-  <link href="./css/custom0929.css?v=20261210a" rel="stylesheet" />
+  <link href="./css/custom0929.css?v=20261210e" rel="stylesheet" />
 
   <!-- Diff2html for version comparison -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/diff2html/bundles/css/diff2html.min.css" />
@@ -397,7 +397,11 @@ video {
               <button type="button" class="btn btn-primary btn-sm" id="extConvertBtn" disabled>
                 Convert Selected File Entries to ARC
               </button>
-              <span class="small text-muted">Select your target ARC in the <a href="#arc" onclick="event.preventDefault(); showTab('arcTab');">ARCs tab</a> first.</span>
+              <button type="button" class="btn btn-outline-primary btn-sm" id="extContinueToArcBtn" disabled
+                onclick="window.Elab2ArcRedesign && window.Elab2ArcRedesign.continueAltSourceToArcTab ? window.Elab2ArcRedesign.continueAltSourceToArcTab('file') : showTab('arcTab');">
+                Continue to ARCs tab &rarr;
+              </button>
+              <span class="small text-muted">Selected file entries automatically load into the <a href="#arc" onclick="event.preventDefault(); showTab('arcTab');">ARCs tab</a> and convert with the same Agent Workspace status modal.</span>
             </div>
 
             <details class="mt-3">
@@ -476,9 +480,16 @@ video {
               </table>
             </div>
 
-            <button type="button" class="btn btn-primary btn-sm mt-3" id="kadiConvertBtn" disabled>
-              Convert Selected Kadi4Mat Records
-            </button>
+            <div class="d-flex flex-wrap align-items-center gap-2 mt-3">
+              <button type="button" class="btn btn-primary btn-sm" id="kadiConvertBtn" disabled>
+                Convert Selected Kadi4Mat Records
+              </button>
+              <button type="button" class="btn btn-outline-primary btn-sm" id="kadiContinueToArcBtn" disabled
+                onclick="window.Elab2ArcRedesign && window.Elab2ArcRedesign.continueAltSourceToArcTab ? window.Elab2ArcRedesign.continueAltSourceToArcTab('kadi4mat') : showTab('arcTab');">
+                Continue to ARCs tab &rarr;
+              </button>
+              <span class="small text-muted">Selected records automatically load into the <a href="#arc" onclick="event.preventDefault(); showTab('arcTab');">ARCs tab</a> and convert with the same Agent Workspace status modal.</span>
+            </div>
           </div>
         </div>
       </div>
@@ -1286,13 +1297,19 @@ video {
               <div class="form-check">
                 <input class="form-check-input" type="radio" name="unchangedHandling" id="skipUnchangedRadio" value="skip" checked>
                 <label class="form-check-label small" for="skipUnchangedRadio" id="skipUnchangedLabel">
-                  Skip the 0 unchanged entries (recommended)
+                  No convert — skip the 0 unchanged entries (recommended)
                 </label>
               </div>
               <div class="form-check">
                 <input class="form-check-input" type="radio" name="unchangedHandling" id="reconvertAllRadio" value="all">
                 <label class="form-check-label small" for="reconvertAllRadio" id="reconvertAllLabel">
-                  Convert all 0 again
+                  Renew conversion — convert all 0 from scratch
+                </label>
+              </div>
+              <div class="form-check">
+                <input class="form-check-input" type="radio" name="unchangedHandling" id="improveLastRadio" value="improve">
+                <label class="form-check-label small" for="improveLastRadio" id="improveLastLabel">
+                  Improve last conversion — refine existing ARC draft &amp; tables instead of restarting
                 </label>
               </div>
             </div>
@@ -1323,7 +1340,8 @@ video {
         </div>
         <div class="card-body">
           <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
-            <button type="button" class="btn btn-primary" id="startConversionBtn" onclick="multiConvert()" disabled>
+            <button type="button" class="btn btn-primary" id="startConversionBtn"
+              onclick="window.Elab2ArcRedesign && window.Elab2ArcRedesign.startUnifiedConversion ? window.Elab2ArcRedesign.startUnifiedConversion() : multiConvert()" disabled>
               Start Conversion
             </button>
             <button type="button" class="btn btn-danger d-none" id="stopConversionBtn"
@@ -2095,14 +2113,34 @@ video {
                     </h2>
                     <div id="agentActivityCollapse" class="accordion-collapse collapse show" aria-labelledby="agentActivityHeading">
                       <div class="accordion-body bg-light p-2" id="agentActivityPanel">
+                        <div class="agent-entry-switcher-wrap d-none mb-2" id="agentEntrySwitcherWrap">
+                          <div class="small text-muted fw-semibold mb-1">Converted entries (click to switch &amp; refine):</div>
+                          <div class="agent-entry-switcher d-flex flex-wrap gap-1" id="agentEntrySwitcher" role="tablist" aria-label="Converted entries"></div>
+                        </div>
                         <div class="d-flex flex-wrap justify-content-between align-items-center gap-1 mb-2 px-1">
                           <small class="fw-semibold text-truncate" id="agentRunTitle">Waiting for agent run…</small>
-                          <small class="text-muted d-none d-sm-inline">Enter = queue · Ctrl/Cmd+Enter = pause/redirect · Stop LLM = skip to ARC</small>
+                          <small class="text-muted d-none d-sm-inline" id="agentWorkspaceHint">Click table cells/rows or quote stream to reference · Enter = send/refine</small>
                         </div>
                         <div id="agentTimelineFeed" class="mb-2" style="max-height: 190px; overflow-y: auto;"></div>
                         <details class="mb-2" id="agentLiveStreamDetails" open>
-                          <summary class="small text-muted" style="cursor: pointer;">Live model thinking / token stream</summary>
+                          <summary class="small text-muted d-flex flex-wrap align-items-center justify-content-between gap-2" style="cursor: pointer;">
+                            <span>Live model thinking / token stream</span>
+                            <button type="button" class="btn btn-outline-secondary btn-xs agent-quote-trigger py-0 px-2" id="agentQuoteStreamBtn"
+                              title="Select text in the stream below or click to quote an excerpt in your prompt">
+                              💬 Quote stream
+                            </button>
+                          </summary>
                           <pre id="agentLiveStreamPre" class="mt-1 mb-0 p-2 border rounded bg-white" style="max-height: 130px; overflow-y: auto; font-size: 11px; white-space: pre-wrap;"></pre>
+                        </details>
+                        <details class="mb-2 d-none" id="agentPromptPreviewDetails">
+                          <summary class="small text-muted d-flex flex-wrap align-items-center justify-content-between gap-2" style="cursor: pointer;">
+                            <span>Source protocol / prompt excerpt</span>
+                            <button type="button" class="btn btn-outline-secondary btn-xs agent-quote-trigger py-0 px-2" id="agentQuotePromptBtn"
+                              title="Select text in the protocol below or click to quote it in your instruction">
+                              💬 Quote prompt
+                            </button>
+                          </summary>
+                          <pre id="agentPromptPreviewPre" class="mt-1 mb-0 p-2 border rounded bg-white" style="max-height: 120px; overflow-y: auto; font-size: 11px; white-space: pre-wrap;"></pre>
                         </details>
                         <div id="agentDraftTablesContainer"></div>
                         <details class="mt-2 d-none" id="agentChangesDetails">
@@ -2112,13 +2150,14 @@ video {
                           </summary>
                           <div id="agentChangesContainer" class="mt-2" style="max-height: 220px; overflow-y: auto;"></div>
                         </details>
+                        <div class="agent-quote-chips d-none mt-2" id="agentQuoteChips" aria-label="Quoted references"></div>
                         <div class="agent-steer-bar mt-2">
                           <input type="text" class="form-control form-control-sm agent-steer-input" id="agentSteerInput" disabled
                             placeholder="Add instructions or corrections (e.g. 'Split Washing into 2 steps, keep CCCP as a Factor')...">
                           <div class="agent-steer-actions">
                             <button class="btn btn-outline-primary btn-sm" type="button" id="agentSteerQueueBtn" disabled
                               data-bs-toggle="tooltip" data-bs-placement="top" data-bs-trigger="hover focus"
-                              title="Queue your instruction to be applied on the next LLM turn without pausing">
+                              title="Queue your instruction to be applied on the next LLM turn without pausing (or refine & update ARC after completion)">
                               Send
                             </button>
                             <button class="btn btn-warning btn-sm" type="button" id="agentSteerInterruptBtn" disabled
@@ -2133,6 +2172,16 @@ video {
                             </button>
                           </div>
                         </div>
+                        <details class="mt-2 d-none" id="agentLearnedMemoryDetails">
+                          <summary class="small text-muted d-flex flex-wrap align-items-center justify-content-between gap-2" style="cursor: pointer;">
+                            <span>🧠 Learned user instructions <span class="badge bg-info-subtle text-info-emphasis border" id="agentLearnedCountBadge">0</span></span>
+                            <button type="button" class="btn btn-outline-danger btn-xs py-0 px-2" id="agentClearLearnedBtn"
+                              title="Clear all saved user feedback instructions">
+                              Clear all
+                            </button>
+                          </summary>
+                          <div id="agentLearnedList" class="agent-learned-list mt-1"></div>
+                        </details>
                       </div>
                     </div>
                   </div>
@@ -2486,68 +2535,70 @@ video {
   </script>
 
   <!-- Unified Zustand vanilla store (offline-safe, zero CDN race) -->
-  <script src="./js/vendor/zustand-vanilla.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/conversion-settings-store.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/vendor/zustand-vanilla.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/conversion-settings-store.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
   <!-- Cloud LLM consent facade backed by window.Elab2ArcStore -->
-  <script src="./js/modules/llm-consent-store.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/llm-consent-store.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <!-- Multi-entry agent session store & persistent learned user feedback memory -->
+  <script src="./js/modules/agent-session-store.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
 
   <!-- Application code (order matters - load after DOM and libraries) -->
-  <script src="./js/MEMfsGUI1006.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/MEMfsGUI1006.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
 
   <!-- Diff libraries for canonical JSON metadata & ISA table comparison -->
   <script src="./js/vendor/daff.min.js?v=1.4.2"></script>
   <script src="./js/vendor/microdiff.js?v=1.6.0"></script>
 
   <!-- Load modular components before core -->
-  <script src="./js/modules/conversion-metadata.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/sync-state-20261130.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/conversion-metadata.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/sync-state-20261130.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
   <!-- Pushes to the DataHUB without ever forcing: a rejected push is merged and retried -->
-  <script src="./js/modules/git-safe-push-20261130.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/isa-generation-20260422-1145.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/isa-enrichment-20260504.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/llm-service20260504.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/extra-fields-handler.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/git-lfs-service.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/arc-skeleton-service.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/readme-generator20260504.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/git-safe-push-20261130.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/isa-generation-20260422-1145.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/isa-enrichment-20260504.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/llm-service20260504.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/extra-fields-handler.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/git-lfs-service.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/arc-skeleton-service.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/readme-generator20260504.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
 
   <!-- Multi-ELN & alternative input plugins (Kadi4Mat API, .eln RO-Crate, vault/file upload) -->
-  <script src="./js/modules/eln-adapter-20261201.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/arc-agent-20261202.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/agent-ui.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/dataplan-dmp-bridge.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/fair-evaluator.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/edge-ocr-20261202.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/alt-input-parsers-20260730.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/alt-input-convert-20260730.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/eln-adapter-20261201.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/arc-agent-20261202.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/agent-ui.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/dataplan-dmp-bridge.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/fair-evaluator.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/edge-ocr-20261202.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/alt-input-parsers-20260730.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/alt-input-convert-20260730.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
 
   <!-- Selection store, eLabFTW client, app state & table rendering modules -->
-  <script src="./js/modules/selection-store.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/elabftw-client.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/app-state.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/ui-tables.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/llm-graph-visualizer.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/side-by-side-workbench.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/ui-redesign-controller.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/selection-store.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/elabftw-client.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/app-state.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/ui-tables.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/llm-graph-visualizer.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/side-by-side-workbench.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/ui-redesign-controller.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
 
   <!-- Main application core -->
-  <script src="./js/modules/arc-workspace-manager.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/git-datahub-service.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/git-commit-push-service.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/arc-sync-runner.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/conversion-batch-runner.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/arc-fs-export-service.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/entry-extraction-runner.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/http-proxy-service.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/prompt-editor-service.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/dmp-fair-ui.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/readme-ui-controller.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/metadata-history-ui.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/llm-settings-ui.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/experiment-preview-ui.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/datahub-projects-ui.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/conversion-pipeline.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/elab2arc-core20260504.js?v=20261210d" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/arc-workspace-manager.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/git-datahub-service.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/git-commit-push-service.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/arc-sync-runner.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/conversion-batch-runner.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/arc-fs-export-service.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/entry-extraction-runner.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/http-proxy-service.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/prompt-editor-service.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/dmp-fair-ui.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/readme-ui-controller.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/metadata-history-ui.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/llm-settings-ui.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/experiment-preview-ui.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/datahub-projects-ui.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/conversion-pipeline.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/elab2arc-core20260504.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
 
   <!-- vis-network for LLM process graph visualization (pinned version + SRI) -->
   <script src="https://unpkg.com/vis-network@10.1.6/standalone/umd/vis-network.min.js" integrity="sha384-EJkqVnPh2r+2Z4iaaRebKjAckBtIWGv8YLDuCjShRmrYXK4iVhY4S/7Bl+zMQPGB" crossorigin="anonymous"></script>

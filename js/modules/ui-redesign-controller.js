@@ -118,12 +118,62 @@
     return '';
   }
 
+  function getEffectiveSelection() {
+    const store = getUnifiedStore();
+    if (store && typeof store.getState().getEffectiveSelection === 'function') {
+      return store.getState().getEffectiveSelection();
+    }
+    const { experiments, resources } = getSelectedIds();
+    const total = experiments.length + resources.length;
+    return {
+      source: 'elabftw',
+      label: 'eLabFTW',
+      items: [
+        ...experiments.map(id => ({ id, title: `#${id}`, type: 'experiment' })),
+        ...resources.map(id => ({ id, title: `#${id}`, type: 'resource' }))
+      ],
+      total,
+      experiments,
+      resources
+    };
+  }
+
+  function startUnifiedConversion() {
+    const effective = getEffectiveSelection();
+    if (effective.source === 'file') {
+      if (typeof window !== 'undefined' && window.Elab2ArcAltInputConvert && typeof window.Elab2ArcAltInputConvert.runConversion === 'function') {
+        return window.Elab2ArcAltInputConvert.runConversion();
+      }
+    }
+    if (effective.source === 'kadi4mat') {
+      if (typeof window !== 'undefined' && window.Elab2ArcAltInputConvert && typeof window.Elab2ArcAltInputConvert.convertSelectedKadiRecords === 'function') {
+        return window.Elab2ArcAltInputConvert.convertSelectedKadiRecords();
+      }
+    }
+    if (typeof window !== 'undefined' && typeof window.multiConvert === 'function') {
+      return window.multiConvert();
+    }
+    return null;
+  }
+
+  function continueAltSourceToArcTab(source) {
+    const mapped = (source === 'kadi4mat' || source === 'other-eln') ? 'other-eln' : 'file';
+    setActiveSource(mapped);
+    if (typeof window !== 'undefined' && typeof window.showTab === 'function') {
+      window.showTab('arcTab');
+    } else {
+      updateSelectionUI();
+      updateArcSelectionUI();
+    }
+  }
+
   // =========================================================================
   // E1: Source Cards Switching
   // =========================================================================
   function setActiveSource(source) {
     const valid = ['elabftw', 'file', 'other-eln'];
-    const next = valid.includes(source) ? source : 'elabftw';
+    const normalized = source === 'kadi4mat' ? 'other-eln' : source;
+    const next = valid.includes(normalized) ? normalized : 'elabftw';
     state.activeSource = next;
 
     const map = {
@@ -158,6 +208,14 @@
     const stickyBar = document.getElementById('elabStickySelectionBar');
     if (stickyBar) {
       stickyBar.classList.toggle('d-none', next !== 'elabftw');
+    }
+
+    const store = getUnifiedStore();
+    if (store && !_renderingFromStore && typeof store.getState().setActiveSource === 'function') {
+      store.getState().setActiveSource(next);
+    }
+    if (!_renderingFromStore) {
+      updateSelectionUI();
     }
   }
 
@@ -345,6 +403,65 @@
   // =========================================================================
   // E4 & E5: Drop Zone & File Import Entry Preview
   // =========================================================================
+  function syncFilePreviewSelectionToStore(pushToAltConvert = false) {
+    const tbody = document.getElementById('filePreviewEntriesTable');
+    const convertBtn = document.getElementById('extConvertBtn');
+    const continueBtn = document.getElementById('extContinueToArcBtn');
+    const entries = (state.filePreviewData && Array.isArray(state.filePreviewData.entries))
+      ? state.filePreviewData.entries
+      : [];
+
+    const selectedItems = [];
+    const checks = tbody ? Array.from(tbody.querySelectorAll('.file-preview-entry-check')) : [];
+    if (checks.length > 0) {
+      const byId = new Map(entries.map((entry, idx) => [
+        String(entry.id != null ? entry.id : `entry-${idx + 1}`),
+        entry
+      ]));
+      checks.forEach((cb) => {
+        const entryId = String(cb.dataset.entryId || '');
+        const entry = byId.get(entryId);
+        if (entry) entry.selected = Boolean(cb.checked);
+        if (pushToAltConvert && window.Elab2ArcAltInputConvert && typeof window.Elab2ArcAltInputConvert.setEntrySelected === 'function') {
+          window.Elab2ArcAltInputConvert.setEntrySelected(entryId, Boolean(cb.checked));
+        }
+        if (cb.checked) {
+          selectedItems.push({
+            id: entryId,
+            title: String((entry && entry.title) || entryId),
+            type: String((entry && entry.type) || 'entry')
+          });
+        }
+      });
+    } else {
+      entries.forEach((entry, idx) => {
+        if (entry && entry.selected !== false) {
+          const entryId = String(entry.id != null ? entry.id : `entry-${idx + 1}`);
+          selectedItems.push({
+            id: entryId,
+            title: String(entry.title || entryId),
+            type: String(entry.type || 'entry')
+          });
+        }
+      });
+    }
+
+    if (convertBtn) convertBtn.disabled = selectedItems.length === 0;
+    if (continueBtn) continueBtn.disabled = selectedItems.length === 0;
+
+    const store = getUnifiedStore();
+    if (store && typeof store.getState().setAltSelection === 'function') {
+      store.getState().setAltSelection({
+        source: 'file',
+        label: (state.filePreviewData && (state.filePreviewData.fileName || state.filePreviewData.format)) || 'File Import',
+        items: selectedItems
+      });
+    }
+    if (!_renderingFromStore) {
+      updateSelectionUI();
+    }
+  }
+
   function renderFilePreview(previewData) {
     state.filePreviewData = previewData || null;
     const panel = document.getElementById('filePreviewPanel');
@@ -352,10 +469,18 @@
     const warningsEl = document.getElementById('filePreviewWarnings');
     const tbody = document.getElementById('filePreviewEntriesTable');
     const convertBtn = document.getElementById('extConvertBtn');
+    const continueBtn = document.getElementById('extContinueToArcBtn');
     if (!panel || !tbody) return;
 
     if (!previewData || !Array.isArray(previewData.entries) || previewData.entries.length === 0) {
       panel.classList.add('d-none');
+      if (convertBtn) convertBtn.disabled = true;
+      if (continueBtn) continueBtn.disabled = true;
+      const store = getUnifiedStore();
+      if (store && typeof store.getState().clearAltSelection === 'function') {
+        store.getState().clearAltSelection('file');
+      }
+      if (!_renderingFromStore) updateSelectionUI();
       return;
     }
 
@@ -394,10 +519,13 @@
       `;
     }).join('');
 
-    if (convertBtn) {
-      const selectedCount = tbody.querySelectorAll('.file-preview-entry-check:checked').length;
-      convertBtn.disabled = selectedCount === 0;
+    const selectAllEl = document.getElementById('filePreviewSelectAll');
+    if (selectAllEl) {
+      const checks = Array.from(tbody.querySelectorAll('.file-preview-entry-check'));
+      selectAllEl.checked = checks.length > 0 && checks.every(c => c.checked);
     }
+
+    syncFilePreviewSelectionToStore(false);
   }
 
   async function handleFileForPreview(file) {
@@ -506,12 +634,27 @@
 
     syncSelectAllShownCheckbox();
 
-    // A1: Step 1 summary line in ARC tab
+    // A1: Step 1 summary line in ARC tab (unified across eLabFTW, .eln/File, and Kadi4Mat)
+    const effective = getEffectiveSelection();
     const summaryEl = document.getElementById('arcSelectedEntriesSummary');
     if (summaryEl) {
-      if (total === 0) {
+      if (effective.source === 'file' && effective.total > 0) {
+        const titles = effective.items.map(it => it.title || it.id);
+        const previewTitles = titles.slice(0, 4).join(', ');
+        const overflow = titles.length > 4 ? ` (+${titles.length - 4} more)` : '';
+        const unit = effective.total === 1 ? 'entry' : 'entries';
+        summaryEl.className = 'mb-0 small text-body';
+        summaryEl.innerHTML = `📄 <strong>.eln / File Import — ${effective.total} ${unit}:</strong> ${esc(previewTitles)}${esc(overflow)} <a href="#file" class="ms-1 small" onclick="event.preventDefault(); if (typeof showTab === 'function') showTab('elabftwTab'); if (window.Elab2ArcRedesign) window.Elab2ArcRedesign.setActiveSource('file');">Change file selection</a>`;
+      } else if (effective.source === 'kadi4mat' && effective.total > 0) {
+        const titles = effective.items.map(it => it.title || it.id);
+        const previewTitles = titles.slice(0, 4).join(', ');
+        const overflow = titles.length > 4 ? ` (+${titles.length - 4} more)` : '';
+        const unit = effective.total === 1 ? 'record' : 'records';
+        summaryEl.className = 'mb-0 small text-body';
+        summaryEl.innerHTML = `🔗 <strong>Kadi4Mat — ${effective.total} ${unit}:</strong> ${esc(previewTitles)}${esc(overflow)} <a href="#kadi4mat" class="ms-1 small" onclick="event.preventDefault(); if (typeof showTab === 'function') showTab('elabftwTab'); if (window.Elab2ArcRedesign) window.Elab2ArcRedesign.setActiveSource('other-eln');">Change Kadi4Mat selection</a>`;
+      } else if (total === 0) {
         summaryEl.className = 'mb-0 text-muted small';
-        summaryEl.innerHTML = 'No entries selected yet. Choose entries in the <a href="#elabftw" onclick="event.preventDefault(); showTab(\'elabftwTab\');">eLabFTW tab</a>.';
+        summaryEl.innerHTML = 'No entries selected yet. Choose entries in the <a href="#elabftw" onclick="event.preventDefault(); showTab(\'elabftwTab\');">eLabFTW / File / Kadi4Mat tab</a>.';
       } else {
         const parts = [];
         if (experiments.length) parts.push(`${experiments.length} ${experiments.length === 1 ? 'experiment' : 'experiments'}`);
@@ -527,6 +670,15 @@
         summaryEl.className = 'mb-0 small text-body';
         summaryEl.innerHTML = `<strong>${esc(parts.join(', '))}:</strong> ${esc(previewTitles)}${esc(overflow)}`;
       }
+    }
+
+    if (store) {
+      const altSel = store.getState().altSelection || { source: null, items: [] };
+      const altCount = Array.isArray(altSel.items) ? altSel.items.length : 0;
+      const extCont = document.getElementById('extContinueToArcBtn');
+      const kadiCont = document.getElementById('kadiContinueToArcBtn');
+      if (extCont && altSel.source === 'file') extCont.disabled = altCount === 0;
+      if (kadiCont && altSel.source === 'kadi4mat') kadiCont.disabled = altCount === 0;
     }
 
     updateAlreadyConvertedUI();
@@ -1068,8 +1220,10 @@
     const radioGroup = document.getElementById('alreadyConvertedRadioGroup');
     const skipRadio = document.getElementById('skipUnchangedRadio');
     const reconvertRadio = document.getElementById('reconvertAllRadio');
+    const improveRadio = document.getElementById('improveLastRadio');
     const skipLabel = document.getElementById('skipUnchangedLabel');
     const allLabel = document.getElementById('reconvertAllLabel');
+    const improveLabel = document.getElementById('improveLastLabel');
     const incSwitch = document.getElementById('incrementalSyncSwitch');
 
     if (store) {
@@ -1077,17 +1231,23 @@
       state.unchangedCount = summary.unchangedCount;
       state.syncCheckedForArc = summary.arcName;
 
-      // Always keep radio inputs and legacy hidden #incrementalSyncSwitch 100% locked to the store
-      const useSkip = summary.unchangedHandling === 'skip';
+      // Always keep all 3 radio inputs and legacy hidden #incrementalSyncSwitch 100% locked to the store
+      const handling = summary.unchangedHandling || 'skip';
+      const useSkip = handling === 'skip';
       if (skipRadio) skipRadio.checked = useSkip;
-      if (reconvertRadio) reconvertRadio.checked = !useSkip;
+      if (reconvertRadio) reconvertRadio.checked = handling === 'all';
+      if (improveRadio) improveRadio.checked = handling === 'improve';
       if (incSwitch) incSwitch.checked = useSkip;
 
       if (!statusText || !radioGroup) return;
 
+      const isAltSource = summary.effectiveSource === 'file' || summary.effectiveSource === 'kadi4mat';
       if (checkStateEl) {
         if (!summary.hasArc || summary.totalSelected === 0) {
           checkStateEl.innerHTML = '';
+        } else if (isAltSource) {
+          const srcTag = summary.effectiveSource === 'kadi4mat' ? 'Kadi4Mat' : '.eln / File';
+          checkStateEl.innerHTML = `<span class="badge bg-info-subtle text-info-emphasis border fw-normal">${esc(srcTag)}</span>`;
         } else if (summary.cacheStatus === 'checking') {
           checkStateEl.innerHTML = '<span class="spinner-border spinner-border-sm text-primary me-1" role="status" aria-hidden="true"></span><span>Checking…</span>';
         } else if (summary.cacheStatus === 'checked' && summary.uncheckedCount === 0) {
@@ -1106,24 +1266,30 @@
 
       radioGroup.classList.toggle('d-none', !summary.showRadio);
 
+      const count = summary.totalSelected;
+      const entryWord = count === 1 ? 'entry' : 'entries';
       if (skipLabel) {
-        if (summary.cacheStatus === 'checked' && summary.uncheckedCount === 0) {
+        if (!isAltSource && summary.cacheStatus === 'checked' && summary.uncheckedCount === 0) {
           if (summary.unchangedCount > 0) {
-            skipLabel.textContent = `Skip the ${summary.unchangedCount} unchanged ${summary.unchangedCount === 1 ? 'entry' : 'entries'} (${summary.willConvertCount} will convert)`;
+            skipLabel.textContent = `No convert — skip the ${summary.unchangedCount} unchanged ${summary.unchangedCount === 1 ? 'entry' : 'entries'} (${summary.willConvertCount} will convert)`;
           } else if (summary.modelChangedCount > 0) {
-            skipLabel.textContent = `Skip unchanged (0 unchanged — all ${summary.modelChangedCount} will re-run with ${summary.activeModel})`;
+            skipLabel.textContent = `No convert — skip unchanged (0 unchanged — all ${summary.modelChangedCount} will re-run with ${summary.activeModel})`;
           } else if (summary.llmRequestedCount > 0) {
-            skipLabel.textContent = `Skip unchanged (0 unchanged — all ${summary.llmRequestedCount} will run with AI)`;
+            skipLabel.textContent = `No convert — skip unchanged (0 unchanged — all ${summary.llmRequestedCount} will run with AI)`;
           } else {
-            skipLabel.textContent = `Skip unchanged entries (0 unchanged — all ${summary.willConvertCount} will convert)`;
+            skipLabel.textContent = `No convert — skip unchanged entries (0 unchanged — all ${summary.willConvertCount} will convert)`;
           }
         } else {
-          skipLabel.textContent = 'Skip entries already up to date in this ARC (recommended)';
+          skipLabel.textContent = 'No convert — skip entries already up to date in this ARC (recommended)';
         }
       }
       if (allLabel) {
-        const count = summary.totalSelected;
-        allLabel.textContent = `Convert & overwrite all ${count} ${count === 1 ? 'entry' : 'entries'} again`;
+        allLabel.textContent = `Renew conversion — convert & overwrite all ${count} ${entryWord} from scratch`;
+      }
+      if (improveLabel) {
+        improveLabel.textContent = (!isAltSource && summary.alreadyInArcCount > 0)
+          ? `Improve last conversion — refine existing ARC draft & tables (${summary.alreadyInArcCount} in ARC, ${count} total) instead of restarting`
+          : `Improve last conversion — refine existing ARC draft & tables for ${count} ${entryWord} instead of restarting`;
       }
       return;
     }
@@ -1149,8 +1315,9 @@
       const n = state.unchangedCount;
       statusText.textContent = `${n} of the selected ${total === 1 ? 'entry is' : 'entries are'} already in this ARC and unchanged since the last conversion:`;
       radioGroup.classList.remove('d-none');
-      if (skipLabel) skipLabel.textContent = `Skip the ${n} unchanged ${n === 1 ? 'entry' : 'entries'} (recommended)`;
-      if (allLabel) allLabel.textContent = `Convert all ${Math.max(total, n)} again`;
+      if (skipLabel) skipLabel.textContent = `No convert — skip the ${n} unchanged ${n === 1 ? 'entry' : 'entries'} (recommended)`;
+      if (allLabel) allLabel.textContent = `Renew conversion — convert all ${Math.max(total, n)} from scratch`;
+      if (improveLabel) improveLabel.textContent = `Improve last conversion — refine existing ARC draft & tables instead of restarting`;
       if (incSwitch) {
         incSwitch.checked = skipRadio ? skipRadio.checked : true;
       }
@@ -1168,49 +1335,80 @@
     const reasonEl = document.getElementById('startConversionReason');
     if (!startBtn || !reasonEl) return;
 
-    const { experiments, resources } = getSelectedIds();
-    const total = experiments.length + resources.length;
-    const hasEntries = total > 0;
+    const effective = getEffectiveSelection();
+    const hasEntries = effective.total > 0;
     const hasArc = hasValidSelectedArc();
 
     if (!hasEntries && !hasArc) {
       startBtn.disabled = true;
       reasonEl.textContent = 'Select entries and choose a target ARC first.';
       reasonEl.className = 'small text-muted';
-    } else if (!hasEntries) {
+      return;
+    }
+    if (!hasEntries) {
       startBtn.disabled = true;
       reasonEl.textContent = 'Select entries first.';
       reasonEl.className = 'small text-muted';
-    } else if (!hasArc) {
+      return;
+    }
+    if (!hasArc) {
       startBtn.disabled = true;
       reasonEl.textContent = 'Choose a target ARC first.';
       reasonEl.className = 'small text-muted';
-    } else {
-      startBtn.disabled = false;
-      const store = getUnifiedStore();
-      if (store) {
-        const summary = store.getState().getSelectedSyncSummary({ editedBodies: window.elabEditedBodies });
-        if (summary.cacheStatus === 'checked' && summary.uncheckedCount === 0) {
-          if (summary.willConvertCount === 0 && summary.willSkipCount > 0) {
-            reasonEl.textContent = `All ${summary.willSkipCount} selected ${summary.willSkipCount === 1 ? 'entry is' : 'entries are'} already up to date — choose "Convert & overwrite all ${summary.totalSelected}" above to run again.`;
-            reasonEl.className = 'small text-warning-emphasis';
-            return;
-          }
-          const modelNote = summary.llmEnabled ? ` with ${summary.activeModel}` : ' (no AI)';
-          const skipNote = summary.willSkipCount > 0 ? `; ${summary.willSkipCount} unchanged skipped` : '';
-          reasonEl.textContent = `Ready: ${summary.willConvertCount} ${summary.willConvertCount === 1 ? 'entry' : 'entries'} will convert${modelNote}${skipNote}.`;
-          reasonEl.className = 'small text-success';
-          return;
-        }
-        if (summary.unchangedHandling === 'all') {
-          reasonEl.textContent = `Ready to convert & overwrite all ${summary.totalSelected} selected ${summary.totalSelected === 1 ? 'entry' : 'entries'} into ${summary.arcName || 'the selected ARC'}.`;
-          reasonEl.className = 'small text-success';
-          return;
-        }
-      }
+      return;
+    }
+
+    startBtn.disabled = false;
+    const store = getUnifiedStore();
+    if (!store) {
       reasonEl.textContent = 'Ready to convert into the selected ARC.';
       reasonEl.className = 'small text-success';
+      return;
     }
+
+    const summary = store.getState().getSelectedSyncSummary({ editedBodies: window.elabEditedBodies });
+    const arcLabel = summary.arcName || getSelectedArcName() || 'the selected ARC';
+    const modelNote = summary.llmEnabled ? ` with ${summary.activeModel}` : ' (no AI)';
+
+    if (effective.source === 'file' || effective.source === 'kadi4mat') {
+      const srcLabel = effective.source === 'kadi4mat' ? 'Kadi4Mat' : '.eln / File';
+      const unit = effective.source === 'kadi4mat'
+        ? (effective.total === 1 ? 'record' : 'records')
+        : (effective.total === 1 ? 'entry' : 'entries');
+      if (summary.unchangedHandling === 'improve') {
+        reasonEl.textContent = `Ready: improve last conversion for ${effective.total} ${srcLabel} ${unit}${modelNote} in ${arcLabel}.`;
+      } else if (summary.unchangedHandling === 'all') {
+        reasonEl.textContent = `Ready: renew conversion from scratch for ${effective.total} ${srcLabel} ${unit}${modelNote} into ${arcLabel}.`;
+      } else {
+        reasonEl.textContent = `Ready: convert ${effective.total} ${srcLabel} ${unit}${modelNote} into ${arcLabel} (unchanged skipped).`;
+      }
+      reasonEl.className = 'small text-success';
+      return;
+    }
+
+    if (summary.unchangedHandling === 'improve') {
+      reasonEl.textContent = `Ready: improve last conversion for ${summary.willConvertCount} ${summary.willConvertCount === 1 ? 'entry' : 'entries'}${modelNote} (refining existing ARC drafts).`;
+      reasonEl.className = 'small text-success';
+      return;
+    }
+    if (summary.cacheStatus === 'checked' && summary.uncheckedCount === 0) {
+      if (summary.willConvertCount === 0 && summary.willSkipCount > 0) {
+        reasonEl.textContent = `All ${summary.willSkipCount} selected ${summary.willSkipCount === 1 ? 'entry is' : 'entries are'} already up to date — choose "Renew conversion" or "Improve last conversion" above to run again.`;
+        reasonEl.className = 'small text-warning-emphasis';
+        return;
+      }
+      const skipNote = summary.willSkipCount > 0 ? `; ${summary.willSkipCount} unchanged skipped` : '';
+      reasonEl.textContent = `Ready: ${summary.willConvertCount} ${summary.willConvertCount === 1 ? 'entry' : 'entries'} will convert${modelNote}${skipNote}.`;
+      reasonEl.className = 'small text-success';
+      return;
+    }
+    if (summary.unchangedHandling === 'all') {
+      reasonEl.textContent = `Ready to renew conversion (convert & overwrite all ${summary.totalSelected} selected ${summary.totalSelected === 1 ? 'entry' : 'entries'}) into ${arcLabel}.`;
+      reasonEl.className = 'small text-success';
+      return;
+    }
+    reasonEl.textContent = 'Ready to convert into the selected ARC.';
+    reasonEl.className = 'small text-success';
   }
 
   function appendInlineLog(line) {
@@ -1578,6 +1776,9 @@
     const extFileInput = document.getElementById('extFileInput');
     if (extFileInput) {
       extFileInput.addEventListener('change', () => {
+        // When alt-input-convert is loaded, it owns #extFileInput change parsing and
+        // dispatches 'elab2arc:alt-input-preview' -> renderFilePreview (avoids concurrent double parse).
+        if (window.Elab2ArcAltInputConvert) return;
         const file = extFileInput.files && extFileInput.files[0];
         if (file) handleFileForPreview(file);
       });
@@ -1588,8 +1789,7 @@
         document.querySelectorAll('#filePreviewEntriesTable .file-preview-entry-check').forEach(cb => {
           cb.checked = filePreviewSelectAll.checked;
         });
-        const convertBtn = document.getElementById('extConvertBtn');
-        if (convertBtn) convertBtn.disabled = !filePreviewSelectAll.checked;
+        syncFilePreviewSelectionToStore(true);
       });
     }
     const filePreviewTbody = document.getElementById('filePreviewEntriesTable');
@@ -1598,8 +1798,7 @@
         const checks = Array.from(filePreviewTbody.querySelectorAll('.file-preview-entry-check'));
         const checked = checks.filter(c => c.checked).length;
         if (filePreviewSelectAll) filePreviewSelectAll.checked = checked === checks.length && checks.length > 0;
-        const convertBtn = document.getElementById('extConvertBtn');
-        if (convertBtn) convertBtn.disabled = checked === 0;
+        syncFilePreviewSelectionToStore(true);
       });
     }
 
@@ -1707,7 +1906,7 @@
       });
     }
 
-    // A6: Already converted entries radio -> unified Elab2ArcStore + legacy #incrementalSyncSwitch
+    // A6: Already converted entries 3-way radio (skip / all / improve) -> unified Elab2ArcStore + legacy #incrementalSyncSwitch
     document.querySelectorAll('input[name="unchangedHandling"]').forEach(radio => {
       radio.addEventListener('change', () => {
         if (!radio.checked) return;
@@ -1717,9 +1916,16 @@
         }
         const incSwitch = document.getElementById('incrementalSyncSwitch');
         if (incSwitch) incSwitch.checked = radio.value === 'skip';
+        updateAlreadyConvertedUI();
         updateStartConversionState();
       });
     });
+
+    // A7: Bind Start Conversion button cleanly when no inline onclick is present
+    const startConvBtn = document.getElementById('startConversionBtn');
+    if (startConvBtn && !startConvBtn.getAttribute('onclick')) {
+      startConvBtn.addEventListener('click', startUnifiedConversion);
+    }
 
     // A6: Inline "Check ARC now" / "Re-check" button inside alreadyConvertedCheckState
     const checkStateEl = document.getElementById('alreadyConvertedCheckState');
@@ -1821,6 +2027,12 @@
       syncProgressFromModal();
     });
 
+    window.addEventListener('elab2arc:alt-input-preview', (e) => {
+      if (e && e.detail) {
+        renderFilePreview(e.detail);
+      }
+    });
+
     window.addEventListener('elab2arc:conversion-log', () => {
       const detailedStatus = document.getElementById('detailedStatus');
       const box = document.getElementById('arcInlineLogContent');
@@ -1853,6 +2065,7 @@
             state.selectedArc = null;
           }
           state.lastFallback = s.lastFallback || null;
+          if (s.activeSource) state.activeSource = s.activeSource;
           if (s.communityQuota) state.communityQuota = s.communityQuota;
           syncSelectedArcRowHighlight(s.arc?.name || '', s.arc?.gitUrl || '');
         }
@@ -1923,10 +2136,17 @@
     }
   }
 
+  if (typeof window !== 'undefined') {
+    window.startUnifiedConversion = startUnifiedConversion;
+  }
+
   return {
     state,
     refreshAll,
     setActiveSource,
+    getEffectiveSelection,
+    startUnifiedConversion,
+    continueAltSourceToArcTab,
     updateConnectionBar,
     applyTypeFilter,
     updateTableInArcStatuses,

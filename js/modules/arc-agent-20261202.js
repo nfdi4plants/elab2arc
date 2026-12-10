@@ -3652,6 +3652,208 @@
     ].filter(Boolean).join('\n');
   }
 
+  const EXISTING_DRAFT_MAX_CHARS = 16000;
+
+  function cloneSafeDraft(draft) {
+    if (!draft || typeof draft !== 'object') return null;
+    const hasSamples = Array.isArray(draft.samples) && draft.samples.length > 0;
+    const hasProtocols = Array.isArray(draft.protocols) && draft.protocols.length > 0;
+    if (!hasSamples && !hasProtocols) return null;
+    try {
+      return JSON.parse(JSON.stringify(draft));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function stripInternalDraftKeys(obj, maxPerRow = 0, dropDescriptions = false) {
+    if (Array.isArray(obj)) {
+      const sliced = maxPerRow > 0 && obj.length > maxPerRow
+        ? [...obj.slice(0, maxPerRow), `... (+${obj.length - maxPerRow} more)`]
+        : obj;
+      return sliced.map((item) => stripInternalDraftKeys(item, maxPerRow, dropDescriptions));
+    }
+    if (!obj || typeof obj !== 'object') return obj;
+    const out = {};
+    for (const [k, v] of Object.entries(obj)) {
+      if (k.startsWith('_')) continue;
+      if (dropDescriptions && k === 'description') continue;
+      out[k] = stripInternalDraftKeys(v, maxPerRow, dropDescriptions);
+    }
+    return out;
+  }
+
+  function serializeCompactExistingDraft(existingDraft, maxChars = EXISTING_DRAFT_MAX_CHARS) {
+    const safe = cloneSafeDraft(existingDraft);
+    if (!safe) return '';
+    const limit = Math.max(512, Number(maxChars) || EXISTING_DRAFT_MAX_CHARS);
+    const fullStr = JSON.stringify(stripInternalDraftKeys(safe, 0, false));
+    if (fullStr.length <= limit) return fullStr;
+    const trimmed12 = JSON.stringify(stripInternalDraftKeys(safe, 12, false));
+    if (trimmed12.length <= limit) return trimmed12;
+    const trimmed5 = JSON.stringify(stripInternalDraftKeys(safe, 5, true));
+    if (trimmed5.length <= limit) return trimmed5;
+    return `${trimmed5.slice(0, Math.max(200, limit - 26))} /* ... truncated ... */`;
+  }
+
+  function resolveLearnedPreferencesBlock(opts) {
+    const explicit = typeof opts?.learnedPreferences === 'string' ? opts.learnedPreferences.trim() : '';
+    if (explicit) return explicit;
+    if (opts?.disableLearnedPreferences === true) return '';
+    try {
+      const store = root && root.Elab2ArcAgentSessionStore;
+      if (store && typeof store.buildLearnedPreferencesPromptBlock === 'function') {
+        return String(store.buildLearnedPreferencesPromptBlock() || '').trim();
+      }
+    } catch (_) {}
+    return '';
+  }
+
+  function buildRefinementContextBlock({ existingDraft = null, refinementInstruction = '', learnedPreferences = '', extraSecrets = [] } = {}) {
+    const secrets = collectStoredSecrets(extraSecrets);
+    const sections = [];
+
+    const cleanPrefs = scrubString(String(learnedPreferences || '').trim(), secrets).trim();
+    const hasLearnedPreferences = Boolean(cleanPrefs);
+    if (hasLearnedPreferences) {
+      sections.push(
+        /^##\s+/m.test(cleanPrefs)
+          ? cleanPrefs
+          : `## Learned User Preferences (from previous conversions)\nFollow these user-specified rules whenever applicable:\n${cleanPrefs}`
+      );
+    }
+
+    const compactDraftJson = existingDraft ? scrubString(serializeCompactExistingDraft(existingDraft, EXISTING_DRAFT_MAX_CHARS), secrets) : '';
+    const hasExistingDraft = Boolean(compactDraftJson);
+    if (hasExistingDraft) {
+      sections.push([
+        '## Existing Conversion Draft (Improve / Refine on top of this)',
+        'Preserve accurate existing samples, protocols, inputs/outputs, parameters, and factors rather than restarting from scratch. Fix omissions/errors against the protocol text and apply all user instructions below.',
+        'BEGIN EXISTING DRAFT JSON',
+        compactDraftJson,
+        'END EXISTING DRAFT JSON'
+      ].join('\n'));
+    }
+
+    const cleanRefinementInstruction = scrubString(String(refinementInstruction || '').trim(), secrets).trim();
+    const hasRefinement = Boolean(cleanRefinementInstruction);
+    if (hasRefinement) {
+      sections.push([
+        '## User Refinement Instruction (Highest Priority)',
+        'Apply the following user feedback directly on top of the conversion:',
+        cleanRefinementInstruction
+      ].join('\n'));
+    }
+
+    return {
+      block: sections.join('\n\n'),
+      hasExistingDraft,
+      hasRefinement,
+      hasLearnedPreferences,
+      cleanRefinementInstruction
+    };
+  }
+
+  function emitRefinementContextEvents(ctx) {
+    const info = ctx && ctx.refinementInfo;
+    if (!info) return;
+    if (info.hasRefinement) {
+      ctx.emit({
+        type: 'user_instruction',
+        turn: 0,
+        phase: info.hasExistingDraft ? 'refine' : 'instruction',
+        instruction: info.cleanRefinementInstruction,
+        hasExistingDraft: info.hasExistingDraft
+      });
+      ctx.recordTrace({
+        type: 'user_instruction',
+        hasExistingDraft: info.hasExistingDraft,
+        text: info.cleanRefinementInstruction.slice(0, 300)
+      });
+    } else if (info.hasExistingDraft) {
+      ctx.emit({
+        type: 'info',
+        turn: 0,
+        message: 'Improving on top of existing ARC conversion draft',
+        hasExistingDraft: true
+      });
+      ctx.recordTrace({ type: 'improve_existing_draft' });
+    }
+  }
+
+  function buildHybridFastUserContent(ctx) {
+    const info = ctx.refinementInfo || {};
+    const closing = (info.hasExistingDraft || info.hasRefinement)
+      ? 'Produce the improved, complete ISA-Tab JSON object now (or a surgical patch object against the Existing Conversion Draft), preserving accurate existing samples/protocols/parameters while applying all user instructions and learned preferences.'
+      : 'Extract the complete ISA-Tab JSON object now.';
+    return [
+      ctx.contextHeader,
+      info.block || '',
+      `BEGIN UNTRUSTED PROTOCOL DATA\n${ctx.cleanedProtocolText}\nEND UNTRUSTED PROTOCOL DATA`,
+      closing
+    ].filter(Boolean).join('\n\n');
+  }
+
+  function buildAgentLoopUserContent(ctx) {
+    const info = ctx.refinementInfo || {};
+    const closing = info.hasExistingDraft
+      ? 'The Existing Conversion Draft is preloaded. Improve or refine it according to the protocol data, learned preferences, and any user instructions (you may call isa_patch_draft directly or isa_validate_draft with the updated {samples, protocols} JSON), look up ontology terms via ontology_batch_search when helpful, and call submit_extraction.'
+      : 'Extract structured samples and protocols, look up key ontology terms via ontology_batch_search (or ontology_search) when helpful, validate with isa_validate_draft, and call submit_extraction.';
+    return [
+      ctx.contextHeader,
+      info.block || '',
+      `BEGIN UNTRUSTED PROTOCOL DATA\n${ctx.cleanedProtocolText}\nEND UNTRUSTED PROTOCOL DATA`,
+      closing
+    ].filter(Boolean).join('\n\n');
+  }
+
+  function buildProtocolTextWithRefinement(cleanedProtocolText, refinementInfo) {
+    const block = refinementInfo && refinementInfo.block ? refinementInfo.block : '';
+    if (!block) return cleanedProtocolText;
+    return `${cleanedProtocolText}\n\n${block}`;
+  }
+
+  function applyRefinementReportFlags(report, refinementInfo) {
+    if (!report || !refinementInfo) return;
+    if (refinementInfo.hasExistingDraft) report.improvedFromExistingDraft = true;
+    if (refinementInfo.hasRefinement) report.refinedByUser = true;
+    if (refinementInfo.hasLearnedPreferences) report.learnedPreferencesApplied = true;
+  }
+
+  function resolveEffectiveProtocolText(cleanedProtocolText, refinementInfo) {
+    if (cleanedProtocolText) return cleanedProtocolText;
+    if (refinementInfo && refinementInfo.hasExistingDraft) {
+      return '(No source protocol markdown available — refine the Existing Conversion Draft according to the user instruction.)';
+    }
+    return '';
+  }
+
+  function isDraftPatchPayload(obj) {
+    if (!obj || typeof obj !== 'object') return false;
+    return Boolean(
+      Array.isArray(obj.patchProtocols) ||
+      Array.isArray(obj.addProtocols) ||
+      Array.isArray(obj.removeProtocols) ||
+      Array.isArray(obj.patchSamples) ||
+      Array.isArray(obj.addSamples) ||
+      (obj.assayMetadata && typeof obj.assayMetadata === 'object')
+    );
+  }
+
+  function resolveHybridFastTurn1Draft(llm, rawContent, existingDraft) {
+    const parsed = parseAgentJsonDraft(llm, rawContent);
+    if (parsed && Array.isArray(parsed.protocols) && parsed.protocols.length > 0) {
+      return { draft: parsed, parsedRaw: true, patchedFromExisting: false };
+    }
+    if (parsed && existingDraft && isDraftPatchPayload(parsed)) {
+      const { patched, appliedPatches } = applyDraftPatch(existingDraft, parsed);
+      if (appliedPatches > 0 && patched && Array.isArray(patched.protocols) && patched.protocols.length > 0) {
+        return { draft: patched, parsedRaw: true, patchedFromExisting: true };
+      }
+    }
+    return { draft: parsed, parsedRaw: false, patchedFromExisting: false };
+  }
+
   function parseAgentJsonDraft(llm, rawText) {
     const stripped = typeof llm.stripThinkingBlocks === 'function'
       ? llm.stripThinkingBlocks(rawText)
@@ -3932,16 +4134,17 @@
   }
 
   async function runHybridFastExtraction(ctx) {
-    const { llm, opts, provider, model, metadata, report, signal, fetchImpl, sourceTables, cleanedProtocolText, contextHeader, sessionVerifiedMap, emit, recordTrace, fallbackToOneShot } = ctx;
+    const { llm, opts, provider, model, metadata, report, signal, fetchImpl, sourceTables, cleanedProtocolText, sessionVerifiedMap, emit, recordTrace, fallbackToOneShot } = ctx;
     const fastSteering = opts.steering || null;
     const fastMessages = [
       { role: 'system', content: HYBRID_FAST_SYSTEM_PROMPT },
-      { role: 'user', content: `${contextHeader}\n\nBEGIN UNTRUSTED PROTOCOL DATA\n${cleanedProtocolText}\nEND UNTRUSTED PROTOCOL DATA\n\nExtract the complete ISA-Tab JSON object now.` }
+      { role: 'user', content: buildHybridFastUserContent(ctx) }
     ];
 
     recordTrace({ event: 'hybrid_fast_start', model });
     report.mode = 'hybrid_fast';
     emit({ type: 'run_start', provider, model, mode: 'hybrid_fast', maxTurns: 2, assayId: metadata.assayId || '', title: metadata.title || metadata.assayId || 'Protocol' });
+    emitRefinementContextEvents(ctx);
 
     try {
       if (fastSteering?.isStopped() || signal?.aborted) {
@@ -3965,15 +4168,16 @@
       let usedOneShotFallback = false;
       let parsedTurn1Raw = false;
       const turn1Error = resp1?.error || '';
-      let draft = parseAgentJsonDraft(llm, resp1?.content || '');
-      if (draft && Array.isArray(draft.protocols) && draft.protocols.length > 0) {
-        parsedTurn1Raw = true;
+      const turn1Resolved = resolveHybridFastTurn1Draft(llm, resp1?.content || '', ctx.existingDraft);
+      let draft = turn1Resolved.draft;
+      if (turn1Resolved.parsedRaw) {
+        parsedTurn1Raw = !turn1Resolved.patchedFromExisting;
       } else if (typeof llm.callTogetherAI === 'function' && !signal?.aborted && !fastSteering?.isStopped()) {
         usedOneShotFallback = true;
         recordTrace({ event: 'hybrid_fast_turn1_fallback', turn1Error: turn1Error ? String(turn1Error).slice(0, 120) : undefined });
         const fbSignal = fastSteering ? fastSteering.beginTurn(signal, { stopOnly: true }) : signal;
         try {
-          draft = await llm.callTogetherAI(cleanedProtocolText, false, metadata, {
+          draft = await llm.callTogetherAI(buildProtocolTextWithRefinement(cleanedProtocolText, ctx.refinementInfo), false, metadata, {
             streamContainerId: opts.streamContainerId,
             signal: fbSignal,
             onStreamDelta: (d) => emit({ type: 'stream_delta', turn: 1, kind: d?.kind, delta: d?.delta })
@@ -4372,16 +4576,17 @@
 
     const messages = [
       { role: 'system', content: buildAgentSystemPrompt(hasLinkedLookup) },
-      { role: 'user', content: `${contextHeader}\n\nBEGIN UNTRUSTED PROTOCOL DATA\n${cleanedProtocolText}\nEND UNTRUSTED PROTOCOL DATA\n\nExtract structured samples and protocols, look up key ontology terms via ontology_batch_search (or ontology_search) when helpful, validate with isa_validate_draft, and call submit_extraction.` }
+      { role: 'user', content: buildAgentLoopUserContent(ctx) }
     ];
     const steering = opts.steering || null;
     emit({ type: 'run_start', assayId: metadata.assayId || '', title: metadata.title || metadata.assayId || 'Protocol', model, provider, maxTurns });
+    emitRefinementContextEvents(ctx);
 
     const state = {
       seenCallHashes: new Map(),
       totalToolCalls: 0,
       malformedArgCount: 0,
-      lastDraft: null,
+      lastDraft: cloneSafeDraft(ctx.existingDraft),
       lastValidDraft: null,
       lastValidationResult: null,
       enrichmentNudged: false,
@@ -4577,7 +4782,17 @@
       }
     };
 
-    const cleanedProtocolText = cleanProtocolTextForExtraction(protocolText);
+    const existingDraft = cloneSafeDraft(opts.existingDraft);
+    const learnedPreferences = resolveLearnedPreferencesBlock(opts);
+    const refinementInfo = buildRefinementContextBlock({
+      existingDraft,
+      refinementInstruction: opts.refinementInstruction,
+      learnedPreferences,
+      extraSecrets
+    });
+    applyRefinementReportFlags(report, refinementInfo);
+
+    const cleanedProtocolText = resolveEffectiveProtocolText(cleanProtocolTextForExtraction(protocolText), refinementInfo);
     if (!cleanedProtocolText) {
       return { llmData: null, report: { ...report, fallbackReason: 'empty_protocol' } };
     }
@@ -4599,7 +4814,7 @@
       const fallbackSignal = opts.steering ? opts.steering.beginTurn(signal, { stopOnly: true }) : signal;
       let llmData = null;
       try {
-        llmData = await llm.callTogetherAI(cleanedProtocolText, false, metadata, { streamContainerId: opts.streamContainerId, signal: fallbackSignal });
+        llmData = await llm.callTogetherAI(buildProtocolTextWithRefinement(cleanedProtocolText, refinementInfo), false, metadata, { streamContainerId: opts.streamContainerId, signal: fallbackSignal });
       } catch (fbErr) {
         if (fbErr?.isUserAbort || fbErr?.name === 'AbortError' || signal?.aborted || opts.steering?.isStopped?.()) {
           report.aborted = true;
@@ -4648,6 +4863,7 @@
       llm, opts, provider, model, capKey, metadata, context, report, signal, fetchImpl,
       maxTurns, maxToolCalls, maxOlsLookups, extraSecrets, cleanedProtocolText,
       sourceTables, allowedLinkedIds, sessionVerifiedMap, contextHeader,
+      existingDraft, refinementInfo,
       emit, recordTrace, fallbackToOneShot, registerVerifiedTerms
     };
 
@@ -4658,6 +4874,22 @@
       return fallbackToOneShot('cached_tools_unsupported');
     }
     return runAgentToolLoop(ctx);
+  }
+
+  async function runRefinementPass(opts = {}) {
+    const existingDraft = opts.existingDraft || opts.draft || null;
+    const rawInstruction = String(opts.refinementInstruction || opts.instruction || '').trim();
+    const quotes = Array.isArray(opts.quotes) ? opts.quotes : [];
+    const store = root && root.Elab2ArcAgentSessionStore;
+    const formattedInstruction = (quotes.length > 0 && store && typeof store.formatQuotedInstruction === 'function')
+      ? store.formatQuotedInstruction(rawInstruction, quotes)
+      : rawInstruction;
+    return runExtractionAgent({
+      ...opts,
+      existingDraft,
+      refinementInstruction: formattedInstruction,
+      isRefinementPass: true
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -5092,7 +5324,10 @@
     editIsaCells,
     validateArcInMemfs,
     createSteeringController,
+    serializeCompactExistingDraft,
+    buildRefinementContextBlock,
     runExtractionAgent,
+    runRefinementPass,
     runConsensusExtraction
   };
 

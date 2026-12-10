@@ -237,6 +237,32 @@
     };
   }
 
+  function syncFileSelectionToStore() {
+    const entries = state.previewModel && Array.isArray(state.previewModel.entries) ? state.previewModel.entries : [];
+    const selectedItems = entries
+      .filter(e => state.selectedEntryIds.has(String(e.id)))
+      .map(e => ({
+        id: String(e.id),
+        title: String(e.title || e.id),
+        type: String(e.type || 'entry')
+      }));
+    const convertBtn = document.getElementById('extConvertBtn');
+    if (convertBtn) convertBtn.disabled = selectedItems.length === 0;
+    const continueBtn = document.getElementById('extContinueToArcBtn');
+    if (continueBtn) continueBtn.disabled = selectedItems.length === 0;
+    const store = window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function' ? window.Elab2ArcStore : null;
+    if (store && typeof store.getState().setAltSelection === 'function') {
+      store.getState().setAltSelection({
+        source: 'file',
+        label: state.fileName || (state.previewModel && state.previewModel.format) || 'File Import',
+        items: selectedItems
+      });
+    }
+    if (window.Elab2ArcRedesign && typeof window.Elab2ArcRedesign.updateSelectionUI === 'function') {
+      window.Elab2ArcRedesign.updateSelectionUI();
+    }
+  }
+
   function setEntrySelected(id, selected) {
     const key = String(id);
     if (selected) state.selectedEntryIds.add(key);
@@ -246,8 +272,7 @@
         if (String(e.id) === key) e.selected = Boolean(selected);
       }
     }
-    const convertBtn = document.getElementById('extConvertBtn');
-    if (convertBtn) convertBtn.disabled = state.selectedEntryIds.size === 0;
+    syncFileSelectionToStore();
   }
 
   function getSelectedExperiments() {
@@ -293,6 +318,7 @@
 
     state.previewModel = buildFilePreview(result, state.fileName);
     state.selectedEntryIds = new Set(state.previewModel.entries.filter(e => e.selected).map(e => String(e.id)));
+    syncFileSelectionToStore();
 
     try {
       window.dispatchEvent(new CustomEvent('elab2arc:alt-input-preview', { detail: state.previewModel }));
@@ -330,20 +356,28 @@
     const summary = document.getElementById('extFormatSummary');
     const groupingRow = document.getElementById('extGroupingRow');
     const convertBtn = document.getElementById('extConvertBtn');
-    convertBtn.disabled = true;
+    if (convertBtn) convertBtn.disabled = true;
+    const continueBtn = document.getElementById('extContinueToArcBtn');
+    if (continueBtn) continueBtn.disabled = true;
     if (groupingRow) groupingRow.classList.add('d-none');
-    summary.innerHTML = '<span class="text-muted">Reading file…</span>';
+    if (summary) summary.innerHTML = '<span class="text-muted">Reading file…</span>';
 
     state.arrayBuffer = null;
     state.singleFileText = null;
     state.parseResult = null;
+    state.previewModel = null;
+    state.selectedEntryIds.clear();
     state.fileName = null;
 
-    if (!file) return;
+    if (!file) {
+      syncFileSelectionToStore();
+      return;
+    }
     const ext = extOf(file.name);
     const isOcrSingle = Boolean(window.Elab2ArcEdgeOCR && window.Elab2ArcEdgeOCR.isOcrCandidate(file.name));
     if (!ACCEPTED_ARCHIVE_EXTS.includes(ext) && !ACCEPTED_SINGLE_EXTS.includes(ext) && !isOcrSingle) {
-      summary.innerHTML = `<span class="text-danger">${escapeHtml('Unsupported file type. Select .eln, .zip, .md, .markdown, .html, .htm, .pdf, or an image (.png, .jpg, .webp).')}</span>`;
+      if (summary) summary.innerHTML = `<span class="text-danger">${escapeHtml('Unsupported file type. Select .eln, .zip, .md, .markdown, .html, .htm, .pdf, or an image (.png, .jpg, .webp).')}</span>`;
+      syncFileSelectionToStore();
       return;
     }
 
@@ -427,6 +461,100 @@
     }
   }
 
+  function computeProtocolDigest(exp) {
+    const entries = Array.isArray(exp?.protocolEntries) ? exp.protocolEntries : [];
+    const combined = entries.map((p) => `${p?.title || ''}\n${p?.markdownOrHtml || ''}`).join('\n---\n');
+    return `${combined.length}:${shortHashSuffix(combined)}`;
+  }
+
+  function resolveAltLlmConfig() {
+    const store = window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function' ? window.Elab2ArcStore : null;
+    if (store && typeof store.getState().getLlmExecutionConfig === 'function') {
+      return store.getState().getLlmExecutionConfig();
+    }
+    const enabled = Boolean((document.getElementById('enableDatamapSwitch') || {}).checked);
+    const aiMode = storageGet('elab2arc_ai_mode') || (storageGet('llmAgenticMode') === 'agentic' ? 'thorough' : (storageGet('llmAgenticMode') === 'oneshot' ? 'fast' : 'auto'));
+    return {
+      enabled,
+      provider: window.Elab2ArcLLM?.getSelectedProvider?.() || storageGet('llmApiProvider') || 'dataplan',
+      modelRequested: enabled ? (window.Elab2ArcLLM?.getSelectedModel?.() || '') : '',
+      aiMode,
+      aiFlags: {
+        aiMode,
+        explicitAgentOn: aiMode === 'thorough' || Boolean(document.getElementById('enableAgenticModeSwitch')?.checked),
+        explicitOneShotOff: aiMode === 'fast'
+      }
+    };
+  }
+
+  function findExistingAltSyncRecord(fs, gitRoot, exp) {
+    if (!fs || !gitRoot) return null;
+    const assaysDir = memfsJoin(gitRoot, 'assays');
+    if (!fs.existsSync(assaysDir)) return null;
+    const expId = String(exp?.numericId ?? exp?.elabid ?? '').trim();
+    const expTitle = String(exp?.title || '').trim().toLowerCase();
+    let folders = [];
+    try { folders = fs.readdirSync(assaysDir) || []; } catch (_) { return null; }
+
+    for (const folder of folders) {
+      const syncPath = memfsJoin(assaysDir, folder, 'elab2arc-metadata', 'sync.json');
+      if (!fs.existsSync(syncPath)) continue;
+      try {
+        const rec = JSON.parse(fs.readFileSync(syncPath, 'utf8'));
+        const recId = String(rec?.source?.id ?? rec?.entry?.id ?? '').trim();
+        const recTitle = String(rec?.source?.title || rec?.entry?.title || '').trim().toLowerCase();
+        const idMatches = Boolean(expId && recId && recId === expId);
+        const titleMatches = Boolean(!expId && expTitle && recTitle && recTitle === expTitle);
+        if (idMatches || titleMatches) {
+          return {
+            record: rec,
+            assayName: folder,
+            baseAssayPath: memfsJoin(assaysDir, folder)
+          };
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  async function shouldSkipUnchangedAltEntry(fs, exp, ctx, prevMatch) {
+    if (ctx.unchangedHandling !== 'skip') return { skip: false, record: prevMatch?.record || null };
+    const idStr = String(exp.numericId ?? exp.elabid ?? '').trim();
+    const isNumericId = /^[1-9]\d*$/.test(idStr);
+    const instance = exp.sourceInstance || ctx.sourceLabel || `alt-input:${exp.sourceFormat || 'file'}`;
+
+    if (window.Elab2ArcSync && typeof window.Elab2ArcSync.checkEntry === 'function' && typeof exp.toSyncEntry === 'function' && isNumericId) {
+      try {
+        const expectedTarget = prevMatch ? `assays/${prevMatch.assayName}` : undefined;
+        let checkRes = await window.Elab2ArcSync.checkEntry(fs, ctx.gitRoot, instance, 'experiment', exp.toSyncEntry(), expectedTarget);
+        const store = window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function' ? window.Elab2ArcStore : null;
+        if (store && typeof store.getState().evaluateEntryPolicy === 'function') {
+          checkRes = store.getState().evaluateEntryPolicy(checkRes, idStr);
+        }
+        return { skip: Boolean(checkRes && !checkRes.needsConversion), record: checkRes?.record || prevMatch?.record || null };
+      } catch (_) {
+        return { skip: false, record: prevMatch?.record || null };
+      }
+    }
+
+    const rec = prevMatch?.record || null;
+    if (!rec || !rec.entry || !rec.entry.protocolDigest) {
+      return { skip: false, record: rec };
+    }
+    const sameDigest = rec.entry.protocolDigest === computeProtocolDigest(exp);
+    const sameTitle = String(rec.entry.title || '') === String(exp.title || '');
+    if (!sameDigest || !sameTitle) {
+      return { skip: false, record: rec };
+    }
+    if (ctx.llmConfig?.enabled) {
+      if (!rec.llmRequested) return { skip: false, record: rec };
+      const reqModel = String(ctx.llmConfig.modelRequested || '').trim().toLowerCase();
+      const prevModel = String(rec.llmModelRequested || rec.llmModel || '').trim().toLowerCase();
+      if (reqModel && prevModel && reqModel !== prevModel) return { skip: false, record: rec };
+    }
+    return { skip: true, record: rec };
+  }
+
   async function buildSyncRecordForExperiment(fs, ctx, exp, baseAssayPath) {
     const instance = exp.sourceInstance || ctx.sourceLabel || `alt-input:${exp.sourceFormat || 'file'}`;
     const target = baseAssayPath.replace(ctx.gitRoot, '').replace(/^\/+/, '');
@@ -447,10 +575,10 @@
     let record = null;
 
     const activeLlmProvider = ctx.llmEnabled
-      ? (window.Elab2ArcStore?.getState?.()?.provider || window.Elab2ArcLLM?.getSelectedProvider?.() || '')
+      ? (ctx.llmConfig?.provider || window.Elab2ArcStore?.getState?.()?.provider || window.Elab2ArcLLM?.getSelectedProvider?.() || '')
       : '';
     const activeLlmModel = ctx.llmEnabled
-      ? (window.Elab2ArcStore?.getState?.()?.getActiveModel?.() || window.Elab2ArcLLM?.getSelectedModel?.() || '')
+      ? (ctx.llmConfig?.modelRequested || window.Elab2ArcStore?.getState?.()?.getActiveModel?.() || window.Elab2ArcLLM?.getSelectedModel?.() || '')
       : '';
 
     if (window.Elab2ArcSync && typeof exp.toSyncEntry === 'function' && isNumericId) {
@@ -484,6 +612,7 @@
           id: idStr || safeId,
           title: exp.title || '',
           dateModified: exp.dateModified || null,
+          protocolDigest: computeProtocolDigest(exp),
           tags: Array.isArray(exp.tags) ? exp.tags : []
         },
         isa: isaSnapshot,
@@ -497,7 +626,6 @@
     }
 
     // Store sync record exclusively inside assays/<name>/elab2arc-metadata/sync.json
-    // Sync record is stored inside <target>/elab2arc-metadata/sync.json (never a top-level dotfolder)
     const metaSyncDir = memfsJoin(baseAssayPath, 'elab2arc-metadata');
     ensureDir(fs, metaSyncDir);
     await fs.promises.writeFile(
@@ -510,6 +638,8 @@
   async function saveAltInputConversionMetadata(fs, baseAssayPath, exp, assayName, ctx, llmData, llmStatus) {
     const metaDir = memfsJoin(baseAssayPath, 'elab2arc-metadata');
     ensureDir(fs, metaDir);
+    const isKadi = exp.sourceFormat === 'kadi4mat';
+    const entryIdStr = String(exp.elabid || exp.numericId || assayName);
     if (window.Elab2ArcMetadata && typeof window.Elab2ArcMetadata.createConversionMetadata === 'function' &&
         typeof window.Elab2ArcMetadata.saveMetadataToARC === 'function') {
       const llmEnabled = Boolean(ctx.llmEnabled);
@@ -539,10 +669,10 @@
       const actualTokens = Number(usage?.total_tokens) || (promptTokens + completionTokens);
       const meta = window.Elab2ArcMetadata.createConversionMetadata({
         elabftw: {
-          experimentId: String(exp.elabid || assayName),
+          experimentId: entryIdStr,
           title: exp.title || assayName,
           author: exp.fullname || '',
-          team: exp.team_name || '',
+          team: exp.team_name || exp.teamName || '',
           instance: exp.sourceInstance || ctx.sourceLabel || exp.sourceFormat || 'alt-input',
           type: exp.sourceFormat || 'eln'
         },
@@ -572,7 +702,17 @@
           dataFiles: Array.isArray(exp.uploads) ? exp.uploads.map(u => u.real_name || u.name || '').filter(Boolean) : []
         }
       });
+      if (meta && meta.source) {
+        if (isKadi) {
+          meta.source.kadi4mat = { recordId: entryIdStr, title: exp.title || assayName, instance: exp.sourceInstance || ctx.sourceLabel || '' };
+        } else {
+          meta.source.file = { id: entryIdStr, title: exp.title || assayName, format: exp.sourceFormat || 'eln' };
+        }
+      }
       await window.Elab2ArcMetadata.saveMetadataToARC(meta, baseAssayPath);
+      if (typeof window.displayConversionMetadata === 'function') {
+        try { window.displayConversionMetadata(meta); } catch (_) {}
+      }
       return meta;
     }
     const fallbackMeta = {
@@ -580,7 +720,7 @@
       convertedAt: new Date().toISOString(),
       sourceFormat: exp.sourceFormat || 'eln',
       sourceEln: exp.sourceEln || ctx.sourceLabel || '',
-      entryId: String(exp.elabid || ''),
+      entryId: entryIdStr,
       title: exp.title || assayName,
       assayId: assayName,
       llmEnabled: Boolean(ctx.llmEnabled),
@@ -593,139 +733,248 @@
     return fallbackMeta;
   }
 
+  async function extractAltEntryLlm({
+    fs, exp, assayName, baseAssayPath, datasetPath, protocolFilename, combinedMarkdown,
+    prevSyncRecord, sessionKey, sourceType, entryId, baseProgress, ctx
+  }) {
+    if (!ctx.llmEnabled) {
+      return { llmData: null, llmStatus: 'disabled', extractionRes: null };
+    }
+    const mdTrimmed = String(combinedMarkdown || '').trim();
+    const pipeline = window.Elab2ArcConversionPipeline || null;
+    const isImproveMode = ctx.unchangedHandling === 'improve';
+    const existingDraft = (isImproveMode && pipeline && typeof pipeline.readExistingDraftFromArc === 'function')
+      ? await pipeline.readExistingDraftFromArc({
+          fs,
+          git: window.git || null,
+          gitRoot: ctx.gitRoot,
+          baseAssayPath,
+          protocolFilename,
+          prevSyncRecord
+        })
+      : null;
+
+    if (mdTrimmed.length < 40 && !existingDraft) {
+      return { llmData: null, llmStatus: 'skipped_empty', extractionRes: null };
+    }
+
+    const learnedPreferences = window.Elab2ArcAgentSessionStore?.buildLearnedPreferencesPromptBlock?.() || '';
+    const llmMeta = {
+      protocolFilename: protocolFilename || `${assayName}.altinput.md`,
+      protocolPath: `assays/${assayName}/protocols/${protocolFilename || `${assayName}.altinput.md`}`,
+      assayId: assayName
+    };
+
+    if (window.Elab2ArcEntryExtraction && typeof window.Elab2ArcEntryExtraction.runEntryExtraction === 'function') {
+      let agentUiCtrl = null;
+      const extractionRes = await window.Elab2ArcEntryExtraction.runEntryExtraction({
+        llmConfig: ctx.llmConfig,
+        markdown: combinedMarkdown,
+        assayId: assayName,
+        elabid: entryId,
+        entryType: exp.sourceFormat || sourceType,
+        instance: exp.sourceInstance || ctx.sourceLabel || '',
+        protocolMetadata: llmMeta,
+        gitRoot: ctx.gitRoot,
+        datasetPath,
+        baseProgress,
+        existingDraft,
+        learnedPreferences,
+        bypassPreviewCache: Boolean(existingDraft),
+        fs,
+        edgeOcr: window.Elab2ArcEdgeOCR || null,
+        agent: window.Elab2ArcAgent || null,
+        llm: window.Elab2ArcLLM || null,
+        dmpBridge: window.Elab2ArcDmpBridge || null,
+        signal: ctx.signal || null,
+        createAbortError: pipeline?.createUserAbortError,
+        onInfo: (msg, pct) => {
+          log(String(msg || '').replace(/<[^>]+>/g, ''));
+          pipeline?.updateUnifiedProgress?.({ text: msg, pct });
+        },
+        onToast: (msg, level) => {
+          if (typeof window.showToast === 'function') window.showToast(msg, level);
+        },
+        onAgentStart: ({ steering, onStopLlm }) => {
+          window._elab2arcActiveSteering = steering || null;
+          agentUiCtrl = pipeline?.ensureAgentPanelController?.(true) || null;
+          agentUiCtrl?.attachRun?.({
+            steering,
+            onStopLlm,
+            sessionKey,
+            title: exp.title || assayName,
+            sourceType,
+            entryType: exp.sourceFormat || sourceType,
+            entryId,
+            protocolText: combinedMarkdown
+          });
+        },
+        onAgentEnd: () => { window._elab2arcActiveSteering = null; },
+        onAgentEvent: (ev) => { agentUiCtrl?.handleEvent?.(ev); }
+      });
+
+      let llmData = extractionRes?.llmData || null;
+      if (llmData && window.Elab2ArcEnrichment && typeof window.Elab2ArcEnrichment.enrichLlmData === 'function') {
+        try {
+          const enriched = await window.Elab2ArcEnrichment.enrichLlmData(llmData, { protocolText: combinedMarkdown });
+          if (enriched) llmData = enriched;
+        } catch (_) {}
+      }
+      const llmStatus = llmData
+        ? (extractionRes?.llmStoppedByUser ? 'partial' : 'success')
+        : (extractionRes?.llmStoppedByUser ? 'stopped' : 'failed');
+      return { llmData, llmStatus, extractionRes };
+    }
+
+    // Fallback when Elab2ArcEntryExtraction is not loaded (lightweight unit test)
+    let llmData = null;
+    if (window.Elab2ArcAgent && typeof window.Elab2ArcAgent.runExtractionAgent === 'function') {
+      const agentRes = await window.Elab2ArcAgent.runExtractionAgent({
+        protocolText: combinedMarkdown,
+        metadata: llmMeta,
+        existingDraft,
+        learnedPreferences
+      });
+      llmData = agentRes?.llmData || null;
+    } else if (window.Elab2ArcLLM && typeof window.Elab2ArcLLM.callTogetherAI === 'function') {
+      llmData = await window.Elab2ArcLLM.callTogetherAI(combinedMarkdown, false, llmMeta);
+    }
+    return { llmData, llmStatus: llmData ? 'success' : 'failed', extractionRes: null };
+  }
+
+  async function computeAltEntryDiffHtml({ fs, gitRoot, baseAssayPath, jsonFullPath, llmData, prevSyncRecord }) {
+    if (!window.Elab2ArcTables || typeof window.Elab2ArcTables.renderChangedEntryDiffHtml !== 'function') {
+      return '';
+    }
+    let jsonStatus = llmData ? 'new' : 'none';
+    let jsonDiff = null;
+    let jsonRelPath = '';
+    let jsonBaselinePath = '';
+    if (llmData && jsonFullPath && window.Elab2ArcFsService?.resolveHeadBaseline && window.git) {
+      jsonRelPath = window.Elab2ArcFsService.toRepoRelPath(gitRoot, jsonFullPath);
+      try {
+        const base = await window.Elab2ArcFsService.resolveHeadBaseline({
+          fs,
+          git: window.git,
+          gitRoot,
+          targetRelPath: jsonRelPath,
+          prevSyncRecord: prevSyncRecord || null,
+          fallbackSubdir: 'protocols',
+          fallbackPattern: /\.(elab2arc|altinput)\.json$/i
+        });
+        const cls = window.Elab2ArcFsService.classifyJsonAgainstHead({
+          baseline: base,
+          nextJson: llmData,
+          diffJson: window.Elab2ArcSync?.diffJson
+        });
+        jsonStatus = cls.status;
+        jsonDiff = cls.diff;
+        jsonBaselinePath = cls.baselinePath;
+      } catch (_) {}
+    }
+    return window.Elab2ArcTables.renderChangedEntryDiffHtml({
+      mdStatus: prevSyncRecord ? 'modified' : 'new',
+      isaStatus: prevSyncRecord ? 'modified' : 'new',
+      jsonStatus,
+      jsonDiff,
+      jsonRelPath,
+      jsonBaselinePath,
+      currJson: llmData
+    });
+  }
+
   async function convertExperiment(exp, index, ctx) {
     const fs = window.FS.fs;
-    const assayName = buildAssayFolderName(exp, index, ctx.usedAssayNames, fs, ctx.gitRoot);
+    const pipeline = window.Elab2ArcConversionPipeline || null;
+    const baseProgress = Math.round(5 + (index / Math.max(1, ctx.total || 1)) * 85);
+    if (ctx.assertNotAborted) ctx.assertNotAborted();
+
+    const prevMatch = findExistingAltSyncRecord(fs, ctx.gitRoot, exp);
+    const skipCheck = await shouldSkipUnchangedAltEntry(fs, exp, ctx, prevMatch);
+    if (skipCheck.skip) {
+      const msg = `⏭️ Skipped "${exp.title}": unchanged since last conversion in ARC`;
+      log(msg);
+      pipeline?.updateUnifiedProgress?.({ text: msg, pct: ((index + 1) / Math.max(1, ctx.total || 1)) * 90 });
+      return { status: 'skipped', assayName: prevMatch?.assayName || '', syncRecord: skipCheck.record };
+    }
+
+    const canReuseAssay = Boolean(
+      prevMatch &&
+      prevMatch.assayName &&
+      (!ctx.usedAssayNames || !ctx.usedAssayNames.has(prevMatch.assayName.toLowerCase()))
+    );
+    const assayName = canReuseAssay
+      ? (ctx.usedAssayNames?.add(prevMatch.assayName.toLowerCase()), prevMatch.assayName)
+      : buildAssayFolderName(exp, index, ctx.usedAssayNames, fs, ctx.gitRoot);
     const baseAssayPath = memfsJoin(ctx.gitRoot, 'assays', assayName);
     const protocolsPath = memfsJoin(baseAssayPath, 'protocols');
     const datasetPath = memfsJoin(baseAssayPath, 'dataset');
 
+    const sourceType = exp.sourceFormat === 'kadi4mat' ? 'kadi4mat' : 'file';
+    const entryId = String(exp.elabid || exp.numericId || `entry-${index + 1}`);
+    const sessionKey = window.Elab2ArcAgentSessionStore?.makeSessionKey
+      ? window.Elab2ArcAgentSessionStore.makeSessionKey({ sourceType, entryType: exp.sourceFormat || sourceType, entryId })
+      : `${sourceType}:${entryId}`;
+
     log(`Converting "${exp.title}" -> assays/${assayName}`);
+    pipeline?.updateUnifiedProgress?.({
+      text: `Processing ${sourceType === 'kadi4mat' ? 'Kadi4Mat' : 'File'} entry ${index + 1}/${ctx.total || 1}: <b>${escapeHtml(exp.title || assayName)}</b>`,
+      pct: baseProgress
+    });
 
     const seenNames = new Set();
     let protocolFilename = null;
-    const llmResults = [];
-    let llmStatus = ctx.llmEnabled ? 'skipped_empty' : 'disabled';
+    const mdParts = [];
     if (ctx.llmEnabled && window.Elab2ArcLLM && typeof window.Elab2ArcLLM.resetLastCallTelemetry === 'function') {
       window.Elab2ArcLLM.resetLastCallTelemetry();
     }
 
-    // Read DMP guidance if available (matches core processExperiment pipeline)
-    let dmpGuidance = null;
-    try {
-      if (window.Elab2ArcDmpBridge && typeof window.Elab2ArcDmpBridge.readArcDmpFromMemfs === 'function') {
-        const dmpInfo = window.Elab2ArcDmpBridge.readArcDmpFromMemfs({ fsImpl: fs, repoRoot: ctx.gitRoot });
-        if (dmpInfo && dmpInfo.found && dmpInfo.guidance) dmpGuidance = dmpInfo.guidance;
-      }
-    } catch (_) {}
-
-    for (let i = 0; i < exp.protocolEntries.length; i++) {
+    for (let i = 0; i < (exp.protocolEntries || []).length; i++) {
+      if (ctx.assertNotAborted) ctx.assertNotAborted();
       const entry = exp.protocolEntries[i];
       const written = await writeProtocolEntry(fs, protocolsPath, entry, i);
       if (i === 0) protocolFilename = written.filename;
       if (entry.attachments && entry.attachments.length) {
         await writeAttachments(fs, datasetPath, entry.attachments, seenNames);
       }
-
-      let textForLlm = String(written.markdown || '');
-      try {
-        if (window.Elab2ArcEdgeOCR && typeof window.Elab2ArcEdgeOCR.extractContextFromAttachments === 'function' &&
-            entry.attachments && entry.attachments.length) {
-          const ocrRes = await window.Elab2ArcEdgeOCR.extractContextFromAttachments(entry.attachments);
-          if (ocrRes && ocrRes.text) {
-            textForLlm = textForLlm ? `${textForLlm}\n\n${ocrRes.text}` : ocrRes.text;
-            log(`Edge PDF/OCR added ${ocrRes.text.length} chars from ${ocrRes.items.length} attachment(s)`);
-          }
-        }
-      } catch (ocrErr) {
-        log(`Edge PDF/OCR skipped for "${entry.title}": ${ocrErr.message}`);
-      }
-      const mdTrimmed = textForLlm.trim();
-
-      // Unify agentic & ontology grounding policy with core processExperiment()
-      const agentAvailable = Boolean(
-        window.Elab2ArcAgent && typeof window.Elab2ArcAgent.runExtractionAgent === 'function'
-      );
-      const savedAgentPref = storageGet('llmAgenticMode');
-      const storeAiMode = window.Elab2ArcStore?.getState?.()?.aiMode || '';
-      const explicitAgentOn = Boolean(
-        ctx.llmMode === 'agentic' || ctx.llmMode === 'thorough' ||
-        (!ctx.llmMode && storeAiMode === 'thorough') ||
-        document.getElementById('enableAgenticModeSwitch')?.checked
-      );
-      const explicitFastOff = (
-        ctx.llmMode === 'fast' || ctx.llmMode === 'oneshot' ||
-        (!ctx.llmMode && storeAiMode === 'fast') ||
-        savedAgentPref === 'oneshot'
-      ) && !explicitAgentOn;
-      let autoAgentRecommended = false;
-      if (agentAvailable && !explicitAgentOn && !explicitFastOff && typeof window.Elab2ArcAgent.shouldAutoUseAgentic === 'function') {
-        try {
-          const check = window.Elab2ArcAgent.shouldAutoUseAgentic(textForLlm);
-          autoAgentRecommended = Boolean(check && check.recommended);
-        } catch (_) {}
-      }
-      // For .eln files with rich text (>= 40 chars), default to agentic SwateDB/OLS4 grounding unless explicitly disabled
-      const useAgentic = Boolean(agentAvailable && (explicitAgentOn || autoAgentRecommended || (!explicitFastOff && exp.sourceFormat === 'eln')));
-
-      if (ctx.llmEnabled && window.Elab2ArcLLM && mdTrimmed.length >= 40) {
-        try {
-          const llmMeta = {
-            protocolFilename: written.filename,
-            protocolPath: `assays/${assayName}/protocols/${written.filename}`,
-            assayId: assayName
-          };
-          let llmData = null;
-          if (useAgentic) {
-            const agentRes = await window.Elab2ArcAgent.runExtractionAgent({
-              protocolText: textForLlm,
-              metadata: llmMeta,
-              dmpGuidance
-            });
-            llmData = agentRes && agentRes.llmData ? agentRes.llmData : null;
-          } else {
-            llmData = await window.Elab2ArcLLM.callTogetherAI(textForLlm, false, llmMeta);
-            if (llmData && window.Elab2ArcAgent && typeof window.Elab2ArcAgent.verifyAndGroundDraftOntologies === 'function') {
-              try {
-                await window.Elab2ArcAgent.verifyAndGroundDraftOntologies(llmData);
-              } catch (_) {}
-            }
-          }
-          // Ensure ontology enrichment pass runs if available
-          if (llmData && window.Elab2ArcEnrichment && typeof window.Elab2ArcEnrichment.enrichLlmData === 'function') {
-            try {
-              const enriched = await window.Elab2ArcEnrichment.enrichLlmData(llmData, { protocolText: textForLlm });
-              if (enriched) llmData = enriched;
-            } catch (_) {}
-          }
-          if (llmData) {
-            llmStatus = 'success';
-            llmResults.push(llmData);
-          } else {
-            llmStatus = 'failed';
-          }
-        } catch (llmError) {
-          llmStatus = 'failed';
-          log(`LLM annotation failed for "${entry.title}": ${llmError.message}`);
-        }
+      if (written.markdown && written.markdown.trim()) {
+        mdParts.push(exp.protocolEntries.length > 1 ? `## ${entry.title || `Protocol ${i + 1}`}\n\n${written.markdown}` : written.markdown);
       }
     }
     if (exp.datasetFiles && exp.datasetFiles.length) {
       await writeAttachments(fs, datasetPath, exp.datasetFiles, seenNames);
     }
+    const combinedMarkdown = mdParts.join('\n\n');
+    exp.protocolFilename = protocolFilename || '';
 
-    const protocolInfo = window.Elab2ArcISA.extractProtocolInfo(protocolsPath);
-    const datasetInfo = window.Elab2ArcISA.extractDatasetInfo(datasetPath);
-    const llmData = mergeLlmData(llmResults);
+    const { llmData, llmStatus, extractionRes } = await extractAltEntryLlm({
+      fs, exp, assayName, baseAssayPath, datasetPath, protocolFilename, combinedMarkdown,
+      prevSyncRecord: prevMatch?.record || null, sessionKey, sourceType, entryId, baseProgress, ctx
+    });
+    if (ctx.assertNotAborted) ctx.assertNotAborted();
 
-    // Save extracted LLM JSON alongside protocol markdown (matching core pipeline)
+    if (ctx.llmEnabled && !llmData && combinedMarkdown.trim().length >= 40 && !extractionRes?.llmStoppedByUser) {
+      const reason = extractionRes?.failReason || 'Model returned empty or unparseable JSON';
+      ctx.llmFailedEntries?.push({ entryType: sourceType, id: entryId, assayId: assayName, title: exp.title || assayName, reason });
+      pipeline?.recordBatchLlmFailure?.({ entryType: sourceType, id: entryId, assayId: assayName, title: exp.title || assayName, reason });
+    }
+
+    let jsonFilename = '';
+    let jsonFullPath = '';
     if (llmData && protocolFilename) {
       try {
-        const jsonFilename = protocolFilename.replace(/\.md$/i, '.json');
-        await fs.promises.writeFile(memfsJoin(protocolsPath, jsonFilename), JSON.stringify(llmData, null, 2));
+        jsonFilename = protocolFilename.replace(/\.altinput\.md$/i, '.elab2arc.json').replace(/\.md$/i, '.json');
+        jsonFullPath = memfsJoin(protocolsPath, jsonFilename);
+        await fs.promises.writeFile(jsonFullPath, JSON.stringify(llmData, null, 2));
+        if (typeof window.generateLLMGraphHTML === 'function') {
+          const htmlPath = memfsJoin(protocolsPath, protocolFilename.replace(/\.md$/i, '.graph.html'));
+          await fs.promises.writeFile(htmlPath, window.generateLLMGraphHTML(llmData, exp.title || assayName));
+        }
       } catch (_) {}
     }
 
+    const protocolInfo = window.Elab2ArcISA.extractProtocolInfo(protocolsPath);
+    const datasetInfo = window.Elab2ArcISA.extractDatasetInfo(datasetPath);
     const metadata = {
       firstName: exp.firstname || '',
       familyName: exp.lastname || '',
@@ -747,9 +996,9 @@
     );
     await window.Elab2ArcISA.registerAssayToInvestigation(ctx.investigation, baseAssayPath, assayName, null);
 
-    // Always write elab2arc-metadata/ (conversion-*.json + latest.json) AND sync record
+    let savedMeta = null;
     try {
-      await saveAltInputConversionMetadata(fs, baseAssayPath, exp, assayName, ctx, llmData, llmStatus);
+      savedMeta = await saveAltInputConversionMetadata(fs, baseAssayPath, exp, assayName, ctx, llmData, llmStatus);
     } catch (metaErr) {
       log(`Metadata write skipped for "${exp.title}": ${metaErr.message}`);
     }
@@ -759,6 +1008,66 @@
       syncRecord = await buildSyncRecordForExperiment(fs, ctx, exp, baseAssayPath);
     } catch (syncErr) {
       log(`Sync record skipped for "${exp.title}": ${syncErr.message}`);
+    }
+
+    const arcWebUrl = String(ctx.gitlabURL || '').replace(/\.git$/i, '');
+    const fileForUrl = (llmData && jsonFilename) ? jsonFilename : protocolFilename;
+    const specificFileUrl = (arcWebUrl && fileForUrl)
+      ? `${arcWebUrl}/-/blob/main/assays/${assayName}/protocols/${fileForUrl}`
+      : arcWebUrl;
+    window._lastConversionFileUrl = specificFileUrl;
+
+    const diffHtml = await computeAltEntryDiffHtml({
+      fs, gitRoot: ctx.gitRoot, baseAssayPath, jsonFullPath, llmData, prevSyncRecord: prevMatch?.record || null
+    });
+    const panelCtrl = pipeline?.ensureAgentPanelController?.(Boolean(llmData || diffHtml)) || null;
+    if (diffHtml || specificFileUrl) {
+      panelCtrl?.recordEntryChanges?.({
+        sessionKey,
+        title: exp.title || assayName,
+        entryLabel: `${sourceType === 'kadi4mat' ? 'Kadi4Mat' : 'File'} #${entryId}`,
+        fileUrl: specificFileUrl || '',
+        diffHtml
+      });
+    }
+
+    if (window.Elab2ArcAgentSessionStore?.upsertSession) {
+      window.Elab2ArcAgentSessionStore.upsertSession(sessionKey, {
+        sourceType,
+        entryType: exp.sourceFormat || sourceType,
+        entryId,
+        title: exp.title || assayName,
+        assayId: assayName,
+        status: llmData ? 'done' : (extractionRes?.llmStoppedByUser ? 'stopped' : (ctx.llmEnabled && combinedMarkdown.trim().length >= 40 ? 'failed' : 'done')),
+        protocolText: combinedMarkdown,
+        draft: llmData,
+        metadata: savedMeta,
+        diffHtml,
+        fileUrl: specificFileUrl || '',
+        arcContext: {
+          arcName: ctx.arcName || ctx.gitRoot.replace(/\/+$/, ''),
+          gitRoot: ctx.gitRoot,
+          gitlabURL: ctx.gitlabURL,
+          baseAssayPath,
+          targetRelPath: `assays/${assayName}`,
+          protocolFilename: protocolFilename || '',
+          jsonFilename,
+          assayId: assayName,
+          isStudy: false,
+          sourceType,
+          entryType: exp.sourceFormat || sourceType,
+          entryId,
+          title: exp.title || assayName,
+          instance: exp.sourceInstance || ctx.sourceLabel || '',
+          author: exp.fullname || '',
+          firstName: exp.firstname || '',
+          lastName: exp.lastname || '',
+          email: exp.email || '',
+          teamName: exp.teamName || '',
+          prevSyncRecord: syncRecord || prevMatch?.record || null
+        },
+        updatedAt: Date.now()
+      });
     }
 
     const commitEntryType = exp.sourceFormat === 'eln'
@@ -784,11 +1093,12 @@
       index,
       ctx.total,
       commitEntryType,
-      null,
+      specificFileUrl,
       syncRecord
     );
 
     log(`Done: "${exp.title}"`);
+    return { status: 'converted', assayName, syncRecord, specificFileUrl };
   }
 
   async function commitAndPushInvestigation(fs, gitRoot, investigation, datahubtoken) {
@@ -847,8 +1157,16 @@
 
   async function runExperimentsToArc(experiments, sourceLabel, sourcePrefix) {
     if (!experiments || experiments.length === 0) return false;
+    if (window._conversionRunning) {
+      notify('Please wait until the running conversion has finished.', 'warning');
+      return false;
+    }
 
-    const gitlabURL = (document.getElementById('gitlabInfo').textContent || '').trim();
+    const storeGitUrl = window.Elab2ArcStore?.getState?.()?.arc?.gitUrl || '';
+    const domGitUrl = (document.getElementById('gitlabInfo')?.textContent || '').trim();
+    const gitlabURL = (domGitUrl && !domGitUrl.includes('Please select') && domGitUrl !== 'GitLab URL')
+      ? domGitUrl
+      : storeGitUrl;
     if (!gitlabURL || gitlabURL.includes('Please select') || gitlabURL === 'GitLab URL') {
       notify('Please select a target ARC in the ARC tab first.', 'warning');
       return false;
@@ -858,77 +1176,242 @@
       notify('Please set your DataHUB token in the Token tab first.', 'warning');
       return false;
     }
-    const llmEnabled = !!(document.getElementById('enableDatamapSwitch') || {}).checked;
+
+    const pipeline = window.Elab2ArcConversionPipeline || null;
+    const llmConfig = resolveAltLlmConfig();
+    const unchangedHandling = window.Elab2ArcStore?.getState?.()?.unchangedHandling || 'skip';
+    const isKadi = String(sourcePrefix || '').includes('kadi4mat') || experiments.some((e) => e && e.sourceFormat === 'kadi4mat');
+    window._lastConversionSource = isKadi ? 'kadi4mat' : 'file';
+
     const cloneUrl = gitlabURL.endsWith('.git') ? gitlabURL : `${gitlabURL}.git`;
     const pathParts = gitlabURL.replace(/\.git$/, '').split('/').filter(Boolean);
     const arcName = pathParts.length ? pathParts[pathParts.length - 1] : 'arc';
     const gitRoot = arcName;
+    const arcWebUrl = gitlabURL.replace(/\.git$/i, '');
 
-    const fs = window.FS.fs;
-    if (!fs.existsSync(gitRoot)) {
-      log(`Cloning ${cloneUrl} -> ${gitRoot}`);
-      await window.datahubClone(cloneUrl, gitRoot, datahubtoken);
-    } else {
-      log(`Using already-cloned ${gitRoot}`);
-    }
+    const abortController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const signal = abortController ? abortController.signal : null;
+    window._conversionRunning = true;
+    window._activeBatchAbortController = abortController;
+    window._activeBatchContext = {
+      totalEntries: experiments.length,
+      completedEntries: 0,
+      currentEntryLabel: '',
+      arcName,
+      aborted: false,
+      abortReason: '',
+      llmFailedEntries: []
+    };
+    window._lastLlmFailedEntries = [];
 
-    if (window.Elab2ArcSkeleton && typeof window.Elab2ArcSkeleton.ensureArcSkeleton === 'function') {
-      await window.Elab2ArcSkeleton.ensureArcSkeleton(fs, window.git, gitRoot);
-    }
+    const assertNotAborted = () => {
+      if (signal?.aborted || window._activeBatchContext?.aborted) {
+        const reason = window._activeBatchContext?.abortReason || 'Stopped by user';
+        if (pipeline?.createUserAbortError) throw pipeline.createUserAbortError(reason);
+        const err = new Error(reason);
+        err.name = 'AbortError';
+        err.isUserAbort = true;
+        throw err;
+      }
+    };
 
-    const investigation = await window.Elab2ArcISA.readOrCreateInvestigation(gitRoot, arcName, {
-      title: arcName,
-      description: `Imported from ${sourceLabel}`
+    pipeline?.openUnifiedStatusModal?.({
+      gitlabURL,
+      title: `Conversion Status — ${sourceLabel || (isKadi ? 'Kadi4Mat' : 'File Import')}`,
+      clearSessions: false
+    });
+    pipeline?.setBatchRunningControls?.(true);
+    window.Elab2ArcStore?.getState?.().beginConversionJob?.({
+      arcName,
+      totalEntries: experiments.length,
+      phase: 'cloning'
     });
 
-    for (const exp of experiments) {
-      const people = Array.isArray(exp.authors) && exp.authors.length > 0
-        ? exp.authors
-        : [{ firstname: exp.firstname, lastname: exp.lastname, email: exp.email, orcid: exp.orcid, affiliation: exp.teamName }];
-      for (const p of people) {
-        if ((p.firstname || p.lastname || p.email) && window.Elab2ArcISA.addInvestigationContact) {
-          window.Elab2ArcISA.addInvestigationContact(investigation, {
-            firstName: p.firstname || '',
-            lastName: p.lastname || '',
-            email: p.email || '',
-            orcid: p.orcid || '',
-            affiliation: p.affiliation || exp.teamName || ''
-          });
-        }
+    const convertedNames = [];
+    const skippedNames = [];
+    const llmFailedEntries = [];
+    let finalFileUrl = arcWebUrl;
+
+    try {
+      const fs = window.FS.fs;
+      if (!fs.existsSync(gitRoot)) {
+        log(`Cloning ${cloneUrl} -> ${gitRoot}`);
+        pipeline?.updateUnifiedProgress?.({ text: `Cloning ${arcName}…`, pct: 5 });
+        await window.datahubClone(cloneUrl, gitRoot, datahubtoken);
+      } else {
+        log(`Using already-cloned ${gitRoot}`);
       }
-    }
+      assertNotAborted();
 
-    const ctx = {
-      gitlabURL,
-      cloneUrl,
-      datahubtoken,
-      gitRoot,
-      llmEnabled,
-      llmMode: storageGet('llmAgenticMode') || 'auto',
-      usedAssayNames: new Set(),
-      investigation,
-      total: experiments.length,
-      sourceLabel: sourcePrefix || sourceLabel
-    };
-
-    const runLoop = async () => {
-      for (let i = 0; i < experiments.length; i++) {
-        await convertExperiment(experiments[i], i, ctx);
+      if (window.Elab2ArcSkeleton && typeof window.Elab2ArcSkeleton.ensureArcSkeleton === 'function') {
+        await window.Elab2ArcSkeleton.ensureArcSkeleton(fs, window.git, gitRoot);
       }
-      await commitAndPushInvestigation(fs, gitRoot, investigation, datahubtoken);
-    };
 
-    if (window.Elab2ArcBackgroundGuard && typeof window.Elab2ArcBackgroundGuard.runWithBackgroundGuard === 'function') {
-      await window.Elab2ArcBackgroundGuard.runWithBackgroundGuard('alt-input-convert', runLoop, {
-        onVisibilityChange(hidden) {
-          if (hidden) log('⚠️ Browser tab hidden during import — keep tab visible for fastest conversion.');
-        }
+      const investigation = await window.Elab2ArcISA.readOrCreateInvestigation(gitRoot, arcName, {
+        title: arcName,
+        description: `Imported from ${sourceLabel}`
       });
-    } else {
-      await runLoop();
+
+      for (const exp of experiments) {
+        const people = Array.isArray(exp.authors) && exp.authors.length > 0
+          ? exp.authors
+          : [{ firstname: exp.firstname, lastname: exp.lastname, email: exp.email, orcid: exp.orcid, affiliation: exp.teamName }];
+        for (const p of people) {
+          if ((p.firstname || p.lastname || p.email) && window.Elab2ArcISA.addInvestigationContact) {
+            window.Elab2ArcISA.addInvestigationContact(investigation, {
+              firstName: p.firstname || '',
+              lastName: p.lastname || '',
+              email: p.email || '',
+              orcid: p.orcid || '',
+              affiliation: p.affiliation || exp.teamName || ''
+            });
+          }
+        }
+      }
+
+      const ctx = {
+        gitlabURL,
+        cloneUrl,
+        datahubtoken,
+        arcName,
+        gitRoot,
+        llmEnabled: llmConfig.enabled,
+        llmConfig,
+        llmMode: llmConfig.aiMode || storageGet('llmAgenticMode') || 'auto',
+        unchangedHandling,
+        usedAssayNames: new Set(),
+        investigation,
+        total: experiments.length,
+        sourceLabel: sourcePrefix || sourceLabel,
+        signal,
+        assertNotAborted,
+        llmFailedEntries
+      };
+
+      window.Elab2ArcStore?.getState?.().updateConversionJob?.({ phase: 'converting' });
+
+      const runLoop = async () => {
+        for (let i = 0; i < experiments.length; i++) {
+          assertNotAborted();
+          const exp = experiments[i];
+          if (window._activeBatchContext) {
+            window._activeBatchContext.currentEntryLabel = `${exp.title || `Entry ${i + 1}`} (${i + 1}/${experiments.length})`;
+          }
+          const res = await convertExperiment(exp, i, ctx);
+          if (res?.status === 'skipped') {
+            skippedNames.push(exp.title || `entry-${i + 1}`);
+          } else {
+            convertedNames.push(exp.title || `entry-${i + 1}`);
+            if (res?.specificFileUrl) finalFileUrl = res.specificFileUrl;
+          }
+          if (window._activeBatchContext) window._activeBatchContext.completedEntries = i + 1;
+        }
+        assertNotAborted();
+        if (convertedNames.length > 0) {
+          await commitAndPushInvestigation(fs, gitRoot, investigation, datahubtoken);
+        }
+      };
+
+      if (window.Elab2ArcBackgroundGuard && typeof window.Elab2ArcBackgroundGuard.runWithBackgroundGuard === 'function') {
+        await window.Elab2ArcBackgroundGuard.runWithBackgroundGuard('alt-input-convert', runLoop, {
+          onVisibilityChange(hidden) {
+            if (hidden) log('⚠️ Browser tab hidden during import — keep tab visible for fastest conversion.');
+          }
+        });
+      } else {
+        await runLoop();
+      }
+
+      if (window.Elab2ArcAgentSessionStore?.loadSessionsFromArcMemfs) {
+        try {
+          await window.Elab2ArcAgentSessionStore.loadSessionsFromArcMemfs({ fs, gitRoot, arcName });
+        } catch (_) {}
+      }
+      const sessions = window.Elab2ArcAgentSessionStore?.listSessions?.() || [];
+      const panelCtrl = pipeline?.ensureAgentPanelController?.(sessions.length > 0) || null;
+      panelCtrl?.renderEntrySwitcher?.();
+      panelCtrl?.enterPostConversionMode?.();
+
+      window._lastLlmFailedEntries = [...llmFailedEntries];
+      const msg = skippedNames.length > 0
+        ? `Done. ${convertedNames.length} converted, ${skippedNames.length} unchanged skipped into ${arcName}.`
+        : `Done. Converted ${convertedNames.length} entry(s) into ${arcName}.`;
+      pipeline?.finalizeUnifiedStatusModal?.({
+        ok: llmFailedEntries.length === 0,
+        message: msg,
+        failedEntries: llmFailedEntries,
+        totalEntries: experiments.length,
+        finalFileUrl,
+        arcName
+      });
+      window.Elab2ArcStore?.getState?.().finishConversionJob?.({
+        phase: 'completed',
+        completedEntries: convertedNames.length + skippedNames.length,
+        convertedCount: convertedNames.length,
+        skippedCount: skippedNames.length,
+        failedCount: llmFailedEntries.length
+      });
+      try {
+        window.dispatchEvent(new CustomEvent('elab2arc:conversion-complete', {
+          detail: {
+            converted: convertedNames.length,
+            skipped: skippedNames.length,
+            arcWebUrl,
+            finalFileUrl,
+            message: msg
+          }
+        }));
+      } catch (_) {}
+      notify(msg, llmFailedEntries.length > 0 ? 'warning' : 'success');
+      return true;
+    } catch (error) {
+      const wasAbort = Boolean(error?.isUserAbort || error?.name === 'AbortError' || signal?.aborted || window._activeBatchContext?.aborted);
+      if (wasAbort) {
+        const abortReason = window._activeBatchContext?.abortReason || error?.message || 'Stopped by user';
+        pipeline?.showConversionInterruptedUI?.({
+          completedCount: convertedNames.length + skippedNames.length,
+          totalEntries: experiments.length,
+          currentEntryLabel: window._activeBatchContext?.currentEntryLabel || '',
+          reason: abortReason
+        });
+        pipeline?.finalizeUnifiedStatusModal?.({
+          ok: false,
+          aborted: true,
+          message: `Conversion stopped (${convertedNames.length} converted, ${skippedNames.length} skipped of ${experiments.length}).`,
+          totalEntries: experiments.length,
+          arcName
+        });
+        window.Elab2ArcStore?.getState?.().finishConversionJob?.({
+          phase: 'aborted',
+          completedEntries: convertedNames.length + skippedNames.length,
+          convertedCount: convertedNames.length,
+          skippedCount: skippedNames.length,
+          abortReason
+        });
+        notify('⏹ Conversion stopped by user.', 'warning');
+        return false;
+      }
+      pipeline?.finalizeUnifiedStatusModal?.({
+        ok: false,
+        message: error?.message || String(error),
+        totalEntries: experiments.length,
+        arcName
+      });
+      window.Elab2ArcStore?.getState?.().finishConversionJob?.({
+        phase: 'failed',
+        completedEntries: convertedNames.length + skippedNames.length,
+        convertedCount: convertedNames.length,
+        skippedCount: skippedNames.length,
+        error: error?.message || String(error)
+      });
+      throw error;
+    } finally {
+      window._conversionRunning = false;
+      window._activeBatchAbortController = null;
+      window._activeBatchContext = null;
+      window._elab2arcActiveSteering = null;
+      pipeline?.setBatchRunningControls?.(false);
     }
-    notify(`Converted ${experiments.length} entry(s) into ${arcName}.`, 'success');
-    return true;
   }
 
   async function runConversion() {
@@ -981,12 +1464,37 @@
     el.textContent = text;
   }
 
+  function syncKadiSelectionToStore() {
+    const selectedItems = (state.kadiRecords || [])
+      .filter((rec) => state.selectedKadiIds.has(String(rec.id)))
+      .map((rec) => ({
+        id: String(rec.id),
+        title: String(rec.title || rec.identifier || rec.id),
+        type: 'kadi4mat'
+      }));
+    const continueBtn = document.getElementById('kadiContinueToArcBtn');
+    if (continueBtn) continueBtn.disabled = selectedItems.length === 0;
+    const store = window.Elab2ArcStore && typeof window.Elab2ArcStore.getState === 'function' ? window.Elab2ArcStore : null;
+    if (store && typeof store.getState().setAltSelection === 'function') {
+      store.getState().setAltSelection({
+        source: 'kadi4mat',
+        label: state.kadiUrl || 'Kadi4Mat',
+        items: selectedItems
+      });
+    }
+    if (window.Elab2ArcRedesign && typeof window.Elab2ArcRedesign.updateSelectionUI === 'function') {
+      window.Elab2ArcRedesign.updateSelectionUI();
+    }
+  }
+
   function updateKadiConvertButton() {
     const btn = document.getElementById('kadiConvertBtn');
-    if (!btn) return;
     const n = state.selectedKadiIds.size;
-    btn.disabled = n === 0;
-    btn.textContent = n > 0 ? `Convert ${n} selected Kadi4Mat record(s)` : 'Convert Selected Kadi4Mat Records';
+    if (btn) {
+      btn.disabled = n === 0;
+      btn.textContent = n > 0 ? `Convert ${n} selected Kadi4Mat record(s)` : 'Convert Selected Kadi4Mat Records';
+    }
+    syncKadiSelectionToStore();
   }
 
   function renderKadiRecords(records) {
@@ -1086,7 +1594,12 @@
   // Wiring (self-contained — does not touch core.js's DOMContentLoaded)
   // ---------------------------------------------------------------------
 
-  window.addEventListener('DOMContentLoaded', function () {
+  let _domEventsBound = false;
+
+  function bindAltInputDomEvents() {
+    if (_domEventsBound || typeof document === 'undefined') return;
+    _domEventsBound = true;
+
     const fileInput = document.getElementById('extFileInput');
     const groupingSelect = document.getElementById('extGroupingSelect');
     const convertBtn = document.getElementById('extConvertBtn');
@@ -1119,7 +1632,15 @@
       });
     }
     if (kadiConvertBtn) kadiConvertBtn.addEventListener('click', convertSelectedKadiRecords);
-  });
+  }
+
+  if (typeof document !== 'undefined') {
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', bindAltInputDomEvents);
+    } else {
+      bindAltInputDomEvents();
+    }
+  }
 
   async function previewFile(file) {
     await handleFileSelected(file);
@@ -1145,7 +1666,13 @@
       stripHtmlToPlainText,
       buildSyncRecordForExperiment,
       saveAltInputConversionMetadata,
-      convertExperiment
+      convertExperiment,
+      runExperimentsToArc,
+      renderKadiRecords,
+      syncFileSelectionToStore,
+      syncKadiSelectionToStore,
+      findExistingAltSyncRecord,
+      shouldSkipUnchangedAltEntry
     }
   };
   window.Elab2ArcAltInput = window.Elab2ArcAltInputConvert;

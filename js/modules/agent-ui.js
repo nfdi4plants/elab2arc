@@ -1,4 +1,6 @@
-// Lightweight vanilla Agentic Activity Timeline + Live ISA Table Preview + Interrupt/Steer UI.
+// Lightweight vanilla Agentic Activity Timeline + Live ISA Table Preview + Interactive Workspace UI.
+// Supports multi-entry session switching, interactive select-and-quote (cells, rows, stream, prompt),
+// live interrupt/steer, post-conversion iterative refinement, and persisted learned user instructions.
 // Reuses elab2ARC's existing `.excel-preview`, `.sheet-tabs`, `.sheet-tab`, and `.excel-table`
 // table styling (css/MEMfsGUI0929.css) and Bootstrap 5 components with zero framework overhead.
 // All DOM updates use textContent / createElement (never innerHTML with untrusted data).
@@ -9,6 +11,16 @@
   const MAX_STREAM_TAIL = 2400;
   const MAX_TIMELINE_NODES = 60;
   const MAX_CHANGE_CARDS = 15;
+  const MAX_QUOTES = 8;
+  const MAX_QUOTE_TEXT_LEN = 280;
+  const MAX_PROMPT_PREVIEW_CHARS = 4000;
+  const FALLBACK_MAX_SESSIONS = 25;
+  const FALLBACK_MAX_STREAM_CHARS = 12000;
+  const FALLBACK_MAX_LEARNED = 40;
+
+  const DEFAULT_STEER_PLACEHOLDER = "Add instructions or corrections (e.g. 'Split Washing into 2 steps, keep CCCP as a Factor')...";
+  const REFINE_STEER_PLACEHOLDER = 'Refine this conversion or comment on quoted table cells/stream (updates ARC & DataHub)...';
+  const VIEWING_OTHER_RUNNING_PLACEHOLDER = 'Switch back to the running entry to send live steering instructions...';
 
   const TOOL_META = {
     ontology_search: { icon: '🔍', label: 'SwateDB / OLS4 Ontology Lookup' },
@@ -19,11 +31,277 @@
     submit_extraction: { icon: '📦', label: 'Submit ISA Extraction' }
   };
 
-  function el(tag, className, text) {
-    const node = document.createElement(tag);
+  function resolveDoc(ownerDoc) {
+    return ownerDoc || (typeof document !== 'undefined' ? document : null);
+  }
+
+  function el(tag, className, text, ownerDoc) {
+    const doc = resolveDoc(ownerDoc);
+    const node = doc.createElement(tag);
     if (className) node.className = className;
     if (text !== undefined && text !== null) node.textContent = String(text);
     return node;
+  }
+
+  function truncateStr(val, maxLen) {
+    const s = String(val ?? '').replace(/\s+/g, ' ').trim();
+    if (s.length <= maxLen) return s;
+    return `${s.slice(0, Math.max(1, maxLen - 1))}…`;
+  }
+
+  function normalizeQuote(quote) {
+    if (!quote || typeof quote !== 'object') return null;
+    const kind = ['cell', 'row', 'stream', 'prompt'].includes(quote.kind) ? quote.kind : 'stream';
+    if (kind === 'cell') {
+      return {
+        kind: 'cell',
+        sheet: truncateStr(quote.sheet || 'Sheet', 80),
+        row: Number(quote.row) || 1,
+        col: truncateStr(quote.col || 'Column', 80),
+        value: truncateStr(quote.value ?? '', MAX_QUOTE_TEXT_LEN)
+      };
+    }
+    if (kind === 'row') {
+      return {
+        kind: 'row',
+        sheet: truncateStr(quote.sheet || 'Sheet', 80),
+        row: Number(quote.row) || 1,
+        text: truncateStr(quote.text ?? '', MAX_QUOTE_TEXT_LEN)
+      };
+    }
+    const text = truncateStr(quote.text ?? quote.value ?? '', MAX_QUOTE_TEXT_LEN);
+    if (!text) return null;
+    return { kind, text };
+  }
+
+  function quoteIdentityKey(q) {
+    if (!q) return '';
+    if (q.kind === 'cell') return `cell|${q.sheet}|${q.row}|${q.col}|${q.value}`;
+    if (q.kind === 'row') return `row|${q.sheet}|${q.row}|${q.text}`;
+    return `${q.kind}|${q.text}`;
+  }
+
+  function formatSingleQuoteLine(q) {
+    if (!q) return '';
+    if (q.kind === 'cell') {
+      return `Table cell [${q.sheet} · Row ${q.row} · ${q.col}]: ${q.value || '(empty)'}`;
+    }
+    if (q.kind === 'row') {
+      return `Table row [${q.sheet} · Row ${q.row}]: ${q.text || '(empty)'}`;
+    }
+    if (q.kind === 'prompt') {
+      return `Source prompt excerpt: "${q.text}"`;
+    }
+    return `Stream excerpt: "${q.text}"`;
+  }
+
+  function formatQuoteChipLabel(q) {
+    if (!q) return '';
+    if (q.kind === 'cell') {
+      const valPreview = q.value ? truncateStr(q.value, 36) : '(empty)';
+      return `📋 ${q.sheet} R${q.row}·${q.col}: ${valPreview}`;
+    }
+    if (q.kind === 'row') {
+      return `📋 ${q.sheet} Row ${q.row}: ${truncateStr(q.text, 48)}`;
+    }
+    if (q.kind === 'prompt') {
+      return `📄 Prompt: "${truncateStr(q.text, 48)}"`;
+    }
+    return `💬 Stream: "${truncateStr(q.text, 48)}"`;
+  }
+
+  function summarizeQuotes(quotes) {
+    if (!Array.isArray(quotes) || quotes.length === 0) return '';
+    return quotes.slice(0, MAX_QUOTES).map(formatSingleQuoteLine).filter(Boolean).join(' | ');
+  }
+
+  function fallbackFormatQuotedInstruction(instruction, quotes) {
+    const cleanInstr = String(instruction || '').trim();
+    const list = Array.isArray(quotes)
+      ? quotes.map(normalizeQuote).filter(Boolean).slice(0, MAX_QUOTES)
+      : [];
+    if (list.length === 0) return cleanInstr;
+    const refLines = list.map((q) => `- ${formatSingleQuoteLine(q)}`).join('\n');
+    return `[Referenced context]\n${refLines}\n\n[User instruction]\n${cleanInstr}`;
+  }
+
+  /**
+   * Lightweight in-memory fallback store used only when `window.Elab2ArcAgentSessionStore`
+   * is not loaded (e.g. isolated unit tests). Implements the exact shared store surface.
+   */
+  function createLocalFallbackStore() {
+    const sessions = new Map();
+    const learned = [];
+    const subscribers = new Set();
+    let activeKey = null;
+    let learnedSeq = 0;
+
+    function notify() {
+      subscribers.forEach((fn) => {
+        try { fn(); } catch (_) {}
+      });
+    }
+
+    function evictIfNeeded() {
+      while (sessions.size > FALLBACK_MAX_SESSIONS) {
+        let oldestKey = null;
+        let oldestTs = Infinity;
+        for (const [k, s] of sessions.entries()) {
+          if (s.status === 'running') continue;
+          const ts = s.updatedAt || s.startedAt || 0;
+          if (ts < oldestTs) {
+            oldestTs = ts;
+            oldestKey = k;
+          }
+        }
+        if (!oldestKey) break;
+        sessions.delete(oldestKey);
+      }
+    }
+
+    function makeSessionKey({ sourceType = 'elabftw', entryType = 'experiment', entryId = '' } = {}) {
+      const src = String(sourceType || 'elabftw').trim().toLowerCase();
+      const id = String(entryId || '').trim();
+      if (src === 'elabftw') return `elabftw:${String(entryType || 'experiment').trim().toLowerCase()}:${id}`;
+      return `${src}:${id}`;
+    }
+
+    function upsertSession(key, patch = {}) {
+      if (!key) return null;
+      const now = Date.now();
+      const prev = sessions.get(key) || {
+        key,
+        sourceType: 'elabftw',
+        entryType: 'experiment',
+        entryId: '',
+        title: '',
+        assayId: '',
+        status: 'idle',
+        model: '',
+        mode: '',
+        startedAt: now,
+        updatedAt: now,
+        protocolText: '',
+        streamText: '',
+        timeline: [],
+        draft: null,
+        metadata: null,
+        diffHtml: '',
+        fileUrl: '',
+        userMessages: [],
+        arcContext: null
+      };
+      const merged = { ...prev, ...patch, key, updatedAt: patch.updatedAt || now };
+      if (Array.isArray(merged.timeline) && merged.timeline.length > MAX_TIMELINE_NODES) {
+        merged.timeline = merged.timeline.slice(-MAX_TIMELINE_NODES);
+      }
+      if (typeof merged.streamText === 'string' && merged.streamText.length > FALLBACK_MAX_STREAM_CHARS) {
+        merged.streamText = merged.streamText.slice(-FALLBACK_MAX_STREAM_CHARS);
+      }
+      sessions.set(key, merged);
+      evictIfNeeded();
+      notify();
+      return merged;
+    }
+
+    function appendTimeline(key, item) {
+      if (!key || !item) return;
+      const s = sessions.get(key) || upsertSession(key, {});
+      const next = Array.isArray(s.timeline) ? s.timeline.slice() : [];
+      next.push(item);
+      if (next.length > MAX_TIMELINE_NODES) next.splice(0, next.length - MAX_TIMELINE_NODES);
+      s.timeline = next;
+      s.updatedAt = Date.now();
+    }
+
+    function appendStream(key, chunk) {
+      if (!key || !chunk) return;
+      const s = sessions.get(key) || upsertSession(key, {});
+      let next = `${s.streamText || ''}${String(chunk)}`;
+      if (next.length > FALLBACK_MAX_STREAM_CHARS) next = next.slice(-FALLBACK_MAX_STREAM_CHARS);
+      s.streamText = next;
+      s.updatedAt = Date.now();
+    }
+
+    function recordLearnedInstruction({ instruction = '', quotesSummary = '', entryTitle = '', sourceType = '', phase = '' } = {}) {
+      const clean = String(instruction || '').trim();
+      if (!clean) return null;
+      const norm = clean.toLowerCase();
+      const existingIdx = learned.findIndex((item) => item.instruction.toLowerCase() === norm);
+      const entry = {
+        id: existingIdx >= 0 ? learned[existingIdx].id : `fb_${Date.now()}_${++learnedSeq}`,
+        instruction: clean,
+        quotesSummary: String(quotesSummary || '').trim(),
+        entryTitle: String(entryTitle || '').trim(),
+        sourceType: String(sourceType || '').trim(),
+        phase: String(phase || '').trim(),
+        updatedAt: Date.now()
+      };
+      if (existingIdx >= 0) learned.splice(existingIdx, 1);
+      learned.unshift(entry);
+      if (learned.length > FALLBACK_MAX_LEARNED) learned.length = FALLBACK_MAX_LEARNED;
+      notify();
+      return entry;
+    }
+
+    function recordUserMessage(key, { text = '', quotes = [], phase = 'live' } = {}) {
+      const clean = String(text || '').trim();
+      const s = key ? (sessions.get(key) || upsertSession(key, {})) : null;
+      const msg = { text: clean, quotes: Array.isArray(quotes) ? quotes.slice(0, MAX_QUOTES) : [], phase, ts: Date.now() };
+      if (s) {
+        const msgs = Array.isArray(s.userMessages) ? s.userMessages.slice() : [];
+        msgs.push(msg);
+        if (msgs.length > 20) msgs.splice(0, msgs.length - 20);
+        s.userMessages = msgs;
+        s.updatedAt = Date.now();
+      }
+      if (clean) {
+        recordLearnedInstruction({
+          instruction: clean,
+          quotesSummary: summarizeQuotes(msg.quotes),
+          entryTitle: s?.title || '',
+          sourceType: s?.sourceType || '',
+          phase
+        });
+      } else {
+        notify();
+      }
+      return msg;
+    }
+
+    return {
+      makeSessionKey,
+      upsertSession,
+      appendTimeline,
+      appendStream,
+      recordUserMessage,
+      getSession: (key) => (key ? sessions.get(key) || null : null),
+      listSessions: () => Array.from(sessions.values()),
+      getActiveKey: () => activeKey,
+      setActiveKey: (key) => { activeKey = key || null; notify(); },
+      clearSessions: () => { sessions.clear(); activeKey = null; notify(); },
+      subscribe: (fn) => {
+        if (typeof fn !== 'function') return () => {};
+        subscribers.add(fn);
+        return () => { subscribers.delete(fn); };
+      },
+      formatQuotedInstruction: fallbackFormatQuotedInstruction,
+      recordLearnedInstruction,
+      getLearnedInstructions: () => learned.slice(),
+      deleteLearnedInstruction: (id) => {
+        const idx = learned.findIndex((item) => item.id === id);
+        if (idx >= 0) {
+          learned.splice(idx, 1);
+          notify();
+          return true;
+        }
+        return false;
+      },
+      clearLearnedInstructions: () => {
+        learned.length = 0;
+        notify();
+      }
+    };
   }
 
   /**
@@ -43,7 +321,6 @@
         const tables = [];
         const rawSamples = Array.isArray(draft.samples) ? draft.samples : [];
         if (rawSamples.length > 0) {
-          // Only materialize up to MAX_PREVIEW_ROWS into ARCtrl for live preview; keep exact totalRows
           const st = isa.createSampleTable(rawSamples.slice(0, MAX_PREVIEW_ROWS));
           if (st) tables.push({ table: st, totalRows: rawSamples.length });
         }
@@ -57,7 +334,7 @@
           }
           return String(val);
         };
-        const usedNames = new Set(tables.map(item => String(item.table.Name || '').toLowerCase()));
+        const usedNames = new Set(tables.map((item) => String(item.table.Name || '').toLowerCase()));
         const upstreamOutputs = new Set();
         (draft.protocols || []).forEach((proto, idx) => {
           const fullInputs = resolvedInputs[idx] || proto?.inputs || [];
@@ -65,9 +342,9 @@
           const fullDataFiles = Array.isArray(proto?.dataFiles) ? proto.dataFiles : null;
           const totalProtoRows = Math.max(fullInputs.length, fullOutputs.length, fullDataFiles ? fullDataFiles.length : 0, 1);
           const sliceColList = (arr) => Array.isArray(arr)
-            ? arr.map(item => (item && Array.isArray(item.value) && item.value.length === totalProtoRows
-                ? { ...item, value: item.value.slice(0, MAX_PREVIEW_ROWS) }
-                : item))
+            ? arr.map((item) => (item && Array.isArray(item.value) && item.value.length === totalProtoRows
+              ? { ...item, value: item.value.slice(0, MAX_PREVIEW_ROWS) }
+              : item))
             : arr;
           const pCopy = {
             ...proto,
@@ -85,7 +362,7 @@
             usedNames.add(String(pt.Name || '').toLowerCase());
             tables.push({ table: pt, totalRows: totalProtoRows });
           }
-          fullOutputs.forEach(o => {
+          fullOutputs.forEach((o) => {
             const s = safeStr(o).trim();
             if (s) upstreamOutputs.add(s);
           });
@@ -118,7 +395,7 @@
           const rowLimit = Math.min(t.RowCount || 0, MAX_PREVIEW_ROWS);
           const rows = [];
           for (let r = 0; r < rowLimit; r++) {
-            rows.push(colValues.map(cv => (r < cv.length ? cv[r] : '')));
+            rows.push(colValues.map((cv) => (r < cv.length ? cv[r] : '')));
           }
           sheets.push({ name: t.Name, headers, rows, totalRows });
         }
@@ -141,7 +418,7 @@
           }
         }
       }
-      const headers = ['Source Name', ...charCats.map(c => `Characteristic [${c}]`)];
+      const headers = ['Source Name', ...charCats.map((c) => `Characteristic [${c}]`)];
       const totalRows = draft.samples.length;
       const rows = draft.samples.slice(0, MAX_PREVIEW_ROWS).map((s) => {
         const map = new Map();
@@ -154,12 +431,12 @@
           const label = u ? `${v} ${u}` : (acc ? `${v} [${acc}]` : v);
           map.set(cat, label);
         }
-        return [String(s?.name || ''), ...charCats.map(c => map.get(c.toLowerCase()) || '')];
+        return [String(s?.name || ''), ...charCats.map((c) => map.get(c.toLowerCase()) || '')];
       });
       sheets.push({ name: 'Sample Table', headers, rows, totalRows });
     }
 
-    let prevOutputs = (draft.samples || []).map(s => String(s?.name || '')).filter(Boolean);
+    let prevOutputs = (draft.samples || []).map((s) => String(s?.name || '')).filter(Boolean);
     (draft.protocols || []).forEach((p, idx) => {
       const inputs = (Array.isArray(p?.inputs) && p.inputs.length > 0) ? p.inputs : (prevOutputs.length ? prevOutputs : ['']);
       const outputs = (Array.isArray(p?.outputs) && p.outputs.length > 0) ? p.outputs : inputs.map(() => '');
@@ -167,8 +444,8 @@
       const factors = Array.isArray(p?.factors) ? p.factors : [];
       const headers = [
         'Input [Sample Name]',
-        ...params.map(pm => `Parameter [${pm?.name || 'Param'}]`),
-        ...factors.map(fc => `Factor [${fc?.name || 'Factor'}]`),
+        ...params.map((pm) => `Parameter [${pm?.name || 'Param'}]`),
+        ...factors.map((fc) => `Factor [${fc?.name || 'Factor'}]`),
         'Output [Sample Name]'
       ];
       const totalRows = Math.max(inputs.length, outputs.length, 1);
@@ -183,8 +460,8 @@
       for (let r = 0; r < rowLimit; r++) {
         rows.push([
           String(inputs[r] ?? inputs[0] ?? ''),
-          ...params.map(pm => cellOf(pm, r)),
-          ...factors.map(fc => cellOf(fc, r)),
+          ...params.map((pm) => cellOf(pm, r)),
+          ...factors.map((fc) => cellOf(fc, r)),
           String(outputs[r] ?? '')
         ]);
       }
@@ -195,12 +472,47 @@
     return sheets;
   }
 
+  function flashQuotedClass(node, className = 'agent-quoted-cell') {
+    if (!node || !node.classList) return;
+    node.classList.add(className);
+    if (node._quoteFlashTimer) clearTimeout(node._quoteFlashTimer);
+    const timer = setTimeout(() => {
+      node._quoteFlashTimer = null;
+      try { node.classList.remove(className); } catch (_) {}
+    }, 1200);
+    if (timer && typeof timer.unref === 'function') timer.unref();
+    node._quoteFlashTimer = timer;
+  }
+
+  function buildRowQuoteSummary(sheet, rowVals, rIdx) {
+    const pairs = [];
+    for (let i = 0; i < sheet.headers.length; i++) {
+      const val = String(rowVals[i] ?? '').trim();
+      if (!val) continue;
+      pairs.push(`${sheet.headers[i]}=${val}`);
+      if (pairs.length >= 8) break;
+    }
+    return `${sheet.name} · Row ${rIdx + 1}: ${pairs.join('; ') || '(empty row)'}`;
+  }
+
+  function bindQuotableInteraction(node, handler) {
+    node.addEventListener('click', handler);
+    node.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        handler();
+      }
+    });
+  }
+
   /**
    * Render all extracted ISA sheets into `container` using elab2ARC's existing
    * `.excel-preview` + `.sheet-tabs` + `.sheet-tab` + `table.table.table-bordered.excel-table` UI.
+   * Supports interactive select-and-quote via `state.onQuote(quote)`.
    */
   function renderDraftTables(container, draft, state = {}) {
     if (!container) return;
+    const ownerDoc = resolveDoc(container.ownerDocument);
     const sheets = buildSheetMatricesFromDraft(draft);
     if (sheets.length === 0) {
       container.replaceChildren();
@@ -209,51 +521,93 @@
 
     let activeIdx = typeof state.activeSheetIndex === 'number' ? state.activeSheetIndex : 0;
     if (activeIdx < 0 || activeIdx >= sheets.length) activeIdx = 0;
+    const onQuote = typeof state.onQuote === 'function' ? state.onQuote : null;
 
-    const preview = el('div', 'excel-preview border rounded p-2 bg-white mt-2');
+    const preview = el('div', 'excel-preview border rounded p-2 bg-white mt-2', null, ownerDoc);
 
-    // Summary header bar
     const totalRowsAll = sheets.reduce((acc, s) => acc + s.totalRows, 0);
-    const bar = el('div', 'd-flex justify-content-between align-items-center mb-2 small text-muted');
-    const left = el('span', 'fw-semibold text-dark', `Live ISA Table Preview (${sheets.length} sheet${sheets.length === 1 ? '' : 's'}, ${totalRowsAll} row${totalRowsAll === 1 ? '' : 's'})`);
-    const right = el('span', '', '');
+    const bar = el('div', 'd-flex justify-content-between align-items-center mb-2 small text-muted', null, ownerDoc);
+    const left = el(
+      'span',
+      'fw-semibold text-dark',
+      `Live ISA Table Preview (${sheets.length} sheet${sheets.length === 1 ? '' : 's'}, ${totalRowsAll} row${totalRowsAll === 1 ? '' : 's'})`,
+      ownerDoc
+    );
+    const right = el('span', '', '', ownerDoc);
     bar.append(left, right);
     preview.appendChild(bar);
 
-    // Sheet tabs (same `.sheet-tabs` / `.sheet-tab` classes as MEMfsGUI1006.js)
-    const tabsWrap = el('div', 'sheet-tabs mb-2');
-    const sheetContainer = el('div', 'excel-sheet-container');
+    const tabsWrap = el('div', 'sheet-tabs mb-2', null, ownerDoc);
+    const sheetContainer = el('div', 'excel-sheet-container', null, ownerDoc);
     sheetContainer.style.maxHeight = '320px';
     sheetContainer.style.overflow = 'auto';
 
     const renderActiveSheet = () => {
       const sheet = sheets[activeIdx];
-      right.textContent = sheet.totalRows > sheet.rows.length
+      const baseMeta = sheet.totalRows > sheet.rows.length
         ? `Showing first ${sheet.rows.length} of ${sheet.totalRows} rows`
         : `${sheet.totalRows} row${sheet.totalRows === 1 ? '' : 's'} × ${sheet.headers.length} col${sheet.headers.length === 1 ? '' : 's'}`;
+      right.textContent = onQuote ? `${baseMeta} · Click cell/row to quote` : baseMeta;
 
-      const sheetDiv = el('div', 'excel-sheet');
-      const table = el('table', 'table table-bordered table-sm excel-table mb-0');
-      const thead = document.createElement('thead');
-      const headRow = document.createElement('tr');
-      const numTh = el('th', '', '#');
+      const sheetDiv = el('div', 'excel-sheet', null, ownerDoc);
+      const table = el('table', 'table table-bordered table-sm excel-table mb-0', null, ownerDoc);
+      const thead = ownerDoc.createElement('thead');
+      const headRow = ownerDoc.createElement('tr');
+      const numTh = el('th', '', '#', ownerDoc);
       numTh.style.width = '38px';
       headRow.appendChild(numTh);
       for (const h of sheet.headers) {
-        const th = el('th', '', h);
+        const th = el('th', '', h, ownerDoc);
         th.style.minWidth = '110px';
         headRow.appendChild(th);
       }
       thead.appendChild(headRow);
       table.appendChild(thead);
 
-      const tbody = document.createElement('tbody');
+      const tbody = ownerDoc.createElement('tbody');
       sheet.rows.forEach((rowVals, rIdx) => {
-        const tr = document.createElement('tr');
-        tr.appendChild(el('td', 'row-header text-muted', String(rIdx + 1)));
-        for (const val of rowVals) {
-          tr.appendChild(el('td', '', val));
+        const tr = ownerDoc.createElement('tr');
+        const rowTd = el('td', 'row-header text-muted agent-quotable-row', String(rIdx + 1), ownerDoc);
+        rowTd.title = 'Click to quote this entire row';
+        if (typeof rowTd.setAttribute === 'function') {
+          rowTd.setAttribute('tabindex', '0');
+          rowTd.setAttribute('role', 'button');
         }
+        bindQuotableInteraction(rowTd, () => {
+          flashQuotedClass(rowTd, 'agent-quoted-cell');
+          flashQuotedClass(tr, 'agent-quoted-row');
+          if (onQuote) {
+            onQuote({
+              kind: 'row',
+              sheet: sheet.name,
+              row: rIdx + 1,
+              text: buildRowQuoteSummary(sheet, rowVals, rIdx)
+            });
+          }
+        });
+        tr.appendChild(rowTd);
+
+        rowVals.forEach((val, cIdx) => {
+          const td = el('td', 'agent-quotable-cell', val, ownerDoc);
+          td.title = 'Click to quote this cell in your prompt';
+          if (typeof td.setAttribute === 'function') {
+            td.setAttribute('tabindex', '0');
+            td.setAttribute('role', 'button');
+          }
+          bindQuotableInteraction(td, () => {
+            flashQuotedClass(td, 'agent-quoted-cell');
+            if (onQuote) {
+              onQuote({
+                kind: 'cell',
+                sheet: sheet.name,
+                row: rIdx + 1,
+                col: sheet.headers[cIdx] || `Col ${cIdx + 1}`,
+                value: String(val ?? '')
+              });
+            }
+          });
+          tr.appendChild(td);
+        });
         tbody.appendChild(tr);
       });
       table.appendChild(tbody);
@@ -266,7 +620,7 @@
     };
 
     sheets.forEach((sheet, idx) => {
-      const btn = el('button', `sheet-tab${idx === activeIdx ? ' active' : ''}`, `${sheet.name} (${sheet.totalRows})`);
+      const btn = el('button', `sheet-tab${idx === activeIdx ? ' active' : ''}`, `${sheet.name} (${sheet.totalRows})`, ownerDoc);
       btn.type = 'button';
       btn.dataset.sheetIndex = String(idx);
       btn.addEventListener('click', () => {
@@ -282,13 +636,136 @@
     container.replaceChildren(preview);
   }
 
+  function statusMetaFor(status) {
+    switch (status) {
+      case 'running': return { icon: '●', label: 'Running…', badge: 'primary', dotClass: 'agent-status-dot-running' };
+      case 'done':
+      case 'completed': return { icon: '✓', label: 'Completed', badge: 'success', dotClass: 'agent-status-dot-done' };
+      case 'refined': return { icon: '✨', label: '✨ Refined', badge: 'success', dotClass: 'agent-status-dot-refined' };
+      case 'failed':
+      case 'error': return { icon: '⚠', label: '✗ Failed', badge: 'danger', dotClass: 'agent-status-dot-failed' };
+      case 'stopped': return { icon: '⏹', label: '⏹ Stopped', badge: 'warning text-dark', dotClass: 'agent-status-dot-stopped' };
+      case 'loaded': return { icon: '📂', label: '📂 Loaded from ARC', badge: 'info text-dark', dotClass: 'agent-status-dot-loaded' };
+      default: return { icon: '•', label: 'Idle', badge: 'secondary', dotClass: 'agent-status-dot-idle' };
+    }
+  }
+
+  function buildChangeCard({ title = '', entryLabel = '', fileUrl = '', diffHtml = '' }, ownerDoc) {
+    const card = el('div', 'border rounded p-2 mb-2 bg-white text-start small', null, ownerDoc);
+    const head = el('div', 'd-flex flex-wrap justify-content-between align-items-center gap-1', null, ownerDoc);
+    const label = [entryLabel, title].filter(Boolean).join(' · ') || 'Converted entry';
+    head.appendChild(el('span', 'fw-semibold text-truncate', label, ownerDoc));
+    if (fileUrl && /^https?:\/\//i.test(fileUrl)) {
+      const link = el('a', 'small text-decoration-none flex-shrink-0', 'Open in ARC ↗', ownerDoc);
+      link.href = fileUrl;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      head.appendChild(link);
+    }
+    card.appendChild(head);
+    if (diffHtml) {
+      const slot = el('div', 'entry-diff-slot', null, ownerDoc);
+      slot.innerHTML = diffHtml;
+      card.appendChild(slot);
+    }
+    return card;
+  }
+
+  function buildTimelineNode(item, ownerDoc, toolNodesMap) {
+    if (!item) return null;
+    if (typeof item === 'string') {
+      return el('div', 'alert alert-light py-1 px-2 mb-1 small', item, ownerDoc);
+    }
+    if (item.kind === 'turn') {
+      const divider = el('div', 'd-flex align-items-center gap-2 my-1 small text-muted', null, ownerDoc);
+      divider.appendChild(el('span', 'badge bg-light text-dark border', `Turn ${item.turn}/${item.maxTurns}`, ownerDoc));
+      divider.appendChild(el('span', '', `${item.elapsedSec ?? 0}s elapsed`, ownerDoc));
+      return divider;
+    }
+    if (item.kind === 'tool') {
+      const meta = TOOL_META[item.name] || { icon: '🔧', label: item.name || 'Tool' };
+      const card = el('div', 'border rounded px-2 py-1 mb-1 bg-white small', null, ownerDoc);
+      const top = el('div', 'd-flex justify-content-between align-items-center', null, ownerDoc);
+      const left = el('span', 'fw-semibold', `${meta.icon} ${meta.label}${item.argsPreview ? ` · ${item.argsPreview}` : ''}`, ownerDoc);
+      const badgeClass = item.status === 'error'
+        ? 'badge bg-danger'
+        : (item.status === 'warn'
+          ? 'badge bg-warning text-dark'
+          : (item.status === 'done' ? 'badge bg-success' : 'badge bg-info text-dark'));
+      const badgeLabel = item.status === 'error'
+        ? 'Error'
+        : (item.status === 'warn'
+          ? `${item.warnCount || 1} warn`
+          : (item.status === 'done' ? 'Done' : 'Running…'));
+      const statusBadge = el('span', badgeClass, badgeLabel, ownerDoc);
+      top.append(left, statusBadge);
+      const detail = el('div', 'text-muted mt-1 d-none', null, ownerDoc);
+      if (Array.isArray(item.summaryLines) && item.summaryLines.length > 0) {
+        detail.classList.remove('d-none');
+        detail.replaceChildren(...item.summaryLines.map((line) => el('div', '', line, ownerDoc)));
+      }
+      card.append(top, detail);
+      if (toolNodesMap && item.id) {
+        toolNodesMap.set(item.id, { card, statusBadge, detail });
+      }
+      return card;
+    }
+    if (item.kind === 'user_steer') {
+      const cls = `alert ${item.interrupted ? 'alert-warning' : 'alert-info'} py-1 px-2 mb-1 small`;
+      const prefix = item.interrupted ? '⚡ Interrupted & steered: ' : '💬 Applied user instruction: ';
+      return el('div', cls, `${prefix}${item.instruction || ''}`, ownerDoc);
+    }
+    if (item.kind === 'user_queue') {
+      const bubble = el('div', 'alert alert-primary py-1 px-2 mb-1 small d-flex justify-content-between align-items-center', null, ownerDoc);
+      bubble.appendChild(el('span', '', item.text || '', ownerDoc));
+      if (item.badge) bubble.appendChild(el('span', 'badge bg-primary ms-2', item.badge, ownerDoc));
+      return bubble;
+    }
+    if (item.kind === 'notice') {
+      const variant = item.variant || 'info';
+      const pad = item.title ? 'py-2' : 'py-1';
+      const notice = el('div', `alert alert-${variant} ${pad} px-2 mb-1 small`, null, ownerDoc);
+      if (item.title) {
+        notice.appendChild(el('div', 'fw-semibold', item.title, ownerDoc));
+        if (item.text) notice.appendChild(el('div', item.mutedText ? 'text-muted' : '', item.text, ownerDoc));
+        if (item.detail) notice.appendChild(el('div', 'text-muted mt-1', item.detail, ownerDoc));
+      } else {
+        notice.textContent = String(item.text || '');
+      }
+      return notice;
+    }
+    return el('div', 'alert alert-info py-1 px-2 mb-1 small', String(item.text || item.message || item.instruction || ''), ownerDoc);
+  }
+
+  function extractSelectionInside(targetNode, ownerDoc) {
+    if (!targetNode) return '';
+    const win = (ownerDoc && ownerDoc.defaultView) || root;
+    const sel = win && typeof win.getSelection === 'function' ? win.getSelection() : null;
+    if (!sel) return '';
+    const text = String(typeof sel.toString === 'function' ? sel.toString() : '').trim();
+    if (!text) return '';
+    const anchor = sel.anchorNode || null;
+    const focus = sel.focusNode || null;
+    if (anchor || focus) {
+      const isInside = (n) => Boolean(n && (n === targetNode || (typeof targetNode.contains === 'function' && targetNode.contains(n))));
+      if (!isInside(anchor) && !isInside(focus)) return '';
+    }
+    return text;
+  }
+
   /**
    * Create a controller bound to `#agentActivityPanel` inside `#statusModal`.
-   * Exposes `attachRun({ steering, title })`, `handleEvent(ev)`, and `reset()`.
+   * Exposes session switching, interactive quoting, live steering, post-conversion
+   * refinement, and learned user instructions management.
    */
   function createAgentPanelController(panelRoot) {
+    const fallbackStore = createLocalFallbackStore();
+    let subscribedStoreRef = null;
+    let storeUnsubscribe = null;
+
     let activeSteering = null;
     let activeOnStopLlm = null;
+    let activeCallbacks = { onSwitchEntry: null, onPostConvertRefine: null };
     let isPausedBetweenTurns = false;
     let runStartTs = 0;
     let streamBuffer = '';
@@ -297,13 +774,161 @@
     let streamTimerId = null;
     let streamRafId = null;
     let isRunning = false;
+    let isSubmittingRefine = false;
     let totalChangesRecorded = 0;
+    let runSessionKey = null;
+    let viewedSessionKey = null;
+    let anonRunSeq = 0;
+    let pendingQuotes = [];
+    let lastSwitcherSig = '';
+    let lastLearnedSig = '';
+    const sessionBadges = new Map();
+
     const STREAM_FLUSH_INTERVAL_MS = 80;
     const toolNodes = new Map();
     const tableState = { activeSheetIndex: 0 };
 
-    const q = (id) => (panelRoot && panelRoot.querySelector(`#${id}`))
-      || ((panelRoot?.ownerDocument || document).getElementById(id));
+    const getDoc = () => resolveDoc(panelRoot && panelRoot.ownerDocument);
+    const q = (id) => {
+      const fromPanel = panelRoot && typeof panelRoot.querySelector === 'function'
+        ? panelRoot.querySelector(`#${id}`)
+        : null;
+      if (fromPanel) return fromPanel;
+      const doc = getDoc();
+      return doc && typeof doc.getElementById === 'function' ? doc.getElementById(id) : null;
+    };
+
+    function getStore() {
+      const external = root && root.Elab2ArcAgentSessionStore;
+      const active = (external && typeof external.upsertSession === 'function') ? external : fallbackStore;
+      if (active !== subscribedStoreRef) {
+        if (typeof storeUnsubscribe === 'function') {
+          try { storeUnsubscribe(); } catch (_) {}
+        }
+        subscribedStoreRef = active;
+        if (typeof active.subscribe === 'function') {
+          storeUnsubscribe = active.subscribe(handleStoreMutation);
+        } else {
+          storeUnsubscribe = null;
+        }
+      }
+      return active;
+    }
+
+    function computeSwitcherSig(sessions) {
+      return `${viewedSessionKey || ''}|${sessions.map((s) => `${s.key}:${s.status || ''}:${s.title || ''}`).join(';')}`;
+    }
+
+    function computeLearnedSig(items) {
+      return items.map((it) => `${it.id}:${it.instruction}`).join(';');
+    }
+
+    function handleStoreMutation(ev) {
+      if (ev && (ev.type === 'stream' || ev.type === 'timeline')) return;
+      const store = subscribedStoreRef;
+      if (!store) return;
+      const sessions = typeof store.listSessions === 'function' ? store.listSessions() : [];
+      const swSig = computeSwitcherSig(sessions);
+      if (swSig !== lastSwitcherSig) {
+        renderEntrySwitcher();
+      }
+      const learned = typeof store.getLearnedInstructions === 'function' ? store.getLearnedInstructions() : [];
+      const lnSig = computeLearnedSig(learned);
+      if (lnSig !== lastLearnedSig) {
+        renderLearnedPreferences();
+      }
+    }
+
+    function ensureWorkspaceDom() {
+      if (!panelRoot || typeof panelRoot.insertBefore !== 'function') return;
+      const ownerDoc = getDoc();
+      if (!ownerDoc) return;
+
+      if (!q('agentEntrySwitcherWrap')) {
+        const wrap = el('div', 'agent-entry-switcher-wrap d-none mb-2', null, ownerDoc);
+        wrap.id = 'agentEntrySwitcherWrap';
+        wrap.appendChild(el('div', 'small text-muted fw-semibold mb-1', 'Converted entries (click to switch & refine):', ownerDoc));
+        const list = el('div', 'agent-entry-switcher d-flex flex-wrap gap-1', null, ownerDoc);
+        list.id = 'agentEntrySwitcher';
+        if (typeof list.setAttribute === 'function') {
+          list.setAttribute('role', 'tablist');
+          list.setAttribute('aria-label', 'Converted entries');
+        }
+        wrap.appendChild(list);
+        panelRoot.insertBefore(wrap, panelRoot.firstChild || null);
+      }
+
+      const streamDetails = q('agentLiveStreamDetails');
+      if (streamDetails && !q('agentQuoteStreamBtn')) {
+        const summary = streamDetails.querySelector('summary');
+        if (summary) {
+          summary.classList.add('d-flex', 'flex-wrap', 'align-items-center', 'justify-content-between', 'gap-2');
+          const btn = el('button', 'btn btn-outline-secondary btn-xs agent-quote-trigger py-0 px-2', '💬 Quote stream', ownerDoc);
+          btn.type = 'button';
+          btn.id = 'agentQuoteStreamBtn';
+          btn.title = 'Select text in the stream below or click to quote an excerpt in your prompt';
+          summary.appendChild(btn);
+        }
+      }
+
+      if (!q('agentPromptPreviewDetails')) {
+        const details = el('details', 'mb-2 d-none', null, ownerDoc);
+        details.id = 'agentPromptPreviewDetails';
+        const summary = el('summary', 'small text-muted d-flex flex-wrap align-items-center justify-content-between gap-2', null, ownerDoc);
+        summary.style.cursor = 'pointer';
+        summary.appendChild(el('span', '', 'Source protocol / prompt excerpt', ownerDoc));
+        const qBtn = el('button', 'btn btn-outline-secondary btn-xs agent-quote-trigger py-0 px-2', '💬 Quote prompt', ownerDoc);
+        qBtn.type = 'button';
+        qBtn.id = 'agentQuotePromptBtn';
+        qBtn.title = 'Select text in the protocol below or click to quote it in your instruction';
+        summary.appendChild(qBtn);
+        const pre = el('pre', 'mt-1 mb-0 p-2 border rounded bg-white', '', ownerDoc);
+        pre.id = 'agentPromptPreviewPre';
+        pre.style.maxHeight = '120px';
+        pre.style.overflowY = 'auto';
+        pre.style.fontSize = '11px';
+        pre.style.whiteSpace = 'pre-wrap';
+        details.append(summary, pre);
+        const anchor = q('agentDraftTablesContainer');
+        if (anchor && anchor.parentNode === panelRoot) {
+          panelRoot.insertBefore(details, anchor);
+        } else {
+          panelRoot.appendChild(details);
+        }
+      }
+
+      if (!q('agentQuoteChips')) {
+        const chips = el('div', 'agent-quote-chips d-none mt-2', null, ownerDoc);
+        chips.id = 'agentQuoteChips';
+        if (typeof chips.setAttribute === 'function') chips.setAttribute('aria-label', 'Quoted references');
+        const steerBar = panelRoot.querySelector('.agent-steer-bar');
+        if (steerBar && steerBar.parentNode === panelRoot) {
+          panelRoot.insertBefore(chips, steerBar);
+        } else {
+          panelRoot.appendChild(chips);
+        }
+      }
+
+      if (!q('agentLearnedMemoryDetails')) {
+        const details = el('details', 'mt-2 d-none', null, ownerDoc);
+        details.id = 'agentLearnedMemoryDetails';
+        const summary = el('summary', 'small text-muted d-flex flex-wrap align-items-center justify-content-between gap-2', null, ownerDoc);
+        summary.style.cursor = 'pointer';
+        const titleSpan = el('span', '', '🧠 Learned user instructions ', ownerDoc);
+        const badge = el('span', 'badge bg-info-subtle text-info-emphasis border', '0', ownerDoc);
+        badge.id = 'agentLearnedCountBadge';
+        titleSpan.appendChild(badge);
+        const clearBtn = el('button', 'btn btn-outline-danger btn-xs py-0 px-2', 'Clear all', ownerDoc);
+        clearBtn.type = 'button';
+        clearBtn.id = 'agentClearLearnedBtn';
+        clearBtn.title = 'Clear all saved user feedback instructions';
+        summary.append(titleSpan, clearBtn);
+        const list = el('div', 'agent-learned-list mt-1', null, ownerDoc);
+        list.id = 'agentLearnedList';
+        details.append(summary, list);
+        panelRoot.appendChild(details);
+      }
+    }
 
     function ensureStreamExpanded() {
       const details = q('agentLiveStreamDetails');
@@ -339,13 +964,67 @@
       intBtn.textContent = paused ? '▶ Resume' : '⚡ Interrupt & Redirect';
     }
 
-    function setControlsEnabled(running) {
-      isRunning = running;
-      const canSteer = Boolean(running && activeSteering);
+    function isSessionRefinable(session) {
+      if (!session || typeof session !== 'object') return false;
+      return Boolean(session.draft || session.protocolText || session.arcContext);
+    }
+
+    function getActiveViewedSession() {
+      const store = getStore();
+      const key = viewedSessionKey || (typeof store.getActiveKey === 'function' ? store.getActiveKey() : null);
+      return key && typeof store.getSession === 'function' ? store.getSession(key) : null;
+    }
+
+    function canRefineActiveSession() {
+      if (isRunning || isSubmittingRefine) return false;
+      if (typeof activeCallbacks.onPostConvertRefine !== 'function') return false;
+      return isSessionRefinable(getActiveViewedSession());
+    }
+
+    function applyRefineModeControls(enabled) {
       const input = q('agentSteerInput');
       const queueBtn = q('agentSteerQueueBtn');
       const intBtn = q('agentSteerInterruptBtn');
       const stopBtn = q('agentStopBtn');
+      const steerBar = panelRoot && typeof panelRoot.querySelector === 'function'
+        ? panelRoot.querySelector('.agent-steer-bar')
+        : null;
+
+      if (enabled) {
+        if (steerBar && steerBar.classList) steerBar.classList.add('agent-refine-mode');
+        if (input) {
+          input.disabled = false;
+          input.placeholder = REFINE_STEER_PLACEHOLDER;
+        }
+        if (queueBtn) {
+          queueBtn.disabled = false;
+          queueBtn.textContent = '✨ Refine & Update ARC';
+          queueBtn.className = 'btn btn-primary btn-sm';
+        }
+        if (intBtn) intBtn.disabled = true;
+        if (stopBtn) stopBtn.disabled = true;
+        return;
+      }
+
+      if (steerBar && steerBar.classList) steerBar.classList.remove('agent-refine-mode');
+      if (queueBtn) {
+        queueBtn.textContent = 'Send';
+        queueBtn.className = 'btn btn-outline-primary btn-sm';
+      }
+      if (input) {
+        input.placeholder = DEFAULT_STEER_PLACEHOLDER;
+      }
+    }
+
+    function setControlsEnabled(running) {
+      isRunning = running;
+      const viewingRunning = !runSessionKey || !viewedSessionKey || viewedSessionKey === runSessionKey;
+      const canSteer = Boolean(running && activeSteering && viewingRunning);
+      const input = q('agentSteerInput');
+      const queueBtn = q('agentSteerQueueBtn');
+      const intBtn = q('agentSteerInterruptBtn');
+      const stopBtn = q('agentStopBtn');
+
       if (!running) {
         isPausedBetweenTurns = false;
         setInterruptBtnLabel(false);
@@ -353,10 +1032,31 @@
         hideTooltip(intBtn);
         hideTooltip(stopBtn);
       }
-      if (input) input.disabled = !canSteer;
-      if (queueBtn) queueBtn.disabled = !canSteer;
-      if (intBtn) intBtn.disabled = !canSteer;
-      if (stopBtn) stopBtn.disabled = !running;
+
+      if (running) {
+        applyRefineModeControls(false);
+        if (input) {
+          input.disabled = !canSteer;
+          if (activeSteering && !viewingRunning) {
+            input.placeholder = VIEWING_OTHER_RUNNING_PLACEHOLDER;
+          }
+        }
+        if (queueBtn) queueBtn.disabled = !canSteer;
+        if (intBtn) intBtn.disabled = !canSteer;
+        if (stopBtn) stopBtn.disabled = false;
+        return;
+      }
+
+      if (canRefineActiveSession()) {
+        applyRefineModeControls(true);
+        return;
+      }
+
+      applyRefineModeControls(false);
+      if (input) input.disabled = true;
+      if (queueBtn) queueBtn.disabled = true;
+      if (intBtn) intBtn.disabled = true;
+      if (stopBtn) stopBtn.disabled = true;
     }
 
     function setStatusBadge(text, variant) {
@@ -366,7 +1066,8 @@
       badge.textContent = text;
     }
 
-    function appendTimelineItem(node) {
+    function appendTimelineNodeToDom(node) {
+      if (!node) return;
       const feed = q('agentTimelineFeed');
       if (!feed) return;
       feed.appendChild(node);
@@ -374,6 +1075,17 @@
         feed.removeChild(feed.firstElementChild || feed.firstChild);
       }
       feed.scrollTop = feed.scrollHeight;
+    }
+
+    function recordAndRenderTimelineItem(targetKey, item, renderToDom) {
+      const store = getStore();
+      if (targetKey && typeof store.appendTimeline === 'function') {
+        store.appendTimeline(targetKey, item);
+      }
+      if (renderToDom) {
+        const node = buildTimelineNode(item, getDoc(), toolNodes);
+        appendTimelineNodeToDom(node);
+      }
     }
 
     function flushStreamBox() {
@@ -408,7 +1120,8 @@
         const waitMs = Math.max(16, STREAM_FLUSH_INTERVAL_MS - (now - streamLastFlushAt));
         streamTimerId = setTimeout(() => {
           streamTimerId = null;
-          if (typeof requestAnimationFrame === 'function' && (typeof document === 'undefined' || !document.hidden)) {
+          const doc = getDoc();
+          if (typeof requestAnimationFrame === 'function' && (!doc || !doc.hidden)) {
             streamRafId = requestAnimationFrame(() => {
               streamRafId = null;
               if (streamDirty) flushStreamBox();
@@ -420,61 +1133,500 @@
       }
     }
 
+    function updatePromptPreview(protocolText) {
+      const details = q('agentPromptPreviewDetails');
+      const pre = q('agentPromptPreviewPre');
+      const text = String(protocolText || '').trim();
+      if (!details || !pre) return;
+      if (!text) {
+        pre.textContent = '';
+        details.classList.add('d-none');
+        return;
+      }
+      pre.textContent = text.length > MAX_PROMPT_PREVIEW_CHARS
+        ? `${text.slice(0, MAX_PROMPT_PREVIEW_CHARS)}\n… (preview truncated)`
+        : text;
+      details.classList.remove('d-none');
+    }
+
+    function renderQuoteChips() {
+      const chipsEl = q('agentQuoteChips');
+      if (!chipsEl) return;
+      if (pendingQuotes.length === 0) {
+        chipsEl.replaceChildren();
+        chipsEl.classList.add('d-none');
+        return;
+      }
+      const ownerDoc = getDoc();
+      const nodes = pendingQuotes.map((item, idx) => {
+        const chip = el('span', 'agent-quote-chip', null, ownerDoc);
+        chip.dataset.quoteIndex = String(idx);
+        chip.dataset.quoteKind = item.kind;
+        if (typeof chip.setAttribute === 'function') chip.setAttribute('role', 'listitem');
+        const label = el('span', 'agent-quote-chip-label', formatQuoteChipLabel(item), ownerDoc);
+        label.title = formatSingleQuoteLine(item);
+        const rmBtn = el('button', 'agent-quote-chip-remove', '×', ownerDoc);
+        rmBtn.type = 'button';
+        rmBtn.title = 'Remove quote';
+        if (typeof rmBtn.setAttribute === 'function') rmBtn.setAttribute('aria-label', 'Remove quote');
+        rmBtn.addEventListener('click', () => {
+          pendingQuotes.splice(idx, 1);
+          renderQuoteChips();
+        });
+        chip.append(label, rmBtn);
+        return chip;
+      });
+      chipsEl.replaceChildren(...nodes);
+      chipsEl.classList.remove('d-none');
+    }
+
+    function addQuote(rawQuote) {
+      const normalized = normalizeQuote(rawQuote);
+      if (!normalized) return false;
+      const idKey = quoteIdentityKey(normalized);
+      if (pendingQuotes.some((existing) => quoteIdentityKey(existing) === idKey)) {
+        return false;
+      }
+      if (pendingQuotes.length >= MAX_QUOTES) {
+        return false;
+      }
+      pendingQuotes.push(normalized);
+      renderQuoteChips();
+      const input = q('agentSteerInput');
+      if (input && !input.disabled && typeof input.focus === 'function') {
+        input.focus();
+      }
+      return true;
+    }
+
+    function clearQuotes() {
+      pendingQuotes = [];
+      renderQuoteChips();
+    }
+
+    function getTableRenderState() {
+      return {
+        get activeSheetIndex() { return tableState.activeSheetIndex; },
+        set activeSheetIndex(v) { tableState.activeSheetIndex = v; },
+        onQuote: (quote) => addQuote(quote)
+      };
+    }
+
+    function formatInstructionWithQuotes(rawInstruction, quotes) {
+      const store = getStore();
+      if (typeof store.formatQuotedInstruction === 'function') {
+        return store.formatQuotedInstruction(rawInstruction, quotes);
+      }
+      return fallbackFormatQuotedInstruction(rawInstruction, quotes);
+    }
+
+    function recordUserInstructionToStore(sessionKey, rawText, quotes, phase) {
+      const store = getStore();
+      if (typeof store.recordUserMessage === 'function') {
+        store.recordUserMessage(sessionKey, { text: rawText, quotes, phase });
+      } else if (rawText && typeof store.recordLearnedInstruction === 'function') {
+        const s = sessionKey && typeof store.getSession === 'function' ? store.getSession(sessionKey) : null;
+        store.recordLearnedInstruction({
+          instruction: rawText,
+          quotesSummary: summarizeQuotes(quotes),
+          entryTitle: s?.title || '',
+          sourceType: s?.sourceType || '',
+          phase
+        });
+      }
+      renderLearnedPreferences();
+    }
+
+    function renderEntrySwitcher() {
+      const wrap = q('agentEntrySwitcherWrap');
+      const container = q('agentEntrySwitcher');
+      const store = getStore();
+      const sessions = typeof store.listSessions === 'function' ? store.listSessions() : [];
+      lastSwitcherSig = computeSwitcherSig(sessions);
+      if (!wrap || !container) return;
+
+      if (sessions.length === 0) {
+        container.replaceChildren();
+        wrap.classList.add('d-none');
+        return;
+      }
+
+      const ownerDoc = getDoc();
+      const pills = sessions.map((s) => {
+        const meta = statusMetaFor(s.status);
+        const isActive = s.key === viewedSessionKey;
+        const statusCls = `status-${String(s.status || 'idle').replace(/[^a-z0-9_-]/gi, '')}`;
+        const btn = el('button', `agent-entry-pill ${statusCls}${isActive ? ' active' : ''}`, null, ownerDoc);
+        btn.type = 'button';
+        btn.dataset.sessionKey = s.key;
+        btn.title = `${s.title || s.assayId || s.key} (${s.status || 'idle'})`;
+        if (typeof btn.setAttribute === 'function') {
+          btn.setAttribute('role', 'tab');
+          btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+        }
+        const statusSpan = el('span', `agent-entry-pill-status ${meta.dotClass}`, meta.icon, ownerDoc);
+        const titleSpan = el('span', 'agent-entry-pill-title', s.title || s.assayId || s.entryId || s.key, ownerDoc);
+        btn.append(statusSpan, titleSpan);
+        btn.addEventListener('click', () => {
+          loadSession(s.key);
+        });
+        return btn;
+      });
+      container.replaceChildren(...pills);
+      wrap.classList.remove('d-none');
+    }
+
+    function renderLearnedPreferences() {
+      const details = q('agentLearnedMemoryDetails');
+      const badge = q('agentLearnedCountBadge');
+      const listEl = q('agentLearnedList');
+      const clearBtn = q('agentClearLearnedBtn');
+      const store = getStore();
+      const items = typeof store.getLearnedInstructions === 'function' ? store.getLearnedInstructions() : [];
+      lastLearnedSig = computeLearnedSig(items);
+
+      if (badge) badge.textContent = String(items.length);
+      if (clearBtn) clearBtn.disabled = items.length === 0;
+      if (!listEl) return;
+
+      if (items.length === 0) {
+        listEl.replaceChildren();
+        if (details) details.classList.add('d-none');
+        return;
+      }
+
+      const ownerDoc = getDoc();
+      const rows = items.map((item) => {
+        const row = el('div', 'agent-learned-item', null, ownerDoc);
+        row.dataset.learnedId = String(item.id || '');
+        const body = el('div', 'agent-learned-item-body', null, ownerDoc);
+        body.appendChild(el('div', 'agent-learned-item-text', item.instruction || '', ownerDoc));
+        const metaParts = [item.entryTitle, item.quotesSummary].filter(Boolean);
+        if (metaParts.length > 0) {
+          body.appendChild(el('div', 'agent-learned-item-meta text-muted', truncateStr(metaParts.join(' · '), 120), ownerDoc));
+        }
+        const delBtn = el('button', 'agent-learned-delete-btn', '×', ownerDoc);
+        delBtn.type = 'button';
+        delBtn.title = 'Delete this learned instruction';
+        if (typeof delBtn.setAttribute === 'function') delBtn.setAttribute('aria-label', 'Delete learned instruction');
+        delBtn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (typeof store.deleteLearnedInstruction === 'function') {
+            store.deleteLearnedInstruction(item.id);
+          }
+          renderLearnedPreferences();
+        });
+        row.append(body, delBtn);
+        return row;
+      });
+      listEl.replaceChildren(...rows);
+      if (details) details.classList.remove('d-none');
+    }
+
+    function renderSessionChanges(session) {
+      const container = q('agentChangesContainer');
+      const badge = q('agentChangesCountBadge');
+      const details = q('agentChangesDetails');
+      if (!container) return;
+
+      if (session && (session.diffHtml || session.fileUrl)) {
+        const entryLabel = session.entryId
+          ? `${session.entryType === 'resource' ? 'Resource' : 'Entry'} #${session.entryId}`
+          : '';
+        const card = buildChangeCard({
+          title: session.title || session.assayId || session.key,
+          entryLabel,
+          fileUrl: session.fileUrl || '',
+          diffHtml: session.diffHtml || ''
+        }, getDoc());
+        container.replaceChildren(card);
+        if (badge) badge.textContent = '1';
+        if (details) details.classList.remove('d-none');
+        return;
+      }
+
+      container.replaceChildren();
+      if (badge) badge.textContent = '0';
+      if (details) {
+        details.classList.add('d-none');
+        details.open = false;
+      }
+    }
+
+    function loadSession(sessionKey) {
+      const store = getStore();
+      const session = sessionKey && typeof store.getSession === 'function'
+        ? store.getSession(sessionKey)
+        : null;
+      if (!session) return null;
+
+      viewedSessionKey = session.key;
+      if (typeof store.setActiveKey === 'function') store.setActiveKey(session.key);
+      clearQuotes();
+      toolNodes.clear();
+
+      const titleEl = q('agentRunTitle');
+      if (titleEl) {
+        const modelPart = session.model ? ` · ${session.model}` : '';
+        titleEl.textContent = `${session.title || session.assayId || session.key}${modelPart}`;
+      }
+
+      const meta = statusMetaFor(session.status);
+      const cachedBadge = sessionBadges.get(session.key);
+      if (cachedBadge && cachedBadge.status === session.status) {
+        setStatusBadge(cachedBadge.text, cachedBadge.variant);
+      } else {
+        setStatusBadge(meta.label, meta.badge);
+      }
+
+      const feed = q('agentTimelineFeed');
+      if (feed) {
+        const ownerDoc = getDoc();
+        const items = Array.isArray(session.timeline) ? session.timeline.slice(-MAX_TIMELINE_NODES) : [];
+        const activeToolMap = (isRunning && runSessionKey === session.key) ? toolNodes : null;
+        const nodes = items.map((item) => buildTimelineNode(item, ownerDoc, activeToolMap)).filter(Boolean);
+        feed.replaceChildren(...nodes);
+        feed.scrollTop = feed.scrollHeight;
+      }
+
+      streamBuffer = String(session.streamText || '');
+      flushStreamBox();
+      updatePromptPreview(session.protocolText || '');
+
+      const tablesEl = q('agentDraftTablesContainer');
+      tableState.activeSheetIndex = 0;
+      if (tablesEl) {
+        if (session.draft) {
+          renderDraftTables(tablesEl, session.draft, getTableRenderState());
+        } else {
+          tablesEl.replaceChildren();
+        }
+      }
+
+      renderSessionChanges(session);
+      renderEntrySwitcher();
+      setControlsEnabled(isRunning);
+
+      if (typeof activeCallbacks.onSwitchEntry === 'function') {
+        try { activeCallbacks.onSwitchEntry(session); } catch (_) {}
+      }
+      return session;
+    }
+
+    function enterPostConversionMode(sessionKey) {
+      const store = getStore();
+      renderEntrySwitcher();
+      renderLearnedPreferences();
+      if (isRunning) return;
+
+      const targetKey = sessionKey
+        || viewedSessionKey
+        || (typeof store.getActiveKey === 'function' ? store.getActiveKey() : null)
+        || (typeof store.listSessions === 'function' ? store.listSessions()[0]?.key : null);
+
+      if (targetKey) {
+        const s = typeof store.getSession === 'function' ? store.getSession(targetKey) : null;
+        if (s && targetKey !== viewedSessionKey) {
+          loadSession(targetKey);
+          return;
+        }
+        if (s) {
+          viewedSessionKey = targetKey;
+          updatePromptPreview(s.protocolText || '');
+          const tablesEl = q('agentDraftTablesContainer');
+          if (tablesEl && s.draft && tablesEl.children.length === 0) {
+            renderDraftTables(tablesEl, s.draft, getTableRenderState());
+          }
+          if (s.diffHtml || s.fileUrl) {
+            const changesEl = q('agentChangesContainer');
+            if (changesEl && changesEl.children.length === 0) {
+              renderSessionChanges(s);
+            }
+          }
+        }
+      }
+      setControlsEnabled(false);
+    }
+
+    function handleQuoteStreamClick(e) {
+      if (e) {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        if (typeof e.stopPropagation === 'function') e.stopPropagation();
+      }
+      const pre = q('agentLiveStreamPre');
+      const ownerDoc = getDoc();
+      let excerpt = extractSelectionInside(pre, ownerDoc);
+      if (!excerpt) {
+        const raw = String((pre && pre.textContent) || streamBuffer || '').replace(/^…/, '').trim();
+        excerpt = raw.slice(-240).trim();
+      }
+      if (excerpt) {
+        addQuote({ kind: 'stream', text: excerpt.slice(0, MAX_QUOTE_TEXT_LEN) });
+      }
+    }
+
+    function handleQuotePromptClick(e) {
+      if (e) {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        if (typeof e.stopPropagation === 'function') e.stopPropagation();
+      }
+      const pre = q('agentPromptPreviewPre');
+      const ownerDoc = getDoc();
+      let excerpt = extractSelectionInside(pre, ownerDoc);
+      if (!excerpt) {
+        const session = getActiveViewedSession();
+        const raw = String((pre && pre.textContent) || session?.protocolText || '').trim();
+        excerpt = raw.slice(0, 240).trim();
+      }
+      if (excerpt) {
+        addQuote({ kind: 'prompt', text: excerpt.slice(0, MAX_QUOTE_TEXT_LEN) });
+      }
+    }
+
+    function submitPostConvertRefine(input, queueBtn) {
+      const rawText = input.value.trim();
+      const quotes = pendingQuotes.slice();
+      if (!rawText && quotes.length === 0) return;
+
+      const session = getActiveViewedSession();
+      const entryKey = session?.key || viewedSessionKey;
+      const formattedInstruction = formatInstructionWithQuotes(rawText, quotes);
+
+      input.value = '';
+      clearQuotes();
+      hideTooltip(queueBtn);
+
+      const displayText = quotes.length > 0
+        ? `✨ Refining (${quotes.length} quote${quotes.length === 1 ? '' : 's'}): ${rawText || formatQuoteChipLabel(quotes[0])}`
+        : `✨ Refining: ${rawText}`;
+      recordAndRenderTimelineItem(entryKey, { kind: 'user_queue', text: displayText, badge: 'Refining', ts: Date.now() }, true);
+      recordUserInstructionToStore(entryKey, rawText, quotes, 'post_convert');
+
+      const cb = activeCallbacks.onPostConvertRefine;
+      if (typeof cb !== 'function') return;
+
+      setStatusBadge('✨ Refining conversion…', 'primary');
+      try {
+        const ret = cb({ entryKey, instruction: rawText, quotes, formattedInstruction });
+        if (ret && typeof ret.then === 'function') {
+          isSubmittingRefine = true;
+          input.disabled = true;
+          if (queueBtn) queueBtn.disabled = true;
+          ret.catch((err) => {
+            const msg = String(err?.message || err || 'Refinement failed');
+            recordAndRenderTimelineItem(entryKey, {
+              kind: 'notice',
+              variant: 'danger',
+              title: '✗ Refinement failed',
+              text: msg,
+              ts: Date.now()
+            }, true);
+            setStatusBadge('✗ Refinement failed', 'danger');
+          }).finally(() => {
+            isSubmittingRefine = false;
+            if (!isRunning) setControlsEnabled(false);
+          });
+        }
+      } catch (err) {
+        isSubmittingRefine = false;
+        recordAndRenderTimelineItem(entryKey, {
+          kind: 'notice',
+          variant: 'danger',
+          title: '✗ Refinement failed',
+          text: String(err?.message || err || 'Refinement failed'),
+          ts: Date.now()
+        }, true);
+        if (!isRunning) setControlsEnabled(false);
+      }
+    }
+
+    function submitLiveSteer(input, queueBtn, intBtn, interruptNow) {
+      const rawText = input.value.trim();
+      const quotes = pendingQuotes.slice();
+      if (!rawText && quotes.length === 0) {
+        if (!interruptNow) return;
+        hideTooltip(intBtn);
+        if (isPausedBetweenTurns && typeof activeSteering.resume === 'function') {
+          isPausedBetweenTurns = false;
+          setInterruptBtnLabel(false);
+          activeSteering.resume();
+          setStatusBadge('Resuming…', 'primary');
+          return;
+        }
+        if (typeof activeSteering.pauseBetweenTurns === 'function') {
+          activeSteering.pauseBetweenTurns();
+          setStatusBadge('⏸ Pausing after current turn…', 'warning text-dark');
+          recordAndRenderTimelineItem(runSessionKey, {
+            kind: 'notice',
+            variant: 'warning',
+            text: '⏸ Pause requested — LLM will pause after this turn so you can add instructions.',
+            ts: Date.now()
+          }, true);
+          if (typeof input.focus === 'function') input.focus();
+        }
+        return;
+      }
+
+      const formatted = formatInstructionWithQuotes(rawText, quotes);
+      input.value = '';
+      clearQuotes();
+      hideTooltip(interruptNow ? intBtn : queueBtn);
+      recordUserInstructionToStore(runSessionKey, rawText, quotes, 'live');
+
+      const quoteTag = quotes.length > 0 ? ` [${quotes.length} quote${quotes.length === 1 ? '' : 's'}]` : '';
+      if (isPausedBetweenTurns && typeof activeSteering.resume === 'function') {
+        isPausedBetweenTurns = false;
+        setInterruptBtnLabel(false);
+        activeSteering.resume(formatted);
+        setStatusBadge('Resuming with instruction…', 'primary');
+        recordAndRenderTimelineItem(runSessionKey, {
+          kind: 'user_queue',
+          text: `💬 Resuming with instruction${quoteTag}: ${rawText || formatted}`,
+          badge: 'Applied',
+          ts: Date.now()
+        }, true);
+        return;
+      }
+      if (interruptNow) {
+        activeSteering.interruptAndSteer(formatted);
+        setStatusBadge('Interrupting…', 'warning text-dark');
+      } else {
+        activeSteering.queueInstruction(formatted);
+        recordAndRenderTimelineItem(runSessionKey, {
+          kind: 'user_queue',
+          text: `💬 Queued for next turn${quoteTag}: ${rawText || formatted}`,
+          badge: 'Queued',
+          ts: Date.now()
+        }, true);
+      }
+    }
+
     function bindControlListeners() {
-      if (!panelRoot || panelRoot.dataset.agentUiBound === '1') return;
+      if (!panelRoot) return;
+      ensureWorkspaceDom();
+      if (panelRoot.dataset.agentUiBound === '1') return;
       panelRoot.dataset.agentUiBound = '1';
 
       const input = q('agentSteerInput');
       const queueBtn = q('agentSteerQueueBtn');
       const intBtn = q('agentSteerInterruptBtn');
       const stopBtn = q('agentStopBtn');
+      const quoteStreamBtn = q('agentQuoteStreamBtn');
+      const quotePromptBtn = q('agentQuotePromptBtn');
+      const clearLearnedBtn = q('agentClearLearnedBtn');
       initControlTooltips();
 
       const submitSteer = (interruptNow) => {
-        if (!activeSteering || !isRunning || !input) return;
-        const text = input.value.trim();
-        if (!text) {
-          if (!interruptNow) return;
-          hideTooltip(intBtn);
-          if (isPausedBetweenTurns && typeof activeSteering.resume === 'function') {
-            isPausedBetweenTurns = false;
-            setInterruptBtnLabel(false);
-            activeSteering.resume();
-            setStatusBadge('Resuming…', 'primary');
-            return;
-          }
-          if (typeof activeSteering.pauseBetweenTurns === 'function') {
-            activeSteering.pauseBetweenTurns();
-            setStatusBadge('⏸ Pausing after current turn…', 'warning text-dark');
-            const note = el('div', 'alert alert-warning py-1 px-2 mb-1 small');
-            note.textContent = '⏸ Pause requested — LLM will pause after this turn so you can add instructions.';
-            appendTimelineItem(note);
-            if (typeof input.focus === 'function') input.focus();
-          }
+        if (!input) return;
+        if (isRunning && activeSteering) {
+          const viewingRunning = !runSessionKey || !viewedSessionKey || viewedSessionKey === runSessionKey;
+          if (!viewingRunning) return;
+          submitLiveSteer(input, queueBtn, intBtn, interruptNow);
           return;
         }
-        input.value = '';
-        hideTooltip(interruptNow ? intBtn : queueBtn);
-        if (isPausedBetweenTurns && typeof activeSteering.resume === 'function') {
-          isPausedBetweenTurns = false;
-          setInterruptBtnLabel(false);
-          activeSteering.resume(text);
-          setStatusBadge('Resuming with instruction…', 'primary');
-          const bubble = el('div', 'alert alert-primary py-1 px-2 mb-1 small d-flex justify-content-between align-items-center');
-          bubble.appendChild(el('span', '', `💬 Resuming with instruction: ${text}`));
-          bubble.appendChild(el('span', 'badge bg-primary ms-2', 'Applied'));
-          appendTimelineItem(bubble);
-          return;
-        }
-        if (interruptNow) {
-          activeSteering.interruptAndSteer(text);
-          setStatusBadge('Interrupting…', 'warning text-dark');
-        } else {
-          activeSteering.queueInstruction(text);
-          const bubble = el('div', 'alert alert-primary py-1 px-2 mb-1 small d-flex justify-content-between align-items-center');
-          bubble.appendChild(el('span', '', `💬 Queued for next turn: ${text}`));
-          bubble.appendChild(el('span', 'badge bg-primary ms-2', 'Queued'));
-          appendTimelineItem(bubble);
+        if (canRefineActiveSession()) {
+          submitPostConvertRefine(input, queueBtn);
         }
       };
 
@@ -501,15 +1653,235 @@
           }
         });
       }
+      if (quoteStreamBtn) {
+        quoteStreamBtn.addEventListener('mousedown', (e) => { if (e && typeof e.preventDefault === 'function') e.preventDefault(); });
+        quoteStreamBtn.addEventListener('click', handleQuoteStreamClick);
+      }
+      if (quotePromptBtn) {
+        quotePromptBtn.addEventListener('mousedown', (e) => { if (e && typeof e.preventDefault === 'function') e.preventDefault(); });
+        quotePromptBtn.addEventListener('click', handleQuotePromptClick);
+      }
+      if (clearLearnedBtn) {
+        clearLearnedBtn.addEventListener('click', (e) => {
+          if (e) {
+            if (typeof e.preventDefault === 'function') e.preventDefault();
+            if (typeof e.stopPropagation === 'function') e.stopPropagation();
+          }
+          const store = getStore();
+          if (typeof store.clearLearnedInstructions === 'function') {
+            store.clearLearnedInstructions();
+          }
+          renderLearnedPreferences();
+        });
+      }
+    }
+
+    function updateStoredToolEnd(targetKey, toolKey, update) {
+      if (!targetKey) return;
+      const store = getStore();
+      const s = typeof store.getSession === 'function' ? store.getSession(targetKey) : null;
+      if (!s || !Array.isArray(s.timeline)) return;
+      const nextTimeline = s.timeline.slice();
+      for (let i = nextTimeline.length - 1; i >= 0; i--) {
+        if (nextTimeline[i]?.kind === 'tool' && nextTimeline[i].id === toolKey) {
+          nextTimeline[i] = { ...nextTimeline[i], ...update };
+          if (typeof store.upsertSession === 'function') {
+            store.upsertSession(targetKey, { timeline: nextTimeline });
+          }
+          break;
+        }
+      }
+    }
+
+    function isViewingActiveRun() {
+      return !runSessionKey || !viewedSessionKey || viewedSessionKey === runSessionKey;
+    }
+
+    function handleRunStartEvent(ev) {
+      runStartTs = ev.ts || Date.now();
+      isPausedBetweenTurns = false;
+      const viewing = isViewingActiveRun();
+      const badgeText = ev.mode === 'oneshot'
+        ? 'Running · Fast (one-shot)'
+        : `Running · Turn 1/${ev.maxTurns || 8}`;
+      const store = getStore();
+      if (runSessionKey) {
+        sessionBadges.set(runSessionKey, { status: 'running', text: badgeText, variant: 'primary' });
+      }
+      if (runSessionKey && typeof store.upsertSession === 'function') {
+        const existing = typeof store.getSession === 'function' ? store.getSession(runSessionKey) : null;
+        store.upsertSession(runSessionKey, {
+          title: ev.title || ev.assayId || existing?.title || 'Protocol',
+          assayId: ev.assayId || existing?.assayId || '',
+          model: ev.model || existing?.model || '',
+          mode: ev.mode || existing?.mode || '',
+          status: 'running',
+          startedAt: runStartTs
+        });
+      }
+      if (viewing) {
+        setInterruptBtnLabel(false);
+        ensureStreamExpanded();
+        const titleEl = q('agentRunTitle');
+        if (titleEl) {
+          const modelPart = ev.model ? ` · ${ev.model}` : '';
+          titleEl.textContent = `${ev.title || ev.assayId || 'Protocol'}${modelPart}`;
+        }
+        setStatusBadge(badgeText, 'primary');
+      }
+      renderEntrySwitcher();
+    }
+
+    function handleToolEndEvent(ev) {
+      const toolKey = ev.id || `${ev.turn}:${ev.name}`;
+      const hasWarn = Array.isArray(ev.warnings) && ev.warnings.length > 0;
+      const summaryLines = [];
+      if (ev.summary) summaryLines.push(ev.summary);
+      if (Array.isArray(ev.errors) && ev.errors.length) {
+        summaryLines.push(...ev.errors.slice(0, 3).map((e) => `✗ ${e.message || e}`));
+      }
+      if (hasWarn) {
+        summaryLines.push(...ev.warnings.slice(0, 4).map((w) => `⚠ ${w.code || ''}: ${w.message || w}`));
+      }
+      const status = !ev.ok ? 'error' : (hasWarn ? 'warn' : 'done');
+      updateStoredToolEnd(runSessionKey, toolKey, {
+        status,
+        warnCount: hasWarn ? ev.warnings.length : 0,
+        summaryLines
+      });
+
+      const store = getStore();
+      if (ev.draft && runSessionKey && typeof store.upsertSession === 'function') {
+        store.upsertSession(runSessionKey, { draft: ev.draft });
+      }
+
+      if (!isViewingActiveRun()) return;
+
+      const ref = toolNodes.get(toolKey);
+      if (ref) {
+        ref.statusBadge.className = `badge bg-${!ev.ok ? 'danger' : (hasWarn ? 'warning text-dark' : 'success')}`;
+        ref.statusBadge.textContent = !ev.ok ? 'Error' : (hasWarn ? `${ev.warnings.length} warn` : 'Done');
+        if (summaryLines.length) {
+          const ownerDoc = getDoc();
+          ref.detail.classList.remove('d-none');
+          ref.detail.replaceChildren(...summaryLines.map((line) => el('div', '', line, ownerDoc)));
+        }
+      }
+      if (ev.draft) {
+        const tablesEl = q('agentDraftTablesContainer');
+        renderDraftTables(tablesEl, ev.draft, getTableRenderState());
+      }
+    }
+
+    function handleRunEndEvent(ev) {
+      const viewing = isViewingActiveRun();
+      if (viewing && streamDirty) flushStreamBox();
+      activeOnStopLlm = null;
+      const finishedKey = runSessionKey;
+      const sec = Math.max(0, Math.round(((ev.ts || Date.now()) - runStartTs) / 1000));
+
+      let finalStatus = 'done';
+      let badgeText = `Completed · ${ev.turns || 1} turns (${sec}s)`;
+      let badgeVariant = 'success';
+      let noticeItem = null;
+
+      if (ev.aborted) {
+        const isBatchAbort = Boolean(ev.batchAborted);
+        finalStatus = 'stopped';
+        badgeText = isBatchAbort ? `⏹ Stopped (${sec}s)` : `⏹ Stopped · updating ARC (${sec}s)`;
+        badgeVariant = 'warning text-dark';
+        noticeItem = {
+          kind: 'notice',
+          variant: 'warning',
+          title: isBatchAbort ? `⏹ Conversion stopped immediately (${sec}s)` : `⏹ LLM extraction stopped (${sec}s)`,
+          text: isBatchAbort
+            ? 'Your selected entries and target ARC are preserved. Click "Restart Current Batch" or "Start Conversion" to resume.'
+            : (ev.draft
+              ? 'Proceeding directly to update ARC / DataHub using the latest extracted draft.'
+              : 'Skipping remaining LLM progress and proceeding directly to update ARC / DataHub.'),
+          mutedText: true,
+          ts: ev.ts || Date.now()
+        };
+      } else if (ev.ok) {
+        finalStatus = 'done';
+      } else if (ev.mode === 'oneshot_fallback' && !ev.failed) {
+        finalStatus = 'done';
+        badgeText = `Fallback · ${ev.fallbackReason || 'one-shot'} (${sec}s)`;
+        badgeVariant = 'warning text-dark';
+      } else {
+        const failDetail = String(ev.error || ev.fallbackReason || 'Model returned empty or unparseable JSON');
+        finalStatus = 'failed';
+        badgeText = `✗ LLM Failed (${sec}s)`;
+        badgeVariant = 'danger';
+        noticeItem = {
+          kind: 'notice',
+          variant: 'danger',
+          title: `✗ LLM extraction failed (${sec}s)`,
+          text: failDetail,
+          detail: 'Entry will use default structure unless retried. Click "↻ Retry LLM" in the header above to run AI extraction again.',
+          ts: ev.ts || Date.now()
+        };
+      }
+
+      if (noticeItem) {
+        recordAndRenderTimelineItem(finishedKey, noticeItem, viewing);
+      }
+
+      const store = getStore();
+      if (finishedKey) {
+        sessionBadges.set(finishedKey, { status: finalStatus, text: badgeText, variant: badgeVariant });
+      }
+      if (finishedKey && typeof store.upsertSession === 'function') {
+        store.upsertSession(finishedKey, {
+          status: finalStatus,
+          ...(ev.draft ? { draft: ev.draft } : {}),
+          updatedAt: Date.now()
+        });
+      }
+
+      runSessionKey = null;
+      isRunning = false;
+
+      if (viewing) {
+        setStatusBadge(badgeText, badgeVariant);
+        if (ev.draft) {
+          const tablesEl = q('agentDraftTablesContainer');
+          renderDraftTables(tablesEl, ev.draft, getTableRenderState());
+        }
+      }
+
+      renderEntrySwitcher();
+      renderLearnedPreferences();
+
+      const activeSession = getActiveViewedSession();
+      if (typeof activeCallbacks.onPostConvertRefine === 'function' || isSessionRefinable(activeSession)) {
+        enterPostConversionMode(viewedSessionKey);
+      } else {
+        setControlsEnabled(false);
+      }
     }
 
     bindControlListeners();
+    getStore();
+    renderEntrySwitcher();
+    renderLearnedPreferences();
 
     return {
+      setCallbacks({ onSwitchEntry, onPostConvertRefine } = {}) {
+        if (onSwitchEntry !== undefined) {
+          activeCallbacks.onSwitchEntry = typeof onSwitchEntry === 'function' ? onSwitchEntry : null;
+        }
+        if (onPostConvertRefine !== undefined) {
+          activeCallbacks.onPostConvertRefine = typeof onPostConvertRefine === 'function' ? onPostConvertRefine : null;
+        }
+        setControlsEnabled(isRunning);
+      },
+
       reset() {
         toolNodes.clear();
         streamBuffer = '';
         tableState.activeSheetIndex = 0;
+        clearQuotes();
         const feed = q('agentTimelineFeed');
         if (feed) feed.replaceChildren();
         const tables = q('agentDraftTablesContainer');
@@ -532,30 +1904,22 @@
         }
       },
 
-      recordEntryChanges({ title = '', entryLabel = '', fileUrl = '', diffHtml = '' } = {}) {
+      recordEntryChanges({ title = '', entryLabel = '', fileUrl = '', diffHtml = '', sessionKey = '' } = {}) {
         const container = q('agentChangesContainer');
-        if (!container || (!diffHtml && !fileUrl)) return;
+        if (!diffHtml && !fileUrl) return;
+
+        const targetKey = sessionKey || runSessionKey || viewedSessionKey;
+        const store = getStore();
+        if (targetKey && typeof store.upsertSession === 'function' && typeof store.getSession === 'function' && store.getSession(targetKey)) {
+          store.upsertSession(targetKey, {
+            ...(diffHtml ? { diffHtml } : {}),
+            ...(fileUrl ? { fileUrl } : {})
+          });
+        }
+
+        if (!container) return;
         totalChangesRecorded += 1;
-
-        const card = el('div', 'border rounded p-2 mb-2 bg-white text-start small');
-        const head = el('div', 'd-flex flex-wrap justify-content-between align-items-center gap-1');
-        const label = [entryLabel, title].filter(Boolean).join(' · ') || 'Converted entry';
-        head.appendChild(el('span', 'fw-semibold text-truncate', label));
-        if (fileUrl && /^https?:\/\//i.test(fileUrl)) {
-          const link = el('a', 'small text-decoration-none flex-shrink-0', 'Open in ARC ↗');
-          link.href = fileUrl;
-          link.target = '_blank';
-          link.rel = 'noopener noreferrer';
-          head.appendChild(link);
-        }
-        card.appendChild(head);
-
-        if (diffHtml) {
-          const slot = el('div', 'entry-diff-slot');
-          slot.innerHTML = diffHtml;
-          card.appendChild(slot);
-        }
-
+        const card = buildChangeCard({ title, entryLabel, fileUrl, diffHtml }, getDoc());
         container.appendChild(card);
         while (container.children && container.children.length > MAX_CHANGE_CARDS) {
           container.removeChild(container.firstElementChild || container.firstChild);
@@ -571,175 +1935,230 @@
         if (details) details.classList.remove('d-none');
       },
 
-      attachRun({ steering, onStopLlm } = {}) {
+      attachRun({
+        steering,
+        onStopLlm,
+        sessionKey,
+        title,
+        sourceType,
+        entryType,
+        entryId,
+        protocolText
+      } = {}) {
         bindControlListeners();
-        this.reset();
+        const store = getStore();
+        let resolvedKey = sessionKey ? String(sessionKey) : '';
+        if (!resolvedKey && entryId !== undefined && entryId !== null && String(entryId).trim()) {
+          resolvedKey = typeof store.makeSessionKey === 'function'
+            ? store.makeSessionKey({ sourceType: sourceType || 'elabftw', entryType: entryType || 'experiment', entryId: String(entryId) })
+            : `${sourceType || 'elabftw'}:${entryType || 'experiment'}:${entryId}`;
+        }
+        if (!resolvedKey) {
+          resolvedKey = `run:${Date.now()}:${++anonRunSeq}`;
+        }
+
+        const existing = typeof store.getSession === 'function' ? store.getSession(resolvedKey) : null;
+        const keepRecentTimeline = Boolean(
+          existing
+          && Array.isArray(existing.timeline)
+          && existing.timeline.length > 0
+          && existing.timeline[existing.timeline.length - 1]?.badge === 'Refining'
+        );
+
+        toolNodes.clear();
+        streamBuffer = '';
+        tableState.activeSheetIndex = 0;
+        clearQuotes();
+        const feed = q('agentTimelineFeed');
+        if (feed) feed.replaceChildren();
+        const tables = q('agentDraftTablesContainer');
+        if (tables) tables.replaceChildren();
+
         activeSteering = steering || null;
         activeOnStopLlm = typeof onStopLlm === 'function' ? onStopLlm : null;
         isPausedBetweenTurns = false;
+        isSubmittingRefine = false;
+        runStartTs = Date.now();
+        runSessionKey = resolvedKey;
+        viewedSessionKey = resolvedKey;
+
+        const nextProtocolText = protocolText !== undefined ? protocolText : (existing?.protocolText || '');
+        sessionBadges.set(resolvedKey, { status: 'running', text: 'Starting…', variant: 'primary' });
+        const patch = {
+          status: 'running',
+          startedAt: runStartTs,
+          streamText: '',
+          ...(title ? { title } : {}),
+          ...(sourceType ? { sourceType } : {}),
+          ...(entryType ? { entryType } : {}),
+          ...(entryId !== undefined && entryId !== null ? { entryId: String(entryId) } : {}),
+          ...(protocolText !== undefined ? { protocolText } : {}),
+          ...(!keepRecentTimeline ? { timeline: [] } : {})
+        };
+        if (typeof store.upsertSession === 'function') store.upsertSession(resolvedKey, patch);
+        if (typeof store.setActiveKey === 'function') store.setActiveKey(resolvedKey);
+
+        if (keepRecentTimeline && feed) {
+          const ownerDoc = getDoc();
+          const nodes = existing.timeline.slice(-MAX_TIMELINE_NODES).map((item) => buildTimelineNode(item, ownerDoc, toolNodes)).filter(Boolean);
+          feed.replaceChildren(...nodes);
+          feed.scrollTop = feed.scrollHeight;
+        }
+        if (existing?.draft && tables) {
+          renderDraftTables(tables, existing.draft, getTableRenderState());
+        }
+
+        const titleEl = q('agentRunTitle');
+        if (titleEl && (title || existing?.title)) {
+          titleEl.textContent = title || existing.title;
+        }
+
+        updateStreamBox(true);
+        updatePromptPreview(nextProtocolText);
         setInterruptBtnLabel(false);
         ensureStreamExpanded();
-        runStartTs = Date.now();
         setControlsEnabled(true);
         setStatusBadge('Starting…', 'primary');
+        renderEntrySwitcher();
+        renderLearnedPreferences();
       },
 
       handleEvent(ev) {
         if (!ev || !ev.type) return;
+        const viewing = isViewingActiveRun();
 
         if (ev.type === 'run_start') {
-          runStartTs = ev.ts || Date.now();
-          isPausedBetweenTurns = false;
-          setInterruptBtnLabel(false);
-          ensureStreamExpanded();
-          const titleEl = q('agentRunTitle');
-          if (titleEl) {
-            const modelPart = ev.model ? ` · ${ev.model}` : '';
-            titleEl.textContent = `${ev.title || ev.assayId || 'Protocol'}${modelPart}`;
-          }
-          if (ev.mode === 'oneshot') {
-            setStatusBadge('Running · Fast (one-shot)', 'primary');
-          } else {
-            setStatusBadge(`Running · Turn 1/${ev.maxTurns || 8}`, 'primary');
-          }
+          handleRunStartEvent(ev);
           return;
         }
 
         if (ev.type === 'run_paused') {
-          if (streamDirty) flushStreamBox();
+          if (viewing && streamDirty) flushStreamBox();
           isPausedBetweenTurns = true;
-          setInterruptBtnLabel(true);
-          setStatusBadge('⏸ Paused · add instructions & Resume', 'warning text-dark');
-          const notice = el('div', 'alert alert-warning py-1 px-2 mb-1 small');
-          notice.textContent = '⏸ Paused between turns — type instructions below and click Send / Resume, or click Stop LLM to update ARC now.';
-          appendTimelineItem(notice);
-          const input = q('agentSteerInput');
-          if (input && typeof input.focus === 'function') input.focus();
+          const notice = {
+            kind: 'notice',
+            variant: 'warning',
+            text: '⏸ Paused between turns — type instructions below and click Send / Resume, or click Stop LLM to update ARC now.',
+            ts: ev.ts || Date.now()
+          };
+          recordAndRenderTimelineItem(runSessionKey, notice, viewing);
+          if (viewing) {
+            setInterruptBtnLabel(true);
+            setStatusBadge('⏸ Paused · add instructions & Resume', 'warning text-dark');
+            const input = q('agentSteerInput');
+            if (input && typeof input.focus === 'function') input.focus();
+          }
           return;
         }
 
         if (ev.type === 'turn_start') {
           isPausedBetweenTurns = false;
-          setInterruptBtnLabel(false);
-          streamBuffer = '';
-          updateStreamBox(true);
-          setStatusBadge(`Running · Turn ${ev.turn}/${ev.maxTurns}`, 'primary');
-          const divider = el('div', 'd-flex align-items-center gap-2 my-1 small text-muted');
-          divider.appendChild(el('span', 'badge bg-light text-dark border', `Turn ${ev.turn}/${ev.maxTurns}`));
           const sec = Math.max(0, Math.round(((ev.ts || Date.now()) - runStartTs) / 1000));
-          divider.appendChild(el('span', '', `${sec}s elapsed`));
-          appendTimelineItem(divider);
+          const turnItem = { kind: 'turn', turn: ev.turn, maxTurns: ev.maxTurns, elapsedSec: sec, ts: ev.ts || Date.now() };
+          recordAndRenderTimelineItem(runSessionKey, turnItem, viewing);
+          const store = getStore();
+          if (runSessionKey && typeof store.appendStream === 'function') {
+            const s = typeof store.getSession === 'function' ? store.getSession(runSessionKey) : null;
+            if (s && s.streamText) {
+              store.appendStream(runSessionKey, `\n--- Turn ${ev.turn}/${ev.maxTurns} ---\n`);
+            }
+          }
+          const turnBadgeText = `Running · Turn ${ev.turn}/${ev.maxTurns}`;
+          if (runSessionKey) {
+            sessionBadges.set(runSessionKey, { status: 'running', text: turnBadgeText, variant: 'primary' });
+          }
+          if (viewing) {
+            setInterruptBtnLabel(false);
+            streamBuffer = '';
+            updateStreamBox(true);
+            setStatusBadge(turnBadgeText, 'primary');
+          }
           return;
         }
 
         if (ev.type === 'stream_delta') {
           if (ev.delta) {
-            streamBuffer += ev.delta;
-            // Cap in-memory rolling buffer so 100k+ token streams never bloat RAM
-            if (streamBuffer.length > MAX_STREAM_TAIL * 2) {
-              streamBuffer = streamBuffer.slice(-MAX_STREAM_TAIL);
+            const store = getStore();
+            if (runSessionKey && typeof store.appendStream === 'function') {
+              store.appendStream(runSessionKey, ev.delta);
             }
-            updateStreamBox(false);
+            if (viewing) {
+              streamBuffer += ev.delta;
+              if (streamBuffer.length > MAX_STREAM_TAIL * 2) {
+                streamBuffer = streamBuffer.slice(-MAX_STREAM_TAIL);
+              }
+              updateStreamBox(false);
+            }
           }
           return;
         }
 
         if (ev.type === 'user_steer') {
-          if (streamDirty) flushStreamBox();
-          const card = el('div', `alert ${ev.interrupted ? 'alert-warning' : 'alert-info'} py-1 px-2 mb-1 small`);
-          const prefix = ev.interrupted ? '⚡ Interrupted & steered: ' : '💬 Applied user instruction: ';
-          card.textContent = `${prefix}${ev.instruction || ''}`;
-          appendTimelineItem(card);
+          if (viewing && streamDirty) flushStreamBox();
+          recordAndRenderTimelineItem(runSessionKey, {
+            kind: 'user_steer',
+            interrupted: Boolean(ev.interrupted),
+            instruction: ev.instruction || '',
+            ts: ev.ts || Date.now()
+          }, viewing);
+          return;
+        }
+
+        if (ev.type === 'user_instruction' || ev.type === 'info') {
+          const text = String(ev.message || ev.instruction || ev.text || '').trim();
+          if (text) {
+            recordAndRenderTimelineItem(runSessionKey, {
+              kind: 'notice',
+              variant: ev.type === 'user_instruction' ? 'primary' : 'info',
+              text,
+              ts: ev.ts || Date.now()
+            }, viewing);
+          }
           return;
         }
 
         if (ev.type === 'tool_start') {
-          if (streamDirty) flushStreamBox();
-          const meta = TOOL_META[ev.name] || { icon: '🔧', label: ev.name };
-          const card = el('div', 'border rounded px-2 py-1 mb-1 bg-white small');
-          const top = el('div', 'd-flex justify-content-between align-items-center');
-          const left = el('span', 'fw-semibold', `${meta.icon} ${meta.label}${ev.argsPreview ? ` · ${ev.argsPreview}` : ''}`);
-          const statusBadge = el('span', 'badge bg-info text-dark', 'Running…');
-          top.append(left, statusBadge);
-          const detail = el('div', 'text-muted mt-1 d-none');
-          card.append(top, detail);
-          toolNodes.set(ev.id || `${ev.turn}:${ev.name}`, { card, statusBadge, detail });
-          appendTimelineItem(card);
+          if (viewing && streamDirty) flushStreamBox();
+          const toolKey = ev.id || `${ev.turn}:${ev.name}`;
+          recordAndRenderTimelineItem(runSessionKey, {
+            kind: 'tool',
+            id: toolKey,
+            turn: ev.turn,
+            name: ev.name,
+            argsPreview: ev.argsPreview || '',
+            status: 'running',
+            warnCount: 0,
+            summaryLines: [],
+            ts: ev.ts || Date.now()
+          }, viewing);
           return;
         }
 
         if (ev.type === 'tool_end') {
-          const key = ev.id || `${ev.turn}:${ev.name}`;
-          const ref = toolNodes.get(key);
-          const hasWarn = Array.isArray(ev.warnings) && ev.warnings.length > 0;
-          if (ref) {
-            ref.statusBadge.className = `badge bg-${!ev.ok ? 'danger' : (hasWarn ? 'warning text-dark' : 'success')}`;
-            ref.statusBadge.textContent = !ev.ok ? 'Error' : (hasWarn ? `${ev.warnings.length} warn` : 'Done');
-            const summaryLines = [];
-            if (ev.summary) summaryLines.push(ev.summary);
-            if (Array.isArray(ev.errors) && ev.errors.length) {
-              summaryLines.push(...ev.errors.slice(0, 3).map(e => `✗ ${e.message || e}`));
-            }
-            if (hasWarn) {
-              summaryLines.push(...ev.warnings.slice(0, 4).map(w => `⚠ ${w.code || ''}: ${w.message || w}`));
-            }
-            if (summaryLines.length) {
-              ref.detail.classList.remove('d-none');
-              ref.detail.replaceChildren(...summaryLines.map(line => el('div', '', line)));
-            }
-          }
-          if (ev.draft) {
-            const tablesEl = q('agentDraftTablesContainer');
-            renderDraftTables(tablesEl, ev.draft, tableState);
-          }
+          handleToolEndEvent(ev);
           return;
         }
 
         if (ev.type === 'run_end') {
-          if (streamDirty) flushStreamBox();
-          activeOnStopLlm = null;
-          setControlsEnabled(false);
-          const sec = Math.max(0, Math.round(((ev.ts || Date.now()) - runStartTs) / 1000));
-          if (ev.aborted) {
-            const isBatchAbort = Boolean(ev.batchAborted);
-            setStatusBadge(isBatchAbort ? `⏹ Stopped (${sec}s)` : `⏹ Stopped · updating ARC (${sec}s)`, 'warning text-dark');
-            const notice = el('div', 'alert alert-warning py-2 px-2 mb-1 small');
-            notice.appendChild(el('div', 'fw-semibold', isBatchAbort ? `⏹ Conversion stopped immediately (${sec}s)` : `⏹ LLM extraction stopped (${sec}s)`));
-            notice.appendChild(el(
-              'div',
-              'text-muted',
-              isBatchAbort
-                ? 'Your selected entries and target ARC are preserved. Click "Restart Current Batch" or "Start Conversion" to resume.'
-                : (ev.draft
-                  ? 'Proceeding directly to update ARC / DataHub using the latest extracted draft.'
-                  : 'Skipping remaining LLM progress and proceeding directly to update ARC / DataHub.')
-            ));
-            appendTimelineItem(notice);
-          } else if (ev.ok) {
-            setStatusBadge(`Completed · ${ev.turns || 1} turns (${sec}s)`, 'success');
-          } else if (ev.mode === 'oneshot_fallback' && !ev.failed) {
-            setStatusBadge(`Fallback · ${ev.fallbackReason || 'one-shot'} (${sec}s)`, 'warning text-dark');
-          } else {
-            const failDetail = String(ev.error || ev.fallbackReason || 'Model returned empty or unparseable JSON');
-            setStatusBadge(`✗ LLM Failed (${sec}s)`, 'danger');
-            const notice = el('div', 'alert alert-danger py-2 px-2 mb-1 small');
-            notice.appendChild(el('div', 'fw-semibold', `✗ LLM extraction failed (${sec}s)`));
-            notice.appendChild(el('div', '', failDetail));
-            notice.appendChild(el('div', 'text-muted mt-1', 'Entry will use default structure unless retried. Click "↻ Retry LLM" in the header above to run AI extraction again.'));
-            appendTimelineItem(notice);
-          }
-          if (ev.draft) {
-            const tablesEl = q('agentDraftTablesContainer');
-            renderDraftTables(tablesEl, ev.draft, tableState);
-          }
+          handleRunEndEvent(ev);
         }
-      }
+      },
+
+      loadSession,
+      renderEntrySwitcher,
+      enterPostConversionMode,
+      renderLearnedPreferences,
+      addQuote,
+      clearQuotes,
+      getPendingQuotes: () => pendingQuotes.slice(),
+      getViewedSessionKey: () => viewedSessionKey
     };
   }
 
   const api = {
     MAX_TIMELINE_NODES,
     MAX_CHANGE_CARDS,
+    MAX_QUOTES,
     buildSheetMatricesFromDraft,
     renderDraftTables,
     createAgentPanelController
