@@ -7,6 +7,8 @@
 
   const MAX_PREVIEW_ROWS = 100;
   const MAX_STREAM_TAIL = 2400;
+  const MAX_TIMELINE_NODES = 60;
+  const MAX_CHANGE_CARDS = 15;
 
   const TOOL_META = {
     ontology_search: { icon: '🔍', label: 'SwateDB / OLS4 Ontology Lookup' },
@@ -293,6 +295,7 @@
     let streamTimerId = null;
     let streamRafId = null;
     let isRunning = false;
+    let totalChangesRecorded = 0;
     const STREAM_FLUSH_INTERVAL_MS = 80;
     const toolNodes = new Map();
     const tableState = { activeSheetIndex: 0 };
@@ -302,13 +305,14 @@
 
     function setControlsEnabled(running) {
       isRunning = running;
+      const canSteer = Boolean(running && activeSteering);
       const input = q('agentSteerInput');
       const queueBtn = q('agentSteerQueueBtn');
       const intBtn = q('agentSteerInterruptBtn');
       const stopBtn = q('agentStopBtn');
-      if (input) input.disabled = !running;
-      if (queueBtn) queueBtn.disabled = !running;
-      if (intBtn) intBtn.disabled = !running;
+      if (input) input.disabled = !canSteer;
+      if (queueBtn) queueBtn.disabled = !canSteer;
+      if (intBtn) intBtn.disabled = !canSteer;
       if (stopBtn) stopBtn.disabled = !running;
     }
 
@@ -323,6 +327,9 @@
       const feed = q('agentTimelineFeed');
       if (!feed) return;
       feed.appendChild(node);
+      while (feed.children && feed.children.length > MAX_TIMELINE_NODES) {
+        feed.removeChild(feed.firstElementChild || feed.firstChild);
+      }
       feed.scrollTop = feed.scrollHeight;
     }
 
@@ -434,6 +441,58 @@
         setStatusBadge('Idle', 'secondary');
       },
 
+      clearChanges() {
+        totalChangesRecorded = 0;
+        const container = q('agentChangesContainer');
+        if (container) container.replaceChildren();
+        const badge = q('agentChangesCountBadge');
+        if (badge) badge.textContent = '0';
+        const details = q('agentChangesDetails');
+        if (details) {
+          details.classList.add('d-none');
+          details.open = false;
+        }
+      },
+
+      recordEntryChanges({ title = '', entryLabel = '', fileUrl = '', diffHtml = '' } = {}) {
+        const container = q('agentChangesContainer');
+        if (!container || (!diffHtml && !fileUrl)) return;
+        totalChangesRecorded += 1;
+
+        const card = el('div', 'border rounded p-2 mb-2 bg-white text-start small');
+        const head = el('div', 'd-flex flex-wrap justify-content-between align-items-center gap-1');
+        const label = [entryLabel, title].filter(Boolean).join(' · ') || 'Converted entry';
+        head.appendChild(el('span', 'fw-semibold text-truncate', label));
+        if (fileUrl && /^https?:\/\//i.test(fileUrl)) {
+          const link = el('a', 'small text-decoration-none flex-shrink-0', 'Open in ARC ↗');
+          link.href = fileUrl;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          head.appendChild(link);
+        }
+        card.appendChild(head);
+
+        if (diffHtml) {
+          const slot = el('div', 'entry-diff-slot');
+          slot.innerHTML = diffHtml;
+          card.appendChild(slot);
+        }
+
+        container.appendChild(card);
+        while (container.children && container.children.length > MAX_CHANGE_CARDS) {
+          container.removeChild(container.firstElementChild || container.firstChild);
+        }
+
+        const badge = q('agentChangesCountBadge');
+        if (badge) {
+          badge.textContent = totalChangesRecorded > MAX_CHANGE_CARDS
+            ? `${MAX_CHANGE_CARDS} latest of ${totalChangesRecorded}`
+            : String(totalChangesRecorded);
+        }
+        const details = q('agentChangesDetails');
+        if (details) details.classList.remove('d-none');
+      },
+
       attachRun({ steering } = {}) {
         bindControlListeners();
         this.reset();
@@ -453,7 +512,11 @@
             const modelPart = ev.model ? ` · ${ev.model}` : '';
             titleEl.textContent = `${ev.title || ev.assayId || 'Protocol'}${modelPart}`;
           }
-          setStatusBadge(`Running · Turn 1/${ev.maxTurns || 8}`, 'primary');
+          if (ev.mode === 'oneshot') {
+            setStatusBadge('Running · Fast (one-shot)', 'primary');
+          } else {
+            setStatusBadge(`Running · Turn 1/${ev.maxTurns || 8}`, 'primary');
+          }
           return;
         }
 
@@ -557,6 +620,8 @@
   }
 
   const api = {
+    MAX_TIMELINE_NODES,
+    MAX_CHANGE_CARDS,
     buildSheetMatricesFromDraft,
     renderDraftTables,
     createAgentPanelController

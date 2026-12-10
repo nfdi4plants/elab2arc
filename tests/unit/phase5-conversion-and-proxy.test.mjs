@@ -17,6 +17,8 @@ const microdiffMod = require('microdiff');
 const microdiff = microdiffMod.default || microdiffMod;
 globalThis.microdiff = microdiff;
 
+import vm from 'node:vm';
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..', '..');
 
@@ -271,7 +273,7 @@ describe('Phase 5 (Item 4): Pure Elab2ArcEntryExtraction', () => {
         }
       },
       llm: {
-        clearLLMStream: () => events.push('clear'),
+        resetLastCallTelemetry: () => events.push('resetTelemetry'),
         callTogetherAI: async (text) => {
           seenPrompt = text;
           return { samples: [], protocols: [{ name: 'Mix' }] };
@@ -288,7 +290,7 @@ describe('Phase 5 (Item 4): Pure Elab2ArcEntryExtraction', () => {
     assert.equal(oneshotRes.ocrCharsAdded, 'OCR_TEMP: 37 C'.length);
     assert.match(seenPrompt, /OCR_TEMP: 37 C/);
     assert.equal(grounded, true);
-    assert.deepEqual(events, ['clear', 'before', 'after']);
+    assert.deepEqual(events, ['resetTelemetry', 'before', 'after']);
 
     // Failure path surfaces llm.getLastLLMError()
     const failRes = await EntryExt.runEntryExtraction({
@@ -465,5 +467,405 @@ describe('Phase 5: Native ESM facade exposes Phase 5 getters', () => {
     globalThis.Elab2ArcHttpProxy = HttpProxy;
     assert.equal(facade.getEntryExtraction(), EntryExt);
     assert.equal(facade.getHttpProxy(), HttpProxy);
+  });
+});
+
+describe('Conversion Metadata Accuracy & Half-Context Telemetry', () => {
+  function loadBrowserModules(files, extraGlobals = {}) {
+    const store = new Map();
+    const win = {
+      localStorage: {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => store.set(k, String(v)),
+        removeItem: (k) => store.delete(k)
+      },
+      providerConsentGiven: () => true,
+      addEventListener: () => {},
+      document: {
+        readyState: 'complete',
+        addEventListener: () => {},
+        getElementById: () => null,
+        querySelector: () => null,
+        querySelectorAll: () => []
+      },
+      console,
+      setTimeout,
+      clearTimeout,
+      URL,
+      Blob,
+      AbortController,
+      TextDecoder,
+      TextEncoder,
+      ...extraGlobals
+    };
+    win.window = win;
+    win.globalThis = win;
+    const ctx = vm.createContext(win);
+    for (const rel of files) {
+      const code = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+      vm.runInContext(code, ctx, { filename: rel });
+    }
+    return win;
+  }
+
+  it('captures exact MiniMax-M3.1-Flash apiParams (temperature=1.0, half-context 65536, top_p=0.95, reasoning_effort=low), lastUsedModel, and usage', async () => {
+    let sentBody = null;
+    const fakeFetch = async (_url, init) => {
+      sentBody = JSON.parse(init.body);
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => ({
+          choices: [{ message: { content: '{"samples":[],"protocols":[]}' }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 1200, completion_tokens: 450, total_tokens: 1650 }
+        })
+      };
+    };
+    const w = loadBrowserModules(['js/modules/llm-service20260504.js'], { fetch: fakeFetch });
+    w.localStorage.setItem('llmApiProvider', 'dataplan');
+
+    const res = await w.Elab2ArcLLM.chatCompletion({
+      messages: [{ role: 'user', content: 'Extract protocol' }],
+      mode: 'hybrid_fast'
+    });
+
+    assert.equal(sentBody.temperature, 1.0);
+    assert.equal(sentBody.max_tokens, 65536);
+    assert.equal(sentBody.top_p, 0.95);
+    assert.equal(sentBody.reasoning_effort, 'low');
+    assert.equal(sentBody.reasoning_split, true);
+    assert.equal(res.model, 'MiniMax-M3.1-Flash');
+    assert.equal(w.Elab2ArcLLM.lastUsedModel, 'MiniMax-M3.1-Flash');
+
+    const tel = w.Elab2ArcLLM.getLastCallTelemetry();
+    assert.equal(tel.provider, 'dataplan');
+    assert.equal(tel.mode, 'hybrid_fast');
+    assert.equal(tel.modelUsed, 'MiniMax-M3.1-Flash');
+    assert.equal(tel.apiParams.temperature, 1.0);
+    assert.equal(tel.apiParams.max_tokens, 65536);
+    assert.equal(tel.apiParams.context_window, 131072);
+    assert.equal(tel.apiParams.top_p, 0.95);
+    assert.equal(tel.apiParams.reasoning_effort, 'low');
+    assert.equal(tel.apiParams.reasoning_split, true);
+    assert.deepEqual(JSON.parse(JSON.stringify(tel.usage)), { prompt_tokens: 1200, completion_tokens: 450, total_tokens: 1650 });
+  });
+
+  it('preserves temperature=0, half-context default 65536, rich LLM metadata, and renders troubleshooting report + UI', () => {
+    const rendered = { html: '' };
+    const w = loadBrowserModules(
+      ['js/modules/conversion-metadata.js', 'js/modules/metadata-history-ui.js'],
+      {
+        document: {
+          getElementById: (id) => {
+            if (id === 'metadataContent') return { set innerHTML(v) { rendered.html = v; } };
+            if (id === 'metadataActions') return { style: {} };
+            return null;
+          }
+        }
+      }
+    );
+
+    const meta0 = w.Elab2ArcMetadata.createConversionMetadata({
+      elabftw: { experimentId: 70, title: 'Exp 70', author: 'Researcher', instance: 'https://elab.example' },
+      llmEnabled: true,
+      llmProvider: 'dataplan',
+      llmMode: 'hybrid_fast',
+      llmModel: 'MiniMax-M3.1-Flash',
+      llmModelUsed: 'MiniMax-M4',
+      apiParams: { temperature: 0, max_tokens: 65536, context_window: 131072, top_p: 0.95, reasoning_effort: 'low', reasoning_split: true },
+      tokenInfo: { estimated: 800, actual: 2400, prompt: 1800, completion: 600 },
+      results: { status: 'success', samplesExtracted: 4, protocolsExtracted: 3, warnings: ['Minor unit normalized'] }
+    });
+
+    assert.equal(meta0.llm.apiParams.temperature, 0, 'temperature: 0 must not be overwritten by fallback');
+    assert.equal(meta0.llm.apiParams.max_tokens, 65536);
+    assert.equal(meta0.llm.apiParams.context_window, 131072);
+    assert.equal(meta0.llm.apiParams.top_p, 0.95);
+    assert.equal(meta0.llm.apiParams.reasoning_effort, 'low');
+    assert.equal(meta0.llm.provider, 'dataplan');
+    assert.equal(meta0.llm.mode, 'hybrid_fast');
+    assert.equal(meta0.llm.modelUsed, 'MiniMax-M4');
+    assert.deepEqual(JSON.parse(JSON.stringify(meta0.llm.tokens)), { estimated: 800, actual: 2400, prompt: 1800, completion: 600 });
+    assert.equal(meta0.tool.coreFile, 'elab2arc-core20260504.js');
+
+    const report = w.Elab2ArcMetadata.generateTroubleshootingReport(meta0);
+    assert.match(report, /Provider\*\*: dataplan/);
+    assert.match(report, /Mode\*\*: hybrid_fast/);
+    assert.match(report, /Temperature\*\*: 0/);
+    assert.match(report, /Top P\*\*: 0\.95/);
+    assert.match(report, /Reasoning Effort\*\*: low/);
+    assert.match(report, /Max Tokens\*\*: 65536 \(half of 131072 context\)/);
+    assert.match(report, /Tokens Actual\*\*: 2400 \(1800 prompt \+ 600 completion\)/);
+
+    w.Elab2ArcMetadataUI.displayConversionMetadata(meta0);
+    assert.match(rendered.html, /<strong>Temperature:<\/strong> 0/);
+    assert.match(rendered.html, /<strong>Top P:<\/strong> 0\.95/);
+    assert.match(rendered.html, /<strong>Reasoning Effort:<\/strong> low/);
+    assert.match(rendered.html, /65536/);
+    assert.match(rendered.html, /2400 actual/);
+  });
+
+  it('writes real telemetry, summed multi-turn usage, warnings, and errors in conversion-pipeline & alt-input metadata', async () => {
+    const memFiles = new Map();
+    const memDirs = new Set();
+    const fakeFs = {
+      existsSync: (p) => memFiles.has(p) || memDirs.has(p) || [...memFiles.keys()].some((k) => k.startsWith(`${p}/`)),
+      mkdirSync: (p) => { memDirs.add(p); },
+      writeFileSync: (p, data) => memFiles.set(p, String(data)),
+      readdirSync: (dir) => {
+        const prefix = `${dir}/`;
+        return [...memFiles.keys()]
+          .filter((k) => k.startsWith(prefix))
+          .map((k) => k.slice(prefix.length).split('/')[0]);
+      },
+      readFileSync: (p) => memFiles.get(p) || '',
+      unlinkSync: (p) => memFiles.delete(p)
+    };
+    const w = loadBrowserModules(
+      ['js/modules/conversion-metadata.js', 'js/modules/alt-input-convert-20260730.js'],
+      {
+        FS: { fs: fakeFs },
+        Elab2ArcLLM: {
+          getSelectedModel: () => 'MiniMax-M3.1-Flash',
+          getSelectedProvider: () => 'dataplan',
+          getDefaultMaxTokens: () => 65536,
+          getModelContextWindow: () => 131072,
+          lastUsedModel: 'MiniMax-M3.1-Flash',
+          getLastCallTelemetry: () => ({
+            provider: 'dataplan',
+            mode: 'hybrid_fast',
+            modelRequested: 'MiniMax-M3.1-Flash',
+            modelUsed: 'MiniMax-M3.1-Flash',
+            apiParams: { temperature: 1.0, max_tokens: 65536, context_window: 131072, top_p: 0.95, reasoning_effort: 'low', reasoning_split: true, stream: true },
+            chunking: { required: false, chunkCount: 1, chunkSizes: [] },
+            estimatedInputTokens: 640,
+            usage: { prompt_tokens: 700, completion_tokens: 300, total_tokens: 1000 }
+          })
+        }
+      }
+    );
+
+    const altMeta = await w.Elab2ArcAltInputConvert._internal.saveAltInputConversionMetadata(
+      fakeFs,
+      '/arc/assays/MyAssay',
+      { elabid: 'kadi-99', title: 'Kadi Experiment', fullname: 'Lab User', sourceFormat: 'kadi4mat', protocolFilename: 'proto.md' },
+      'MyAssay',
+      { llmEnabled: true, sourceLabel: 'Kadi4Mat' },
+      { samples: [{ name: 'S1' }], protocols: [{ name: 'P1' }, { name: 'P2' }] },
+      'success'
+    );
+
+    assert.equal(altMeta.source.elabftw.experimentId, 'kadi-99');
+    assert.equal(altMeta.source.elabftw.title, 'Kadi Experiment');
+    assert.equal(altMeta.llm.apiParams.temperature, 1.0);
+    assert.equal(altMeta.llm.apiParams.max_tokens, 65536);
+    assert.equal(altMeta.llm.apiParams.reasoning_effort, 'low');
+    assert.equal(altMeta.llm.tokens.actual, 1000);
+    assert.equal(altMeta.results.samplesExtracted, 1);
+    assert.equal(altMeta.results.protocolsExtracted, 2);
+
+    // Also test conversion-pipeline's saveExperimentMetadataAndSyncRecord directly
+    let savedPipelineMeta = null;
+    const wPipe = loadBrowserModules(
+      ['js/modules/conversion-metadata.js', 'js/modules/conversion-pipeline.js'],
+      {
+        FS: { fs: fakeFs },
+        git: { add: async () => {} },
+        Elab2ArcFsService: { generateUploadFileName: (name, id) => `${id}_${name}` },
+        displayConversionMetadata: (m) => { savedPipelineMeta = m; },
+        Elab2ArcLLM: {
+          getSelectedModel: () => 'MiniMax-M3.1-Flash',
+          getSelectedProvider: () => 'dataplan',
+          getDefaultMaxTokens: () => 65536,
+          getModelContextWindow: () => 131072,
+          estimateTokens: (s) => Math.ceil(String(s || '').length / 4),
+          lastUsedModel: 'MiniMax-M4'
+        }
+      }
+    );
+    wPipe.Elab2ArcConversionPipeline.init({
+      toRepoRelPath: (_root, p) => p.replace(/^\/arc\//, ''),
+      buildRepoFileUrl: (_git, _br, p) => `https://git.example/${p}`,
+      getVersion: () => '20261210a'
+    });
+    await wPipe.Elab2ArcConversionPipeline.saveExperimentMetadataAndSyncRecord({
+      elabid: 70,
+      res: { title: 'Glucose Treatment', fullname: 'Lab User', uploads: [] },
+      users: [],
+      params: { instance: 'https://elab.dataplan.top/api/v2/' },
+      entryType: 'experiment',
+      isStudy: false,
+      baseAssayPath: '/arc/assays/Glucose_Treatment',
+      gitRoot: '/arc',
+      gitName: 'https://git.example/elab/test',
+      protocolFilename: 'proto.elab2arc.md',
+      llmConfig: { enabled: true, provider: 'dataplan', modelRequested: 'MiniMax-M3.1-Flash' },
+      llmData: { samples: [{ name: 'S1' }, { name: 'S2' }], protocols: [{ name: 'P1' }] },
+      hasProtocolText: true,
+      lastAgentTrace: null,
+      currIsaSnapshot: null,
+      conversionStartTime: Date.now() - 1200,
+      extractionRes: {
+        status: 'extracted',
+        mode: 'agentic',
+        llmTelemetry: {
+          provider: 'dataplan',
+          mode: 'hybrid_fast',
+          modelRequested: 'MiniMax-M3.1-Flash',
+          modelUsed: 'MiniMax-M4',
+          apiParams: { temperature: 1.0, max_tokens: 65536, context_window: 131072, top_p: 0.95, reasoning_effort: 'low', reasoning_split: true, stream: true },
+          chunking: { required: false, chunkCount: 1, chunkSizes: [] }
+        },
+        agentReport: {
+          mode: 'hybrid_fast',
+          model: 'MiniMax-M4',
+          usage: [
+            { prompt_tokens: 1000, completion_tokens: 400, total_tokens: 1400 },
+            { prompt_tokens: 500, completion_tokens: 200, total_tokens: 700 }
+          ],
+          validation: { warnings: ['Check unit on step 2'] }
+        }
+      },
+      markdown: 'A'.repeat(400)
+    });
+
+    assert.ok(savedPipelineMeta, 'conversion-pipeline must save and display metadata');
+    assert.equal(savedPipelineMeta.llm.provider, 'dataplan');
+    assert.equal(savedPipelineMeta.llm.mode, 'hybrid_fast');
+    assert.equal(savedPipelineMeta.llm.model, 'MiniMax-M3.1-Flash');
+    assert.equal(savedPipelineMeta.llm.modelUsed, 'MiniMax-M4');
+    assert.equal(savedPipelineMeta.llm.apiParams.temperature, 1.0);
+    assert.equal(savedPipelineMeta.llm.apiParams.max_tokens, 65536);
+    assert.equal(savedPipelineMeta.llm.apiParams.top_p, 0.95);
+    assert.equal(savedPipelineMeta.llm.apiParams.reasoning_effort, 'low');
+    assert.deepEqual(JSON.parse(JSON.stringify(savedPipelineMeta.llm.tokens)), { estimated: 100, actual: 2100, prompt: 1500, completion: 600 });
+    assert.deepEqual(JSON.parse(JSON.stringify(savedPipelineMeta.results.warnings)), ['Check unit on step 2']);
+    assert.equal(savedPipelineMeta.tool.version, '20261210a');
+  });
+
+  it('deprecates legacy #llmStreamInfo/#filesChanged accordions, caps Agent Workspace DOM (timeline <= 60, changes <= 15), and routes one-shot mode through Agent UI', async () => {
+    const indexHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+    assert.equal(indexHtml.includes('id="llmStreamInfo"'), false, 'Legacy #llmStreamInfo accordion must be removed');
+    assert.equal(indexHtml.includes('id="filesChanged"'), false, 'Legacy #filesChanged accordion must be removed');
+    assert.equal(indexHtml.includes('id="agentChangesDetails"'), true, 'Concise #agentChangesDetails section must exist in Agent Workspace');
+    assert.equal(indexHtml.includes('id="agentChangesContainer"'), true, 'Bounded #agentChangesContainer must exist in Agent Workspace');
+
+    // Verify P0 DOM caps in agent-ui.js using a lightweight DOM stub
+    const makeDomNode = (tag = 'div', id = '') => {
+      const node = {
+        tagName: tag.toUpperCase(),
+        id,
+        className: '',
+        textContent: '',
+        innerHTML: '',
+        dataset: {},
+        style: {},
+        open: false,
+        disabled: false,
+        scrollTop: 0,
+        scrollHeight: 0,
+        children: [],
+        get firstElementChild() { return this.children[0] || null; },
+        get firstChild() { return this.children[0] || null; },
+        classList: {
+          _set: new Set(),
+          add(...c) { c.forEach(x => this._set.add(x)); },
+          remove(...c) { c.forEach(x => this._set.delete(x)); },
+          toggle(c, force) { if (force === undefined ? !this._set.has(c) : force) this._set.add(c); else this._set.delete(c); },
+          contains(c) { return this._set.has(c); }
+        },
+        appendChild(ch) { this.children.push(ch); return ch; },
+        append(...chs) { chs.forEach(ch => this.children.push(ch)); },
+        removeChild(ch) { const idx = this.children.indexOf(ch); if (idx >= 0) this.children.splice(idx, 1); return ch; },
+        replaceChildren(...chs) { this.children = [...chs]; },
+        addEventListener() {},
+        querySelector(sel) { return idMap.get(sel.replace(/^#/, '')) || null; }
+      };
+      if (id) idMap.set(id, node);
+      return node;
+    };
+    const idMap = new Map();
+    const panel = makeDomNode('div', 'agentActivityPanel');
+    const feed = makeDomNode('div', 'agentTimelineFeed');
+    const pre = makeDomNode('pre', 'agentLiveStreamPre');
+    const tables = makeDomNode('div', 'agentDraftTablesContainer');
+    const changesDetails = makeDomNode('details', 'agentChangesDetails');
+    changesDetails.classList.add('d-none');
+    const changesCountBadge = makeDomNode('span', 'agentChangesCountBadge');
+    const changesContainer = makeDomNode('div', 'agentChangesContainer');
+    const titleEl = makeDomNode('small', 'agentRunTitle');
+    const statusBadge = makeDomNode('span', 'agentRunStatusBadge');
+    const steerInput = makeDomNode('input', 'agentSteerInput');
+    const steerQueueBtn = makeDomNode('button', 'agentSteerQueueBtn');
+    const steerIntBtn = makeDomNode('button', 'agentSteerInterruptBtn');
+    const stopBtn = makeDomNode('button', 'agentStopBtn');
+
+    const wUi = loadBrowserModules(['js/modules/agent-ui.js'], {
+      document: {
+        hidden: false,
+        createElement: (tag) => makeDomNode(tag),
+        getElementById: (id) => idMap.get(id) || null
+      }
+    });
+    const ctrl = wUi.Elab2ArcAgentUI.createAgentPanelController(panel);
+    ctrl.attachRun({ steering: null });
+    assert.equal(steerInput.disabled, true, 'steer input disabled when steering is null (Fast/one-shot)');
+    assert.equal(stopBtn.disabled, false, 'stop button remains active during Fast/one-shot run');
+
+    // Stress-test timeline cap (120 tool events -> <= 60 DOM nodes)
+    for (let i = 0; i < 120; i++) {
+      ctrl.handleEvent({ type: 'tool_start', id: `t${i}`, turn: 1, name: 'ontology_search', argsPreview: `term_${i}` });
+    }
+    assert.ok(feed.children.length <= wUi.Elab2ArcAgentUI.MAX_TIMELINE_NODES,
+      `Timeline DOM must stay capped at <= 60 (got ${feed.children.length})`);
+
+    // Stress-test Changes vs HEAD cap (75 entries -> 15 DOM cards, zero freeze)
+    for (let i = 1; i <= 75; i++) {
+      ctrl.recordEntryChanges({
+        title: `Entry ${i}`,
+        entryLabel: `Experiment #${i}`,
+        fileUrl: `https://git.example/elab/arc/-/blob/main/assays/A${i}/isa.assay.xlsx`,
+        diffHtml: '<div>MD: New</div>'
+      });
+    }
+    assert.equal(changesContainer.children.length, wUi.Elab2ArcAgentUI.MAX_CHANGE_CARDS);
+    assert.equal(changesCountBadge.textContent, '15 latest of 75');
+    assert.equal(changesDetails.classList.contains('d-none'), false);
+
+    ctrl.clearChanges();
+    assert.equal(changesContainer.children.length, 0);
+    assert.equal(changesCountBadge.textContent, '0');
+    assert.equal(changesDetails.classList.contains('d-none'), true);
+
+    // Verify Fast/one-shot extraction routes live stream + draft through Agent Workspace events
+    const events = [];
+    let startSteering = 'unset';
+    let ended = false;
+    const oneShotRes = await EntryExt.runEntryExtraction({
+      llmConfig: { enabled: true, provider: 'dataplan', modelRequested: 'MiniMax-M3.1-Flash', aiMode: 'fast', aiFlags: { explicitOneShotOff: true } },
+      markdown: 'Grow E. coli at 37 C.',
+      assayId: 'FastAssay',
+      elabid: 9,
+      entryType: 'experiment',
+      protocolMetadata: { protocolFilename: 'p.md', protocolPath: 'assays/FastAssay/protocols/p.md', assayId: 'FastAssay' },
+      llm: {
+        callTogetherAI: async (_text, _test, _meta, opts) => {
+          opts?.onStreamDelta?.({ kind: 'content', delta: '{"samples":[' });
+          return { samples: [{ name: 'Ecoli_1' }], protocols: [{ name: 'Growth' }] };
+        }
+      },
+      onAgentStart: ({ steering }) => { startSteering = steering; },
+      onAgentEvent: (ev) => { events.push(ev); },
+      onAgentEnd: () => { ended = true; }
+    });
+    assert.equal(oneShotRes.status, 'extracted');
+    assert.equal(startSteering, null);
+    assert.equal(ended, true);
+    assert.equal(events[0].type, 'run_start');
+    assert.equal(events[0].mode, 'oneshot');
+    assert.ok(events.some(e => e.type === 'stream_delta' && e.delta === '{"samples":['), 'Fast/one-shot must forward stream_delta to Agent Workspace');
+    assert.ok(events.some(e => e.type === 'run_end' && e.ok === true && e.draft?.samples?.length === 1), 'Fast/one-shot must forward extracted draft to Agent Workspace');
+    void pre; void tables; void titleEl; void statusBadge; void steerQueueBtn; void steerIntBtn;
   });
 });

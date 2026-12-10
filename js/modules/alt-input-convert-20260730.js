@@ -512,16 +512,65 @@
     ensureDir(fs, metaDir);
     if (window.Elab2ArcMetadata && typeof window.Elab2ArcMetadata.createConversionMetadata === 'function' &&
         typeof window.Elab2ArcMetadata.saveMetadataToARC === 'function') {
+      const llmEnabled = Boolean(ctx.llmEnabled);
+      const llm = window.Elab2ArcLLM;
+      const telemetry = (llmEnabled && llm && typeof llm.getLastCallTelemetry === 'function')
+        ? llm.getLastCallTelemetry()
+        : null;
+      const llmModel = llmEnabled
+        ? (telemetry?.modelRequested || llm?.getSelectedModel?.() || 'unknown')
+        : null;
+      const llmModelUsed = llmEnabled
+        ? (telemetry?.modelUsed || llm?.lastUsedModel || llmModel)
+        : null;
+      const defaultMax = (llm && typeof llm.getDefaultMaxTokens === 'function')
+        ? llm.getDefaultMaxTokens(llmModelUsed || '')
+        : 65536;
+      const apiParams = telemetry?.apiParams
+        ? { ...telemetry.apiParams }
+        : {
+          temperature: /deepseek|kimi|minimax/i.test(String(llmModelUsed || '')) ? 1.0 : 0.1,
+          max_tokens: defaultMax,
+          stream: true
+        };
+      const usage = telemetry?.usage || null;
+      const promptTokens = Number(usage?.prompt_tokens) || 0;
+      const completionTokens = Number(usage?.completion_tokens) || 0;
+      const actualTokens = Number(usage?.total_tokens) || (promptTokens + completionTokens);
       const meta = window.Elab2ArcMetadata.createConversionMetadata({
-        elabid: exp.elabid || assayName,
-        experimentTitle: exp.title || assayName,
-        assayId: assayName,
-        sourceInstance: exp.sourceInstance || ctx.sourceLabel || exp.sourceFormat || 'alt-input',
-        entryType: exp.sourceFormat || 'eln',
-        llmEnabled: Boolean(ctx.llmEnabled),
-        llmStatus: llmStatus || (llmData ? 'success' : 'disabled'),
-        protocolCount: llmData && Array.isArray(llmData.protocols) ? llmData.protocols.length : 0,
-        sampleCount: llmData && Array.isArray(llmData.samples) ? llmData.samples.length : 0
+        elabftw: {
+          experimentId: String(exp.elabid || assayName),
+          title: exp.title || assayName,
+          author: exp.fullname || '',
+          team: exp.team_name || '',
+          instance: exp.sourceInstance || ctx.sourceLabel || exp.sourceFormat || 'alt-input',
+          type: exp.sourceFormat || 'eln'
+        },
+        llmEnabled,
+        llmProvider: llmEnabled ? (telemetry?.provider || llm?.getSelectedProvider?.() || null) : null,
+        llmMode: llmEnabled ? (telemetry?.mode || null) : null,
+        llmModel,
+        llmModelUsed,
+        apiParams,
+        chunkInfo: telemetry?.chunking ? { ...telemetry.chunking } : { required: false, chunkCount: 1, chunkSizes: [] },
+        tokenInfo: {
+          estimated: Number(telemetry?.estimatedInputTokens) || 0,
+          actual: actualTokens,
+          ...(promptTokens > 0 ? { prompt: promptTokens } : {}),
+          ...(completionTokens > 0 ? { completion: completionTokens } : {})
+        },
+        results: {
+          status: llmStatus || (llmData ? 'success' : (llmEnabled ? 'failed' : 'llm_disabled')),
+          samplesExtracted: llmData && Array.isArray(llmData.samples) ? llmData.samples.length : 0,
+          protocolsExtracted: llmData && Array.isArray(llmData.protocols) ? llmData.protocols.length : 0,
+          errors: [],
+          warnings: []
+        },
+        files: {
+          protocolPath: exp.protocolFilename ? `protocols/${exp.protocolFilename}` : '',
+          isaPath: 'isa.assay.xlsx',
+          dataFiles: Array.isArray(exp.uploads) ? exp.uploads.map(u => u.real_name || u.name || '').filter(Boolean) : []
+        }
       });
       await window.Elab2ArcMetadata.saveMetadataToARC(meta, baseAssayPath);
       return meta;
@@ -557,6 +606,9 @@
     let protocolFilename = null;
     const llmResults = [];
     let llmStatus = ctx.llmEnabled ? 'skipped_empty' : 'disabled';
+    if (ctx.llmEnabled && window.Elab2ArcLLM && typeof window.Elab2ArcLLM.resetLastCallTelemetry === 'function') {
+      window.Elab2ArcLLM.resetLastCallTelemetry();
+    }
 
     // Read DMP guidance if available (matches core processExperiment pipeline)
     let dmpGuidance = null;

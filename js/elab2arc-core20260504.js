@@ -40,7 +40,6 @@ var conversionStartTime = null; // Track when conversion starts
       */
     };
     const detailedInfo = document.getElementById("detailedStatus");
-    const filesChanged = document.getElementById("filesChanged");
 
     // =============================================================================
     // PROGRESS UPDATE THROTTLING
@@ -1427,6 +1426,7 @@ CC BY 4.0
           provider: cachedProvider,
           model: cachedModel,
           aiMode: cachedAiMode,
+          llmTelemetry: window.Elab2ArcLLM?.getLastCallTelemetry?.() || prev?.llmTelemetry || null,
           timestamp: Date.now(),
           pngDataUrl: preservedPng
         };
@@ -2337,7 +2337,6 @@ CC BY 4.0
         getBranch: () => mainOrMaster,
         getVersion: () => version,
         getTurndownService: () => turndownService,
-        getFilesChangedEl: () => filesChanged,
         getStatusInfo: () => statusInfo,
         setStatusInfo: (v) => { statusInfo = v; },
         getConversionStartTime: () => conversionStartTime,

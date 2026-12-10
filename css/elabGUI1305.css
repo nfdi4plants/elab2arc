@@ -30,20 +30,20 @@
       overflow-wrap: anywhere;
     }
 
-    #filesChanged .table-responsive > .table,
+    #agentChangesContainer .table-responsive > .table,
     .diff-table {
       width: max-content;
       min-width: 100%;
     }
 
-    #filesChanged .table-responsive td:not(:first-child) {
+    #agentChangesContainer .table-responsive td:not(:first-child) {
       min-width: 95px;
       max-width: 240px;
       word-break: normal;
       overflow-wrap: anywhere;
     }
 
-    #filesChanged .table-responsive :is(th, td) {
+    #agentChangesContainer .table-responsive :is(th, td) {
       min-width: 0;
       word-break: normal;
       overflow-wrap: anywhere;
@@ -95,42 +95,13 @@
     }
     #elabPreviewCanvas pre,
     #elabPreviewCanvas code,
-    #filesChanged pre,
-    #filesChanged code {
+    #agentChangesContainer pre,
+    #agentChangesContainer code {
       white-space: pre-wrap;
       overflow-wrap: anywhere;
     }
-    #filesChanged .table-responsive {
+    #agentChangesContainer .table-responsive {
       -webkit-overflow-scrolling: touch;
       touch-action: pan-x pan-y;
-    }
-  }
-
-  @media (max-width: 767.98px) {
-    #filesChanged > div > table > thead {
-      display: none;
-    }
-    #filesChanged > div > table,
-    #filesChanged > div > table > tbody,
-    #filesChanged > div > table > tbody > tr,
-    #filesChanged > div > table > tbody > tr > td {
-      display: block;
-      width: 100% !important;
-    }
-    #filesChanged > div > table > tbody > tr > td {
-      border-left: 0;
-      border-right: 0;
-      padding-left: 0.25rem;
-      padding-right: 0.25rem;
-    }
-    #filesChanged > div > table > tbody > tr > td[data-label]::before {
-      content: attr(data-label);
-      display: block;
-      font-size: 0.75rem;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.02em;
-      color: #495057;
-      margin-bottom: 0.25rem;
     }
   }

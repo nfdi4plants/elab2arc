@@ -311,21 +311,21 @@ test('P0-6: live stream repetition circuit breaker aborts runaway SSE loops earl
 
   const res = await LLM.chatCompletion({
     messages: [{ role: 'user', content: 'test' }],
-    streamContainerId: 'llmStreamContent'
+    streamContainerId: 'llmGraphStream'
   });
   assert.equal(fakeResp.cancelled, true, 'must cancel runaway SSE stream');
   assert.equal(res.finishReason, 'repetition_loop');
   assert.match(res.error || '', /repetition loop/i);
 
   // appendToLLMStream bounds DOM size to <=32KB and stays fast across 10,000 chunks
-  LLM.clearLLMStream('llmStreamContent');
+  LLM.clearLLMStream('llmGraphStream');
   const t0 = performance.now();
   for (let i = 0; i < 10000; i++) {
-    LLM.appendToLLMStream(`tok_${i}_abcdefgh `);
+    LLM.appendToLLMStream(`tok_${i}_abcdefgh `, 'llmGraphStream');
   }
-  LLM.flushLLMStream('llmStreamContent');
+  LLM.flushLLMStream('llmGraphStream');
   const dt = performance.now() - t0;
-  const domLen = w.document.getElementById('llmStreamContent').textContent.length;
+  const domLen = w.document.getElementById('llmGraphStream').textContent.length;
   assert.ok(dt < 250, `10,000 appendToLLMStream calls took ${dt.toFixed(1)}ms`);
   assert.ok(domLen <= 32100, `stream DOM must stay bounded <=32KB, got ${domLen}`);
 
@@ -647,14 +647,14 @@ test('P0-13: preview cache isolates entryType/instance/contentHash, evicts LRU, 
   assert.equal(bigCache['inst|experiment|1'], undefined);
 
   // External DOM clear must NOT be resurrected by throttled appendToLLMStream
-  const el = w.document.getElementById('llmStreamContent');
-  LLM.clearLLMStream('llmStreamContent');
-  LLM.appendToLLMStream('OLD_STALE_TEXT');
-  LLM.flushLLMStream('llmStreamContent');
+  const el = w.document.getElementById('llmGraphStream');
+  LLM.clearLLMStream('llmGraphStream');
+  LLM.appendToLLMStream('OLD_STALE_TEXT', 'llmGraphStream');
+  LLM.flushLLMStream('llmGraphStream');
   assert.equal(el.textContent, 'OLD_STALE_TEXT');
   el.textContent = ''; // external clear (e.g. innerHTML = '' or readme sink)
-  LLM.appendToLLMStream('FRESH_TEXT');
-  LLM.flushLLMStream('llmStreamContent');
+  LLM.appendToLLMStream('FRESH_TEXT', 'llmGraphStream');
+  LLM.flushLLMStream('llmGraphStream');
   assert.equal(el.textContent, 'FRESH_TEXT', 'must never resurrect externally cleared stream text');
 });
 
@@ -741,7 +741,7 @@ test('P0-16: saveExperimentMetadataAndSyncRecord scopes llmModelUsed for sync re
   // llmModel + llmModelUsed must be declared in saveExperimentMetadataAndSyncRecord BEFORE Elab2ArcMetadata/Elab2ArcSync
   const fnIdx = pipelineSrc.indexOf('async function saveExperimentMetadataAndSyncRecord(');
   assert.ok(fnIdx > 0, 'saveExperimentMetadataAndSyncRecord helper must exist');
-  const fnSlice = pipelineSrc.slice(fnIdx, fnIdx + 4500);
+  const fnSlice = pipelineSrc.slice(fnIdx, fnIdx + 6500);
   const modelDeclIdx = fnSlice.indexOf('const llmModelUsed =');
   const metaIdx = fnSlice.indexOf('if (root.Elab2ArcMetadata)');
   const syncIdx = fnSlice.indexOf('if (root.Elab2ArcSync)');
@@ -794,7 +794,7 @@ test('P0-17: SSE guard catches >550x scalar dataFiles loops & empty tool_calls b
   const burstRes = await LLM.chatCompletion({
     messages: [{ role: 'user', content: 'test' }],
     tools: [{ type: 'function', function: { name: 'isa_validate_draft', parameters: { type: 'object' } } }],
-    streamContainerId: 'llmStreamContent'
+    streamContainerId: 'llmGraphStream'
   });
   assert.equal(burstRes.streamGuardTripped, 'repetition_loop', 'empty tool_calls burst must trip repetition_loop');
   assert.ok(burstRes.toolCalls.length <= 8, `must abort early before reading all 24 calls (got ${burstRes.toolCalls.length})`);

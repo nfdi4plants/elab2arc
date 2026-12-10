@@ -219,7 +219,7 @@ ${filesDesc}
 
   async function processUploadsAndReplaceUrls(
     uploads, baseAssayPath, gitRoot, assayId, datahubURL, params,
-    baseProgress, totalEntries, statusHTML, markdown, protocolHTML, elabid, res, entryType = 'experiment'
+    baseProgress, totalEntries, statusHTML, markdown, elabid, res, entryType = 'experiment'
   ) {
     const fs = getFs();
     const git = getGit();
@@ -264,7 +264,6 @@ ${filesDesc}
       }
     }));
 
-    const htmlRows = [];
     for (let i = 0; i < uploadList.length; i++) {
       const upload = uploadList[i];
       const blob = fetchedBlobs[i];
@@ -274,12 +273,6 @@ ${filesDesc}
       const fileName = root.Elab2ArcFsService.generateUploadFileName(realname, upload.id);
       const fullPath = memfsPathJoin(experimentPath, fileName);
       const relativeFilePath = `${baseRelDir}/${fileName}`;
-      const objectUrl = URL.createObjectURL(blob);
-
-      statusHTML = statusHTML
-        .replaceAll(longname, objectUrl)
-        .replaceAll(longnameEncoded, objectUrl)
-        .replace(/&amp;storage=[12]/g, '');
 
       const mdTarget = `../${containerFolder}/${experimentFolderName}/${fileName}`;
       markdown = markdown
@@ -306,24 +299,10 @@ ${filesDesc}
         await git.add({ fs, dir: gitRoot, filepath: relativeFilePath });
       }
 
-      const repoLink = deps.buildRepoFileUrl(gitName, getBranch(), relativeFilePath);
-      const leftCell = blob.type.includes('image')
-        ? `<img src="${objectUrl}">`
-        : `File name is ${escapeHtml(realname)}`;
-      htmlRows.push(`
-        <tr>
-          <td>${leftCell}</td>
-          <td>
-            Submitted ARC file path is: ${escapeHtml(relativeFilePath)}.<br>
-            <a href="${escapeHtml(repoLink)}" target="_blank">Click to check the file</a>
-          </td>
-        </tr>`);
-
       const progressStep2 = baseProgress + (1 / totalEntries) * 90 * (0.4 + ((i + 1) / uploadList.length) * 0.3);
       deps.updateInfo?.(`Added file ${i + 1}/${uploadList.length}: ${realname}`, progressStep2);
     }
 
-    if (htmlRows.length > 0) statusHTML += htmlRows.join('');
     return [statusHTML, markdown];
   }
 
@@ -340,7 +319,6 @@ ${filesDesc}
     const cleanedRawProtocolBody = protocol;
     protocol = protocol.replaceAll('<a href="experiments.php?', `<a target="_blank" href="${elabBase}experiments.php?`);
     protocol = protocol.replaceAll('<a href="database.php?', `<a target="_blank" href="${elabBase}database.php?`);
-    const protocolHTML = protocol;
 
     let markdown = deps.getTurndownService().turndown(protocol);
     const extraFieldsMarkdown = await root.Elab2ArcExtraFields.formatAsMarkdown(res.metadata_decoded, instance, params.elabtoken);
@@ -388,41 +366,11 @@ ${filesDesc}
       } catch (_) {}
     }
 
-    let statusHTML = `
-      <table class="table table-striped table-hover mb-0">
-        <thead><tr><th>eLabFTW Experiment ${escapeHtml(elabid)}</th><th>ARC files updated</th></tr></thead>
-        <tbody>
-          <tr>
-            <td id="protocolHTML" data-label="eLabFTW Experiment ${escapeHtml(elabid)}">${deps.sanitizeProtocolHtml(protocolHTML)}</td>
-            <td data-label="ARC files updated">
-              ARC file path is ${escapeHtml(protocolPath)}/${escapeHtml(protocolFilename)}<br>
-              <a href="${escapeHtml(deps.buildRepoFileUrl(gitName, getBranch(), baseAssayPath.replace(gitRoot, '') + '/protocols/' + protocolFilename))}" target="_blank">Click to check the file</a>
-            </td>
-          </tr>`;
-
+    let statusHTML = '';
     [statusHTML, markdown] = await processUploadsAndReplaceUrls(
       res.uploads, baseAssayPath, gitRoot, assayId, datahubURL, params,
-      baseProgress, totalEntries, statusHTML, markdown, protocolHTML, elabid, res, entryType
+      baseProgress, totalEntries, statusHTML, markdown, elabid, res, entryType
     );
-    statusHTML = (statusHTML + '</tbody></table>').replaceAll('<img', "<img class='img-fluid'");
-
-    let entryDiffSlot = null;
-    const filesChanged = deps.getFilesChangedEl ? deps.getFilesChangedEl() : document.getElementById('filesChanged');
-    if (filesChanged) {
-      if (typeof document !== 'undefined' && typeof document.createElement === 'function' && typeof filesChanged.appendChild === 'function') {
-        const cardEl = document.createElement('div');
-        cardEl.className = 'border rounded p-2 mb-2 bg-white text-start';
-        cardEl.innerHTML = statusHTML;
-        entryDiffSlot = document.createElement('div');
-        entryDiffSlot.className = 'entry-diff-slot';
-        cardEl.appendChild(entryDiffSlot);
-        filesChanged.appendChild(cardEl);
-      } else if (typeof filesChanged.insertAdjacentHTML === 'function') {
-        filesChanged.insertAdjacentHTML('beforeend', statusHTML);
-      } else {
-        filesChanged.innerHTML = (filesChanged.innerHTML || '') + statusHTML;
-      }
-    }
 
     const protocolMdPath = memfsPathJoin(protocolPath, protocolFilename);
     const relativeProtocolPath = deps.toRepoRelPath(gitRoot, protocolMdPath);
@@ -442,7 +390,7 @@ ${filesDesc}
 
     return {
       markdown, cleanedRawProtocolBody, gitName, gitRoot, baseAssayPath, useExistingStructure,
-      isStudy, dataFolderName, protocolPath, datasetPath, protocolFilename, prevSyncRecord, mdStatus, entryDiffSlot
+      isStudy, dataFolderName, protocolPath, datasetPath, protocolFilename, prevSyncRecord, mdStatus
     };
   }
 
@@ -615,13 +563,97 @@ ${filesDesc}
     };
   }
 
+  function sumUsageEntries(usageInput) {
+    const list = Array.isArray(usageInput) ? usageInput : (usageInput ? [usageInput] : []);
+    let prompt = 0;
+    let completion = 0;
+    let total = 0;
+    for (const u of list) {
+      if (!u || typeof u !== 'object') continue;
+      const p = Number(u.prompt_tokens) || 0;
+      const c = Number(u.completion_tokens) || 0;
+      const t = Number(u.total_tokens) || (p + c);
+      prompt += p;
+      completion += c;
+      total += t;
+    }
+    return { prompt, completion, actual: total };
+  }
+
+  function buildMetadataLlmPayload({ llmRequestedNow, llmConfig, llmModel, llmModelUsed, extractionRes, markdown, isaError }) {
+    const llm = root.Elab2ArcLLM;
+    const isCachedOrEmpty = extractionRes?.mode === 'cached' || extractionRes?.status === 'empty';
+    const telemetry = extractionRes?.llmTelemetry
+      || ((!isCachedOrEmpty && llmRequestedNow && llm?.getLastCallTelemetry) ? llm.getLastCallTelemetry() : null);
+
+    const resolvedModelUsed = llmRequestedNow
+      ? (telemetry?.modelUsed || extractionRes?.agentReport?.model || llmModelUsed || llmModel)
+      : null;
+
+    const llmMode = llmRequestedNow
+      ? (extractionRes?.agentReport?.mode || telemetry?.mode || extractionRes?.mode || null)
+      : null;
+
+    const llmProvider = llmRequestedNow
+      ? (telemetry?.provider || llmConfig.provider || llm?.getSelectedProvider?.() || null)
+      : null;
+
+    let apiParams;
+    if (telemetry?.apiParams) {
+      apiParams = { ...telemetry.apiParams };
+    } else {
+      const targetModel = resolvedModelUsed || llmModel || '';
+      const defaultMax = llm?.getDefaultMaxTokens ? llm.getDefaultMaxTokens(targetModel) : 65536;
+      const ctxWin = llm?.getModelContextWindow ? llm.getModelContextWindow(targetModel) : 131072;
+      const sampling = (llmMode !== 'oneshot' && llm?.getAgenticSamplingParams)
+        ? llm.getAgenticSamplingParams(targetModel)
+        : { temperature: /deepseek|kimi|minimax/i.test(targetModel) ? 1.0 : 0.1 };
+      apiParams = {
+        temperature: sampling?.temperature ?? 0.1,
+        max_tokens: defaultMax,
+        context_window: ctxWin,
+        ...(sampling?.top_p !== undefined ? { top_p: sampling.top_p } : {}),
+        stream: true
+      };
+    }
+
+    const chunkInfo = telemetry?.chunking
+      ? { ...telemetry.chunking }
+      : { required: false, chunkCount: 1, chunkSizes: [] };
+
+    const estimated = telemetry?.estimatedInputTokens
+      || (markdown && llm?.estimateTokens ? llm.estimateTokens(markdown) : (markdown ? Math.ceil(markdown.length / 4) : 0));
+    const usageTotals = sumUsageEntries(extractionRes?.agentReport?.usage || telemetry?.usage);
+    const tokenInfo = {
+      estimated,
+      actual: usageTotals.actual,
+      ...(usageTotals.prompt > 0 ? { prompt: usageTotals.prompt } : {}),
+      ...(usageTotals.completion > 0 ? { completion: usageTotals.completion } : {})
+    };
+
+    const errors = [];
+    if (extractionRes?.failReason) errors.push(String(extractionRes.failReason));
+    if (isaError) errors.push(isaError instanceof Error ? isaError.message : String(isaError));
+
+    const warnings = [];
+    const valWarnings = extractionRes?.agentReport?.validation?.warnings || extractionRes?.agentTrace?.warnings;
+    if (Array.isArray(valWarnings)) {
+      for (const w of valWarnings) {
+        if (w) warnings.push(typeof w === 'string' ? w : (w.message || JSON.stringify(w)));
+      }
+    }
+
+    return { resolvedModelUsed, llmProvider, llmMode, apiParams, chunkInfo, tokenInfo, errors, warnings };
+  }
+
   /**
    * Stage 4 of processExperiment: persist conversion metadata (elab2arc-metadata/),
    * compute specificFileUrl, and write/stage the canonical elab2arc-metadata/sync.json record.
    */
   async function saveExperimentMetadataAndSyncRecord({
     elabid, res, users, params, entryType, isStudy, baseAssayPath, gitRoot, gitName,
-    protocolFilename, llmConfig, llmData, hasProtocolText, lastAgentTrace, currIsaSnapshot, conversionStartTime
+    protocolFilename, llmConfig, llmData, hasProtocolText, lastAgentTrace, currIsaSnapshot, conversionStartTime,
+    extractionRes = null, markdown = '', isaError = null
   }) {
     const fs = getFs();
     const git = getGit();
@@ -629,7 +661,16 @@ ${filesDesc}
     const llmModel = llmRequestedNow
       ? (llmConfig.modelRequested || root.Elab2ArcLLM?.getSelectedModel?.() || 'unknown')
       : null;
-    const llmModelUsed = llmRequestedNow ? (root.Elab2ArcLLM?.lastUsedModel || llmModel) : null;
+    const llmDetails = buildMetadataLlmPayload({
+      llmRequestedNow,
+      llmConfig,
+      llmModel,
+      llmModelUsed: llmRequestedNow ? (root.Elab2ArcLLM?.lastUsedModel || llmModel) : null,
+      extractionRes,
+      markdown,
+      isaError
+    });
+    const llmModelUsed = llmRequestedNow ? (llmDetails.resolvedModelUsed || llmModel) : null;
 
     if (root.Elab2ArcMetadata) {
       try {
@@ -640,23 +681,21 @@ ${filesDesc}
         const conversionMetadata = root.Elab2ArcMetadata.createConversionMetadata({
           elabftw: { experimentId: elabid, title: res.title, author: res.fullname, team: res.team_name || '', instance: params.instance, type: entryType },
           llmEnabled: llmRequestedNow,
+          llmProvider: llmDetails.llmProvider,
+          llmMode: llmDetails.llmMode,
           llmModel,
           llmModelUsed,
           promptSections: promptData,
           fullPrompt,
-          apiParams: {
-            temperature: 0.1,
-            max_tokens: root.Elab2ArcLLM?.getDefaultMaxTokens ? root.Elab2ArcLLM.getDefaultMaxTokens(llmModelUsed) : 65536,
-            stream: true
-          },
-          chunkInfo: { required: false, chunkCount: 1, chunkSizes: [] },
-          tokenInfo: { estimated: 0, actual: 0 },
+          apiParams: llmDetails.apiParams,
+          chunkInfo: llmDetails.chunkInfo,
+          tokenInfo: llmDetails.tokenInfo,
           results: {
             status: llmData ? 'success' : (llmRequestedNow ? (hasProtocolText ? 'failed' : 'skipped_empty') : 'llm_disabled'),
             samplesExtracted: llmData?.samples?.length || 0,
             protocolsExtracted: llmData?.protocols?.length || 0,
-            errors: [],
-            warnings: []
+            errors: llmDetails.errors,
+            warnings: llmDetails.warnings
           },
           files: {
             protocolPath: `protocols/${protocolFilename}`,
@@ -667,6 +706,10 @@ ${filesDesc}
             })
           },
           agentTrace: lastAgentTrace,
+          tool: {
+            name: 'elab2arc',
+            version: (deps.getVersion && deps.getVersion()) || '20261209'
+          },
           startTime: conversionStartTime,
           endTime: Date.now()
         });
@@ -739,6 +782,23 @@ ${filesDesc}
     deps.updateInfo?.('All files have been added to ARC, starting to push to DataHub', progressStep4);
   }
 
+  function ensureAgentPanelController(reveal = true) {
+    if (typeof document === 'undefined') return null;
+    const agentPanel = document.getElementById('agentActivityPanel');
+    if (!agentPanel || !root.Elab2ArcAgentUI?.createAgentPanelController) return null;
+    if (!root._elab2arcAgentUiCtrl) {
+      root._elab2arcAgentUiCtrl = root.Elab2ArcAgentUI.createAgentPanelController(agentPanel);
+    }
+    if (reveal) {
+      document.getElementById('agentActivityAccordionItem')?.classList.remove('d-none');
+      const agentCollapseEl = document.getElementById('agentActivityCollapse');
+      if (agentCollapseEl && root.bootstrap?.Collapse) {
+        root.bootstrap.Collapse.getOrCreateInstance(agentCollapseEl, { toggle: false }).show();
+      }
+    }
+    return root._elab2arcAgentUiCtrl;
+  }
+
   async function processExperiment(completedEntries, totalEntries, elabid, params, res, users, datahubURL, arcDir, instance, entryType, investigation = null) {
     const fs = getFs();
     const baseProgress = (completedEntries / totalEntries) * 90;
@@ -753,7 +813,7 @@ ${filesDesc}
     });
     const {
       markdown, cleanedRawProtocolBody, gitName, gitRoot, baseAssayPath, useExistingStructure,
-      isStudy, dataFolderName, protocolPath, datasetPath, protocolFilename, prevSyncRecord, mdStatus, entryDiffSlot
+      isStudy, dataFolderName, protocolPath, datasetPath, protocolFilename, prevSyncRecord, mdStatus
     } = prep;
 
     const conversionStartTime = Date.now();
@@ -762,6 +822,8 @@ ${filesDesc}
 
     let llmData = null;
     let lastAgentTrace = null;
+    let extractionRes = null;
+    let isaCaughtError = null;
     let jsonStatus = 'none', jsonDiff = null, jsonRelPath = '', jsonBaselinePath = '';
     let currIsaSnapshot = null, isaStatus = 'none', isaDiff = null, isaRelPath = '', isaBaselinePath = '';
 
@@ -772,8 +834,6 @@ ${filesDesc}
       const datasetInfo = root.Elab2ArcISA.extractDatasetInfo(isaDataPath);
 
       if (llmConfig.enabled) {
-        const llmStreamEl = document.getElementById('llmStreamInfo');
-        const submitStatusEl = document.getElementById('submitStatus');
         let agentUiCtrl = null;
         const extMod = root.Elab2ArcEntryExtraction;
         const entryInstance = params.instance || instance || '';
@@ -783,7 +843,7 @@ ${filesDesc}
           ? extMod.findPreviewCacheEntry(root._previewLLMCache, { id: elabid, entryType, instance: entryInstance })
           : (root._previewLLMCache?.[elabid] ? { key: String(elabid), entry: root._previewLLMCache[elabid] } : null);
 
-        const extractionRes = await root.Elab2ArcEntryExtraction.runEntryExtraction({
+        extractionRes = await root.Elab2ArcEntryExtraction.runEntryExtraction({
           llmConfig, markdown, assayId, elabid, entryType,
           instance: entryInstance, contentHash: entryContentHash, requireContentHash: true,
           protocolMetadata: { protocolFilename, protocolPath: `${deps.toRepoRelPath(gitRoot, baseAssayPath)}/protocols/${protocolFilename}`, assayId },
@@ -801,25 +861,10 @@ ${filesDesc}
           extraSecrets: [params.elabtoken, params.datahubtoken],
           onInfo: (msg, pct) => deps.updateInfo?.(msg, pct),
           onToast: (msg, level) => deps.showToast?.(msg, level),
-          onBeforeLlm: () => {
-            if (llmStreamEl && root.bootstrap?.Collapse) root.bootstrap.Collapse.getOrCreateInstance(llmStreamEl).show();
-            if (submitStatusEl && root.bootstrap?.Collapse) root.bootstrap.Collapse.getOrCreateInstance(submitStatusEl).hide();
-          },
-          onAfterLlm: () => {
-            if (llmStreamEl && root.bootstrap?.Collapse) root.bootstrap.Collapse.getOrCreateInstance(llmStreamEl).hide();
-            if (submitStatusEl && root.bootstrap?.Collapse) root.bootstrap.Collapse.getOrCreateInstance(submitStatusEl).show();
-          },
           onAgentStart: ({ steering }) => {
-            root._elab2arcActiveSteering = steering;
-            const agentPanel = document.getElementById('agentActivityPanel');
-            if (agentPanel && root.Elab2ArcAgentUI?.createAgentPanelController) {
-              if (!root._elab2arcAgentUiCtrl) root._elab2arcAgentUiCtrl = root.Elab2ArcAgentUI.createAgentPanelController(agentPanel);
-              agentUiCtrl = root._elab2arcAgentUiCtrl;
-              document.getElementById('agentActivityAccordionItem')?.classList.remove('d-none');
-              agentUiCtrl.attachRun({ steering });
-              const agentCollapseEl = document.getElementById('agentActivityCollapse');
-              if (agentCollapseEl && root.bootstrap?.Collapse) root.bootstrap.Collapse.getOrCreateInstance(agentCollapseEl, { toggle: false }).show();
-            }
+            root._elab2arcActiveSteering = steering || null;
+            agentUiCtrl = ensureAgentPanelController(true);
+            if (agentUiCtrl) agentUiCtrl.attachRun({ steering });
           },
           onAgentEnd: () => { root._elab2arcActiveSteering = null; },
           onAgentEvent: (ev) => { if (agentUiCtrl) agentUiCtrl.handleEvent(ev); }
@@ -854,21 +899,32 @@ ${filesDesc}
       if (isaError && (isaError.isUserAbort || isaError.name === 'AbortError')) {
         throw isaError;
       }
+      isaCaughtError = isaError;
       console.error('[ISA Gen] ISA generation failed (experimental feature):', isaError);
       deps.updateInfo?.(`⚠️ ISA generation error for: <b>${assayId}</b>`, baseProgress + 0.8);
     }
 
-    if (entryDiffSlot && root.Elab2ArcTables?.renderChangedEntryDiffHtml) {
-      entryDiffSlot.innerHTML = root.Elab2ArcTables.renderChangedEntryDiffHtml({
+    const { syncRecord, specificFileUrl } = await saveExperimentMetadataAndSyncRecord({
+      elabid, res, users, params, entryType, isStudy, baseAssayPath, gitRoot, gitName,
+      protocolFilename, llmConfig, llmData, hasProtocolText, lastAgentTrace, currIsaSnapshot, conversionStartTime,
+      extractionRes, markdown, isaError: isaCaughtError
+    });
+
+    if (root.Elab2ArcTables?.renderChangedEntryDiffHtml) {
+      const diffHtml = root.Elab2ArcTables.renderChangedEntryDiffHtml({
         mdStatus, isaStatus, isaDiff, isaRelPath, isaBaselinePath, currIsaSnapshot,
         jsonStatus, jsonDiff, jsonRelPath, jsonBaselinePath, currJson: llmData
       });
+      if (diffHtml || specificFileUrl) {
+        const panelCtrl = ensureAgentPanelController(true);
+        panelCtrl?.recordEntryChanges?.({
+          title: res.title || assayId,
+          entryLabel: `${entryType === 'resource' ? 'Resource' : 'Experiment'} #${elabid}`,
+          fileUrl: specificFileUrl || '',
+          diffHtml
+        });
+      }
     }
-
-    const { syncRecord, specificFileUrl } = await saveExperimentMetadataAndSyncRecord({
-      elabid, res, users, params, entryType, isStudy, baseAssayPath, gitRoot, gitName,
-      protocolFilename, llmConfig, llmData, hasProtocolText, lastAgentTrace, currIsaSnapshot, conversionStartTime
-    });
 
     finalizeExperimentDisplay(baseProgress, totalEntries, specificFileUrl);
     await deps.commitPush(
@@ -1332,13 +1388,10 @@ ${filesDesc}
     deps.setStatusInfo?.('');
     const detailedInfo = document.getElementById('detailedStatus');
     if (detailedInfo) detailedInfo.innerHTML = '';
-    const filesChanged = document.getElementById('filesChanged');
-    if (filesChanged) filesChanged.innerHTML = '';
-    if (root.Elab2ArcLLM && typeof root.Elab2ArcLLM.clearLLMStream === 'function') {
-      root.Elab2ArcLLM.clearLLMStream('llmStreamContent');
-    }
-    const llmStreamContent = document.getElementById('llmStreamContent');
-    if (llmStreamContent) llmStreamContent.innerHTML = '';
+    const panelCtrl = ensureAgentPanelController(false);
+    panelCtrl?.clearChanges?.();
+    panelCtrl?.reset?.();
+    document.getElementById('agentActivityAccordionItem')?.classList.add('d-none');
     const metadataContent = document.getElementById('metadataContent');
     if (metadataContent) {
       metadataContent.innerHTML = '<p class="text-muted">No conversion metadata available yet. Metadata is saved after each conversion when LLM is enabled.</p>';
@@ -1473,8 +1526,7 @@ ${filesDesc}
 
   async function updateAll(elabidText, elabtoken, datahubtoken, instance = 'https://elab.dataplan.top/api/v2/', gitURL, elabResourceidText) {
     try {
-      const filesChanged = deps.getFilesChangedEl ? deps.getFilesChangedEl() : document.getElementById('filesChanged');
-      if (filesChanged) filesChanged.innerHTML = '';
+      ensureAgentPanelController(false)?.clearChanges?.();
       deps.setStatusInfo?.('');
       const params = await deps.getParameters(elabidText, elabResourceidText, elabtoken, datahubtoken, instance);
       const gitlabURL = document.getElementById('gitlabInfo')?.textContent || '';

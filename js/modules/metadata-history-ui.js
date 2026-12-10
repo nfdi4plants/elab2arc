@@ -266,10 +266,17 @@
           ${metadata.llm?.enabled ? `
           <h6 class="card-title mt-3">LLM Configuration</h6>
           <ul class="list-unstyled">
+            ${metadata.llm.provider ? `<li><strong>Provider:</strong> ${escapeHtml(metadata.llm.provider)}</li>` : ''}
+            ${metadata.llm.mode ? `<li><strong>Mode:</strong> ${escapeHtml(metadata.llm.mode)}</li>` : ''}
             <li><strong>Model:</strong> ${escapeHtml(metadata.llm.model)}</li>
             <li><strong>Model Used:</strong> ${escapeHtml(metadata.llm.modelUsed)}</li>
-            <li><strong>Temperature:</strong> ${escapeHtml(metadata.llm.apiParams?.temperature)}</li>
-            <li><strong>Max Tokens:</strong> ${escapeHtml(metadata.llm.apiParams?.max_tokens)}</li>
+            <li><strong>Temperature:</strong> ${escapeHtml(metadata.llm.apiParams?.temperature ?? 'N/A')}</li>
+            ${metadata.llm.apiParams?.top_p !== undefined ? `<li><strong>Top P:</strong> ${escapeHtml(metadata.llm.apiParams.top_p)}</li>` : ''}
+            ${metadata.llm.apiParams?.reasoning_effort !== undefined ? `<li><strong>Reasoning Effort:</strong> ${escapeHtml(metadata.llm.apiParams.reasoning_effort)}</li>` : ''}
+            <li><strong>Max Tokens:</strong> ${escapeHtml(metadata.llm.apiParams?.max_tokens ?? 'N/A')}${metadata.llm.apiParams?.context_window ? ` <span class="text-muted small">(half of ${escapeHtml(metadata.llm.apiParams.context_window)} context)</span>` : ''}</li>
+            ${(metadata.llm.tokens?.estimated || metadata.llm.tokens?.actual) ? `<li><strong>Tokens:</strong> ${metadata.llm.tokens?.actual > 0
+              ? `${escapeHtml(metadata.llm.tokens.actual)} actual${(metadata.llm.tokens.prompt || metadata.llm.tokens.completion) ? ` (${escapeHtml(metadata.llm.tokens.prompt || 0)} prompt + ${escapeHtml(metadata.llm.tokens.completion || 0)} completion)` : ''}${metadata.llm.tokens?.estimated > 0 ? ` · ~${escapeHtml(metadata.llm.tokens.estimated)} est. input` : ''}`
+              : `~${escapeHtml(metadata.llm.tokens?.estimated || 0)} estimated input`}</li>` : ''}
           </ul>
 
           <h6 class="card-title mt-3">Results</h6>

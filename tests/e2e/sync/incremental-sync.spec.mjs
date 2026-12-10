@@ -422,16 +422,21 @@ test('incremental sync: records in git, skip unchanged, convert changed, check f
   // as plain text, and the assertions below would pass for the wrong reason.
   expect(await page.evaluate(() => typeof window.DOMPurify?.sanitize)).toBe('function');
 
-  // the status table shows the body, but without anything that can run
-  const statusCell = await page.evaluate(() => {
-    const cell = document.getElementById('protocolHTML');
-    return cell ? cell.innerHTML : '';
-  });
-  expect(statusCell).not.toContain('<script');
-  expect(statusCell).not.toContain('onerror');
-  expect(statusCell).not.toContain('javascript:');
-  expect(statusCell).toContain('<table');            // ordinary content survives
-  expect(statusCell).toContain('cdn.jsdelivr.net'); // an ordinary image survives
+  // Legacy #filesChanged / #protocolHTML raw HTML dump is deprecated & removed from #statusModal;
+  // changes are shown concisely in #agentChangesContainer without rendering untrusted HTML.
+  const modalSecurityCheck = await page.evaluate(() => ({
+    hasLegacyFilesChanged: Boolean(document.getElementById('filesChanged')),
+    hasLegacyStream: Boolean(document.getElementById('llmStreamInfo')),
+    hasLegacyProtocolHtml: Boolean(document.getElementById('protocolHTML')),
+    changesHtml: document.getElementById('agentChangesContainer')?.innerHTML || ''
+  }));
+  expect(modalSecurityCheck.hasLegacyFilesChanged).toBe(false);
+  expect(modalSecurityCheck.hasLegacyStream).toBe(false);
+  expect(modalSecurityCheck.hasLegacyProtocolHtml).toBe(false);
+  expect(modalSecurityCheck.changesHtml).not.toContain('<script');
+  expect(modalSecurityCheck.changesHtml).not.toContain('onerror');
+  expect(modalSecurityCheck.changesHtml).not.toContain('javascript:');
+  expect(modalSecurityCheck.changesHtml).toContain('Payload body');
   expect(await page.evaluate(() => window.__xss)).toBeUndefined();
 
   // the preview shows the same sanitised body

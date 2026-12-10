@@ -43,6 +43,7 @@
    * @property {any} llmData
    * @property {any} agentReport
    * @property {any} agentTrace
+   * @property {any} [llmTelemetry]
    * @property {string} failReason
    * @property {number} ocrCharsAdded
    * @property {any} autoAgentInfo
@@ -356,6 +357,7 @@
         llmData: null,
         agentReport: null,
         agentTrace: null,
+        llmTelemetry: null,
         failReason: '',
         ocrCharsAdded: 0,
         autoAgentInfo: null
@@ -377,6 +379,7 @@
         llmData: clonedData,
         agentReport: null,
         agentTrace: null,
+        llmTelemetry: cachedPreview.llmTelemetry || null,
         failReason: '',
         ocrCharsAdded: 0,
         autoAgentInfo: null
@@ -391,6 +394,7 @@
         llmData: null,
         agentReport: null,
         agentTrace: null,
+        llmTelemetry: null,
         failReason: '',
         ocrCharsAdded: 0,
         autoAgentInfo: null
@@ -400,8 +404,8 @@
     checkAborted();
     emitInfo(`🤖 Analyzing protocol with AI for: <b>${assayId}</b>`, baseProgress + 0.3);
 
-    if (llm && typeof llm.clearLLMStream === 'function') {
-      llm.clearLLMStream('llmStreamContent');
+    if (llm && typeof llm.resetLastCallTelemetry === 'function') {
+      llm.resetLastCallTelemetry();
     }
     if (typeof onBeforeLlm === 'function') {
       onBeforeLlm();
@@ -558,26 +562,67 @@
         }
       } else {
         checkAborted();
-        if (llm && typeof llm.callTogetherAI === 'function') {
-          llmData = await llm.callTogetherAI(protocolTextForLlm, false, protocolMetadata, { signal });
+        if (typeof onAgentStart === 'function') {
+          onAgentStart({ steering: null });
         }
-        checkAborted();
-        if (llmData && agent && typeof agent.verifyAndGroundDraftOntologies === 'function') {
-          try {
-            await agent.verifyAndGroundDraftOntologies(llmData);
-          } catch (groundErr) {
-            if (/** @type {any} */ (groundErr)?.isUserAbort || (signal && signal.aborted)) throw groundErr;
-            const msg = groundErr instanceof Error ? groundErr.message : String(groundErr);
-            console.warn('[ISA Gen] Post-oneshot ontology grounding skipped:', msg);
+        const emitOneShot = (/** @type {any} */ ev) => {
+          if (typeof onAgentEvent === 'function') onAgentEvent(ev);
+        };
+        const selectedModel = llmConfig.modelRequested || (llm && typeof llm.getSelectedModel === 'function' ? llm.getSelectedModel() : '');
+        emitOneShot({
+          type: 'run_start',
+          mode: 'oneshot',
+          provider: llmConfig.provider || '',
+          model: selectedModel,
+          maxTurns: 1,
+          assayId,
+          title: assayId || 'Protocol'
+        });
+        try {
+          if (llm && typeof llm.callTogetherAI === 'function') {
+            llmData = await llm.callTogetherAI(protocolTextForLlm, false, protocolMetadata, {
+              signal,
+              onStreamDelta: (/** @type {any} */ d) => emitOneShot({ type: 'stream_delta', turn: 1, kind: d?.kind, delta: d?.delta })
+            });
+          }
+          checkAborted();
+          if (llmData && agent && typeof agent.verifyAndGroundDraftOntologies === 'function') {
+            try {
+              await agent.verifyAndGroundDraftOntologies(llmData);
+            } catch (groundErr) {
+              if (/** @type {any} */ (groundErr)?.isUserAbort || (signal && signal.aborted)) throw groundErr;
+              const msg = groundErr instanceof Error ? groundErr.message : String(groundErr);
+              console.warn('[ISA Gen] Post-oneshot ontology grounding skipped:', msg);
+            }
+          }
+          checkAborted();
+          emitOneShot({
+            type: 'run_end',
+            ok: Boolean(llmData),
+            mode: 'oneshot',
+            turns: 1,
+            draft: llmData || null
+          });
+        } catch (oneShotErr) {
+          if (/** @type {any} */ (oneShotErr)?.isUserAbort || (signal && signal.aborted)) {
+            emitOneShot({ type: 'run_end', ok: false, mode: 'oneshot', turns: 1, aborted: true });
+          }
+          throw oneShotErr;
+        } finally {
+          if (typeof onAgentEnd === 'function') {
+            onAgentEnd();
           }
         }
-        checkAborted();
       }
     } finally {
       if (typeof onAfterLlm === 'function') {
         onAfterLlm();
       }
     }
+
+    const llmTelemetry = (llm && typeof llm.getLastCallTelemetry === 'function')
+      ? llm.getLastCallTelemetry()
+      : null;
 
     if (llmData) {
       return {
@@ -586,6 +631,7 @@
         llmData,
         agentReport,
         agentTrace,
+        llmTelemetry,
         failReason: '',
         ocrCharsAdded,
         autoAgentInfo
@@ -599,6 +645,7 @@
       llmData: null,
       agentReport,
       agentTrace,
+      llmTelemetry,
       failReason,
       ocrCharsAdded,
       autoAgentInfo

@@ -30,6 +30,8 @@
 
       // LLM information
       llmEnabled = false,
+      llmProvider = null,
+      llmMode = null,
       llmModel = null,
       llmModelUsed = null,
       promptSections = null,
@@ -47,6 +49,9 @@
       // Optional compact agentic conversation trace (storage-bounded <= 16 KB)
       agentTrace = null,
 
+      // Optional tool version info override
+      tool = null,
+
       // Timing
       startTime = null,
       endTime = null
@@ -54,6 +59,25 @@
 
     const conversionId = generateUUID();
     const timestamp = new Date().toISOString();
+
+    const normalizedApiParams = {
+      temperature: apiParams.temperature !== undefined && apiParams.temperature !== null ? apiParams.temperature : 0.1,
+      max_tokens: apiParams.max_tokens !== undefined && apiParams.max_tokens !== null ? apiParams.max_tokens : 65536,
+      ...(apiParams.context_window !== undefined && apiParams.context_window !== null ? { context_window: apiParams.context_window } : {}),
+      ...(apiParams.top_p !== undefined && apiParams.top_p !== null ? { top_p: apiParams.top_p } : {}),
+      ...(apiParams.repetition_penalty !== undefined && apiParams.repetition_penalty !== null ? { repetition_penalty: apiParams.repetition_penalty } : {}),
+      ...(apiParams.reasoning_effort !== undefined && apiParams.reasoning_effort !== null ? { reasoning_effort: apiParams.reasoning_effort } : {}),
+      ...(apiParams.reasoning_split !== undefined ? { reasoning_split: Boolean(apiParams.reasoning_split) } : {}),
+      ...(apiParams.thinking && typeof apiParams.thinking === 'object' ? { thinking: { ...apiParams.thinking } } : {}),
+      stream: apiParams.stream !== undefined ? Boolean(apiParams.stream) : true
+    };
+
+    const normalizedTokens = {
+      estimated: Number(tokenInfo.estimated) || 0,
+      actual: Number(tokenInfo.actual) || 0,
+      ...(Number(tokenInfo.prompt) > 0 ? { prompt: Number(tokenInfo.prompt) } : {}),
+      ...(Number(tokenInfo.completion) > 0 ? { completion: Number(tokenInfo.completion) } : {})
+    };
 
     const metadata = {
       conversionId: conversionId,
@@ -76,6 +100,8 @@
 
       llm: llmEnabled ? {
         enabled: true,
+        ...(llmProvider ? { provider: llmProvider } : {}),
+        ...(llmMode ? { mode: llmMode } : {}),
         model: llmModel || 'unknown',
         modelUsed: llmModelUsed || llmModel || 'unknown',
         prompt: {
@@ -85,20 +111,13 @@
           examples: promptSections?.examples || '',
           full: fullPrompt || ''
         },
-        apiParams: {
-          temperature: apiParams.temperature || 0.1,
-          max_tokens: apiParams.max_tokens || 8192,
-          stream: apiParams.stream !== undefined ? apiParams.stream : true
-        },
+        apiParams: normalizedApiParams,
         chunking: {
-          required: chunkInfo.required || false,
-          chunkCount: chunkInfo.chunkCount || 1,
-          chunkSizes: chunkInfo.chunkSizes || []
+          required: Boolean(chunkInfo.required),
+          chunkCount: Number(chunkInfo.chunkCount) || 1,
+          chunkSizes: Array.isArray(chunkInfo.chunkSizes) ? chunkInfo.chunkSizes : []
         },
-        tokens: {
-          estimated: tokenInfo.estimated || 0,
-          actual: tokenInfo.actual || 0
-        }
+        tokens: normalizedTokens
       } : {
         enabled: false,
         reason: 'LLM datamap generation was disabled for this conversion'
@@ -108,25 +127,28 @@
         status: results.status || 'unknown',
         samplesExtracted: results.samplesExtracted || 0,
         protocolsExtracted: results.protocolsExtracted || 0,
-        errors: results.errors || [],
-        warnings: results.warnings || []
+        errors: Array.isArray(results.errors) ? results.errors : [],
+        warnings: Array.isArray(results.warnings) ? results.warnings : []
       },
 
       files: {
         protocolPath: files.protocolPath || '',
         isaPath: files.isaPath || '',
-        dataFiles: files.dataFiles || []
+        dataFiles: Array.isArray(files.dataFiles) ? files.dataFiles : []
       },
 
       ...(agentTrace ? { agentTrace } : {}),
 
       tool: {
-        name: 'elab2arc',
-        version: '1.0.0',
-        coreFile: 'elab2arc-core1006b.js',
-        modules: [
-          'llm-service1007.js',
-          'conversion-metadata1000.js',
+        name: (tool && tool.name) || 'elab2arc',
+        version: (tool && tool.version) || '20261209',
+        coreFile: (tool && tool.coreFile) || 'elab2arc-core20260504.js',
+        modules: (tool && Array.isArray(tool.modules)) ? tool.modules : [
+          'llm-service20260504.js',
+          'arc-agent-20261202.js',
+          'entry-extraction-runner.js',
+          'conversion-pipeline.js',
+          'conversion-metadata.js',
           'isa-generation-20260422-1145.js'
         ]
       }
@@ -521,15 +543,31 @@
 
     if (metadata.llm?.enabled) {
       report += `## LLM Configuration\n`;
+      if (metadata.llm.provider) report += `- **Provider**: ${metadata.llm.provider}\n`;
+      if (metadata.llm.mode) report += `- **Mode**: ${metadata.llm.mode}\n`;
       report += `- **Model**: ${metadata.llm.model}\n`;
       report += `- **Model Used**: ${metadata.llm.modelUsed}\n`;
       report += `- **Temperature**: ${metadata.llm.apiParams?.temperature}\n`;
-      report += `- **Max Tokens**: ${metadata.llm.apiParams?.max_tokens}\n`;
+      if (metadata.llm.apiParams?.top_p !== undefined) {
+        report += `- **Top P**: ${metadata.llm.apiParams.top_p}\n`;
+      }
+      if (metadata.llm.apiParams?.reasoning_effort !== undefined) {
+        report += `- **Reasoning Effort**: ${metadata.llm.apiParams.reasoning_effort}\n`;
+      }
+      const ctxWin = metadata.llm.apiParams?.context_window;
+      report += `- **Max Tokens**: ${metadata.llm.apiParams?.max_tokens}${ctxWin ? ` (half of ${ctxWin} context)` : ''}\n`;
       report += `- **Chunking**: ${metadata.llm.chunking?.required ? 'Yes' : 'No'}\n`;
       if (metadata.llm.chunking?.required) {
         report += `- **Chunk Count**: ${metadata.llm.chunking.chunkCount}\n`;
       }
-      report += `- **Tokens Estimated**: ${metadata.llm.tokens?.estimated}\n\n`;
+      report += `- **Tokens Estimated**: ${metadata.llm.tokens?.estimated || 0}\n`;
+      if (metadata.llm.tokens?.actual > 0) {
+        const pTok = metadata.llm.tokens.prompt;
+        const cTok = metadata.llm.tokens.completion;
+        const detail = (pTok || cTok) ? ` (${pTok || 0} prompt + ${cTok || 0} completion)` : '';
+        report += `- **Tokens Actual**: ${metadata.llm.tokens.actual}${detail}\n`;
+      }
+      report += `\n`;
     }
 
     report += `## Results\n`;

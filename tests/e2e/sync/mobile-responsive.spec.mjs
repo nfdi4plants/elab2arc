@@ -464,8 +464,12 @@ for (const vp of VIEWPORTS) {
           }
         });
 
-        // Populate #filesChanged with realistic entry card + ISA/JSON diffs
-        const fc = document.getElementById('filesChanged');
+        // Verify legacy debug stream & filesChanged accordions are deprecated/removed
+        if (document.getElementById('llmStreamInfo') || document.getElementById('filesChanged')) {
+          throw new Error('Legacy #llmStreamInfo and #filesChanged accordions must be removed');
+        }
+
+        // Populate concise Changes vs. HEAD inside Agent Workspace with realistic ISA/JSON diffs
         const diffHtml = window.Elab2ArcTables.renderChangedEntryDiffHtml({
           mdStatus: 'modified',
           isaStatus: 'modified',
@@ -489,13 +493,12 @@ for (const vp of VIEWPORTS) {
             { path: 'protocols[0].parameters[0].value', type: 'CHANGE', oldValue: '100', newValue: '150' }
           ]
         });
-        fc.innerHTML = `<div class="border rounded p-2 mb-2 bg-white text-start">
-          <table class="table table-bordered table-sm mb-2">
-            <thead><tr><th>eLabFTW Experiment 43</th><th>ARC files updated</th></tr></thead>
-            <tbody><tr><td id="protocolHTML"><p>Arabidopsis thaliana salt stress treatment protocol with 150 mM NaCl.</p></td><td>ARC file path is assays/assay43/protocols/assay43.md<br><a href="https://git.nfdi4plants.org/test/arc" target="_blank">Click to check the file</a></td></tr></tbody>
-          </table>
-          <div class="entry-diff-slot">${diffHtml}</div>
-        </div>`;
+        ctrl.recordEntryChanges({
+          title: 'Assay 43: Arabidopsis Stress Profiling',
+          entryLabel: 'Experiment #43',
+          fileUrl: 'https://git.nfdi4plants.org/test/arc/-/blob/main/assays/assay43/protocols/assay43.elab2arc.json',
+          diffHtml
+        });
 
         // Populate #detailedStatus with realistic status-log-entry rows (including long paths & link badges)
         const ds = document.getElementById('detailedStatus');
@@ -566,15 +569,15 @@ for (const vp of VIEWPORTS) {
       expect(await page.evaluate(() => window.__interruptSteer)).toBe('Split Washing into 2 steps');
       expect(await page.inputValue('#agentSteerInput')).toBe('');
 
-      // Expand Files Changed in ARC + open diff drawers
-      await page.click('#filesAcc');
-      await page.waitForSelector('#elabInfo.show');
+      // Expand concise Changes vs. HEAD section inside Agent Workspace + open diff drawers
       await page.evaluate(() => {
-        document.querySelectorAll('#filesChanged details').forEach(d => { d.open = true; });
+        const changesDetails = document.getElementById('agentChangesDetails');
+        if (changesDetails) changesDetails.open = true;
+        document.querySelectorAll('#agentChangesContainer details').forEach(d => { d.open = true; });
       });
-      const diffTableCells = await page.locator('#filesChanged details .table-responsive table td').count();
+      const diffTableCells = await page.locator('#agentChangesContainer details .table-responsive table td').count();
       expect(diffTableCells, `${vp.name}: ISA/JSON diff tables missing cells`).toBeGreaterThan(0);
-      await assertNoDocOverflow(page, `${vp.name} statusModal Files Changed`);
+      await assertNoDocOverflow(page, `${vp.name} statusModal Agent Changes vs HEAD`);
 
       // Switch to History tab
       await page.click('#history-tab');

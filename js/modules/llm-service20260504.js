@@ -1556,8 +1556,8 @@
    * @returns {Promise<Object>} - Extracted parameters, inputs, outputs
    */
   async function callTogetherAI(protocolText, useTestData = false, metadata = {}, options = {}) {
-    // Allow callers to redirect the streaming output to a different container
-    currentStreamContainerId = options.streamContainerId || 'llmStreamContent';
+    // Allow callers to redirect the streaming output to a specific container (e.g. llmGraphStream)
+    currentStreamContainerId = options.streamContainerId || '';
     lastLLMError = null;
     try {
       // Get provider and API configuration
@@ -1633,6 +1633,11 @@
 
       // Process each chunk
       const chunkResults = [];
+      const oneShotTelemetryState = {
+        chunkTokenSizes: chunks.map(c => estimateTokens(c)),
+        usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+        hasReportedUsage: false
+      };
       for (let i = 0; i < chunks.length; i++) {
         const chunk = chunks[i];
         const chunkInfo = chunks.length > 1 ? ` (chunk ${i + 1}/${chunks.length})` : '';
@@ -1974,6 +1979,7 @@ Return ONLY valid JSON, no additional text.`;
           let streamTimeoutError = null;
 
           // Use retry with exponential backoff and model fallback for resilience
+          let lastSentRequestBody = null;
           const { response, model: usedModel } = await retryWithBackoff(async (model) => {
             // Build request body with provider-specific parameters
             const userPrompt = parseRetryHint ? `${promptTemplate}\n\n${parseRetryHint}` : promptTemplate;
@@ -1998,6 +2004,7 @@ Return ONLY valid JSON, no additional text.`;
               temperature: options.temperature !== undefined ? options.temperature
                 : ((model.toLowerCase().includes('deepseek') || model.toLowerCase().includes('kimi')) ? 1.0 : 0.1),
               stream: true, // Enable streaming mode
+              stream_options: { include_usage: true },
               messages: [{
                 role: 'user',
                 content: userPrompt
@@ -2023,7 +2030,10 @@ Return ONLY valid JSON, no additional text.`;
 
             // Apply model-specific thinking/reasoning budget defaults across all providers
             // (prevents unbounded reasoning loops on GLM-5/Kimi-K3 and analysis preambles before JSON).
-            applyModelThinkingParams(requestBody, model, provider, 'oneshot');
+            applyModelThinkingParams(requestBody, model, provider, 'oneshot', {
+              reasoningEffort: options.reasoningEffort,
+              temperature: options.temperature
+            });
 
             if (useJsonResponseFormat) {
               requestBody.response_format = { type: 'json_object' };
@@ -2033,6 +2043,7 @@ Return ONLY valid JSON, no additional text.`;
 
             const externalSignal = (options && options.signal)
               || (typeof window !== 'undefined' && window._activeBatchAbortController ? window._activeBatchAbortController.signal : null);
+            lastSentRequestBody = requestBody;
             return await sendOpenAIChatWithFallback({
               endpoint,
               headers,
@@ -2046,6 +2057,9 @@ Return ONLY valid JSON, no additional text.`;
               onDropResponseFormat: () => { useJsonResponseFormat = false; }
             });
           }, selectedModel, 3, 2000); // Start with selected model, 3 retries, 2s delay
+
+          lastUsedModel = usedModel;
+          recordOneShotCallTelemetry(provider, selectedModel, usedModel, lastSentRequestBody, estimatedTokens, oneShotTelemetryState);
 
           if (!response.ok) {
             const errorText = await response.text();
@@ -2071,6 +2085,7 @@ Return ONLY valid JSON, no additional text.`;
             throwOnAbort: true,
             showReasoningHeaders: true,
             collectToolCalls: false,
+            onStreamDelta: options.onStreamDelta,
             logPrefix: '[Datamap LLM]'
           });
           content = streamRes.content;
@@ -2079,6 +2094,7 @@ Return ONLY valid JSON, no additional text.`;
           streamTimedOut = streamRes.timedOut;
           streamTimeoutError = streamRes.timeoutError;
           const streamGuardTripped = streamRes.streamGuardTripped;
+          recordOneShotUsageTelemetry(oneShotTelemetryState, streamRes.usage);
 
           console.log(`[Datamap LLM] Raw response${chunkInfo} (length: ${content.length}):`, content.length > 600 ? `${content.slice(0, 600)}…` : content);
           console.log(`[Datamap LLM] Reasoning chars: ${reasoningChars}, finish_reason: ${lastFinishReason}`);
@@ -2377,8 +2393,8 @@ Return ONLY valid JSON, no additional text.`;
     }
   }
 
-  // Configurable stream container ID (defaults to status-modal accordion)
-  let currentStreamContainerId = 'llmStreamContent';
+  // Configurable stream container ID (set explicitly by Preview Graph / README callers)
+  let currentStreamContainerId = '';
   const MAX_STREAM_DISPLAY_CHARS = 32000;
   const STREAM_DOM_FLUSH_INTERVAL_MS = 80;
   const MAX_STREAM_TOTAL_CHARS = 600000;
@@ -2388,6 +2404,82 @@ Return ONLY valid JSON, no additional text.`;
   // extraction failed (empty content / API error / timeout / no API key)
   // instead of just "using default structure". Read via getLastLLMError().
   let lastLLMError = null;
+  let lastUsedModel = null;
+  let lastCallTelemetry = null;
+
+  function extractSafeApiParams(requestBody, usedModel) {
+    const b = requestBody && typeof requestBody === 'object' ? requestBody : {};
+    const targetModel = usedModel || b.model || '';
+    const out = {
+      temperature: typeof b.temperature === 'number' ? b.temperature : 0.1,
+      max_tokens: typeof b.max_tokens === 'number' ? b.max_tokens : getDefaultMaxTokens(targetModel),
+      context_window: getModelContextWindow(targetModel),
+      stream: b.stream !== undefined ? Boolean(b.stream) : true
+    };
+    if (typeof b.top_p === 'number') out.top_p = b.top_p;
+    if (typeof b.repetition_penalty === 'number') out.repetition_penalty = b.repetition_penalty;
+    if (b.reasoning_effort !== undefined) out.reasoning_effort = b.reasoning_effort;
+    if (b.reasoning_split !== undefined) out.reasoning_split = Boolean(b.reasoning_split);
+    if (b.thinking && typeof b.thinking === 'object') out.thinking = { ...b.thinking };
+    return out;
+  }
+
+  function accumulateUsageInto(target, usage) {
+    if (!usage || typeof usage !== 'object') return false;
+    const p = Number(usage.prompt_tokens) || 0;
+    const c = Number(usage.completion_tokens) || 0;
+    const t = Number(usage.total_tokens) || (p + c);
+    if (p <= 0 && c <= 0 && t <= 0) return false;
+    target.prompt_tokens += p;
+    target.completion_tokens += c;
+    target.total_tokens += t;
+    return true;
+  }
+
+  function recordCallTelemetry(patch) {
+    if (!patch || typeof patch !== 'object') return;
+    lastCallTelemetry = {
+      ...(lastCallTelemetry || {}),
+      ...patch
+    };
+  }
+
+  function recordOneShotCallTelemetry(provider, selectedModel, usedModel, requestBody, estimatedTokens, state) {
+    const chunkCount = state.chunkTokenSizes.length;
+    recordCallTelemetry({
+      provider,
+      mode: 'oneshot',
+      modelRequested: selectedModel,
+      modelUsed: usedModel,
+      apiParams: extractSafeApiParams(requestBody, usedModel),
+      chunking: { required: chunkCount > 1, chunkCount, chunkSizes: state.chunkTokenSizes },
+      estimatedInputTokens: estimatedTokens,
+      usage: state.hasReportedUsage ? { ...state.usage } : null
+    });
+  }
+
+  function recordOneShotUsageTelemetry(state, usage) {
+    if (accumulateUsageInto(state.usage, usage)) {
+      state.hasReportedUsage = true;
+      recordCallTelemetry({ usage: { ...state.usage } });
+    }
+  }
+
+  function getLastCallTelemetry() {
+    if (!lastCallTelemetry) return null;
+    return {
+      ...lastCallTelemetry,
+      apiParams: lastCallTelemetry.apiParams ? { ...lastCallTelemetry.apiParams } : null,
+      chunking: lastCallTelemetry.chunking
+        ? { ...lastCallTelemetry.chunking, chunkSizes: Array.isArray(lastCallTelemetry.chunking.chunkSizes) ? [...lastCallTelemetry.chunking.chunkSizes] : [] }
+        : null,
+      usage: lastCallTelemetry.usage ? { ...lastCallTelemetry.usage } : null
+    };
+  }
+
+  function resetLastCallTelemetry() {
+    lastCallTelemetry = null;
+  }
 
   /**
    * Cheap O(1)-window detector for degenerate LLM repetition loops in streaming
@@ -2882,9 +2974,10 @@ Return ONLY valid JSON, no additional text.`;
    * Re-syncs automatically if external code cleared or wrote banners directly to the container.
    * @param {string} text - Text to append
    */
-  function appendToLLMStream(text) {
+  function appendToLLMStream(text, containerId) {
     if (!text) return;
-    const id = currentStreamContainerId;
+    const id = containerId || currentStreamContainerId;
+    if (!id) return;
     const streamContent = typeof document !== 'undefined' ? document.getElementById(id) : null;
     if (!streamContent) return;
 
@@ -3062,7 +3155,7 @@ Return ONLY valid JSON, no additional text.`;
       streamContainerId,
       onStreamDelta
     } = params;
-    currentStreamContainerId = streamContainerId || 'llmStreamContent';
+    currentStreamContainerId = streamContainerId || '';
     lastLLMError = null;
 
     const provider = getSelectedProvider();
@@ -3085,6 +3178,7 @@ Return ONLY valid JSON, no additional text.`;
 
     let response;
     let usedModel = selectedModel;
+    let lastSentRequestBody = null;
     try {
       const resObj = await retryWithBackoff(async (model) => {
         if (signal?.aborted) {
@@ -3113,6 +3207,7 @@ Return ONLY valid JSON, no additional text.`;
           requestBody.response_format = responseFormat;
         }
 
+        lastSentRequestBody = requestBody;
         return await sendOpenAIChatWithFallback({
           endpoint,
           headers,
@@ -3126,6 +3221,15 @@ Return ONLY valid JSON, no additional text.`;
       }, selectedModel, 2, 2000);
       response = resObj.response;
       usedModel = resObj.model;
+      lastUsedModel = usedModel;
+      recordCallTelemetry({
+        provider,
+        mode,
+        modelRequested: selectedModel,
+        modelUsed: usedModel,
+        apiParams: extractSafeApiParams(lastSentRequestBody, usedModel),
+        chunking: { required: false, chunkCount: 1, chunkSizes: [] }
+      });
     } catch (outerErr) {
       if (outerErr?.isUserAbort || signal?.aborted) {
         return {
@@ -3213,7 +3317,10 @@ Return ONLY valid JSON, no additional text.`;
       if (!reasoningChars && Array.isArray(msg.reasoning_details)) {
         reasoningChars = msg.reasoning_details.reduce((s, d) => s + String(d?.text || '').length, 0);
       }
-      if (data?.usage && typeof data.usage === 'object') usage = data.usage;
+      if (data?.usage && typeof data.usage === 'object') {
+        usage = data.usage;
+        recordCallTelemetry({ usage: { ...usage } });
+      }
       finishReason = choice?.finish_reason || null;
       const rawCalls = Array.isArray(msg.tool_calls) ? msg.tool_calls.map((tc, idx) => ({
         id: tc.id || `call_${idx + 1}`,
@@ -3253,6 +3360,9 @@ Return ONLY valid JSON, no additional text.`;
     reasoningChars = streamRes.reasoningChars;
     finishReason = streamRes.finishReason;
     usage = streamRes.usage;
+    if (usage && typeof usage === 'object') {
+      recordCallTelemetry({ usage: { ...usage } });
+    }
 
     if (streamRes.aborted) {
       lastLLMError = streamRes.timeoutError || 'Agent request cancelled by user';
@@ -3356,6 +3466,10 @@ Return ONLY valid JSON, no additional text.`;
     recoverTruncatedJson: recoverTruncatedJson,
     detectDegenerateRepetition: detectDegenerateRepetition,
     stripThinkingBlocks: stripThinkingBlocks,
+    get lastUsedModel() { return lastUsedModel; },
+    getLastUsedModel: () => lastUsedModel,
+    getLastCallTelemetry: getLastCallTelemetry,
+    resetLastCallTelemetry: resetLastCallTelemetry,
     getLastLLMError: () => lastLLMError,
     getLastModelFallback: getLastModelFallback,
     onModelFallback: onModelFallback,
