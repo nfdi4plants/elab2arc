@@ -56,6 +56,10 @@ function revokeExplorerImageBlobUrl() {
         try { URL.revokeObjectURL(explorerActiveImageBlobUrl); } catch (_) {}
         explorerActiveImageBlobUrl = null;
     }
+    if (typeof window !== 'undefined' && window.Elab2ArcExplorerPreview?.revokeContainerBlobUrls) {
+        try { window.Elab2ArcExplorerPreview.revokeContainerBlobUrls(document.getElementById('preview-content')); } catch (_) {}
+        try { window.Elab2ArcExplorerPreview.revokeContainerBlobUrls(document.getElementById('offcanvas-content')); } catch (_) {}
+    }
 }
 
 function detectExplorerActiveArcName(pathHint = currentPath) {
@@ -86,11 +90,15 @@ function getExplorerEntryRole(fullPath, entryName, isDir) {
     if (lower === 'isa.assay.xlsx' || lower.includes('isa.assay.backup')) return { label: 'ISA Assay', cls: 'role-isa' };
     if (lower === 'isa.study.xlsx' || lower.includes('isa.study.backup')) return { label: 'ISA Study', cls: 'role-isa' };
     if (lower === 'isa.investigation.xlsx' || lower.includes('isa.investigation.backup')) return { label: 'Investigation', cls: 'role-isa' };
-    if (lower === 'conversion_metadata.json' || lower === 'sync.json' || lower === 'latest.json') return { label: 'Sync Provenance', cls: 'role-provenance' };
+    if (lower === 'project-memory.json') return { label: 'Project Memory', cls: 'role-agent' };
+    if (lower === 'conversion_metadata.json' || lower === 'sync.json' || lower === 'latest.json' || lower.startsWith('conversion-')) return { label: 'Sync Provenance', cls: 'role-provenance' };
     if (lower.includes('dmp') && lower.endsWith('.json')) return { label: 'DMP', cls: 'role-dmp' };
     if (lower.endsWith('.json') && (norm.includes('/protocols/') || lower.includes('extraction') || lower.includes('isa_draft') || lower.includes('llm'))) {
         return { label: 'Agentic JSON', cls: 'role-agent' };
     }
+    if (lower.endsWith('.graph.html')) return { label: 'Protocol Graph', cls: 'role-agent' };
+    if (lower.endsWith('.html') || lower.endsWith('.htm')) return { label: 'HTML Doc', cls: 'role-doc' };
+    if (lower.endsWith('.docx')) return { label: 'Word Doc', cls: 'role-doc' };
     if (lower === 'readme.md') return { label: 'README', cls: 'role-doc' };
     if (lower.endsWith('.md') && norm.includes('/protocols/')) return { label: 'Protocol Doc', cls: 'role-doc' };
     return null;
@@ -1387,6 +1395,8 @@ function showFilePreview(filePath) {
             previewTextFile(filePath, previewContent);
         } else if (isImageFile(extension)) {
             previewImageFile(filePath, previewContent);
+        } else if (isDocxFile(extension)) {
+            previewDocxFile(filePath, previewContent);
         } else if (isExcelFile(extension)) {
             previewExcelFile(filePath, previewContent);
         } else if (isTableFile(extension)) {
@@ -1420,12 +1430,16 @@ function showFilePreview(filePath) {
 }
 
 function isTextFile(extension) {
-    const textExtensions = ['txt', 'md', 'json', 'css', 'js', 'html', 'xml', 'log', 'cfg', 'conf', 'ini', 'yml', 'yaml', 'cwl', 'sh', 'py'];
+    const textExtensions = ['txt', 'md', 'json', 'css', 'js', 'html', 'htm', 'xml', 'log', 'cfg', 'conf', 'ini', 'yml', 'yaml', 'cwl', 'sh', 'py'];
     return !extension || textExtensions.includes(extension);
 }
 
+function isDocxFile(extension) {
+    return extension === 'docx';
+}
+
 function isImageFile(extension) {
-    const imageExtensions = ['jpg', 'jpeg', 'png', 'gif', 'bmp', 'svg', 'webp'];
+    const imageExtensions = ['jpg', 'jpeg', 'png', 'gif', 'bmp', 'svg', 'webp', 'ico'];
     return imageExtensions.includes(extension);
 }
 
@@ -1570,15 +1584,59 @@ function buildAgenticJsonInspectorCard(filePath, fileName, parsed) {
     return null;
 }
 
-function previewTextFile(filePath, container) {
-    const content = fs.readFileSync(filePath, 'utf8');
-    originalFileContent = content;
+function previewTextFile(filePath, container, opts = {}) {
+    const isPrimary = opts.isPrimary !== false;
+    const onSourceSync = typeof opts.onSourceSync === 'function' ? opts.onSourceSync : null;
+    const content = opts.overrideContent !== undefined ? opts.overrideContent : fs.readFileSync(filePath, 'utf8');
+    if (isPrimary) originalFileContent = content;
     const fileName = filePath.split('/').pop();
     const extension = fileName.includes('.') ? fileName.split('.').pop().toLowerCase() : '';
+    const rich = typeof window !== 'undefined' ? window.Elab2ArcExplorerPreview : null;
 
     container.innerHTML = '';
 
-    if (extension === 'md') {
+    if (rich && (extension === 'html' || extension === 'htm') && typeof rich.renderHtmlPreview === 'function') {
+        rich.renderHtmlPreview({ filePath, content, container, isPrimary, onSourceSync });
+    } else if (rich && extension === 'md' && typeof rich.renderMarkdownPreview === 'function') {
+        rich.renderMarkdownPreview({ filePath, content, container, fsImpl: fs, isPrimary, onSourceSync });
+    } else if (rich && extension === 'json' && typeof rich.renderJsonPreview === 'function') {
+        const res = rich.renderJsonPreview({
+            filePath,
+            content,
+            container,
+            isPrimary,
+            onSourceSync,
+            onOpenGraph: (parsedObj, name) => {
+                if (!isPrimary) {
+                    const off = bootstrap.Offcanvas.getInstance(document.getElementById('preview-offcanvas'));
+                    if (off) off.hide();
+                }
+                if (typeof window.openLlmProcessGraphFromData === 'function') {
+                    window.openLlmProcessGraphFromData(parsedObj, name || fileName);
+                }
+            },
+            onFairAudit: () => {
+                if (!isPrimary) {
+                    const off = bootstrap.Offcanvas.getInstance(document.getElementById('preview-offcanvas'));
+                    if (off) off.hide();
+                }
+                if (window.triggerExplorerFairAudit) window.triggerExplorerFairAudit();
+            },
+            onCheckChanges: () => {
+                if (!isPrimary) {
+                    const off = bootstrap.Offcanvas.getInstance(document.getElementById('preview-offcanvas'));
+                    if (off) off.hide();
+                }
+                if (window.triggerExplorerCheckChanges) window.triggerExplorerCheckChanges();
+            },
+            onDiffVsHead: () => {
+                if (typeof window.showFileDiffVsHead === 'function') window.showFileDiffVsHead();
+            }
+        });
+        if (isPrimary && res && res.parsed && res.kind === 'isa_draft') {
+            explorerLastParsedAgenticJson = res.parsed;
+        }
+    } else if (extension === 'md') {
         const renderedHtml = renderMarkdown(content);
         const wrapper = document.createElement('div');
         wrapper.className = 'markdown-preview-container';
@@ -1591,8 +1649,9 @@ function previewTextFile(filePath, container) {
         `;
         const textarea = document.createElement('textarea');
         textarea.className = 'text-preview-editor d-none';
-        textarea.id = 'text-editor';
+        if (isPrimary) textarea.id = 'text-editor';
         textarea.value = content;
+        if (onSourceSync) textarea.addEventListener('input', () => onSourceSync(textarea.value));
         wrapper.appendChild(textarea);
         container.appendChild(wrapper);
     } else {
@@ -1612,7 +1671,7 @@ function previewTextFile(filePath, container) {
             container.appendChild(toolbar);
 
             const diffPanel = document.createElement('div');
-            diffPanel.id = 'head-diff-panel';
+            if (isPrimary) diffPanel.id = 'head-diff-panel';
             diffPanel.className = 'mb-3';
             diffPanel.style.display = 'none';
             container.appendChild(diffPanel);
@@ -1620,8 +1679,9 @@ function previewTextFile(filePath, container) {
 
         const textarea = document.createElement('textarea');
         textarea.className = 'text-preview-editor';
-        textarea.id = 'text-editor';
+        if (isPrimary) textarea.id = 'text-editor';
         textarea.value = content;
+        if (onSourceSync) textarea.addEventListener('input', () => onSourceSync(textarea.value));
         container.appendChild(textarea);
 
         const formatBtn = container.querySelector('#explorerFormatJsonBtn');
@@ -1629,23 +1689,28 @@ function previewTextFile(filePath, container) {
             formatBtn.addEventListener('click', () => {
                 try {
                     textarea.value = JSON.stringify(JSON.parse(textarea.value), null, 2);
+                    if (onSourceSync) onSourceSync(textarea.value);
                 } catch (_) {}
             });
         }
     }
 
-    const saveBtn = document.getElementById('save-file');
-    if (saveBtn) saveBtn.style.display = 'inline-block';
+    if (isPrimary) {
+        const saveBtn = document.getElementById('save-file');
+        if (saveBtn) saveBtn.style.display = 'inline-block';
+    }
 }
 
 function renderMarkdown(markdown) {
+    if (typeof window !== 'undefined' && window.Elab2ArcExplorerPreview?.renderMarkdownToSafeHtml) {
+        return window.Elab2ArcExplorerPreview.renderMarkdownToSafeHtml(markdown || '');
+    }
     const safeUrl = (raw) => {
         const u = String(raw || '').trim();
         if (/^(https?:\/\/|mailto:|#|\/|\.)/i.test(u)) return u;
         return '#';
     };
 
-    // Escape raw HTML first to prevent XSS, then apply lightweight markdown transforms
     let html = escapeExplorerHtml(markdown || '')
         .replace(/```(\w+)?\n([\s\S]*?)```/g, '<pre class="p-2 rounded bg-light border small overflow-auto"><code>$2</code></pre>')
         .replace(/^### (.*$)/gim, '<h6 class="mt-2 mb-1 fw-bold">$1</h6>')
@@ -1690,33 +1755,56 @@ function toggleMarkdownView(view) {
     }
 }
 
-function previewImageFile(filePath, container) {
-    revokeExplorerImageBlobUrl();
+function previewImageFile(filePath, container, opts = {}) {
+    const isPrimary = opts.isPrimary !== false;
     const content = fs.readFileSync(filePath);
-    const ext = (filePath.split('.').pop() || '').toLowerCase();
-    const mimeMap = {
-        png: 'image/png',
-        jpg: 'image/jpeg',
-        jpeg: 'image/jpeg',
-        gif: 'image/gif',
-        webp: 'image/webp',
-        svg: 'image/svg+xml'
-    };
-    const blob = new Blob([content], { type: mimeMap[ext] || 'application/octet-stream' });
-    explorerActiveImageBlobUrl = URL.createObjectURL(blob);
+    const rich = typeof window !== 'undefined' ? window.Elab2ArcExplorerPreview : null;
+    if (rich && typeof rich.renderImagePreview === 'function') {
+        rich.renderImagePreview({ filePath, bytes: content, container });
+    } else {
+        revokeExplorerImageBlobUrl();
+        const ext = (filePath.split('.').pop() || '').toLowerCase();
+        const mimeMap = {
+            png: 'image/png',
+            jpg: 'image/jpeg',
+            jpeg: 'image/jpeg',
+            gif: 'image/gif',
+            webp: 'image/webp',
+            svg: 'image/svg+xml'
+        };
+        const blob = new Blob([content], { type: mimeMap[ext] || 'application/octet-stream' });
+        explorerActiveImageBlobUrl = URL.createObjectURL(blob);
 
-    container.innerHTML = '';
-    const wrap = document.createElement('div');
-    wrap.className = 'image-preview';
-    const img = document.createElement('img');
-    img.src = explorerActiveImageBlobUrl;
-    img.alt = filePath.split('/').pop();
-    img.id = 'preview-image';
-    wrap.appendChild(img);
-    container.appendChild(wrap);
+        container.innerHTML = '';
+        const wrap = document.createElement('div');
+        wrap.className = 'image-preview';
+        const img = document.createElement('img');
+        img.src = explorerActiveImageBlobUrl;
+        img.alt = filePath.split('/').pop();
+        if (isPrimary) img.id = 'preview-image';
+        wrap.appendChild(img);
+        container.appendChild(wrap);
+    }
 
-    const saveBtn = document.getElementById('save-file');
-    if (saveBtn) saveBtn.style.display = 'none';
+    if (isPrimary) {
+        const saveBtn = document.getElementById('save-file');
+        if (saveBtn) saveBtn.style.display = 'none';
+    }
+}
+
+function previewDocxFile(filePath, container, opts = {}) {
+    const isPrimary = opts.isPrimary !== false;
+    const content = fs.readFileSync(filePath);
+    const rich = typeof window !== 'undefined' ? window.Elab2ArcExplorerPreview : null;
+    if (rich && typeof rich.renderDocxPreview === 'function') {
+        rich.renderDocxPreview({ filePath, bytes: content, container });
+    } else {
+        container.innerHTML = '<div class="alert alert-info m-2 small">DOCX preview module not loaded. Use Download to open locally.</div>';
+    }
+    if (isPrimary) {
+        const saveBtn = document.getElementById('save-file');
+        if (saveBtn) saveBtn.style.display = 'none';
+    }
 }
 
 function previewTableFile(filePath, container) {
@@ -2460,43 +2548,39 @@ function showOffcanvasPreview() {
     const offcanvasTitle = document.getElementById('offcanvas-title');
     if (!sideContainer || !offcanvasContent || !offcanvasTitle) return;
 
-    offcanvasTitle.textContent = document.getElementById('preview-title')?.textContent || currentPreviewFile.split('/').pop();
-    offcanvasContent.innerHTML = sideContainer.innerHTML;
+    const fileName = currentPreviewFile.split('/').pop();
+    const ext = fileName.includes('.') ? fileName.split('.').pop().toLowerCase() : '';
+    offcanvasTitle.textContent = document.getElementById('preview-title')?.textContent || fileName;
 
-    // Preserve live textarea content when expanding to offcanvas
+    const sideSaveBtn = document.getElementById('save-file');
+    const offSaveBtn = document.getElementById('offcanvas-save');
+    if (offSaveBtn && sideSaveBtn) {
+        offSaveBtn.style.display = sideSaveBtn.style.display;
+    }
+
+    // Re-render rich interactive previews natively inside offcanvas so zoom/pan, tabs,
+    // HTML sandbox toggles, Markdown/DOCX tables, and Agentic JSON cards keep full interactivity!
     const sideEditor = sideContainer.querySelector('#text-editor');
-    const offEditor = offcanvasContent.querySelector('#text-editor');
-    if (sideEditor && offEditor) {
-        offEditor.value = sideEditor.value;
-        offEditor.addEventListener('input', () => { sideEditor.value = offEditor.value; });
-    }
+    const syncToSideEditor = sideEditor ? (nextVal) => { sideEditor.value = nextVal; } : null;
+    const hasRichPreview = typeof window !== 'undefined' && Boolean(window.Elab2ArcExplorerPreview);
 
-    // Re-bind agentic card action buttons inside offcanvas clone
-    const offGraphBtn = offcanvasContent.querySelector('#explorerOpenProcessGraphBtn');
-    if (offGraphBtn && explorerLastParsedAgenticJson) {
-        offGraphBtn.addEventListener('click', () => {
-            const off = bootstrap.Offcanvas.getInstance(document.getElementById('preview-offcanvas'));
-            if (off) off.hide();
-            if (typeof window.openLlmProcessGraphFromData === 'function') {
-                window.openLlmProcessGraphFromData(explorerLastParsedAgenticJson, currentPreviewFile.split('/').pop());
-            }
+    if (hasRichPreview && isImageFile(ext)) {
+        previewImageFile(currentPreviewFile, offcanvasContent, { isPrimary: false });
+    } else if (hasRichPreview && isDocxFile(ext)) {
+        previewDocxFile(currentPreviewFile, offcanvasContent, { isPrimary: false });
+    } else if (hasRichPreview && isTextFile(ext)) {
+        previewTextFile(currentPreviewFile, offcanvasContent, {
+            isPrimary: false,
+            overrideContent: sideEditor ? sideEditor.value : undefined,
+            onSourceSync: syncToSideEditor
         });
-    }
-    const offFairBtn = offcanvasContent.querySelector('#explorerCardFairBtn');
-    if (offFairBtn) {
-        offFairBtn.addEventListener('click', () => {
-            const off = bootstrap.Offcanvas.getInstance(document.getElementById('preview-offcanvas'));
-            if (off) off.hide();
-            if (window.triggerExplorerFairAudit) window.triggerExplorerFairAudit();
-        });
-    }
-    const offSyncBtn = offcanvasContent.querySelector('#explorerCardSyncBtn');
-    if (offSyncBtn) {
-        offSyncBtn.addEventListener('click', () => {
-            const off = bootstrap.Offcanvas.getInstance(document.getElementById('preview-offcanvas'));
-            if (off) off.hide();
-            if (window.triggerExplorerCheckChanges) window.triggerExplorerCheckChanges();
-        });
+    } else {
+        offcanvasContent.innerHTML = sideContainer.innerHTML;
+        const offEditor = offcanvasContent.querySelector('#text-editor');
+        if (sideEditor && offEditor) {
+            offEditor.value = sideEditor.value;
+            offEditor.addEventListener('input', () => { sideEditor.value = offEditor.value; });
+        }
     }
 
     // Show navigation if it's an Excel file with multiple sheets
@@ -2583,7 +2667,7 @@ const FILE_ICON_MAP = {
     csv: '📊', tsv: '📊', xlsx: '📊', xls: '📊',
     pdf: '📕', doc: '📄', docx: '📄', odt: '📄', ppt: '📑', pptx: '📑',
     zip: '📦', rar: '📦', tar: '📦', gz: '📦', '7z': '📦',
-    js: '⚙️', html: '🌐', css: '🎨', json: '🔧', xml: '🔧', py: '🐍', java: '☕', cpp: '⚡', c: '⚡', php: '🐘', rb: '💎', go: '🐹', sql: '🗃️',
+    js: '⚙️', html: '🌐', htm: '🌐', css: '🎨', json: '🔧', xml: '🔧', py: '🐍', java: '☕', cpp: '⚡', c: '⚡', php: '🐘', rb: '💎', go: '🐹', sql: '🗃️',
     mp3: '🎵', wav: '🎵', flac: '🎵', ogg: '🎵', mp4: '🎬', avi: '🎬', mov: '🎬', webm: '🎬',
     log: '📋', cfg: '⚙️', conf: '⚙️', ini: '⚙️', yml: '⚙️', yaml: '⚙️', cwl: '⚙️'
 };

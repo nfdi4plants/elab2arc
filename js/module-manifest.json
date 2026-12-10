@@ -1,5 +1,5 @@
 {
-  "assetVersion": "20261210h",
+  "assetVersion": "20261210i",
   "layers": {
     "store": [
       "js/vendor/zustand-vanilla.js",
@@ -42,6 +42,7 @@
       "js/modules/app-state.js"
     ],
     "views": [
+      "js/modules/arc-explorer-preview.js",
       "js/MEMfsGUI1006.js",
       "js/modules/ui-tables.js",
       "js/modules/llm-graph-visualizer.js",
