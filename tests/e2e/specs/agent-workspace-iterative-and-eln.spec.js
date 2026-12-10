@@ -655,14 +655,45 @@ test('Test 2: Multi-Entry Switcher + Select-and-Quote + Post-Conversion Refine +
     await page.locator('#agentDraftTablesContainer .sheet-tab').nth(1).click();
     await expect(page.locator('#agentDraftTablesContainer .excel-table')).toContainText('150 mM');
 
-    // Select-and-quote: click a table cell, a row header, and #agentQuoteStreamBtn -> 3 removable chips
+    // Verify #statusModal opens full-screen and toggles to compact + back
+    await expect(page.locator('#statusModalDialog')).toHaveClass(/(^|\s)modal-fullscreen(\s|$)/);
+    const fsBox = await page.locator('#statusModalDialog').boundingBox();
+    expect(fsBox.width).toBeGreaterThanOrEqual(1420);
+    await page.locator('#statusModalFullscreenBtn').click();
+    await expect(page.locator('#statusModalDialog')).not.toHaveClass(/(^|\s)modal-fullscreen(\s|$)/);
+    await expect(page.locator('#statusModalDialog')).toHaveClass(/(^|\s)modal-xl(\s|$)/);
+    await page.locator('#statusModalFullscreenBtn').click();
+    await expect(page.locator('#statusModalDialog')).toHaveClass(/(^|\s)modal-fullscreen(\s|$)/);
+
+    // Clicking Quote stream / Quote prompt with NO mouse selection must NOT add any chips
+    await page.evaluate(() => { window.getSelection()?.removeAllRanges?.(); });
+    await page.locator('#agentQuoteStreamBtn').click();
+    await page.locator('#agentQuotePromptBtn').click();
+    await expect(page.locator('#agentQuoteChips .agent-quote-chip')).toHaveCount(0);
+
+    // Select-and-quote: click a table cell, a row header, and highlight exact text in #agentLiveStreamPre -> 3 removable chips
     await page.locator('#agentDraftTablesContainer td.agent-quotable-cell').nth(2).click();
     await page.locator('#agentDraftTablesContainer td.agent-quotable-row').nth(1).click();
+    await page.evaluate(() => {
+      const pre = document.getElementById('agentLiveStreamPre');
+      const txtNode = pre?.firstChild;
+      const needle = 'NaCl Concentration = 150 mM';
+      const idx = txtNode ? txtNode.textContent.indexOf(needle) : -1;
+      if (txtNode && idx >= 0) {
+        const range = document.createRange();
+        range.setStart(txtNode, idx);
+        range.setEnd(txtNode, idx + needle.length);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+    });
     await page.locator('#agentQuoteStreamBtn').click();
 
     const chips = page.locator('#agentQuoteChips .agent-quote-chip');
     await expect(chips).toHaveCount(3);
     await expect(page.locator('#agentQuoteChips .agent-quote-chip-remove')).toHaveCount(3);
+    await expect(chips.nth(2)).toContainText('NaCl Concentration = 150 mM');
 
     // Post-conversion refine bar must be ENABLED and read "✨ Refine & Update ARC"
     await expect(page.locator('#agentSteerInput')).toBeEnabled();
@@ -715,9 +746,80 @@ test('Test 2: Multi-Entry Switcher + Select-and-Quote + Post-Conversion Refine +
       }, { key: entryA.key });
       await page.locator('#agentDraftTablesContainer .sheet-tab').nth(1).click();
       await page.locator('#agentDraftTablesContainer td.agent-quotable-cell').nth(2).click();
+      await page.evaluate(() => {
+        const pre = document.getElementById('agentLiveStreamPre');
+        const txtNode = pre?.firstChild;
+        const needle = 'NaCl Concentration = 150 mM';
+        const idx = txtNode ? txtNode.textContent.indexOf(needle) : -1;
+        if (txtNode && idx >= 0) {
+          const range = document.createRange();
+          range.setStart(txtNode, idx);
+          range.setEnd(txtNode, idx + needle.length);
+          const sel = window.getSelection();
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }
+      });
       await page.locator('#agentQuoteStreamBtn').click();
       await expect(page.locator('#agentQuoteChips .agent-quote-chip')).toHaveCount(2);
       await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'desktop-agent-workspace-refine.png') });
+    }
+
+    // Verify wide 6-sheet, 20-column ISA table scrolls horizontally and supports real mouse drag column resize
+    await page.evaluate(() => {
+      const wideDraft = {
+        samples: Array.from({ length: 5 }, (_, i) => ({
+          name: `Sample_${i + 1}`,
+          characteristics: Array.from({ length: 18 }, (_, c) => ({
+            category: `Characteristic_${c + 1}`,
+            value: `Val_${i + 1}_${c + 1}`
+          }))
+        })),
+        protocols: Array.from({ length: 5 }, (_, p) => ({
+          name: `Step_${p + 1}`,
+          inputs: ['Sample_1', 'Sample_2', 'Sample_3', 'Sample_4', 'Sample_5'],
+          outputs: [`Out_${p}_1`, `Out_${p}_2`, `Out_${p}_3`, `Out_${p}_4`, `Out_${p}_5`],
+          parameters: Array.from({ length: 16 }, (_, k) => ({ name: `Param_${k + 1}`, value: `${k + 1}`, unit: 'mM' }))
+        }))
+      };
+      window.Elab2ArcAgentSessionStore.upsertSession('elabftw:experiment:70', {
+        title: 'Wide 6-Sheet Assay',
+        status: 'done',
+        draft: wideDraft
+      });
+      const ctrl = window.Elab2ArcConversionPipeline.ensureAgentPanelController(true);
+      ctrl.loadSession('elabftw:experiment:70');
+    });
+
+    const scrollMetrics = await page.evaluate(() => {
+      const sc = document.querySelector('#agentDraftTablesContainer .excel-sheet-container');
+      const ths = Array.from(document.querySelectorAll('#agentDraftTablesContainer thead th'));
+      return {
+        scrollWidth: sc ? sc.scrollWidth : 0,
+        clientWidth: sc ? sc.clientWidth : 0,
+        thCount: ths.length,
+        firstDataThWidth: ths[1] ? ths[1].getBoundingClientRect().width : 0
+      };
+    });
+    expect(scrollMetrics.thCount).toBeGreaterThanOrEqual(20);
+    expect(scrollMetrics.scrollWidth).toBeGreaterThan(scrollMetrics.clientWidth + 400);
+    expect(scrollMetrics.firstDataThWidth).toBeGreaterThanOrEqual(115);
+
+    // Drag first column resizer right by +90px in real Chromium
+    const resizerBox = await page.locator('#agentDraftTablesContainer .agent-col-resizer').first().boundingBox();
+    expect(resizerBox).not.toBeNull();
+    const beforeW = scrollMetrics.firstDataThWidth;
+    await page.mouse.move(resizerBox.x + resizerBox.width / 2, resizerBox.y + resizerBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(resizerBox.x + resizerBox.width / 2 + 90, resizerBox.y + resizerBox.height / 2, { steps: 6 });
+    await page.mouse.up();
+    const afterW = await page.evaluate(() => {
+      const th = document.querySelectorAll('#agentDraftTablesContainer thead th')[1];
+      return th ? th.getBoundingClientRect().width : 0;
+    });
+    expect(afterW).toBeGreaterThanOrEqual(beforeW + 70);
+    if (SCREENSHOT_DIR) {
+      await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'desktop-wide-isa-fullscreen.png') });
     }
 
     // Verify learned memory persists across full page reload and supports item deletion
@@ -930,8 +1032,22 @@ test('Test 4: Mobile (390x844) layout & zero horizontal overflow on ARCs tab (.e
     await page.waitForSelector('#statusModal.show');
     await expect(page.locator('#agentEntrySwitcher button.agent-entry-pill')).toHaveCount(2);
 
-    // Click a table cell + quote stream so chips render, and expand learned drawer
+    // Click a table cell + select text in stream & quote so chips render, and expand learned drawer
     await page.locator('#agentDraftTablesContainer td.agent-quotable-cell').first().click();
+    await page.evaluate(() => {
+      const pre = document.getElementById('agentLiveStreamPre');
+      const txtNode = pre?.firstChild;
+      const needle = 'Arabidopsis thaliana';
+      const idx = txtNode ? txtNode.textContent.indexOf(needle) : -1;
+      if (txtNode && idx >= 0) {
+        const range = document.createRange();
+        range.setStart(txtNode, idx);
+        range.setEnd(txtNode, idx + needle.length);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+    });
     await page.locator('#agentQuoteStreamBtn').click();
     await expect(page.locator('#agentQuoteChips .agent-quote-chip')).toHaveCount(2);
 

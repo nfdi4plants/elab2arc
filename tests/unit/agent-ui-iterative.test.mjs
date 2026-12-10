@@ -252,7 +252,7 @@ test('2. Table cell & row header select-and-quote creates XSS-safe chips, remove
   assert.equal(chipsEl.querySelectorAll('.agent-quote-chip').length, 8, 'DOM must render at most 8 quote chips');
 });
 
-test('3. Stream & prompt quoting (selection + fallback excerpt) serializes into live steering and records learned memory', () => {
+test('3. Stream & prompt quoting ONLY quotes mouse-selected text inside each box (no fallback) and records learned memory', () => {
   const w = createWorkspaceDom();
   const doc = w.document;
   const panel = doc.getElementById('agentActivityPanel');
@@ -282,18 +282,47 @@ test('3. Stream & prompt quoting (selection + fallback excerpt) serializes into 
 
   const streamPre = doc.getElementById('agentLiveStreamPre');
   const promptPre = doc.getElementById('agentPromptPreviewPre');
+  const titleEl = doc.getElementById('agentRunTitle');
 
-  // Mock selection inside streamPre
+  // Empty selection -> NEITHER Quote stream NOR Quote prompt may add a quote chip
+  w.getSelection = () => ({ toString: () => '', isCollapsed: true, anchorNode: null, focusNode: null, rangeCount: 0 });
+  doc.getElementById('agentQuoteStreamBtn').click();
+  doc.getElementById('agentQuotePromptBtn').click();
+  assert.equal(ctrl.getPendingQuotes().length, 0, 'clicking quote buttons without mouse selection must NOT add any quote');
+
+  // Selection OUTSIDE streamPre/promptPre -> must NOT quote
+  w.getSelection = () => ({
+    toString: () => 'ELN Protocol 1',
+    isCollapsed: false,
+    anchorNode: titleEl.firstChild,
+    focusNode: titleEl.firstChild,
+    rangeCount: 1
+  });
+  doc.getElementById('agentQuoteStreamBtn').click();
+  doc.getElementById('agentQuotePromptBtn').click();
+  assert.equal(ctrl.getPendingQuotes().length, 0, 'selection outside target pre box must NOT be quoted');
+
+  // Mouse selection inside streamPre -> quotes ONLY selected text (and preserves across mousedown -> click!)
   w.getSelection = () => ({
     toString: () => 'centrifuge speed 4000 g',
+    isCollapsed: false,
     anchorNode: streamPre.firstChild,
     focusNode: streamPre.firstChild,
     rangeCount: 1
   });
+  doc.getElementById('agentQuoteStreamBtn').dispatchEvent(new w.MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+  // Simulate browser clearing selection between mousedown and click
+  w.getSelection = () => ({ toString: () => '', isCollapsed: true, anchorNode: null, focusNode: null, rangeCount: 0 });
   doc.getElementById('agentQuoteStreamBtn').click();
 
-  // Mock empty selection -> prompt button falls back to first 240 chars of promptPre
-  w.getSelection = () => ({ toString: () => '', anchorNode: null, focusNode: null, rangeCount: 0 });
+  // Mouse selection inside promptPre -> quotes ONLY selected text
+  w.getSelection = () => ({
+    toString: () => 'LB broth at 37 C for 2 hours',
+    isCollapsed: false,
+    anchorNode: promptPre.firstChild,
+    focusNode: promptPre.firstChild,
+    rangeCount: 1
+  });
   doc.getElementById('agentQuotePromptBtn').click();
 
   const quotes = ctrl.getPendingQuotes();
@@ -301,7 +330,7 @@ test('3. Stream & prompt quoting (selection + fallback excerpt) serializes into 
   assert.equal(quotes[0].kind, 'stream');
   assert.equal(quotes[0].text, 'centrifuge speed 4000 g');
   assert.equal(quotes[1].kind, 'prompt');
-  assert.match(quotes[1].text, /^Step 1: Incubate cells in LB broth/);
+  assert.equal(quotes[1].text, 'LB broth at 37 C for 2 hours');
 
   // Send live steer instruction -> quotes serialized & cleared, and learned memory updated
   const input = doc.getElementById('agentSteerInput');
@@ -311,7 +340,7 @@ test('3. Stream & prompt quoting (selection + fallback excerpt) serializes into 
   assert.equal(queuedInstructions.length, 1);
   assert.match(queuedInstructions[0], /\[Referenced context\]/);
   assert.match(queuedInstructions[0], /centrifuge speed 4000 g/);
-  assert.match(queuedInstructions[0], /Step 1: Incubate cells/);
+  assert.match(queuedInstructions[0], /LB broth at 37 C for 2 hours/);
   assert.match(queuedInstructions[0], /\[User instruction\]\nAlways record centrifugation speed as RCF \(g\)/);
   assert.equal(ctrl.getPendingQuotes().length, 0, 'quote chips must clear after submit');
   assert.equal(doc.getElementById('agentQuoteChips').classList.contains('d-none'), true);
@@ -535,4 +564,75 @@ test('7. Loaded ARC session enters post-conversion mode cleanly and recovers con
   assert.match(doc.getElementById('agentRunStatusBadge').textContent, /Refinement failed/);
   assert.ok(doc.getElementById('agentTimelineFeed').textContent.includes('Simulated DataHUB timeout'));
 });
+
+test('8. Wide multi-sheet ISA table renders colgroup widths, supports drag/double-click column resize + reset, and toggles fullscreen modal', () => {
+  const w = createWorkspaceDom();
+  const doc = w.document;
+  const panel = doc.getElementById('agentActivityPanel');
+  const ctrl = w.Elab2ArcAgentUI.createAgentPanelController(panel);
+
+  // Status modal defaults to full-screen and toggles to compact + back cleanly
+  const dialog = doc.getElementById('statusModalDialog');
+  const fsBtn = doc.getElementById('statusModalFullscreenBtn');
+  assert.equal(dialog.classList.contains('modal-fullscreen'), true, '#statusModal must open full-screen by default');
+  fsBtn.click();
+  assert.equal(dialog.classList.contains('modal-fullscreen'), false);
+  assert.equal(dialog.classList.contains('modal-xl'), true);
+  assert.equal(fsBtn.getAttribute('aria-pressed'), 'false');
+  fsBtn.click();
+  assert.equal(dialog.classList.contains('modal-fullscreen'), true);
+  assert.equal(fsBtn.getAttribute('aria-pressed'), 'true');
+
+  // Build a 6-sheet, 20-column, 29-row draft matching heavy real-world assays
+  const wideDraft = {
+    samples: Array.from({ length: 5 }, (_, i) => ({
+      name: `Sample_${i + 1}`,
+      characteristics: Array.from({ length: 18 }, (_, c) => ({
+        category: `CharCol_${c + 1}`,
+        value: `Value_${i + 1}_${c + 1}`
+      }))
+    })),
+    protocols: Array.from({ length: 5 }, (_, p) => ({
+      name: `Process_${p + 1}`,
+      inputs: Array.from({ length: p === 0 ? 5 : 4 }, (_, r) => `In_${p}_${r}`),
+      outputs: Array.from({ length: p === 0 ? 5 : 4 }, (_, r) => `Out_${p}_${r}`),
+      parameters: Array.from({ length: 16 }, (_, k) => ({ name: `Param_${k + 1}`, value: `${k * 10}`, unit: 'mM' })),
+      factors: [{ name: 'Treatment', value: 'CCCP', unit: '' }]
+    }))
+  };
+
+  ctrl.attachRun({ sessionKey: 'elabftw:experiment:70', title: 'Wide 6-Sheet Assay' });
+  ctrl.handleEvent({ type: 'run_end', ok: true, turns: 2, draft: wideDraft });
+
+  const tablesEl = doc.getElementById('agentDraftTablesContainer');
+  assert.match(tablesEl.textContent, /Live ISA Table Preview \(6 sheets, 26 rows\)/);
+
+  const table = tablesEl.querySelector('table.agent-resizable-table');
+  assert.ok(table, 'wide preview must render .agent-resizable-table');
+  const cols = table.querySelectorAll('colgroup col');
+  assert.equal(cols.length, 20, 'colgroup must have # + 19 data columns');
+  const initialTableWidth = parseInt(table.style.width, 10);
+  assert.ok(initialTableWidth > 2200, `wide table width (${initialTableWidth}px) must exceed viewport for horizontal scrolling`);
+
+  // Drag first data column resizer by +100px
+  const firstCol = cols[1];
+  const initialColW = parseInt(firstCol.style.width, 10);
+  const firstResizer = table.querySelectorAll('.agent-col-resizer')[0];
+  assert.ok(firstResizer, 'each data column header must render a .agent-col-resizer handle');
+
+  firstResizer.dispatchEvent(new w.MouseEvent('mousedown', { clientX: 200, bubbles: true, cancelable: true }));
+  doc.dispatchEvent(new w.MouseEvent('mousemove', { clientX: 300, bubbles: true }));
+  doc.dispatchEvent(new w.MouseEvent('mouseup', { clientX: 300, bubbles: true }));
+
+  const resizedColW = parseInt(firstCol.style.width, 10);
+  assert.equal(resizedColW, initialColW + 100, 'dragging resizer by +100px must widen column by 100px');
+  assert.equal(parseInt(table.style.width, 10), initialTableWidth + 100, 'table total width must expand with resized column');
+
+  // Reset widths button becomes visible and restores initial width
+  const resetBtn = Array.from(tablesEl.querySelectorAll('button')).find((b) => /Reset widths/i.test(b.textContent));
+  assert.ok(resetBtn && !resetBtn.classList.contains('d-none'), 'Reset widths button must show after manual column resize');
+  resetBtn.click();
+  assert.equal(parseInt(tablesEl.querySelectorAll('colgroup col')[1].style.width, 10), initialColW);
+});
+
 

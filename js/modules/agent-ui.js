@@ -505,10 +505,108 @@
     });
   }
 
+  const ROW_NUM_COL_WIDTH = 44;
+  const MIN_COL_WIDTH = 72;
+  const MAX_COL_WIDTH = 640;
+  const DEFAULT_MIN_COL_WIDTH = 128;
+  const DEFAULT_MAX_COL_WIDTH = 260;
+
+  function estimateColumnWidth(sheet, colIdx) {
+    const hdrLen = String(sheet?.headers?.[colIdx] || '').length;
+    let maxChars = hdrLen;
+    const sampleRows = Array.isArray(sheet?.rows) ? sheet.rows.slice(0, 24) : [];
+    for (const row of sampleRows) {
+      const len = String(row?.[colIdx] ?? '').length;
+      if (len > maxChars) maxChars = len;
+    }
+    const px = Math.round(maxChars * 7.2 + 28);
+    return Math.max(DEFAULT_MIN_COL_WIDTH, Math.min(DEFAULT_MAX_COL_WIDTH, px));
+  }
+
+  function computeAutoFitWidth(sheet, colIdx) {
+    const hdrLen = String(sheet?.headers?.[colIdx] || '').length;
+    let maxChars = hdrLen;
+    for (const row of (Array.isArray(sheet?.rows) ? sheet.rows : [])) {
+      const len = String(row?.[colIdx] ?? '').length;
+      if (len > maxChars) maxChars = len;
+    }
+    const px = Math.round(maxChars * 7.6 + 34);
+    return Math.max(108, Math.min(480, px));
+  }
+
+  function applyTableColumnWidth({ colEl, thEl, tableEl, colWidths, colIdx, nextWidth }) {
+    const clamped = Math.max(MIN_COL_WIDTH, Math.min(MAX_COL_WIDTH, Math.round(nextWidth)));
+    colWidths[colIdx] = clamped;
+    if (colEl) colEl.style.width = `${clamped}px`;
+    if (thEl) thEl.style.width = `${clamped}px`;
+    if (tableEl) {
+      const total = ROW_NUM_COL_WIDTH + colWidths.reduce((acc, w) => acc + (Number(w) || DEFAULT_MIN_COL_WIDTH), 0);
+      tableEl.style.width = `${total}px`;
+    }
+    return clamped;
+  }
+
+  function bindColumnResizer({ handle, colEl, thEl, tableEl, colWidths, colIdx, sheet, ownerDoc, onResized }) {
+    const startResize = (startClientX) => {
+      const startW = Number(colWidths[colIdx]) || thEl.offsetWidth || DEFAULT_MIN_COL_WIDTH;
+      const body = ownerDoc?.body;
+      if (body && body.classList) body.classList.add('agent-col-resizing');
+      handle.classList.add('active');
+
+      const onMove = (ev) => {
+        const x = typeof ev.clientX === 'number' ? ev.clientX : startClientX;
+        applyTableColumnWidth({ colEl, thEl, tableEl, colWidths, colIdx, nextWidth: startW + (x - startClientX) });
+      };
+      const onEnd = () => {
+        if (body && body.classList) body.classList.remove('agent-col-resizing');
+        handle.classList.remove('active');
+        ownerDoc.removeEventListener('mousemove', onMove);
+        ownerDoc.removeEventListener('mouseup', onEnd);
+        ownerDoc.removeEventListener('pointermove', onMove);
+        ownerDoc.removeEventListener('pointerup', onEnd);
+        if (typeof onResized === 'function') onResized();
+      };
+      ownerDoc.addEventListener('mousemove', onMove);
+      ownerDoc.addEventListener('mouseup', onEnd);
+      ownerDoc.addEventListener('pointermove', onMove);
+      ownerDoc.addEventListener('pointerup', onEnd);
+    };
+
+    handle.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      startResize(e.clientX);
+    });
+    handle.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse') return; // handled by mousedown so tests & mouse work uniformly
+      e.preventDefault();
+      e.stopPropagation();
+      startResize(e.clientX);
+    });
+    handle.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    handle.addEventListener('dblclick', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      applyTableColumnWidth({
+        colEl,
+        thEl,
+        tableEl,
+        colWidths,
+        colIdx,
+        nextWidth: computeAutoFitWidth(sheet, colIdx)
+      });
+      if (typeof onResized === 'function') onResized();
+    });
+  }
+
   /**
    * Render all extracted ISA sheets into `container` using elab2ARC's existing
    * `.excel-preview` + `.sheet-tabs` + `.sheet-tab` + `table.table.table-bordered.excel-table` UI.
-   * Supports interactive select-and-quote via `state.onQuote(quote)`.
+   * Supports interactive select-and-quote via `state.onQuote(quote)`, horizontal scrolling
+   * for wide tables, and drag-to-resize columns persisted per sheet in `state.colWidthsBySheet`.
    */
   function renderDraftTables(container, draft, state = {}) {
     if (!container) return;
@@ -521,46 +619,101 @@
 
     let activeIdx = typeof state.activeSheetIndex === 'number' ? state.activeSheetIndex : 0;
     if (activeIdx < 0 || activeIdx >= sheets.length) activeIdx = 0;
+    if (!state.colWidthsBySheet || typeof state.colWidthsBySheet !== 'object') {
+      state.colWidthsBySheet = {};
+    }
     const onQuote = typeof state.onQuote === 'function' ? state.onQuote : null;
 
     const preview = el('div', 'excel-preview border rounded p-2 bg-white mt-2', null, ownerDoc);
 
     const totalRowsAll = sheets.reduce((acc, s) => acc + s.totalRows, 0);
-    const bar = el('div', 'd-flex justify-content-between align-items-center mb-2 small text-muted', null, ownerDoc);
+    const bar = el('div', 'd-flex flex-wrap justify-content-between align-items-center gap-2 mb-2 small text-muted', null, ownerDoc);
     const left = el(
       'span',
       'fw-semibold text-dark',
       `Live ISA Table Preview (${sheets.length} sheet${sheets.length === 1 ? '' : 's'}, ${totalRowsAll} row${totalRowsAll === 1 ? '' : 's'})`,
       ownerDoc
     );
+    const rightWrap = el('div', 'd-flex flex-wrap align-items-center gap-2', null, ownerDoc);
     const right = el('span', '', '', ownerDoc);
-    bar.append(left, right);
+    const resetWidthsBtn = el('button', 'btn btn-outline-secondary btn-xs py-0 px-2 d-none', '↺ Reset widths', ownerDoc);
+    resetWidthsBtn.type = 'button';
+    resetWidthsBtn.title = 'Reset column widths for this sheet';
+    rightWrap.append(right, resetWidthsBtn);
+    bar.append(left, rightWrap);
     preview.appendChild(bar);
 
     const tabsWrap = el('div', 'sheet-tabs mb-2', null, ownerDoc);
     const sheetContainer = el('div', 'excel-sheet-container', null, ownerDoc);
-    sheetContainer.style.maxHeight = '320px';
-    sheetContainer.style.overflow = 'auto';
 
     const renderActiveSheet = () => {
       const sheet = sheets[activeIdx];
       const baseMeta = sheet.totalRows > sheet.rows.length
-        ? `Showing first ${sheet.rows.length} of ${sheet.totalRows} rows`
+        ? `Showing first ${sheet.rows.length} of ${sheet.totalRows} rows × ${sheet.headers.length} col${sheet.headers.length === 1 ? '' : 's'}`
         : `${sheet.totalRows} row${sheet.totalRows === 1 ? '' : 's'} × ${sheet.headers.length} col${sheet.headers.length === 1 ? '' : 's'}`;
-      right.textContent = onQuote ? `${baseMeta} · Click cell/row to quote` : baseMeta;
+      right.textContent = onQuote
+        ? `${baseMeta} · Drag column edge to resize · Click cell/row to quote`
+        : `${baseMeta} · Drag column edge to resize`;
+
+      const savedWidths = state.colWidthsBySheet[sheet.name];
+      const hasCustomWidths = Array.isArray(savedWidths) && savedWidths.length === sheet.headers.length;
+      const colWidths = hasCustomWidths
+        ? savedWidths.slice()
+        : sheet.headers.map((_, cIdx) => estimateColumnWidth(sheet, cIdx));
+      resetWidthsBtn.classList.toggle('d-none', !hasCustomWidths);
 
       const sheetDiv = el('div', 'excel-sheet', null, ownerDoc);
-      const table = el('table', 'table table-bordered table-sm excel-table mb-0', null, ownerDoc);
+      const table = el('table', 'table table-bordered table-sm excel-table agent-resizable-table mb-0', null, ownerDoc);
+      const totalWidth = ROW_NUM_COL_WIDTH + colWidths.reduce((acc, w) => acc + w, 0);
+      table.style.width = `${totalWidth}px`;
+
+      const colgroup = ownerDoc.createElement('colgroup');
+      const numCol = ownerDoc.createElement('col');
+      numCol.style.width = `${ROW_NUM_COL_WIDTH}px`;
+      colgroup.appendChild(numCol);
+      const dataColEls = colWidths.map((w) => {
+        const col = ownerDoc.createElement('col');
+        col.style.width = `${w}px`;
+        colgroup.appendChild(col);
+        return col;
+      });
+      table.appendChild(colgroup);
+
       const thead = ownerDoc.createElement('thead');
       const headRow = ownerDoc.createElement('tr');
-      const numTh = el('th', '', '#', ownerDoc);
-      numTh.style.width = '38px';
+      const numTh = el('th', 'agent-col-num-header', '#', ownerDoc);
+      numTh.style.width = `${ROW_NUM_COL_WIDTH}px`;
       headRow.appendChild(numTh);
-      for (const h of sheet.headers) {
-        const th = el('th', '', h, ownerDoc);
-        th.style.minWidth = '110px';
+
+      sheet.headers.forEach((h, cIdx) => {
+        const th = el('th', 'agent-resizable-th', null, ownerDoc);
+        th.style.width = `${colWidths[cIdx]}px`;
+        th.title = String(h || '');
+        th.appendChild(el('span', 'agent-th-label', h, ownerDoc));
+        const resizer = el('span', 'agent-col-resizer', null, ownerDoc);
+        resizer.title = 'Drag to resize column (double-click to auto-fit)';
+        if (typeof resizer.setAttribute === 'function') {
+          resizer.setAttribute('role', 'separator');
+          resizer.setAttribute('aria-orientation', 'vertical');
+          resizer.setAttribute('aria-label', `Resize column ${h}`);
+        }
+        bindColumnResizer({
+          handle: resizer,
+          colEl: dataColEls[cIdx],
+          thEl: th,
+          tableEl: table,
+          colWidths,
+          colIdx: cIdx,
+          sheet,
+          ownerDoc,
+          onResized: () => {
+            state.colWidthsBySheet[sheet.name] = colWidths.slice();
+            resetWidthsBtn.classList.remove('d-none');
+          }
+        });
+        th.appendChild(resizer);
         headRow.appendChild(th);
-      }
+      });
       thead.appendChild(headRow);
       table.appendChild(thead);
 
@@ -588,8 +741,9 @@
         tr.appendChild(rowTd);
 
         rowVals.forEach((val, cIdx) => {
-          const td = el('td', 'agent-quotable-cell', val, ownerDoc);
-          td.title = 'Click to quote this cell in your prompt';
+          const valStr = String(val ?? '');
+          const td = el('td', 'agent-quotable-cell', valStr, ownerDoc);
+          td.title = valStr ? `${valStr}\n(Click to quote this cell)` : 'Click to quote this cell in your prompt';
           if (typeof td.setAttribute === 'function') {
             td.setAttribute('tabindex', '0');
             td.setAttribute('role', 'button');
@@ -602,7 +756,7 @@
                 sheet: sheet.name,
                 row: rIdx + 1,
                 col: sheet.headers[cIdx] || `Col ${cIdx + 1}`,
-                value: String(val ?? '')
+                value: valStr
               });
             }
           });
@@ -618,6 +772,14 @@
         btn.classList.toggle('active', i === activeIdx);
       });
     };
+
+    resetWidthsBtn.addEventListener('click', () => {
+      const sheet = sheets[activeIdx];
+      if (sheet && state.colWidthsBySheet) {
+        delete state.colWidthsBySheet[sheet.name];
+      }
+      renderActiveSheet();
+    });
 
     sheets.forEach((sheet, idx) => {
       const btn = el('button', `sheet-tab${idx === activeIdx ? ' active' : ''}`, `${sheet.name} (${sheet.totalRows})`, ownerDoc);
@@ -741,15 +903,23 @@
     if (!targetNode) return '';
     const win = (ownerDoc && ownerDoc.defaultView) || root;
     const sel = win && typeof win.getSelection === 'function' ? win.getSelection() : null;
-    if (!sel) return '';
+    if (!sel || sel.isCollapsed) return '';
     const text = String(typeof sel.toString === 'function' ? sel.toString() : '').trim();
     if (!text) return '';
+    const isInside = (n) => Boolean(n && (n === targetNode || (typeof targetNode.contains === 'function' && targetNode.contains(n))));
+    if (typeof sel.getRangeAt === 'function' && Number(sel.rangeCount) > 0) {
+      try {
+        const range = sel.getRangeAt(0);
+        if (range && range.startContainer && range.endContainer) {
+          if (!isInside(range.startContainer) || !isInside(range.endContainer)) return '';
+          return text;
+        }
+      } catch (_) {}
+    }
     const anchor = sel.anchorNode || null;
     const focus = sel.focusNode || null;
-    if (anchor || focus) {
-      const isInside = (n) => Boolean(n && (n === targetNode || (typeof targetNode.contains === 'function' && targetNode.contains(n))));
-      if (!isInside(anchor) && !isInside(focus)) return '';
-    }
+    if (!anchor && !focus) return '';
+    if ((anchor && !isInside(anchor)) || (focus && !isInside(focus))) return '';
     return text;
   }
 
@@ -782,11 +952,13 @@
     let pendingQuotes = [];
     let lastSwitcherSig = '';
     let lastLearnedSig = '';
+    let capturedStreamSelection = '';
+    let capturedPromptSelection = '';
     const sessionBadges = new Map();
 
     const STREAM_FLUSH_INTERVAL_MS = 80;
     const toolNodes = new Map();
-    const tableState = { activeSheetIndex: 0 };
+    const tableState = { activeSheetIndex: 0, colWidthsBySheet: {} };
 
     const getDoc = () => resolveDoc(panelRoot && panelRoot.ownerDocument);
     const q = (id) => {
@@ -866,7 +1038,7 @@
           const btn = el('button', 'btn btn-outline-secondary btn-xs agent-quote-trigger py-0 px-2', '💬 Quote stream', ownerDoc);
           btn.type = 'button';
           btn.id = 'agentQuoteStreamBtn';
-          btn.title = 'Select text in the stream below or click to quote an excerpt in your prompt';
+          btn.title = 'Highlight text in the stream below with your mouse, then click to quote only your selection';
           summary.appendChild(btn);
         }
       }
@@ -880,7 +1052,7 @@
         const qBtn = el('button', 'btn btn-outline-secondary btn-xs agent-quote-trigger py-0 px-2', '💬 Quote prompt', ownerDoc);
         qBtn.type = 'button';
         qBtn.id = 'agentQuotePromptBtn';
-        qBtn.title = 'Select text in the protocol below or click to quote it in your instruction';
+        qBtn.title = 'Highlight text in the protocol below with your mouse, then click to quote only your selection';
         summary.appendChild(qBtn);
         const pre = el('pre', 'mt-1 mb-0 p-2 border rounded bg-white', '', ownerDoc);
         pre.id = 'agentPromptPreviewPre';
@@ -1449,21 +1621,65 @@
       setControlsEnabled(false);
     }
 
+    function flashSelectHintOnQuoteBtn(btn, defaultLabel) {
+      if (!btn) return;
+      if (btn._hintTimer) clearTimeout(btn._hintTimer);
+      btn.textContent = 'Select text first';
+      btn.classList.add('agent-quote-empty-hint');
+      const timer = setTimeout(() => {
+        btn._hintTimer = null;
+        btn.classList.remove('agent-quote-empty-hint');
+        btn.textContent = defaultLabel;
+      }, 1400);
+      if (timer && typeof timer.unref === 'function') timer.unref();
+      btn._hintTimer = timer;
+    }
+
+    function syncQuoteSelectionButtons() {
+      const ownerDoc = getDoc();
+      const streamBtn = q('agentQuoteStreamBtn');
+      const promptBtn = q('agentQuotePromptBtn');
+      const hasStreamSel = Boolean(extractSelectionInside(q('agentLiveStreamPre'), ownerDoc));
+      const hasPromptSel = Boolean(extractSelectionInside(q('agentPromptPreviewPre'), ownerDoc));
+      if (streamBtn) {
+        streamBtn.classList.toggle('agent-quote-ready', hasStreamSel);
+        streamBtn.classList.toggle('btn-primary', hasStreamSel);
+        streamBtn.classList.toggle('btn-outline-secondary', !hasStreamSel);
+      }
+      if (promptBtn) {
+        promptBtn.classList.toggle('agent-quote-ready', hasPromptSel);
+        promptBtn.classList.toggle('btn-primary', hasPromptSel);
+        promptBtn.classList.toggle('btn-outline-secondary', !hasPromptSel);
+      }
+    }
+
+    function clearDomSelection(ownerDoc) {
+      const win = (ownerDoc && ownerDoc.defaultView) || root;
+      const sel = win && typeof win.getSelection === 'function' ? win.getSelection() : null;
+      if (sel && typeof sel.removeAllRanges === 'function') {
+        try { sel.removeAllRanges(); } catch (_) {}
+      }
+    }
+
     function handleQuoteStreamClick(e) {
       if (e) {
         if (typeof e.preventDefault === 'function') e.preventDefault();
         if (typeof e.stopPropagation === 'function') e.stopPropagation();
       }
       const pre = q('agentLiveStreamPre');
+      const btn = q('agentQuoteStreamBtn');
       const ownerDoc = getDoc();
-      let excerpt = extractSelectionInside(pre, ownerDoc);
+      const excerpt = extractSelectionInside(pre, ownerDoc) || capturedStreamSelection;
+      capturedStreamSelection = '';
       if (!excerpt) {
-        const raw = String((pre && pre.textContent) || streamBuffer || '').replace(/^…/, '').trim();
-        excerpt = raw.slice(-240).trim();
+        flashSelectHintOnQuoteBtn(btn, '💬 Quote stream');
+        return;
       }
-      if (excerpt) {
-        addQuote({ kind: 'stream', text: excerpt.slice(0, MAX_QUOTE_TEXT_LEN) });
-      }
+      addQuote({ kind: 'stream', text: excerpt.slice(0, MAX_QUOTE_TEXT_LEN) });
+      clearDomSelection(ownerDoc);
+      syncQuoteSelectionButtons();
+      const input = q('agentSteerInput');
+      if (input && !input.disabled && typeof input.focus === 'function') input.focus();
     }
 
     function handleQuotePromptClick(e) {
@@ -1472,16 +1688,19 @@
         if (typeof e.stopPropagation === 'function') e.stopPropagation();
       }
       const pre = q('agentPromptPreviewPre');
+      const btn = q('agentQuotePromptBtn');
       const ownerDoc = getDoc();
-      let excerpt = extractSelectionInside(pre, ownerDoc);
+      const excerpt = extractSelectionInside(pre, ownerDoc) || capturedPromptSelection;
+      capturedPromptSelection = '';
       if (!excerpt) {
-        const session = getActiveViewedSession();
-        const raw = String((pre && pre.textContent) || session?.protocolText || '').trim();
-        excerpt = raw.slice(0, 240).trim();
+        flashSelectHintOnQuoteBtn(btn, '💬 Quote prompt');
+        return;
       }
-      if (excerpt) {
-        addQuote({ kind: 'prompt', text: excerpt.slice(0, MAX_QUOTE_TEXT_LEN) });
-      }
+      addQuote({ kind: 'prompt', text: excerpt.slice(0, MAX_QUOTE_TEXT_LEN) });
+      clearDomSelection(ownerDoc);
+      syncQuoteSelectionButtons();
+      const input = q('agentSteerInput');
+      if (input && !input.disabled && typeof input.focus === 'function') input.focus();
     }
 
     function submitPostConvertRefine(input, queueBtn) {
@@ -1654,12 +1873,47 @@
         });
       }
       if (quoteStreamBtn) {
-        quoteStreamBtn.addEventListener('mousedown', (e) => { if (e && typeof e.preventDefault === 'function') e.preventDefault(); });
+        quoteStreamBtn.addEventListener('mousedown', (e) => {
+          if (e) {
+            if (typeof e.preventDefault === 'function') e.preventDefault();
+            if (typeof e.stopPropagation === 'function') e.stopPropagation();
+          }
+          capturedStreamSelection = extractSelectionInside(q('agentLiveStreamPre'), getDoc());
+        });
         quoteStreamBtn.addEventListener('click', handleQuoteStreamClick);
       }
       if (quotePromptBtn) {
-        quotePromptBtn.addEventListener('mousedown', (e) => { if (e && typeof e.preventDefault === 'function') e.preventDefault(); });
+        quotePromptBtn.addEventListener('mousedown', (e) => {
+          if (e) {
+            if (typeof e.preventDefault === 'function') e.preventDefault();
+            if (typeof e.stopPropagation === 'function') e.stopPropagation();
+          }
+          capturedPromptSelection = extractSelectionInside(q('agentPromptPreviewPre'), getDoc());
+        });
         quotePromptBtn.addEventListener('click', handleQuotePromptClick);
+      }
+      const ownerDoc = getDoc();
+      if (ownerDoc && typeof ownerDoc.addEventListener === 'function') {
+        ownerDoc.addEventListener('selectionchange', syncQuoteSelectionButtons);
+      }
+      [q('agentLiveStreamPre'), q('agentPromptPreviewPre')].forEach((preEl) => {
+        if (!preEl || typeof preEl.addEventListener !== 'function') return;
+        preEl.addEventListener('mouseup', syncQuoteSelectionButtons);
+        preEl.addEventListener('keyup', syncQuoteSelectionButtons);
+      });
+      const fullscreenBtn = q('statusModalFullscreenBtn');
+      if (fullscreenBtn && fullscreenBtn.dataset.fsBound !== '1') {
+        fullscreenBtn.dataset.fsBound = '1';
+        fullscreenBtn.addEventListener('click', () => {
+          const dialog = q('statusModalDialog') || (ownerDoc && ownerDoc.querySelector('#statusModal .modal-dialog'));
+          if (!dialog) return;
+          const isFs = dialog.classList.contains('modal-fullscreen');
+          dialog.classList.toggle('modal-fullscreen', !isFs);
+          dialog.classList.toggle('modal-xl', isFs);
+          dialog.classList.toggle('modal-fullscreen-lg-down', isFs);
+          fullscreenBtn.setAttribute('aria-pressed', isFs ? 'false' : 'true');
+          fullscreenBtn.textContent = isFs ? '⤢ Fullscreen' : '⤡ Compact';
+        });
       }
       if (clearLearnedBtn) {
         clearLearnedBtn.addEventListener('click', (e) => {

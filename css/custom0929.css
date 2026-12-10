@@ -3167,6 +3167,9 @@ hr {
   max-width: 100%;
   overflow-wrap: anywhere;
   word-break: break-word;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 
 .btn-xs {
@@ -3180,6 +3183,167 @@ hr {
   font-weight: 600;
   white-space: nowrap;
   flex-shrink: 0;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.agent-quote-trigger.agent-quote-empty-hint {
+  border-color: #f59e0b;
+  color: #b45309;
+  background-color: #fffbeb;
+}
+
+/* Full-screen #statusModal layout & wide horizontally-scrollable resizable ISA tables */
+#statusModal .modal-header .btn-close {
+  margin-left: 0;
+}
+
+#statusModal .modal-dialog.modal-fullscreen .modal-content {
+  border-radius: 0;
+}
+
+#statusModal .modal-dialog.modal-fullscreen .modal-body {
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+#agentActivityPanel .sheet-tab.active {
+  background: #0e7490;
+  border-color: #0e7490;
+  color: #ffffff;
+}
+
+#agentActivityPanel .excel-preview {
+  max-width: 100%;
+  overflow: visible;
+  height: auto;
+}
+
+#agentActivityPanel .excel-sheet-container {
+  width: 100%;
+  max-width: 100%;
+  max-height: min(56vh, 520px);
+  overflow-x: scroll !important;
+  overflow-y: auto !important;
+  border: 1px solid #dee2e6;
+  border-radius: 0.35rem;
+  background: #ffffff;
+}
+
+#statusModal .modal-dialog:not(.modal-fullscreen) #agentActivityPanel .excel-sheet-container {
+  max-height: 340px;
+}
+
+#agentActivityPanel .excel-sheet-container::-webkit-scrollbar {
+  -webkit-appearance: none;
+  width: 12px;
+  height: 12px;
+}
+
+#agentActivityPanel .excel-sheet-container::-webkit-scrollbar-track {
+  background: #e2e8f0;
+  border-radius: 0.25rem;
+}
+
+#agentActivityPanel .excel-sheet-container::-webkit-scrollbar-thumb {
+  background: #64748b;
+  border-radius: 999px;
+  border: 2px solid #e2e8f0;
+}
+
+#agentActivityPanel .excel-sheet-container::-webkit-scrollbar-thumb:hover {
+  background: #334155;
+}
+
+#agentActivityPanel .excel-sheet {
+  width: max-content;
+  min-width: 100%;
+}
+
+#agentActivityPanel .excel-preview table.agent-resizable-table {
+  table-layout: fixed !important;
+  min-width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  margin-bottom: 0;
+}
+
+#agentActivityPanel .excel-preview table.agent-resizable-table th,
+#agentActivityPanel .excel-preview table.agent-resizable-table td {
+  min-width: 0;
+  border: 0;
+  border-right: 1px solid #e2e8f0;
+  border-bottom: 1px solid #e2e8f0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+#agentActivityPanel .excel-preview table.agent-resizable-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: #f1f5f9;
+  border-bottom: 2px solid #cbd5e1;
+  padding-right: 14px;
+}
+
+#agentActivityPanel .excel-preview table.agent-resizable-table th.agent-col-num-header,
+#agentActivityPanel .excel-preview table.agent-resizable-table td.row-header {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  background: #f8fafc;
+  text-align: center;
+  padding: 4px 6px;
+}
+
+#agentActivityPanel .excel-preview table.agent-resizable-table thead th.agent-col-num-header {
+  z-index: 15;
+  background: #e2e8f0;
+}
+
+.agent-th-label {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-col-resizer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 9px;
+  height: 100%;
+  cursor: col-resize;
+  user-select: none;
+  touch-action: none;
+  z-index: 12;
+}
+
+.agent-col-resizer::after {
+  content: "";
+  position: absolute;
+  top: 18%;
+  bottom: 18%;
+  right: 3px;
+  width: 2px;
+  border-radius: 1px;
+  background: transparent;
+  transition: background-color 0.12s ease;
+}
+
+.agent-resizable-th:hover .agent-col-resizer::after,
+.agent-col-resizer:hover::after,
+.agent-col-resizer.active::after {
+  background: #0284c7;
+}
+
+body.agent-col-resizing,
+body.agent-col-resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
 }
 
 /* Multi-entry conversion switcher */

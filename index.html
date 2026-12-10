@@ -24,7 +24,7 @@ video {
   <link href="./css/MEMfsGUI0929.css?v=20261210a" rel="stylesheet" />
   <link href="./css/elabGUI1305.css?v=20261210a" rel="stylesheet" />
   <link href="./css/redesign-20261207.css?v=20261209r" rel="stylesheet" />
-  <link href="./css/custom0929.css?v=20261210e" rel="stylesheet" />
+  <link href="./css/custom0929.css?v=20261210f" rel="stylesheet" />
 
   <!-- Diff2html for version comparison -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/diff2html/bundles/css/diff2html.min.css" />
@@ -2004,7 +2004,7 @@ video {
 
     <!-- Modal -->
     <div class="modal fade" id="statusModal" tabindex="-1" aria-labelledby="statusModalLabel" aria-hidden="true" data-bs-backdrop="static" data-bs-keyboard="false">
-      <div class="modal-dialog modal-xl modal-fullscreen-lg-down">
+      <div class="modal-dialog modal-fullscreen" id="statusModalDialog">
         <div class="modal-content">
           <div class="modal-header">
             <div class="d-flex flex-wrap align-items-center gap-2 min-w-0">
@@ -2012,6 +2012,11 @@ video {
               <span class="badge d-none" id="statusModalHeaderBadge"></span>
             </div>
             <div class="d-flex align-items-center gap-2 ms-auto me-2 flex-shrink-0">
+              <button type="button" class="btn btn-outline-secondary btn-sm d-none d-lg-inline-flex align-items-center" id="statusModalFullscreenBtn"
+                aria-pressed="true"
+                title="Toggle between full-screen and compact dialog width">
+                ⤡ Compact
+              </button>
               <button type="button" class="btn btn-warning btn-sm d-none" id="statusModalRetryBtn"
                 onclick="window.retryFailedLlmConversions && window.retryFailedLlmConversions()"
                 title="Retry AI/LLM conversion for the failed entry(ies) (bypasses unchanged skip and preview cache)">
@@ -2126,7 +2131,7 @@ video {
                           <summary class="small text-muted d-flex flex-wrap align-items-center justify-content-between gap-2" style="cursor: pointer;">
                             <span>Live model thinking / token stream</span>
                             <button type="button" class="btn btn-outline-secondary btn-xs agent-quote-trigger py-0 px-2" id="agentQuoteStreamBtn"
-                              title="Select text in the stream below or click to quote an excerpt in your prompt">
+                              title="Highlight text in the stream below with your mouse, then click to quote only your selection">
                               💬 Quote stream
                             </button>
                           </summary>
@@ -2136,7 +2141,7 @@ video {
                           <summary class="small text-muted d-flex flex-wrap align-items-center justify-content-between gap-2" style="cursor: pointer;">
                             <span>Source protocol / prompt excerpt</span>
                             <button type="button" class="btn btn-outline-secondary btn-xs agent-quote-trigger py-0 px-2" id="agentQuotePromptBtn"
-                              title="Select text in the protocol below or click to quote it in your instruction">
+                              title="Highlight text in the protocol below with your mouse, then click to quote only your selection">
                               💬 Quote prompt
                             </button>
                           </summary>
@@ -2535,70 +2540,70 @@ video {
   </script>
 
   <!-- Unified Zustand vanilla store (offline-safe, zero CDN race) -->
-  <script src="./js/vendor/zustand-vanilla.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/conversion-settings-store.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/vendor/zustand-vanilla.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/conversion-settings-store.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
   <!-- Cloud LLM consent facade backed by window.Elab2ArcStore -->
-  <script src="./js/modules/llm-consent-store.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/llm-consent-store.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
   <!-- Multi-entry agent session store & persistent learned user feedback memory -->
-  <script src="./js/modules/agent-session-store.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/agent-session-store.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
 
   <!-- Application code (order matters - load after DOM and libraries) -->
-  <script src="./js/MEMfsGUI1006.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/MEMfsGUI1006.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
 
   <!-- Diff libraries for canonical JSON metadata & ISA table comparison -->
   <script src="./js/vendor/daff.min.js?v=1.4.2"></script>
   <script src="./js/vendor/microdiff.js?v=1.6.0"></script>
 
   <!-- Load modular components before core -->
-  <script src="./js/modules/conversion-metadata.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/sync-state-20261130.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/conversion-metadata.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/sync-state-20261130.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
   <!-- Pushes to the DataHUB without ever forcing: a rejected push is merged and retried -->
-  <script src="./js/modules/git-safe-push-20261130.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/isa-generation-20260422-1145.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/isa-enrichment-20260504.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/llm-service20260504.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/extra-fields-handler.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/git-lfs-service.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/arc-skeleton-service.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/readme-generator20260504.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/git-safe-push-20261130.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/isa-generation-20260422-1145.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/isa-enrichment-20260504.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/llm-service20260504.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/extra-fields-handler.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/git-lfs-service.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/arc-skeleton-service.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/readme-generator20260504.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
 
   <!-- Multi-ELN & alternative input plugins (Kadi4Mat API, .eln RO-Crate, vault/file upload) -->
-  <script src="./js/modules/eln-adapter-20261201.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/arc-agent-20261202.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/agent-ui.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/dataplan-dmp-bridge.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/fair-evaluator.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/edge-ocr-20261202.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/alt-input-parsers-20260730.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/alt-input-convert-20260730.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/eln-adapter-20261201.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/arc-agent-20261202.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/agent-ui.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/dataplan-dmp-bridge.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/fair-evaluator.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/edge-ocr-20261202.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/alt-input-parsers-20260730.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/alt-input-convert-20260730.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
 
   <!-- Selection store, eLabFTW client, app state & table rendering modules -->
-  <script src="./js/modules/selection-store.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/elabftw-client.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/app-state.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/ui-tables.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/llm-graph-visualizer.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/side-by-side-workbench.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/ui-redesign-controller.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/selection-store.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/elabftw-client.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/app-state.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/ui-tables.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/llm-graph-visualizer.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/side-by-side-workbench.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/ui-redesign-controller.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
 
   <!-- Main application core -->
-  <script src="./js/modules/arc-workspace-manager.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/git-datahub-service.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/git-commit-push-service.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/arc-sync-runner.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/conversion-batch-runner.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/arc-fs-export-service.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/entry-extraction-runner.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/http-proxy-service.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/prompt-editor-service.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/dmp-fair-ui.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/readme-ui-controller.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/metadata-history-ui.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/llm-settings-ui.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/experiment-preview-ui.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/datahub-projects-ui.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/conversion-pipeline.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/elab2arc-core20260504.js?v=20261210e" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/arc-workspace-manager.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/git-datahub-service.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/git-commit-push-service.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/arc-sync-runner.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/conversion-batch-runner.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/arc-fs-export-service.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/entry-extraction-runner.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/http-proxy-service.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/prompt-editor-service.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/dmp-fair-ui.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/readme-ui-controller.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/metadata-history-ui.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/llm-settings-ui.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/experiment-preview-ui.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/datahub-projects-ui.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/conversion-pipeline.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/elab2arc-core20260504.js?v=20261210f" type="text/javascript" charset="utf-8"></script>
 
   <!-- vis-network for LLM process graph visualization (pinned version + SRI) -->
   <script src="https://unpkg.com/vis-network@10.1.6/standalone/umd/vis-network.min.js" integrity="sha384-EJkqVnPh2r+2Z4iaaRebKjAckBtIWGv8YLDuCjShRmrYXK4iVhY4S/7Bl+zMQPGB" crossorigin="anonymous"></script>
