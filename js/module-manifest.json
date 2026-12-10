@@ -1,5 +1,5 @@
 {
-  "assetVersion": "20261210b",
+  "assetVersion": "20261210c",
   "layers": {
     "store": [
       "js/vendor/zustand-vanilla.js",

@@ -261,33 +261,62 @@
   }
 
   /**
-   * Get context window size for the selected model
+   * Get context window size for the selected model.
+   * Official MiniMax specs (verified via minimax.io / models.dev & live h.dataplan.top):
+   *   - MiniMax-M3.1-Flash / MiniMax-M3: 1,000,000 context, 524,288 max output
+   *   - MiniMax-M4:                      1,000,000 context, 262,144 max output
+   *   - MiniMax-M2.x (M2/M2.1/M2.5/M2.7):  204,800 context, 131,072 max output
    * @param {string} model - Model identifier
    * @returns {number} - Context window size in tokens
    */
   function getModelContextWindow(model) {
-    if (model.includes('Qwen3-235B-A22B')) {
+    const m = String(model || '');
+    if (/minimax[-_/ ]?m(?:3(?:\.1)?|4)\b/i.test(m)) {
+      return 1000000; // 1M tokens (official MiniMax M3 / M3.1-Flash / M4 spec)
+    } else if (/minimax[-_/ ]?m2/i.test(m)) {
+      return 204800; // 204.8K tokens (MiniMax M2 / M2.1 / M2.5 / M2.7)
+    } else if (m.includes('Qwen3-235B-A22B')) {
       return 131072; // 131K tokens
-    } else if (model.includes('gpt-oss-120b')) {
+    } else if (m.includes('gpt-oss-120b')) {
       return 32768; // 32K tokens
-    } else if (model.includes('gpt-oss-20b')) {
+    } else if (m.includes('gpt-oss-20b')) {
       return 131072; // 131K tokens
-    } else if (model.includes('DeepSeek-V4')) {
+    } else if (m.includes('DeepSeek-V4')) {
       return 131072; // 131K tokens
-    } else if (/glm-5|kimi/i.test(model)) {
+    } else if (/glm-5|kimi/i.test(m)) {
       return 131072; // 131K tokens
     }
     return 131072; // Default fallback
   }
 
   /**
-   * Default max_tokens budget: half of the model's context window so large
-   * multi-run protocols and reasoning tokens are never cut off by an artificial cap.
+   * Get model-specific maximum completion/output token cap when smaller than half context.
    * @param {string} model - Model identifier
-   * @returns {number} - Default max_tokens (floor(contextWindow / 2))
+   * @returns {number | null} - Official max output tokens, or null if half-context applies directly
+   */
+  function getModelMaxOutputTokens(model) {
+    const m = String(model || '');
+    if (/minimax[-_/ ]?m3(?:\.1)?\b/i.test(m)) {
+      return 524288; // 512K max output (official MiniMax-M3.1-Flash / M3)
+    } else if (/minimax[-_/ ]?m4\b/i.test(m)) {
+      return 262144; // 256K max output (official minimax.io MiniMax-M4 spec)
+    } else if (/minimax[-_/ ]?m2/i.test(m)) {
+      return 131072; // 128K max output (official MiniMax M2.x)
+    }
+    return null;
+  }
+
+  /**
+   * Default max_tokens budget: half of the model's context window (clamped to the
+   * model's official max output limit when lower) so large multi-run protocols and
+   * reasoning tokens are never cut off by an artificial cap.
+   * @param {string} model - Model identifier
+   * @returns {number} - Default max_tokens
    */
   function getDefaultMaxTokens(model) {
-    return Math.floor(getModelContextWindow(model || '') / 2);
+    const halfContext = Math.floor(getModelContextWindow(model || '') / 2);
+    const maxOutput = getModelMaxOutputTokens(model || '');
+    return maxOutput ? Math.min(halfContext, maxOutput) : halfContext;
   }
 
   /**
@@ -2535,7 +2564,9 @@ Return ONLY valid JSON, no additional text.`;
    * for reasoning vs. output (scaled from max_tokens) and checks for runaway repetition loops.
    */
   function createStreamLoopGuard(opts = {}) {
-    const scaledFromTokens = Number(opts.maxTokens) > 0 ? Math.floor(Number(opts.maxTokens) * 5) : 0;
+    const scaledFromTokens = Number(opts.maxTokens) > 0
+      ? Math.min(1000000, Math.floor(Number(opts.maxTokens) * 5))
+      : 0;
     const maxOutputChars = opts.maxTotalChars
       ? Math.max(20000, Number(opts.maxTotalChars))
       : Math.max(MAX_STREAM_TOTAL_CHARS, scaledFromTokens);
@@ -3452,6 +3483,7 @@ Return ONLY valid JSON, no additional text.`;
     getAgenticSamplingParams: getAgenticSamplingParams,
     applyModelThinkingParams: applyModelThinkingParams,
     getModelContextWindow: getModelContextWindow,
+    getModelMaxOutputTokens: getModelMaxOutputTokens,
     getDefaultMaxTokens: getDefaultMaxTokens,
     estimateTokens: estimateTokens,
     chunkProtocolText: chunkProtocolText,

@@ -373,25 +373,31 @@ test('runExtractionAgent preserves best draft on repeated malformed tool args an
   assert.equal(res2.report.partialReason, 'empty_submit_preserved_cached_draft');
 });
 
-test('Plan A: MiniMax-M3.1-Flash and MiniMax-M4 apply reasoning_split, reasoning_effort=low, temperature=1.0, top_p=0.95 and use half-context max_tokens (65536)', () => {
+test('Plan A: MiniMax-M3.1-Flash and MiniMax-M4 apply reasoning_split, reasoning_effort=low, temperature=1.0, top_p=0.95 and use verified 1M-context max_tokens (500000 / 262144)', () => {
   const w = createLlmWindow(null, 'custom', false);
-  assert.equal(w.Elab2ArcLLM.getDefaultMaxTokens('MiniMax-M3.1-Flash'), 65536);
-  assert.equal(w.Elab2ArcLLM.getDefaultMaxTokens('MiniMax-M3.1'), 65536);
-  const bodyFlash = { model: 'MiniMax-M3.1-Flash', max_tokens: 65536 };
+  assert.equal(w.Elab2ArcLLM.getModelContextWindow('MiniMax-M3.1-Flash'), 1000000);
+  assert.equal(w.Elab2ArcLLM.getModelMaxOutputTokens('MiniMax-M3.1-Flash'), 524288);
+  assert.equal(w.Elab2ArcLLM.getDefaultMaxTokens('MiniMax-M3.1-Flash'), 500000);
+  assert.equal(w.Elab2ArcLLM.getDefaultMaxTokens('MiniMax-M3.1'), 500000);
+  assert.equal(w.Elab2ArcLLM.getModelContextWindow('MiniMax-M4'), 1000000);
+  assert.equal(w.Elab2ArcLLM.getDefaultMaxTokens('MiniMax-M4'), 262144);
+  assert.equal(w.Elab2ArcLLM.getModelContextWindow('MiniMax-M2.7'), 204800);
+  assert.equal(w.Elab2ArcLLM.getDefaultMaxTokens('MiniMax-M2.7'), 102400);
+  const bodyFlash = { model: 'MiniMax-M3.1-Flash', max_tokens: 500000 };
   w.Elab2ArcLLM.applyModelThinkingParams(bodyFlash, 'MiniMax-M3.1-Flash', 'dataplan', 'hybrid_fast');
   assert.equal(bodyFlash.reasoning_split, true);
   assert.equal(bodyFlash.reasoning_effort, 'low');
   assert.equal(bodyFlash.temperature, 1.0);
   assert.equal(bodyFlash.top_p, 0.95);
-  assert.equal(bodyFlash.max_tokens, 65536);
+  assert.equal(bodyFlash.max_tokens, 500000);
 
-  const bodyM4 = { model: 'MiniMax-M4', max_tokens: 65536 };
+  const bodyM4 = { model: 'MiniMax-M4', max_tokens: 262144 };
   w.Elab2ArcLLM.applyModelThinkingParams(bodyM4, 'MiniMax-M4', 'dataplan', 'agentic');
   assert.equal(bodyM4.reasoning_split, true);
   assert.equal(bodyM4.reasoning_effort, 'low', 'MiniMax-M4 bounds reasoning_effort to avoid 120s gateway timeouts');
   assert.equal(bodyM4.temperature, 1.0);
   assert.equal(bodyM4.top_p, 0.95);
-  assert.equal(bodyM4.max_tokens, 65536);
+  assert.equal(bodyM4.max_tokens, 262144);
 });
 
 test('Opus H3 & M5: generic 400 error does not disable MiniMax Flash reasoning_effort; hybrid_fast accepts explicit removeProtocols repair', async () => {

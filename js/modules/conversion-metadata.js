@@ -555,7 +555,11 @@
         report += `- **Reasoning Effort**: ${metadata.llm.apiParams.reasoning_effort}\n`;
       }
       const ctxWin = metadata.llm.apiParams?.context_window;
-      report += `- **Max Tokens**: ${metadata.llm.apiParams?.max_tokens}${ctxWin ? ` (half of ${ctxWin} context)` : ''}\n`;
+      const maxTok = metadata.llm.apiParams?.max_tokens;
+      const ctxLabel = ctxWin
+        ? (maxTok === Math.floor(ctxWin / 2) ? ` (half of ${ctxWin} context)` : ` (of ${ctxWin} context)`)
+        : '';
+      report += `- **Max Tokens**: ${maxTok}${ctxLabel}\n`;
       report += `- **Chunking**: ${metadata.llm.chunking?.required ? 'Yes' : 'No'}\n`;
       if (metadata.llm.chunking?.required) {
         report += `- **Chunk Count**: ${metadata.llm.chunking.chunkCount}\n`;

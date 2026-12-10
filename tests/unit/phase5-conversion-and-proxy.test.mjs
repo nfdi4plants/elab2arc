@@ -508,7 +508,7 @@ describe('Conversion Metadata Accuracy & Half-Context Telemetry', () => {
     return win;
   }
 
-  it('captures exact MiniMax-M3.1-Flash apiParams (temperature=1.0, half-context 65536, top_p=0.95, reasoning_effort=low), lastUsedModel, and usage', async () => {
+  it('captures exact MiniMax-M3.1-Flash apiParams (temperature=1.0, half of 1M context = 500000, top_p=0.95, reasoning_effort=low), lastUsedModel, and usage', async () => {
     let sentBody = null;
     const fakeFetch = async (_url, init) => {
       sentBody = JSON.parse(init.body);
@@ -531,7 +531,7 @@ describe('Conversion Metadata Accuracy & Half-Context Telemetry', () => {
     });
 
     assert.equal(sentBody.temperature, 1.0);
-    assert.equal(sentBody.max_tokens, 65536);
+    assert.equal(sentBody.max_tokens, 500000);
     assert.equal(sentBody.top_p, 0.95);
     assert.equal(sentBody.reasoning_effort, 'low');
     assert.equal(sentBody.reasoning_split, true);
@@ -543,8 +543,8 @@ describe('Conversion Metadata Accuracy & Half-Context Telemetry', () => {
     assert.equal(tel.mode, 'hybrid_fast');
     assert.equal(tel.modelUsed, 'MiniMax-M3.1-Flash');
     assert.equal(tel.apiParams.temperature, 1.0);
-    assert.equal(tel.apiParams.max_tokens, 65536);
-    assert.equal(tel.apiParams.context_window, 131072);
+    assert.equal(tel.apiParams.max_tokens, 500000);
+    assert.equal(tel.apiParams.context_window, 1000000);
     assert.equal(tel.apiParams.top_p, 0.95);
     assert.equal(tel.apiParams.reasoning_effort, 'low');
     assert.equal(tel.apiParams.reasoning_split, true);
