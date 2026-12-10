@@ -1599,7 +1599,38 @@ ${filesDesc}
     return { normalizedDraft, conversionMetadata, syncRecord, diffHtml, specificFileUrl };
   }
 
-  async function refineConvertedEntry({ entryKey, instruction, quotes = [], formattedInstruction = '' } = {}) {
+  function extractDraftWarningSummary(draft, markdown, fallbackList) {
+    const validator = root.Elab2ArcAgent?.validateLlmDataDraft;
+    if (draft && typeof validator === 'function') {
+      try {
+        const res = validator(draft, markdown || '');
+        const list = Array.isArray(res?.warnings) ? res.warnings : [];
+        const codes = list.map((w) => String(w?.code || w?.message || w || '').trim()).filter(Boolean);
+        return { count: list.length, codes };
+      } catch (_) {}
+    }
+    if (Array.isArray(fallbackList)) {
+      const codes = fallbackList.map((w) => String(typeof w === 'string' ? w : (w?.code || w?.message || '')).trim()).filter(Boolean);
+      return { count: fallbackList.length, codes };
+    }
+    return { count: null, codes: [] };
+  }
+
+  function computeRefinementWarningDelta({ existingDraft, nextDraft, markdown, prevMetadata, extractionRes }) {
+    const before = extractDraftWarningSummary(existingDraft, markdown, prevMetadata?.results?.warnings);
+    const afterFallback = extractionRes?.agentReport?.validation?.warnings || extractionRes?.agentTrace?.warnings;
+    const after = extractDraftWarningSummary(nextDraft, markdown, afterFallback);
+    const afterSet = new Set(after.codes);
+    const resolvedCodes = before.codes.filter((c) => !afterSet.has(c));
+    return {
+      warningsBefore: before.count,
+      warningsAfter: after.count,
+      resolvedCodes,
+      remainingCodes: after.codes
+    };
+  }
+
+  async function refineConvertedEntry({ entryKey, instruction, quotes = [], formattedInstruction = '', historyId = null } = {}) {
     if (root._conversionRunning) {
       deps.showWarningToast?.('Please wait until the active conversion finishes before refining.');
       return { ok: false, reason: 'busy' };
@@ -1707,6 +1738,14 @@ ${filesDesc}
         ctx, llmData: extractionRes.llmData, extractionRes, markdown, instruction, quotes, session, conversionStartTime, llmConfig
       });
 
+      const warningDelta = computeRefinementWarningDelta({
+        existingDraft,
+        nextDraft: persisted.normalizedDraft,
+        markdown,
+        prevMetadata: session.metadata,
+        extractionRes
+      });
+
       sessionStore?.upsertSession?.(entryKey, {
         status: 'refined',
         draft: persisted.normalizedDraft,
@@ -1715,6 +1754,20 @@ ${filesDesc}
         fileUrl: persisted.specificFileUrl || session.fileUrl || '',
         updatedAt: Date.now()
       });
+
+      if (typeof warningDelta.warningsBefore === 'number' || typeof warningDelta.warningsAfter === 'number') {
+        agentUiCtrl?.recordWarningFeedback?.({
+          sessionKey: entryKey,
+          historyId,
+          instruction,
+          warningsBefore: warningDelta.warningsBefore,
+          warningsAfter: warningDelta.warningsAfter,
+          resolvedCodes: warningDelta.resolvedCodes,
+          remainingCodes: warningDelta.remainingCodes
+        });
+      } else if (historyId) {
+        sessionStore?.updatePromptHistoryImpact?.(historyId, warningDelta);
+      }
 
       if (persisted.diffHtml || persisted.specificFileUrl) {
         agentUiCtrl?.recordEntryChanges?.({
@@ -1729,19 +1782,23 @@ ${filesDesc}
       agentUiCtrl?.renderEntrySwitcher?.();
       agentUiCtrl?.enterPostConversionMode?.(entryKey);
       setStatusModalHeaderBadge('✓ Refined', 'success');
+      const warnSuffix = (typeof warningDelta.warningsBefore === 'number' && typeof warningDelta.warningsAfter === 'number')
+        ? ` (warnings: ${warningDelta.warningsBefore} → ${warningDelta.warningsAfter})`
+        : '';
       updateUnifiedProgress({
-        text: `✓ Refined and updated ARC for <b>${escapeHtml(ctx.title)}</b>`,
+        text: `✓ Refined and updated ARC for <b>${escapeHtml(ctx.title)}</b>${escapeHtml(warnSuffix)}`,
         pct: 100,
         links: persisted.specificFileUrl ? [{ label: '🔗 View ARC', url: persisted.specificFileUrl }] : null
       });
-      deps.showSuccessToast?.(`✓ Refined "${ctx.title}" and updated ARC.`);
+      deps.showSuccessToast?.(`✓ Refined "${ctx.title}" and updated ARC.${warnSuffix}`);
       return {
         ok: true,
         entryKey,
         draft: persisted.normalizedDraft,
         metadata: persisted.conversionMetadata,
         diffHtml: persisted.diffHtml,
-        fileUrl: persisted.specificFileUrl
+        fileUrl: persisted.specificFileUrl,
+        warningDelta
       };
     } catch (err) {
       const msg = err?.message || String(err);

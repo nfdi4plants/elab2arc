@@ -32,7 +32,9 @@
   const MAX_QUOTES = 8;
   const MAX_QUOTE_CHARS = 280;
   const MAX_MEMFS_LOAD = 15;
+  const MAX_PROMPT_HISTORY = 25;
   const FEEDBACK_STORAGE_KEY = 'elab2arc_user_feedback_memory_v1';
+  const PROMPT_HISTORY_STORAGE_KEY = 'elab2arc_recent_prompt_history_v1';
   const PROJECT_MEMORY_REL_PATH = 'elab2arc-metadata/project-memory.json';
 
   // ---------------------------------------------------------------------------
@@ -725,6 +727,8 @@
           entryTitle: entryTitle || prev.entryTitle || '',
           sourceType: sourceType || prev.sourceType || 'elabftw',
           phase: phase || prev.phase || 'steer',
+          warningNote: opts.warningNote !== undefined ? String(opts.warningNote || '').slice(0, 140) : (prev.warningNote || ''),
+          warningDelta: typeof opts.warningDelta === 'number' ? opts.warningDelta : (prev.warningDelta ?? null),
           count: (Number(prev.count) || 1) + 1,
           updatedAt: now
         };
@@ -738,6 +742,8 @@
           entryTitle,
           sourceType,
           phase,
+          warningNote: opts.warningNote ? String(opts.warningNote).slice(0, 140) : '',
+          warningDelta: typeof opts.warningDelta === 'number' ? opts.warningDelta : null,
           count: Number(opts.count) || 1,
           createdAt: Number(opts.createdAt) || now,
           updatedAt: now
@@ -799,6 +805,51 @@
         return res ? { ...res.saved } : null;
       }
       return null;
+    }
+
+    function updateLearnedInstruction(id, patch = {}) {
+      const targetId = String(id || '').trim();
+      if (!targetId) return null;
+      const now = Date.now();
+      const projIdx = projectRules.findIndex((r) => r.id === targetId);
+      const personalList = readPersistedRules();
+      const persIdx = personalList.findIndex((r) => r.id === targetId);
+      const current = projIdx >= 0 ? projectRules[projIdx] : (persIdx >= 0 ? personalList[persIdx] : null);
+      if (!current) return null;
+
+      const currentScope = projIdx >= 0 ? 'project' : 'personal';
+      const nextScope = patch.scope !== undefined ? normalizeLearnedScope(patch.scope) : currentScope;
+      const rawText = patch.instruction !== undefined ? patch.instruction : current.instruction;
+      const scrubbed = scrubSensitiveText(rawText, patch.extraSecrets, storage).replace(/\s+/g, ' ').trim().slice(0, 500);
+      if (!scrubbed || scrubbed === '***') return null;
+
+      const updated = {
+        ...current,
+        instruction: scrubbed,
+        normKey: scrubbed.toLowerCase(),
+        scope: nextScope,
+        ...(patch.warningNote !== undefined ? { warningNote: String(patch.warningNote || '').slice(0, 140) } : {}),
+        ...(typeof patch.warningDelta === 'number' ? { warningDelta: patch.warningDelta } : {}),
+        updatedAt: now
+      };
+
+      if (currentScope === 'project') projectRules.splice(projIdx, 1);
+      else personalList.splice(persIdx, 1);
+
+      if (nextScope === 'project') {
+        const deduped = projectRules.filter((r) => r.normKey !== updated.normKey);
+        deduped.unshift(updated);
+        if (deduped.length > MAX_LEARNED_RULES) deduped.length = MAX_LEARNED_RULES;
+        projectRules = deduped;
+        if (currentScope === 'personal') writePersistedRules(personalList);
+      } else {
+        const deduped = personalList.filter((r) => r.normKey !== updated.normKey);
+        deduped.unshift(updated);
+        if (deduped.length > MAX_LEARNED_RULES) deduped.length = MAX_LEARNED_RULES;
+        writePersistedRules(deduped);
+      }
+      notify({ type: 'learned_memory', action: 'update', id: targetId, scope: nextScope, rule: updated });
+      return { ...updated };
     }
 
     function deleteLearnedInstruction(id) {
@@ -887,6 +938,8 @@
             entryTitle: r.entryTitle || '',
             sourceType: r.sourceType || 'elabftw',
             phase: r.phase || 'refine',
+            warningNote: r.warningNote || '',
+            warningDelta: typeof r.warningDelta === 'number' ? r.warningDelta : null,
             count: Number(r.count) || 1,
             createdAt: r.createdAt || Date.now(),
             updatedAt: r.updatedAt || Date.now()
@@ -941,6 +994,170 @@
       return added > 0 ? out : '';
     }
 
+    // -------------------------------------------------------------------------
+    // Bounded Recent Prompt History (Opt-in source for Learned Memory)
+    // -------------------------------------------------------------------------
+    function readPromptHistory() {
+      try {
+        const raw = storage.getItem(PROMPT_HISTORY_STORAGE_KEY);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        const list = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.items) ? parsed.items : []);
+        return list
+          .filter((item) => item && typeof item === 'object' && typeof item.text === 'string' && item.text.trim())
+          .slice(0, MAX_PROMPT_HISTORY);
+      } catch (_) {
+        return [];
+      }
+    }
+
+    function writePromptHistory(items) {
+      const bounded = Array.isArray(items) ? items.slice(0, MAX_PROMPT_HISTORY) : [];
+      try {
+        if (bounded.length === 0 && typeof storage.removeItem === 'function') {
+          storage.removeItem(PROMPT_HISTORY_STORAGE_KEY);
+        } else {
+          storage.setItem(PROMPT_HISTORY_STORAGE_KEY, JSON.stringify({ version: 1, items: bounded }));
+        }
+      } catch (_) {}
+    }
+
+    function recordPromptHistory(input) {
+      const opts = typeof input === 'string' ? { text: input } : (input || {});
+      const clean = scrubSensitiveText(opts.text || opts.instruction || '', opts.extraSecrets, storage)
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 500);
+      if (!clean || clean === '***') return null;
+
+      const now = Date.now();
+      const normKey = clean.toLowerCase();
+      const items = readPromptHistory();
+      const existingIdx = items.findIndex((it) => String(it.text || '').trim().toLowerCase() === normKey);
+      let entry;
+      if (existingIdx >= 0) {
+        const prev = items.splice(existingIdx, 1)[0];
+        entry = {
+          ...prev,
+          text: clean,
+          quotesSummary: scrubSensitiveText(opts.quotesSummary || prev.quotesSummary || '', opts.extraSecrets, storage).slice(0, MAX_QUOTE_CHARS),
+          entryTitle: scrubSensitiveText(opts.entryTitle || prev.entryTitle || '', opts.extraSecrets, storage).slice(0, 120),
+          sourceType: String(opts.sourceType || prev.sourceType || 'elabftw'),
+          phase: String(opts.phase || prev.phase || 'steer'),
+          ...(typeof opts.warningsBefore === 'number' ? { warningsBefore: opts.warningsBefore } : {}),
+          useCount: (Number(prev.useCount) || 1) + 1,
+          updatedAt: now
+        };
+      } else {
+        entry = {
+          id: nextId('ph'),
+          text: clean,
+          quotesSummary: scrubSensitiveText(opts.quotesSummary || '', opts.extraSecrets, storage).slice(0, MAX_QUOTE_CHARS),
+          entryTitle: scrubSensitiveText(opts.entryTitle || '', opts.extraSecrets, storage).slice(0, 120),
+          sourceType: String(opts.sourceType || 'elabftw'),
+          phase: String(opts.phase || 'steer'),
+          warningsBefore: typeof opts.warningsBefore === 'number' ? opts.warningsBefore : null,
+          warningsAfter: null,
+          warningDelta: null,
+          resolvedCodes: [],
+          savedToMemoryId: null,
+          savedScope: null,
+          useCount: 1,
+          createdAt: now,
+          updatedAt: now
+        };
+      }
+      items.unshift(entry);
+      if (items.length > MAX_PROMPT_HISTORY) items.length = MAX_PROMPT_HISTORY;
+      writePromptHistory(items);
+      notify({ type: 'prompt_history', action: 'record', item: entry });
+      return { ...entry };
+    }
+
+    function getPromptHistory() {
+      return readPromptHistory().map((it) => ({ ...it }));
+    }
+
+    function updatePromptHistoryImpact(id, impact = {}) {
+      const targetId = String(id || '').trim();
+      if (!targetId) return null;
+      const items = readPromptHistory();
+      const idx = items.findIndex((it) => it.id === targetId);
+      if (idx < 0) return null;
+      const wb = typeof impact.warningsBefore === 'number' ? impact.warningsBefore : items[idx].warningsBefore;
+      const wa = typeof impact.warningsAfter === 'number' ? impact.warningsAfter : items[idx].warningsAfter;
+      const delta = typeof impact.warningDelta === 'number'
+        ? impact.warningDelta
+        : (typeof wb === 'number' && typeof wa === 'number' ? wa - wb : (items[idx].warningDelta ?? null));
+      const updated = {
+        ...items[idx],
+        warningsBefore: wb,
+        warningsAfter: wa,
+        warningDelta: delta,
+        resolvedCodes: Array.isArray(impact.resolvedCodes) ? impact.resolvedCodes.slice(0, 8) : (items[idx].resolvedCodes || []),
+        updatedAt: Date.now()
+      };
+      items[idx] = updated;
+      writePromptHistory(items);
+      notify({ type: 'prompt_history', action: 'impact', item: updated });
+      return { ...updated };
+    }
+
+    function promotePromptHistoryToMemory(historyId, opts = {}) {
+      const targetId = String(historyId || '').trim();
+      const items = readPromptHistory();
+      const idx = items.findIndex((it) => it.id === targetId);
+      if (idx < 0) return null;
+      const item = items[idx];
+      const scope = normalizeLearnedScope(opts.scope);
+      const textToSave = opts.editedText !== undefined ? opts.editedText : item.text;
+      let warningNote = String(opts.warningNote || '').trim();
+      const resolvedDelta = typeof opts.warningDelta === 'number'
+        ? opts.warningDelta
+        : (typeof item.warningDelta === 'number'
+          ? item.warningDelta
+          : (typeof item.warningsBefore === 'number' && typeof item.warningsAfter === 'number'
+            ? item.warningsAfter - item.warningsBefore
+            : null));
+      if (!warningNote && typeof item.warningsBefore === 'number' && typeof item.warningsAfter === 'number') {
+        const d = item.warningsAfter - item.warningsBefore;
+        warningNote = d < 0
+          ? `Reduced warnings ${item.warningsBefore}→${item.warningsAfter} (${d})`
+          : (item.warningsAfter === 0 ? '0 warnings' : `Warnings ${item.warningsBefore}→${item.warningsAfter}`);
+      }
+      const saved = recordLearnedInstruction({
+        instruction: textToSave,
+        scope,
+        quotesSummary: item.quotesSummary || '',
+        entryTitle: item.entryTitle || '',
+        sourceType: item.sourceType || 'elabftw',
+        phase: item.phase || 'refine',
+        warningNote,
+        warningDelta: resolvedDelta
+      });
+      if (!saved) return null;
+      items[idx] = { ...item, savedToMemoryId: saved.id, savedScope: scope, updatedAt: Date.now() };
+      writePromptHistory(items);
+      notify({ type: 'prompt_history', action: 'promote', item: items[idx], rule: saved });
+      return saved;
+    }
+
+    function deletePromptHistoryItem(id) {
+      const targetId = String(id || '').trim();
+      if (!targetId) return false;
+      const items = readPromptHistory();
+      const next = items.filter((it) => it.id !== targetId);
+      if (next.length === items.length) return false;
+      writePromptHistory(next);
+      notify({ type: 'prompt_history', action: 'delete', id: targetId });
+      return true;
+    }
+
+    function clearPromptHistory() {
+      writePromptHistory([]);
+      notify({ type: 'prompt_history', action: 'clear' });
+    }
+
     function recordUserMessage(key, msgOpts = {}) {
       const normKey = String(key || '').trim();
       if (!normKey) return null;
@@ -954,8 +1171,21 @@
       const normQuotes = normalizeQuotesList(msgOpts?.quotes);
       const phase = String(msgOpts?.phase || 'steer').trim().toLowerCase() || 'steer';
 
+      let historyItem = null;
+      if (cleanText) {
+        historyItem = recordPromptHistory({
+          text: cleanText,
+          quotesSummary: summarizeQuotes(normQuotes),
+          entryTitle: session.title || session.assayId || normKey,
+          sourceType: session.sourceType || 'elabftw',
+          phase,
+          warningsBefore: typeof msgOpts?.warningsBefore === 'number' ? msgOpts.warningsBefore : undefined
+        });
+      }
+
       const msg = {
         id: nextId('um'),
+        historyId: historyItem ? historyItem.id : null,
         text: cleanText,
         quotes: normQuotes,
         phase,
@@ -969,14 +1199,24 @@
       session._accessSeq = nextSeq();
       enforceSessionBounds();
 
-      if (cleanText) {
-        recordLearnedInstruction({
+      // Opt-in memory: only add to Learned Memory when explicitly requested!
+      if (cleanText && msgOpts && msgOpts.saveToMemory === true) {
+        const saved = recordLearnedInstruction({
           instruction: cleanText,
+          scope: msgOpts.memoryScope || 'personal',
           quotesSummary: summarizeQuotes(normQuotes),
           entryTitle: session.title || session.assayId || normKey,
           sourceType: session.sourceType || 'elabftw',
           phase
         });
+        if (saved && historyItem) {
+          const hList = readPromptHistory();
+          const hIdx = hList.findIndex((it) => it.id === historyItem.id);
+          if (hIdx >= 0) {
+            hList[hIdx] = { ...hList[hIdx], savedToMemoryId: saved.id, savedScope: saved.scope };
+            writePromptHistory(hList);
+          }
+        }
       }
 
       notify({ type: 'user_message', key: normKey, message: msg });
@@ -1107,7 +1347,9 @@
       MAX_PROTOCOL_CHARS,
       MAX_USER_MESSAGES,
       MAX_LEARNED_RULES,
+      MAX_PROMPT_HISTORY,
       FEEDBACK_STORAGE_KEY,
+      PROMPT_HISTORY_STORAGE_KEY,
       PROJECT_MEMORY_REL_PATH,
       makeSessionKey,
       formatQuotedInstruction,
@@ -1129,11 +1371,18 @@
       saveProjectMemoryToArcMemfs,
       getActiveProjectMemoryMeta,
       recordLearnedInstruction,
+      updateLearnedInstruction,
       setLearnedInstructionScope,
       getLearnedInstructions,
       deleteLearnedInstruction,
       clearLearnedInstructions,
-      buildLearnedPreferencesPromptBlock
+      buildLearnedPreferencesPromptBlock,
+      recordPromptHistory,
+      getPromptHistory,
+      updatePromptHistoryImpact,
+      promotePromptHistoryToMemory,
+      deletePromptHistoryItem,
+      clearPromptHistory
     };
   }
 

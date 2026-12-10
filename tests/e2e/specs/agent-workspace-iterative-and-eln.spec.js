@@ -734,7 +734,15 @@ test('Test 2: Multi-Entry Switcher + Select-and-Quote + Post-Conversion Refine +
     expect(payload.formattedInstruction).toContain('Agent stream:');
     expect(payload.formattedInstruction).toContain(refineText);
 
-    // Learned user instructions drawer must update with count >= 1 and persist in localStorage
+    // Opt-in memory: submitting refinement must NOT auto-save to memory; instead it goes into Recent Prompt History
+    // until user explicitly clicks "+ Personal" on the timeline bubble!
+    await expect(page.locator('#agentLearnedCountBadge')).toHaveText('0');
+    await expect(page.locator('#agentLearnedMemoryDetails')).toHaveClass(/d-none/);
+    const optInPersonalBtn = page.locator('#agentTimelineFeed .agent-save-memory-btn[data-memory-scope="personal"]').last();
+    await expect(optInPersonalBtn).toBeVisible();
+    await optInPersonalBtn.click();
+
+    // After explicit opt-in, learned memory drawer updates with count = 1 and persists in localStorage
     await expect(page.locator('#agentLearnedMemoryDetails')).toBeVisible();
     await expect(page.locator('#agentLearnedCountBadge')).toHaveText('1');
     const storedRaw = await page.evaluate(() => localStorage.getItem('elab2arc_user_feedback_memory_v1'));
@@ -1105,6 +1113,168 @@ test('Test 4: Mobile (390x844) layout & zero horizontal overflow on ARCs tab (.e
     }
 
     expect(pageErrors, 'Unexpected pageerror(s) in Test 4').toEqual([]);
+  } finally {
+    await context.close();
+  }
+});
+
+test('Test 5: Opt-in Memory & Warning Feedback, Prompt History popover, Prompt Editor Memory tab, and callable /mcp-tool-name live monitor', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+  const pageErrors = await bootstrapPage(page);
+
+  // Mock https://mcp.dataplan.top/mcp for live tools/list and tools/call
+  await page.route('https://mcp.dataplan.top/mcp', async (route) => {
+    const body = route.request().postDataJSON() || {};
+    if (body.method === 'tools/list') {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: body.id || 1,
+          result: {
+            tools: [
+              { name: 'get_ontology_term_suggestions', description: 'Suggest ontology terms for a query' },
+              { name: 'link_and_validate_arc_workflow', description: 'Link and validate active ARC draft' }
+            ]
+          }
+        })
+      });
+      return;
+    }
+    if (body.method === 'tools/call') {
+      const toolName = body.params?.name || '';
+      const args = body.params?.arguments || {};
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: body.id || 2,
+          result: {
+            content: [{
+              type: 'text',
+              text: JSON.stringify({
+                tool: toolName,
+                query: args.query || '',
+                suggestions: [
+                  { label: 'drought stress', accession: 'PECO:0007404', ontology: 'PECO' },
+                  { label: 'water deprivation', accession: 'GO:0009414', ontology: 'GO' }
+                ]
+              })
+            }]
+          }
+        })
+      });
+      return;
+    }
+    await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+  });
+
+  try {
+    const entryA = buildEntryASession();
+    await page.evaluate(({ entryA }) => {
+      const store = window.Elab2ArcAgentSessionStore;
+      store.clearSessions();
+      store.clearLearnedInstructions();
+      store.clearPromptHistory();
+      store.upsertSession(entryA.key, entryA);
+
+      const ctrl = window.Elab2ArcConversionPipeline.ensureAgentPanelController(true);
+      ctrl.renderEntrySwitcher();
+      ctrl.enterPostConversionMode(entryA.key);
+      window.bootstrap.Modal.getOrCreateInstance(document.getElementById('statusModal')).show();
+
+      // Record a prompt into recent prompt history and attach warning-reduction feedback
+      const msg = store.recordUserMessage(entryA.key, {
+        text: 'Split NaCl concentration and incubation duration into separate unitized columns',
+        phase: 'post_convert',
+        warningsBefore: 4
+      });
+      ctrl.recordWarningFeedback({
+        sessionKey: entryA.key,
+        historyId: msg.historyId,
+        instruction: msg.text,
+        warningsBefore: 4,
+        warningsAfter: 1,
+        resolvedCodes: ['MISSING_UNIT', 'MERGED_PARAM'],
+        remainingCodes: ['LOW_COVERAGE']
+      });
+    }, { entryA });
+
+    await page.waitForSelector('#statusModal.show');
+
+    // 1. Warning-reduction feedback card visible & memory count STILL 0 (opt-in!)
+    const warnCard = page.locator('#agentTimelineFeed .agent-warning-feedback');
+    await expect(warnCard).toBeVisible();
+    await expect(warnCard).toContainText('Warnings reduced: 4 → 1 (-3)');
+    await expect(warnCard).toContainText('MISSING_UNIT');
+    await expect(page.locator('#agentLearnedCountBadge')).toHaveText('0');
+
+    // 2. Open Short Prompt History popover from input bar -> check impact badge, click Use, then promote to Personal memory
+    await page.locator('#agentPromptHistoryBtn').click();
+    const pop = page.locator('#agentPromptHistoryPopover');
+    await expect(pop).toBeVisible();
+    await expect(pop).toContainText('4→1 warnings (-3)');
+    await pop.locator('.agent-history-use-btn').first().click();
+    await expect(page.locator('#agentSteerInput')).toHaveValue('Split NaCl concentration and incubation duration into separate unitized columns');
+
+    await page.locator('#agentPromptHistoryBtn').click();
+    await pop.locator('.agent-history-promote-btn').first().click();
+    await expect(page.locator('#agentLearnedCountBadge')).toHaveText('1');
+    await page.locator('#agentPromptHistoryCloseBtn').click();
+
+    // 3. Open Memory tab inside #promptEditorModal right from #agentEditMemoryBtn
+    await page.evaluate(() => {
+      const details = document.getElementById('agentLearnedMemoryDetails');
+      if (details) details.open = true;
+    });
+    await page.locator('#agentEditMemoryBtn').click();
+    await page.waitForSelector('#promptEditorModal.show');
+    await expect(page.locator('#promptMemory')).toHaveClass(/active/);
+    await expect(page.locator('#promptMemoryTabBadge')).toHaveText('1');
+    await expect(page.locator('#promptMemoryList .prompt-memory-item')).toHaveCount(1);
+
+    // Add a new rule & edit it inline inside Prompt Editor Memory tab
+    await page.fill('#promptMemoryNewInput', 'Prefer OBI accessions for assay protocols');
+    await page.click('#promptMemoryAddBtn');
+    await expect(page.locator('#promptMemoryTabBadge')).toHaveText('2');
+    const firstEdit = page.locator('#promptMemoryList .prompt-memory-edit-input').first();
+    await firstEdit.fill('Prefer OBI and NCIT accessions for assay protocols');
+    await page.locator('#promptMemoryList .prompt-memory-save-btn').first().click();
+
+    // Verify Full Prompt Preview includes active memory block
+    await page.locator('#fullPrompt-tab').click();
+    await expect(page.locator('#fullPromptPreview')).toHaveValue(/Prefer OBI and NCIT accessions for assay protocols/);
+
+    // Close Prompt Editor modal to return to #statusModal
+    await page.locator('#promptEditorModal .btn-close').click();
+    await page.waitForSelector('#promptEditorModal.show', { state: 'hidden' });
+
+    // 4. Invoke callable /mcp-tool-name with autocomplete and real-time monitor card
+    await page.fill('#agentSteerInput', '');
+    await page.locator('#agentMcpPaletteBtn').click();
+    await expect(page.locator('#agentSlashSuggestMenu')).toBeVisible();
+    await page.fill('#agentSteerInput', '/get_ontology');
+    await expect(page.locator('#agentSlashSuggestMenu .agent-slash-item')).toHaveCount(1);
+    await expect(page.locator('#agentSteerQueueBtn')).toContainText('Run MCP');
+
+    await page.fill('#agentSteerInput', '/get_ontology_term_suggestions drought stress');
+    await page.locator('#agentSteerQueueBtn').click();
+
+    const mcpCard = page.locator('#agentTimelineFeed .agent-mcp-card');
+    await expect(mcpCard).toBeVisible();
+    await expect(mcpCard).toHaveAttribute('data-mcp-status', 'completed', { timeout: 10000 });
+    await expect(mcpCard).toContainText('PECO:0007404');
+    await expect(page.locator('#agentLiveStreamPre')).toContainText('[MCP] ✓ /get_ontology_term_suggestions');
+
+    // Quote MCP result into prompt input chips
+    await mcpCard.locator('.agent-mcp-quote-btn').click();
+    await expect(page.locator('#agentQuoteChips .agent-quote-chip')).toHaveCount(1);
+    await expect(page.locator('#agentQuoteChips')).toContainText('PECO:0007404');
+
+    expect(pageErrors, 'Unexpected pageerror(s) in Test 5').toEqual([]);
   } finally {
     await context.close();
   }

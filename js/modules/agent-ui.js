@@ -17,10 +17,12 @@
   const FALLBACK_MAX_SESSIONS = 25;
   const FALLBACK_MAX_STREAM_CHARS = 12000;
   const FALLBACK_MAX_LEARNED = 40;
+  const FALLBACK_MAX_PROMPT_HISTORY = 25;
 
-  const DEFAULT_STEER_PLACEHOLDER = "Add instructions or corrections (e.g. 'Split Washing into 2 steps, keep CCCP as a Factor')...";
-  const REFINE_STEER_PLACEHOLDER = 'Refine this conversion or comment on quoted table cells/stream (updates ARC & DataHub)...';
-  const VIEWING_OTHER_RUNNING_PLACEHOLDER = 'Switch back to the running entry to send live steering instructions...';
+  const DEFAULT_STEER_PLACEHOLDER = 'Add instructions, quote table/stream, or type /mcp-tool-name...';
+  const IDLE_MCP_PLACEHOLDER = 'Type /mcp-tool-name to call DataPLAN MCP tools (e.g. /get_ontology_term_suggestions drought)...';
+  const REFINE_STEER_PLACEHOLDER = 'Refine this conversion, quote column/cell/stream, or run /mcp-tool-name...';
+  const VIEWING_OTHER_RUNNING_PLACEHOLDER = 'Switch back to the running entry to steer, or type /mcp-tool-name...';
 
   const TOOL_META = {
     ontology_search: { icon: '🔍', label: 'SwateDB / OLS4 Ontology Lookup' },
@@ -147,13 +149,15 @@
   function createLocalFallbackStore() {
     const sessions = new Map();
     const learned = [];
+    const promptHistory = [];
     const subscribers = new Set();
     let activeKey = null;
     let learnedSeq = 0;
+    let historySeq = 0;
 
-    function notify() {
+    function notify(event) {
       subscribers.forEach((fn) => {
-        try { fn(); } catch (_) {}
+        try { fn(event); } catch (_) {}
       });
     }
 
@@ -215,7 +219,7 @@
       }
       sessions.set(key, merged);
       evictIfNeeded();
-      notify();
+      notify({ type: 'session', key });
       return merged;
     }
 
@@ -238,31 +242,153 @@
       s.updatedAt = Date.now();
     }
 
-    function recordLearnedInstruction({ instruction = '', quotesSummary = '', entryTitle = '', sourceType = '', phase = '' } = {}) {
+    function recordLearnedInstruction({
+      instruction = '', scope = 'personal', quotesSummary = '', entryTitle = '', sourceType = '', phase = '',
+      warningNote = '', warningDelta = null
+    } = {}) {
       const clean = String(instruction || '').trim();
       if (!clean) return null;
+      const normScope = scope === 'project' ? 'project' : 'personal';
       const norm = clean.toLowerCase();
-      const existingIdx = learned.findIndex((item) => item.instruction.toLowerCase() === norm);
+      const existingIdx = learned.findIndex((item) => item.instruction.toLowerCase() === norm && (item.scope || 'personal') === normScope);
+      const prev = existingIdx >= 0 ? learned[existingIdx] : null;
       const entry = {
-        id: existingIdx >= 0 ? learned[existingIdx].id : `fb_${Date.now()}_${++learnedSeq}`,
+        id: prev ? prev.id : `fb_${Date.now()}_${++learnedSeq}`,
         instruction: clean,
-        quotesSummary: String(quotesSummary || '').trim(),
-        entryTitle: String(entryTitle || '').trim(),
-        sourceType: String(sourceType || '').trim(),
-        phase: String(phase || '').trim(),
+        scope: normScope,
+        quotesSummary: String(quotesSummary || prev?.quotesSummary || '').trim(),
+        entryTitle: String(entryTitle || prev?.entryTitle || '').trim(),
+        sourceType: String(sourceType || prev?.sourceType || '').trim(),
+        phase: String(phase || prev?.phase || '').trim(),
+        warningNote: String(warningNote || prev?.warningNote || '').trim(),
+        warningDelta: typeof warningDelta === 'number' ? warningDelta : (typeof prev?.warningDelta === 'number' ? prev.warningDelta : null),
         updatedAt: Date.now()
       };
       if (existingIdx >= 0) learned.splice(existingIdx, 1);
       learned.unshift(entry);
       if (learned.length > FALLBACK_MAX_LEARNED) learned.length = FALLBACK_MAX_LEARNED;
-      notify();
+      notify({ type: 'learned', action: 'record', scope: normScope });
       return entry;
     }
 
-    function recordUserMessage(key, { text = '', quotes = [], phase = 'live' } = {}) {
+    function updateLearnedInstruction(id, { instruction, scope, warningNote, warningDelta } = {}) {
+      const idx = learned.findIndex((item) => item.id === id);
+      if (idx < 0) return null;
+      const prev = learned[idx];
+      const nextText = instruction !== undefined ? String(instruction).trim() : prev.instruction;
+      if (!nextText) return null;
+      const updated = {
+        ...prev,
+        instruction: nextText,
+        scope: scope === 'project' || scope === 'personal' ? scope : (prev.scope || 'personal'),
+        warningNote: warningNote !== undefined ? String(warningNote || '').trim() : (prev.warningNote || ''),
+        warningDelta: typeof warningDelta === 'number' ? warningDelta : (prev.warningDelta ?? null),
+        updatedAt: Date.now()
+      };
+      learned[idx] = updated;
+      notify({ type: 'learned', action: 'update', id });
+      return updated;
+    }
+
+    function setLearnedInstructionScope(id, scope) {
+      return updateLearnedInstruction(id, { scope: scope === 'project' ? 'project' : 'personal' });
+    }
+
+    function recordPromptHistory({
+      text = '', quotesSummary = '', entryTitle = '', sourceType = '', phase = '', warningsBefore
+    } = {}) {
+      const clean = String(text || '').trim();
+      if (!clean) return null;
+      const item = {
+        id: `ph_${Date.now()}_${++historySeq}`,
+        text: clean,
+        quotesSummary: String(quotesSummary || '').trim(),
+        entryTitle: String(entryTitle || '').trim(),
+        sourceType: String(sourceType || '').trim(),
+        phase: String(phase || '').trim(),
+        warningsBefore: typeof warningsBefore === 'number' ? warningsBefore : null,
+        warningsAfter: null,
+        warningDelta: null,
+        resolvedCodes: [],
+        savedToMemoryId: null,
+        savedScope: null,
+        createdAt: Date.now(),
+        updatedAt: Date.now()
+      };
+      promptHistory.unshift(item);
+      if (promptHistory.length > FALLBACK_MAX_PROMPT_HISTORY) promptHistory.length = FALLBACK_MAX_PROMPT_HISTORY;
+      notify({ type: 'prompt_history', action: 'record', id: item.id });
+      return item;
+    }
+
+    function updatePromptHistoryImpact(id, { warningsBefore, warningsAfter, resolvedCodes = [] } = {}) {
+      const idx = promptHistory.findIndex((item) => item.id === id);
+      if (idx < 0) return null;
+      const prev = promptHistory[idx];
+      const before = typeof warningsBefore === 'number' ? warningsBefore : prev.warningsBefore;
+      const after = typeof warningsAfter === 'number' ? warningsAfter : prev.warningsAfter;
+      const delta = typeof before === 'number' && typeof after === 'number' ? (after - before) : null;
+      const updated = {
+        ...prev,
+        warningsBefore: before,
+        warningsAfter: after,
+        warningDelta: delta,
+        resolvedCodes: Array.isArray(resolvedCodes) ? resolvedCodes.slice(0, 12) : prev.resolvedCodes,
+        updatedAt: Date.now()
+      };
+      promptHistory[idx] = updated;
+      notify({ type: 'prompt_history', action: 'impact', id });
+      return updated;
+    }
+
+    function promotePromptHistoryToMemory(id, { scope = 'personal', warningNote = '', warningDelta } = {}) {
+      const idx = promptHistory.findIndex((item) => item.id === id);
+      if (idx < 0) return null;
+      const item = promptHistory[idx];
+      const derivedNote = warningNote || (
+        typeof item.warningsBefore === 'number' && typeof item.warningsAfter === 'number' && item.warningsAfter < item.warningsBefore
+          ? `Reduced warnings ${item.warningsBefore}→${item.warningsAfter}`
+          : ''
+      );
+      const saved = recordLearnedInstruction({
+        instruction: item.text,
+        scope,
+        quotesSummary: item.quotesSummary,
+        entryTitle: item.entryTitle,
+        sourceType: item.sourceType,
+        phase: item.phase || 'history',
+        warningNote: derivedNote,
+        warningDelta: typeof warningDelta === 'number' ? warningDelta : item.warningDelta
+      });
+      if (saved) {
+        promptHistory[idx] = { ...item, savedToMemoryId: saved.id, savedScope: saved.scope, updatedAt: Date.now() };
+        notify({ type: 'prompt_history', action: 'promote', id });
+      }
+      return saved;
+    }
+
+    function recordUserMessage(key, { text = '', quotes = [], phase = 'live', saveToMemory = false, memoryScope = 'personal', warningsBefore } = {}) {
       const clean = String(text || '').trim();
       const s = key ? (sessions.get(key) || upsertSession(key, {})) : null;
-      const msg = { text: clean, quotes: Array.isArray(quotes) ? quotes.slice(0, MAX_QUOTES) : [], phase, ts: Date.now() };
+      const normQuotes = Array.isArray(quotes) ? quotes.slice(0, MAX_QUOTES) : [];
+      const historyItem = clean
+        ? recordPromptHistory({
+            text: clean,
+            quotesSummary: summarizeQuotes(normQuotes),
+            entryTitle: s?.title || '',
+            sourceType: s?.sourceType || '',
+            phase,
+            warningsBefore
+          })
+        : null;
+      const msg = {
+        id: `um_${Date.now()}_${++historySeq}`,
+        historyId: historyItem ? historyItem.id : null,
+        text: clean,
+        quotes: normQuotes,
+        phase,
+        ts: Date.now()
+      };
       if (s) {
         const msgs = Array.isArray(s.userMessages) ? s.userMessages.slice() : [];
         msgs.push(msg);
@@ -270,16 +396,21 @@
         s.userMessages = msgs;
         s.updatedAt = Date.now();
       }
-      if (clean) {
-        recordLearnedInstruction({
+      if (clean && saveToMemory === true) {
+        const saved = recordLearnedInstruction({
           instruction: clean,
-          quotesSummary: summarizeQuotes(msg.quotes),
+          scope: memoryScope,
+          quotesSummary: summarizeQuotes(normQuotes),
           entryTitle: s?.title || '',
           sourceType: s?.sourceType || '',
           phase
         });
+        if (saved && historyItem) {
+          historyItem.savedToMemoryId = saved.id;
+          historyItem.savedScope = saved.scope;
+        }
       } else {
-        notify();
+        notify({ type: 'user_message', key });
       }
       return msg;
     }
@@ -293,8 +424,8 @@
       getSession: (key) => (key ? sessions.get(key) || null : null),
       listSessions: () => Array.from(sessions.values()),
       getActiveKey: () => activeKey,
-      setActiveKey: (key) => { activeKey = key || null; notify(); },
-      clearSessions: () => { sessions.clear(); activeKey = null; notify(); },
+      setActiveKey: (key) => { activeKey = key || null; notify({ type: 'active', key: activeKey }); },
+      clearSessions: () => { sessions.clear(); activeKey = null; notify({ type: 'clear_sessions' }); },
       subscribe: (fn) => {
         if (typeof fn !== 'function') return () => {};
         subscribers.add(fn);
@@ -302,19 +433,38 @@
       },
       formatQuotedInstruction: fallbackFormatQuotedInstruction,
       recordLearnedInstruction,
+      updateLearnedInstruction,
+      setLearnedInstructionScope,
       getLearnedInstructions: () => learned.slice(),
       deleteLearnedInstruction: (id) => {
         const idx = learned.findIndex((item) => item.id === id);
         if (idx >= 0) {
           learned.splice(idx, 1);
-          notify();
+          notify({ type: 'learned', action: 'delete', id });
           return true;
         }
         return false;
       },
       clearLearnedInstructions: () => {
         learned.length = 0;
-        notify();
+        notify({ type: 'learned', action: 'clear' });
+      },
+      recordPromptHistory,
+      getPromptHistory: () => promptHistory.slice(),
+      updatePromptHistoryImpact,
+      promotePromptHistoryToMemory,
+      deletePromptHistoryItem: (id) => {
+        const idx = promptHistory.findIndex((item) => item.id === id);
+        if (idx >= 0) {
+          promptHistory.splice(idx, 1);
+          notify({ type: 'prompt_history', action: 'delete', id });
+          return true;
+        }
+        return false;
+      },
+      clearPromptHistory: () => {
+        promptHistory.length = 0;
+        notify({ type: 'prompt_history', action: 'clear' });
       }
     };
   }
@@ -879,7 +1029,197 @@
     return card;
   }
 
-  function buildTimelineNode(item, ownerDoc, toolNodesMap) {
+  function formatElapsedSec(ms) {
+    const num = Number(ms);
+    if (!Number.isFinite(num) || num < 0) return '0.0s';
+    return `${(num / 1000).toFixed(1)}s`;
+  }
+
+  function appendOptInSaveButtons(container, item, ownerDoc, actions) {
+    if (!actions || typeof actions.onSaveToMemory !== 'function') return;
+    const rawInstr = String(item?.rawInstruction || item?.instruction || '').trim();
+    if (!rawInstr) return;
+
+    const bar = el('div', 'agent-optin-memory-bar d-flex flex-wrap align-items-center gap-1 mt-1', null, ownerDoc);
+    if (item.savedToMemory) {
+      bar.appendChild(el('span', 'badge bg-success-subtle text-success-emphasis border', `✓ Saved (${item.savedScope === 'project' ? 'Project ARC' : 'Personal'})`, ownerDoc));
+      container.appendChild(bar);
+      return;
+    }
+
+    bar.appendChild(el('span', 'text-muted', 'Save to memory:', ownerDoc));
+    const makeBtn = (label, scope, btnCls) => {
+      const btn = el('button', `btn ${btnCls} btn-xs agent-save-memory-btn`, label, ownerDoc);
+      btn.type = 'button';
+      btn.dataset.memoryScope = scope;
+      btn.addEventListener('click', () => {
+        const ok = actions.onSaveToMemory(item, scope);
+        if (ok) {
+          item.savedToMemory = true;
+          item.savedScope = scope;
+          bar.replaceChildren(
+            el('span', 'badge bg-success-subtle text-success-emphasis border', `✓ Saved (${scope === 'project' ? 'Project ARC' : 'Personal'})`, ownerDoc)
+          );
+        }
+      });
+      return btn;
+    };
+    bar.append(
+      makeBtn('+ Personal', 'personal', 'btn-outline-primary'),
+      makeBtn('+ Project ARC', 'project', 'btn-outline-success')
+    );
+    container.appendChild(bar);
+  }
+
+  function buildUserQueueNode(item, ownerDoc, actions) {
+    const bubble = el('div', 'alert alert-primary py-1 px-2 mb-1 small agent-user-queue-card', null, ownerDoc);
+    const top = el('div', 'd-flex justify-content-between align-items-center gap-2', null, ownerDoc);
+    top.appendChild(el('span', '', item.text || '', ownerDoc));
+    if (item.badge) top.appendChild(el('span', 'badge bg-primary flex-shrink-0', item.badge, ownerDoc));
+    bubble.appendChild(top);
+    appendOptInSaveButtons(bubble, item, ownerDoc, actions);
+    return bubble;
+  }
+
+  function buildWarningFeedbackNode(item, ownerDoc, actions) {
+    const before = typeof item.warningsBefore === 'number' ? item.warningsBefore : null;
+    const after = typeof item.warningsAfter === 'number' ? item.warningsAfter : null;
+    const delta = (before !== null && after !== null) ? (after - before) : null;
+    const improved = delta !== null && delta < 0;
+    const worsened = delta !== null && delta > 0;
+    const zeroClean = after === 0;
+    const variant = improved || zeroClean ? 'success' : (worsened ? 'warning' : 'info');
+
+    const card = el('div', `alert alert-${variant} py-2 px-2 mb-1 small agent-warning-feedback`, null, ownerDoc);
+    let headline = 'Validation feedback';
+    if (improved) {
+      headline = `✓ Warnings reduced: ${before} → ${after} (${delta})`;
+    } else if (zeroClean && before !== null) {
+      headline = `✓ 0 validation warnings (was ${before})`;
+    } else if (zeroClean) {
+      headline = '✓ 0 validation warnings';
+    } else if (worsened) {
+      headline = `⚠ Warnings changed: ${before} → ${after} (+${delta})`;
+    } else if (after !== null) {
+      headline = `Validation warnings unchanged: ${after} remaining`;
+    }
+    card.appendChild(el('div', 'fw-semibold', headline, ownerDoc));
+
+    if (Array.isArray(item.resolvedCodes) && item.resolvedCodes.length > 0) {
+      card.appendChild(el('div', 'text-muted', `Resolved: ${item.resolvedCodes.slice(0, 6).join(', ')}`, ownerDoc));
+    }
+    if (Array.isArray(item.remainingCodes) && item.remainingCodes.length > 0) {
+      card.appendChild(el('div', 'text-muted', `Remaining: ${item.remainingCodes.slice(0, 5).join(', ')}`, ownerDoc));
+    }
+    if (item.instruction) {
+      appendOptInSaveButtons(card, item, ownerDoc, actions);
+    }
+    return card;
+  }
+
+  function buildMcpCallNode(item, ownerDoc, actions) {
+    const status = String(item.status || 'done');
+    const isActive = status === 'connecting' || status === 'calling' || status === 'running';
+    const card = el('div', `border rounded px-2 py-2 mb-1 bg-white small agent-mcp-card status-${status}`, null, ownerDoc);
+    card.dataset.mcpTool = String(item.toolName || '');
+    card.dataset.mcpStatus = status;
+
+    const top = el('div', 'd-flex flex-wrap justify-content-between align-items-center gap-2', null, ownerDoc);
+    const titleWrap = el('span', 'fw-semibold d-inline-flex align-items-center gap-1', null, ownerDoc);
+    if (isActive) {
+      titleWrap.appendChild(el('span', 'agent-mcp-live-dot', '', ownerDoc));
+    }
+    titleWrap.appendChild(el('span', '', `⚡ /${item.toolName || 'mcp'}`, ownerDoc));
+    if (item.endpoint) {
+      titleWrap.appendChild(el('span', 'text-muted fw-normal agent-mcp-endpoint', item.endpoint.replace(/^https?:\/\//i, ''), ownerDoc));
+    }
+
+    const badgeCls = status === 'error'
+      ? 'badge bg-danger'
+      : (status === 'aborted'
+        ? 'badge bg-warning text-dark'
+        : (status === 'completed' || status === 'done'
+          ? 'badge bg-success'
+          : 'badge bg-info text-dark'));
+    const elapsedText = formatElapsedSec(item.elapsedMs || 0);
+    const badgeText = status === 'error'
+      ? `Error (${elapsedText})`
+      : (status === 'aborted'
+        ? `Cancelled (${elapsedText})`
+        : (status === 'completed' || status === 'done'
+          ? `Done (${elapsedText})`
+          : `${status === 'connecting' ? 'Connecting' : 'Running'} · ${elapsedText}`));
+    const statusBadge = el('span', badgeCls, badgeText, ownerDoc);
+    top.append(titleWrap, statusBadge);
+    card.appendChild(top);
+
+    const metaLine = el('div', 'text-muted agent-mcp-meta mt-1', item.message || '', ownerDoc);
+    if (item.argsPreview) {
+      metaLine.textContent = metaLine.textContent
+        ? `${metaLine.textContent} · args: ${item.argsPreview}`
+        : `args: ${item.argsPreview}`;
+    }
+    if (metaLine.textContent) card.appendChild(metaLine);
+
+    if (item.summary) {
+      card.appendChild(el('div', 'agent-mcp-summary mt-1 text-dark', item.summary, ownerDoc));
+    }
+    if (item.error) {
+      card.appendChild(el('div', 'text-danger mt-1', `✗ ${item.error}`, ownerDoc));
+    }
+
+    if (item.resultJson) {
+      const det = el('details', 'mt-1 agent-mcp-raw-details', null, ownerDoc);
+      det.appendChild(el('summary', 'text-muted small', 'Inspect raw MCP JSON response', ownerDoc));
+      const pre = el('pre', 'mb-0 mt-1 p-2 border rounded bg-light agent-mcp-raw-pre', item.resultJson, ownerDoc);
+      det.appendChild(pre);
+      card.appendChild(det);
+    }
+
+    const actionRow = el('div', 'd-flex flex-wrap align-items-center gap-1 mt-1', null, ownerDoc);
+    if (isActive && actions && typeof actions.onCancelMcp === 'function' && item.callId) {
+      const cancelBtn = el('button', 'btn btn-outline-danger btn-xs agent-mcp-cancel-btn', '⏹ Cancel', ownerDoc);
+      cancelBtn.type = 'button';
+      cancelBtn.addEventListener('click', () => actions.onCancelMcp(item.callId));
+      actionRow.appendChild(cancelBtn);
+    }
+    if (!isActive && (item.summary || item.resultJson) && actions && typeof actions.onQuoteMcpResult === 'function') {
+      const quoteBtn = el('button', 'btn btn-outline-secondary btn-xs agent-mcp-quote-btn', '💬 Quote result', ownerDoc);
+      quoteBtn.type = 'button';
+      quoteBtn.addEventListener('click', () => actions.onQuoteMcpResult(item));
+      actionRow.appendChild(quoteBtn);
+    }
+    if (!isActive && item.extractedDraft && actions && typeof actions.onPreviewMcpDraft === 'function') {
+      const applyBtn = el('button', 'btn btn-outline-primary btn-xs agent-mcp-preview-draft-btn', '✨ Preview draft', ownerDoc);
+      applyBtn.type = 'button';
+      applyBtn.addEventListener('click', () => actions.onPreviewMcpDraft(item));
+      actionRow.appendChild(applyBtn);
+    }
+    if (actionRow.children.length > 0) card.appendChild(actionRow);
+
+    return card;
+  }
+
+  function buildMcpHelpNode(item, ownerDoc, actions) {
+    const card = el('div', 'alert alert-light border py-2 px-2 mb-1 small agent-mcp-help-card', null, ownerDoc);
+    card.appendChild(el('div', 'fw-semibold mb-1', `Callable DataPLAN MCP Tools (${item.endpoint || 'mcp.dataplan.top'}) — click to insert:`, ownerDoc));
+    const listWrap = el('div', 'd-flex flex-wrap gap-1', null, ownerDoc);
+    (Array.isArray(item.tools) ? item.tools : []).forEach((t) => {
+      const btn = el('button', 'btn btn-outline-secondary btn-xs agent-mcp-help-pill', `/${t.name}`, ownerDoc);
+      btn.type = 'button';
+      btn.title = `${t.title || t.name}${t.example ? ` — e.g. ${t.example}` : ''}`;
+      btn.addEventListener('click', () => {
+        if (actions && typeof actions.onPickSlashTool === 'function') {
+          actions.onPickSlashTool(t);
+        }
+      });
+      listWrap.appendChild(btn);
+    });
+    card.appendChild(listWrap);
+    return card;
+  }
+
+  function buildTimelineNode(item, ownerDoc, toolNodesMap, actions) {
     if (!item) return null;
     if (typeof item === 'string') {
       return el('div', 'alert alert-light py-1 px-2 mb-1 small', item, ownerDoc);
@@ -924,10 +1264,16 @@
       return el('div', cls, `${prefix}${item.instruction || ''}`, ownerDoc);
     }
     if (item.kind === 'user_queue') {
-      const bubble = el('div', 'alert alert-primary py-1 px-2 mb-1 small d-flex justify-content-between align-items-center', null, ownerDoc);
-      bubble.appendChild(el('span', '', item.text || '', ownerDoc));
-      if (item.badge) bubble.appendChild(el('span', 'badge bg-primary ms-2', item.badge, ownerDoc));
-      return bubble;
+      return buildUserQueueNode(item, ownerDoc, actions);
+    }
+    if (item.kind === 'warning_feedback') {
+      return buildWarningFeedbackNode(item, ownerDoc, actions);
+    }
+    if (item.kind === 'mcp_call') {
+      return buildMcpCallNode(item, ownerDoc, actions);
+    }
+    if (item.kind === 'mcp_help') {
+      return buildMcpHelpNode(item, ownerDoc, actions);
     }
     if (item.kind === 'notice') {
       const variant = item.variant || 'info';
@@ -1000,6 +1346,17 @@
     let lastLearnedSig = '';
     let capturedStreamSelection = '';
     let capturedPromptSelection = '';
+    let slashMatches = [];
+    let slashActiveIdx = 0;
+    let slashToolsFetched = false;
+    let mcpCallSeq = 0;
+    let runFirstWarnCount = null;
+    let runLastWarnCount = null;
+    let runFirstWarnCodes = [];
+    let runLastWarnCodes = [];
+    let runLastUserInstruction = '';
+    let runLastHistoryId = null;
+    const activeMcpAborts = new Map();
     const sessionBadges = new Map();
 
     const STREAM_FLUSH_INTERVAL_MS = 80;
@@ -1056,6 +1413,10 @@
       const lnSig = computeLearnedSig(learned);
       if (lnSig !== lastLearnedSig) {
         renderLearnedPreferences();
+      }
+      const pop = q('agentPromptHistoryPopover');
+      if (pop && !pop.classList.contains('d-none')) {
+        renderPromptHistoryPopover();
       }
     }
 
@@ -1121,11 +1482,65 @@
         const chips = el('div', 'agent-quote-chips d-none mt-2', null, ownerDoc);
         chips.id = 'agentQuoteChips';
         if (typeof chips.setAttribute === 'function') chips.setAttribute('aria-label', 'Quoted references');
-        const steerBar = panelRoot.querySelector('.agent-steer-bar');
-        if (steerBar && steerBar.parentNode === panelRoot) {
-          panelRoot.insertBefore(chips, steerBar);
+        const composer = panelRoot.querySelector('.agent-input-composer') || panelRoot.querySelector('.agent-steer-bar');
+        if (composer && composer.parentNode === panelRoot) {
+          panelRoot.insertBefore(chips, composer);
         } else {
           panelRoot.appendChild(chips);
+        }
+      }
+
+      const steerBar = panelRoot.querySelector('.agent-steer-bar');
+      const composerAnchor = panelRoot.querySelector('.agent-input-composer') || (steerBar && steerBar.parentNode) || panelRoot;
+      if (!q('agentSlashSuggestMenu') && composerAnchor) {
+        const menu = el('div', 'agent-slash-suggest d-none', null, ownerDoc);
+        menu.id = 'agentSlashSuggestMenu';
+        if (typeof menu.setAttribute === 'function') {
+          menu.setAttribute('role', 'listbox');
+          menu.setAttribute('aria-label', 'MCP slash commands');
+        }
+        if (steerBar && steerBar.parentNode === composerAnchor) {
+          composerAnchor.insertBefore(menu, steerBar);
+        } else {
+          composerAnchor.appendChild(menu);
+        }
+      }
+
+      if (!q('agentPromptHistoryPopover') && composerAnchor) {
+        const pop = el('div', 'agent-history-popover d-none', null, ownerDoc);
+        pop.id = 'agentPromptHistoryPopover';
+        if (typeof pop.setAttribute === 'function') pop.setAttribute('aria-label', 'Recent prompt history');
+        const head = el('div', 'd-flex align-items-center justify-content-between gap-2 pb-1 mb-1 border-bottom', null, ownerDoc);
+        head.appendChild(el('span', 'small fw-semibold text-dark', 'Recent prompts (click to reuse or save to memory)', ownerDoc));
+        const closeBtn = el('button', 'btn btn-link btn-xs p-0 text-decoration-none text-muted', 'Close', ownerDoc);
+        closeBtn.type = 'button';
+        closeBtn.id = 'agentPromptHistoryCloseBtn';
+        head.appendChild(closeBtn);
+        const list = el('div', 'agent-history-list', null, ownerDoc);
+        list.id = 'agentPromptHistoryList';
+        pop.append(head, list);
+        if (steerBar && steerBar.parentNode === composerAnchor) {
+          composerAnchor.insertBefore(pop, steerBar);
+        } else {
+          composerAnchor.appendChild(pop);
+        }
+      }
+
+      const steerInput = q('agentSteerInput');
+      if (steerInput && steerInput.parentNode) {
+        if (!q('agentMcpPaletteBtn')) {
+          const mcpBtn = el('button', 'btn btn-outline-secondary btn-sm agent-input-tool-btn', '/MCP', ownerDoc);
+          mcpBtn.type = 'button';
+          mcpBtn.id = 'agentMcpPaletteBtn';
+          mcpBtn.title = 'Insert or browse callable DataPLAN MCP tools (/mcp-tool-name)';
+          steerInput.parentNode.insertBefore(mcpBtn, steerInput);
+        }
+        if (!q('agentPromptHistoryBtn')) {
+          const histBtn = el('button', 'btn btn-outline-secondary btn-sm agent-input-tool-btn', 'History', ownerDoc);
+          histBtn.type = 'button';
+          histBtn.id = 'agentPromptHistoryBtn';
+          histBtn.title = 'Browse recent prompts you used and promote useful ones to Memory';
+          steerInput.parentNode.insertBefore(histBtn, steerInput);
         }
       }
 
@@ -1134,15 +1549,21 @@
         details.id = 'agentLearnedMemoryDetails';
         const summary = el('summary', 'small text-muted d-flex flex-wrap align-items-center justify-content-between gap-2', null, ownerDoc);
         summary.style.cursor = 'pointer';
-        const titleSpan = el('span', '', '🧠 Learned user instructions ', ownerDoc);
+        const titleSpan = el('span', '', 'Saved memory rules ', ownerDoc);
         const badge = el('span', 'badge bg-info-subtle text-info-emphasis border', '0', ownerDoc);
         badge.id = 'agentLearnedCountBadge';
         titleSpan.appendChild(badge);
+        const btnGroup = el('span', 'd-inline-flex align-items-center gap-1', null, ownerDoc);
+        const editBtn = el('button', 'btn btn-outline-primary btn-xs py-0 px-2', 'Edit in Prompt Editor', ownerDoc);
+        editBtn.type = 'button';
+        editBtn.id = 'agentEditMemoryBtn';
+        editBtn.title = 'Open Memory editor inside the AI Prompt Editor modal';
         const clearBtn = el('button', 'btn btn-outline-danger btn-xs py-0 px-2', 'Clear all', ownerDoc);
         clearBtn.type = 'button';
         clearBtn.id = 'agentClearLearnedBtn';
-        clearBtn.title = 'Clear all saved user feedback instructions';
-        summary.append(titleSpan, clearBtn);
+        clearBtn.title = 'Clear all saved memory rules';
+        btnGroup.append(editBtn, clearBtn);
+        summary.append(titleSpan, btnGroup);
         const list = el('div', 'agent-learned-list mt-1', null, ownerDoc);
         list.id = 'agentLearnedList';
         details.append(summary, list);
@@ -1201,6 +1622,41 @@
       return isSessionRefinable(getActiveViewedSession());
     }
 
+    function isSlashInputText(raw) {
+      const txt = String(raw || '').trim();
+      return /^\/[A-Za-z0-9_-]/.test(txt) || txt === '/';
+    }
+
+    function syncSubmitButtonForInput() {
+      const input = q('agentSteerInput');
+      const queueBtn = q('agentSteerQueueBtn');
+      if (!input || !queueBtn) return;
+      const val = String(input.value || '').trim();
+      if (isSlashInputText(val) && val.length > 1) {
+        queueBtn.disabled = false;
+        queueBtn.textContent = '⚡ Run MCP';
+        queueBtn.className = 'btn btn-info btn-sm text-white';
+        return;
+      }
+      if (isRunning) {
+        const viewingRunning = !runSessionKey || !viewedSessionKey || viewedSessionKey === runSessionKey;
+        const canSteer = Boolean(activeSteering && viewingRunning);
+        queueBtn.disabled = !canSteer;
+        queueBtn.textContent = 'Send';
+        queueBtn.className = 'btn btn-outline-primary btn-sm';
+        return;
+      }
+      if (canRefineActiveSession()) {
+        queueBtn.disabled = false;
+        queueBtn.textContent = '✨ Refine & Update ARC';
+        queueBtn.className = 'btn btn-primary btn-sm';
+        return;
+      }
+      queueBtn.disabled = true;
+      queueBtn.textContent = 'Send';
+      queueBtn.className = 'btn btn-outline-primary btn-sm';
+    }
+
     function applyRefineModeControls(enabled) {
       const input = q('agentSteerInput');
       const queueBtn = q('agentSteerQueueBtn');
@@ -1216,24 +1672,17 @@
           input.disabled = false;
           input.placeholder = REFINE_STEER_PLACEHOLDER;
         }
-        if (queueBtn) {
-          queueBtn.disabled = false;
-          queueBtn.textContent = '✨ Refine & Update ARC';
-          queueBtn.className = 'btn btn-primary btn-sm';
-        }
         if (intBtn) intBtn.disabled = true;
         if (stopBtn) stopBtn.disabled = true;
+        syncSubmitButtonForInput();
         return;
       }
 
       if (steerBar && steerBar.classList) steerBar.classList.remove('agent-refine-mode');
-      if (queueBtn) {
-        queueBtn.textContent = 'Send';
-        queueBtn.className = 'btn btn-outline-primary btn-sm';
-      }
       if (input) {
-        input.placeholder = DEFAULT_STEER_PLACEHOLDER;
+        input.placeholder = isRunning ? DEFAULT_STEER_PLACEHOLDER : IDLE_MCP_PLACEHOLDER;
       }
+      syncSubmitButtonForInput();
     }
 
     function setControlsEnabled(running) {
@@ -1256,14 +1705,15 @@
       if (running) {
         applyRefineModeControls(false);
         if (input) {
-          input.disabled = !canSteer;
+          // Keep input enabled so users can invoke /mcp-tool-name even while observing
+          input.disabled = false;
           if (activeSteering && !viewingRunning) {
             input.placeholder = VIEWING_OTHER_RUNNING_PLACEHOLDER;
           }
         }
-        if (queueBtn) queueBtn.disabled = !canSteer;
         if (intBtn) intBtn.disabled = !canSteer;
         if (stopBtn) stopBtn.disabled = false;
+        syncSubmitButtonForInput();
         return;
       }
 
@@ -1273,10 +1723,11 @@
       }
 
       applyRefineModeControls(false);
-      if (input) input.disabled = true;
-      if (queueBtn) queueBtn.disabled = true;
+      // Keep input enabled when idle so callable /mcp-tool-name works anytime
+      if (input) input.disabled = Boolean(isSubmittingRefine);
       if (intBtn) intBtn.disabled = true;
       if (stopBtn) stopBtn.disabled = true;
+      syncSubmitButtonForInput();
     }
 
     function setStatusBadge(text, variant) {
@@ -1285,6 +1736,74 @@
       badge.className = `badge bg-${variant || 'secondary'}`;
       badge.textContent = text;
     }
+
+    function saveItemToOptInMemory(item, scope) {
+      const store = getStore();
+      const normScope = scope === 'project' ? 'project' : 'personal';
+      let saved = null;
+      if (item.historyId && typeof store.promotePromptHistoryToMemory === 'function') {
+        saved = store.promotePromptHistoryToMemory(item.historyId, {
+          scope: normScope,
+          warningNote: item.warningNote || '',
+          warningDelta: typeof item.warningDelta === 'number' ? item.warningDelta : undefined
+        });
+      }
+      if (!saved && typeof store.recordLearnedInstruction === 'function') {
+        const rawInstr = String(item.rawInstruction || item.instruction || '').trim();
+        if (rawInstr) {
+          const active = getActiveViewedSession();
+          saved = store.recordLearnedInstruction({
+            instruction: rawInstr,
+            scope: normScope,
+            quotesSummary: item.quotesSummary || '',
+            entryTitle: active?.title || '',
+            sourceType: active?.sourceType || '',
+            phase: item.phase || 'opt_in',
+            warningNote: item.warningNote || '',
+            warningDelta: typeof item.warningDelta === 'number' ? item.warningDelta : null
+          });
+        }
+      }
+      if (saved && normScope === 'project' && typeof activeCallbacks.onProjectMemoryChange === 'function') {
+        try { activeCallbacks.onProjectMemoryChange({ action: 'add', id: saved.id, scope: 'project' }); } catch (_) {}
+      }
+      renderLearnedPreferences();
+      return Boolean(saved);
+    }
+
+    function pickSlashToolIntoInput(tool) {
+      const input = q('agentSteerInput');
+      if (!input || !tool?.name) return;
+      input.disabled = false;
+      input.value = `/${tool.name} `;
+      hideSlashSuggestMenu();
+      syncSubmitButtonForInput();
+      if (typeof input.focus === 'function') input.focus();
+    }
+
+    const timelineActions = {
+      onSaveToMemory: (item, scope) => saveItemToOptInMemory(item, scope),
+      onCancelMcp: (callId) => {
+        const ac = activeMcpAborts.get(callId);
+        if (ac) {
+          try { ac.abort(); } catch (_) {}
+        }
+      },
+      onQuoteMcpResult: (item) => {
+        const txt = String(item?.summary || item?.resultJson || '').trim();
+        if (!txt) return;
+        const suffix = item.toolName ? ` (/${item.toolName})` : '';
+        addQuote({ kind: 'stream', text: `${txt}${suffix}`.slice(0, MAX_QUOTE_TEXT_LEN) });
+      },
+      onPreviewMcpDraft: (item) => {
+        if (!item?.extractedDraft) return;
+        const tablesEl = q('agentDraftTablesContainer');
+        if (tablesEl) {
+          renderDraftTables(tablesEl, item.extractedDraft, getTableRenderState());
+        }
+      },
+      onPickSlashTool: (tool) => pickSlashToolIntoInput(tool)
+    };
 
     function appendTimelineNodeToDom(node) {
       if (!node) return;
@@ -1303,7 +1822,7 @@
         store.appendTimeline(targetKey, item);
       }
       if (renderToDom) {
-        const node = buildTimelineNode(item, getDoc(), toolNodes);
+        const node = buildTimelineNode(item, getDoc(), toolNodes, timelineActions);
         appendTimelineNodeToDom(node);
       }
     }
@@ -1442,19 +1961,12 @@
 
     function recordUserInstructionToStore(sessionKey, rawText, quotes, phase) {
       const store = getStore();
+      let recorded = null;
       if (typeof store.recordUserMessage === 'function') {
-        store.recordUserMessage(sessionKey, { text: rawText, quotes, phase });
-      } else if (rawText && typeof store.recordLearnedInstruction === 'function') {
-        const s = sessionKey && typeof store.getSession === 'function' ? store.getSession(sessionKey) : null;
-        store.recordLearnedInstruction({
-          instruction: rawText,
-          quotesSummary: summarizeQuotes(quotes),
-          entryTitle: s?.title || '',
-          sourceType: s?.sourceType || '',
-          phase
-        });
+        recorded = store.recordUserMessage(sessionKey, { text: rawText, quotes, phase });
       }
       renderLearnedPreferences();
+      return recorded;
     }
 
     function buildSwitcherPill(s, isCurrentBatch, ownerDoc) {
@@ -1563,7 +2075,14 @@
           isProject ? 'Project (ARC)' : 'Personal (Browser)',
           ownerDoc
         );
-        topLine.append(scopeBadge, el('span', 'agent-learned-item-text', item.instruction || '', ownerDoc));
+        topLine.append(scopeBadge);
+        if (item.warningNote) {
+          const warnCls = typeof item.warningDelta === 'number' && item.warningDelta < 0
+            ? 'badge bg-success-subtle text-success-emphasis border'
+            : 'badge bg-info-subtle text-info-emphasis border';
+          topLine.appendChild(el('span', warnCls, item.warningNote, ownerDoc));
+        }
+        topLine.appendChild(el('span', 'agent-learned-item-text', item.instruction || '', ownerDoc));
         body.appendChild(topLine);
 
         const metaParts = [item.entryTitle, item.quotesSummary].filter(Boolean);
@@ -1618,6 +2137,407 @@
       });
       listEl.replaceChildren(note, ...rows);
       if (details) details.classList.remove('d-none');
+    }
+
+    function openPromptEditorMemoryTabFromAgent() {
+      if (root?.Elab2ArcPromptEditor && typeof root.Elab2ArcPromptEditor.openPromptEditorMemoryTab === 'function') {
+        root.Elab2ArcPromptEditor.openPromptEditorMemoryTab();
+        return;
+      }
+      if (typeof root?.openPromptEditorMemoryTab === 'function') {
+        root.openPromptEditorMemoryTab();
+        return;
+      }
+      const ownerDoc = getDoc();
+      const modalEl = ownerDoc?.getElementById?.('promptEditorModal');
+      if (modalEl && root?.bootstrap?.Modal) {
+        root.bootstrap.Modal.getOrCreateInstance(modalEl).show();
+      }
+      const tabEl = ownerDoc?.getElementById?.('promptMemory-tab');
+      if (tabEl && root?.bootstrap?.Tab) {
+        root.bootstrap.Tab.getOrCreateInstance(tabEl).show();
+      }
+    }
+
+    function closePromptHistoryPopover() {
+      const pop = q('agentPromptHistoryPopover');
+      if (pop) pop.classList.add('d-none');
+    }
+
+    function renderPromptHistoryPopover() {
+      const listEl = q('agentPromptHistoryList');
+      if (!listEl) return;
+      const store = getStore();
+      const items = typeof store.getPromptHistory === 'function' ? store.getPromptHistory() : [];
+      const rules = typeof store.getLearnedInstructions === 'function' ? store.getLearnedInstructions() : [];
+      const activeRuleIds = new Set(rules.map((r) => r.id));
+      const ownerDoc = getDoc();
+
+      if (items.length === 0) {
+        const emptyWrap = el('div', 'small text-muted py-2 px-1 d-flex align-items-center justify-content-between gap-2', null, ownerDoc);
+        emptyWrap.appendChild(el('span', '', 'No recent prompts yet. Prompts you submit appear here so you can reuse or save them to memory.', ownerDoc));
+        const editBtn = el('button', 'btn btn-outline-primary btn-xs flex-shrink-0', 'Manage Memory…', ownerDoc);
+        editBtn.type = 'button';
+        editBtn.addEventListener('click', () => {
+          closePromptHistoryPopover();
+          openPromptEditorMemoryTabFromAgent();
+        });
+        emptyWrap.appendChild(editBtn);
+        listEl.replaceChildren(emptyWrap);
+        return;
+      }
+
+      const nodes = items.slice(0, 12).map((item) => {
+        const row = el('div', 'agent-history-item', null, ownerDoc);
+        row.dataset.historyId = String(item.id || '');
+        const textWrap = el('div', 'agent-history-item-body', null, ownerDoc);
+        textWrap.appendChild(el('div', 'agent-history-item-text', item.text || '', ownerDoc));
+
+        const metaWrap = el('div', 'd-flex flex-wrap align-items-center gap-1 mt-1', null, ownerDoc);
+        if (typeof item.warningsBefore === 'number' && typeof item.warningsAfter === 'number') {
+          const delta = item.warningsAfter - item.warningsBefore;
+          const badgeTxt = delta < 0
+            ? `✓ ${item.warningsBefore}→${item.warningsAfter} warnings (${delta})`
+            : (item.warningsAfter === 0 ? '✓ 0 warnings' : `${item.warningsBefore}→${item.warningsAfter} warnings`);
+          const badgeCls = delta < 0 || item.warningsAfter === 0
+            ? 'badge bg-success-subtle text-success-emphasis border'
+            : 'badge bg-secondary-subtle text-secondary border';
+          metaWrap.appendChild(el('span', badgeCls, badgeTxt, ownerDoc));
+        }
+        if (item.entryTitle) {
+          metaWrap.appendChild(el('span', 'small text-muted', truncateStr(item.entryTitle, 40), ownerDoc));
+        }
+        if (metaWrap.children.length > 0) textWrap.appendChild(metaWrap);
+
+        const actions = el('div', 'd-flex flex-wrap align-items-center gap-1 flex-shrink-0', null, ownerDoc);
+        const useBtn = el('button', 'btn btn-outline-secondary btn-xs agent-history-use-btn', 'Use', ownerDoc);
+        useBtn.type = 'button';
+        useBtn.addEventListener('click', () => {
+          const input = q('agentSteerInput');
+          if (input) {
+            input.disabled = false;
+            input.value = String(item.text || '');
+            syncSubmitButtonForInput();
+            if (typeof input.focus === 'function') input.focus();
+          }
+          closePromptHistoryPopover();
+        });
+        actions.appendChild(useBtn);
+
+        const alreadySaved = Boolean(item.savedToMemoryId && activeRuleIds.has(item.savedToMemoryId));
+        if (alreadySaved) {
+          actions.appendChild(el('span', 'badge bg-success-subtle text-success-emphasis border', '✓ Saved', ownerDoc));
+        } else {
+          const savePersonal = el('button', 'btn btn-outline-primary btn-xs agent-history-promote-btn', '+ Personal', ownerDoc);
+          savePersonal.type = 'button';
+          savePersonal.addEventListener('click', () => {
+            saveItemToOptInMemory({ historyId: item.id, rawInstruction: item.text }, 'personal');
+            renderPromptHistoryPopover();
+          });
+          const saveProject = el('button', 'btn btn-outline-success btn-xs agent-history-promote-project-btn', '+ Project', ownerDoc);
+          saveProject.type = 'button';
+          saveProject.addEventListener('click', () => {
+            saveItemToOptInMemory({ historyId: item.id, rawInstruction: item.text }, 'project');
+            renderPromptHistoryPopover();
+          });
+          actions.append(savePersonal, saveProject);
+        }
+
+        row.append(textWrap, actions);
+        return row;
+      });
+
+      const footer = el('div', 'd-flex justify-content-end pt-1 mt-1 border-top', null, ownerDoc);
+      const editMemBtn = el('button', 'btn btn-link btn-xs p-0 text-decoration-none', 'Open Memory Editor in Prompt Settings →', ownerDoc);
+      editMemBtn.type = 'button';
+      editMemBtn.addEventListener('click', () => {
+        closePromptHistoryPopover();
+        openPromptEditorMemoryTabFromAgent();
+      });
+      footer.appendChild(editMemBtn);
+
+      listEl.replaceChildren(...nodes, footer);
+    }
+
+    function togglePromptHistoryPopover() {
+      const pop = q('agentPromptHistoryPopover');
+      if (!pop) return;
+      hideSlashSuggestMenu();
+      const willOpen = pop.classList.contains('d-none');
+      if (willOpen) {
+        renderPromptHistoryPopover();
+        pop.classList.remove('d-none');
+      } else {
+        pop.classList.add('d-none');
+      }
+    }
+
+    function hideSlashSuggestMenu() {
+      const menu = q('agentSlashSuggestMenu');
+      if (menu) menu.classList.add('d-none');
+      slashMatches = [];
+      slashActiveIdx = 0;
+    }
+
+    function renderSlashSuggestMenu(rawInput) {
+      const menu = q('agentSlashSuggestMenu');
+      const runner = root && root.Elab2ArcMcpSlash;
+      if (!menu || !runner || typeof runner.filterToolsForAutocomplete !== 'function') {
+        hideSlashSuggestMenu();
+        return;
+      }
+      const trimmed = String(rawInput || '').trim();
+      if (!trimmed.startsWith('/') || /\s/.test(trimmed)) {
+        hideSlashSuggestMenu();
+        return;
+      }
+
+      if (!slashToolsFetched && typeof runner.fetchMcpTools === 'function') {
+        slashToolsFetched = true;
+        runner.fetchMcpTools().then(() => {
+          const inp = q('agentSteerInput');
+          if (inp && String(inp.value || '').trim().startsWith('/') && !menu.classList.contains('d-none')) {
+            renderSlashSuggestMenu(inp.value);
+          }
+        }).catch(() => {});
+      }
+
+      const matches = runner.filterToolsForAutocomplete(trimmed);
+      slashMatches = matches;
+      if (matches.length === 0) {
+        hideSlashSuggestMenu();
+        return;
+      }
+      if (slashActiveIdx >= matches.length) slashActiveIdx = 0;
+      const ownerDoc = getDoc();
+      const rows = matches.map((tool, idx) => {
+        const item = el('button', `agent-slash-item${idx === slashActiveIdx ? ' active' : ''}`, null, ownerDoc);
+        item.type = 'button';
+        item.dataset.toolName = tool.name;
+        if (typeof item.setAttribute === 'function') {
+          item.setAttribute('role', 'option');
+          item.setAttribute('aria-selected', idx === slashActiveIdx ? 'true' : 'false');
+        }
+        const left = el('span', 'agent-slash-item-name', `/${tool.name}`, ownerDoc);
+        const right = el('span', 'agent-slash-item-desc text-muted', tool.title || tool.description || '', ownerDoc);
+        item.append(left, right);
+        item.addEventListener('mousedown', (e) => {
+          if (e && typeof e.preventDefault === 'function') e.preventDefault();
+          pickSlashToolIntoInput(tool);
+        });
+        return item;
+      });
+      menu.replaceChildren(...rows);
+      menu.classList.remove('d-none');
+    }
+
+    function handleSlashInputKeydown(e, input) {
+      const menu = q('agentSlashSuggestMenu');
+      if (!menu || menu.classList.contains('d-none') || slashMatches.length === 0) return false;
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        slashActiveIdx = (slashActiveIdx + 1) % slashMatches.length;
+        renderSlashSuggestMenu(input.value);
+        return true;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        slashActiveIdx = (slashActiveIdx - 1 + slashMatches.length) % slashMatches.length;
+        renderSlashSuggestMenu(input.value);
+        return true;
+      }
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        pickSlashToolIntoInput(slashMatches[slashActiveIdx]);
+        return true;
+      }
+      if (e.key === 'Enter' && !/\s/.test(String(input.value || '').trim())) {
+        const picked = slashMatches[slashActiveIdx];
+        const typed = String(input.value || '').trim().slice(1).toLowerCase();
+        // If user hasn't typed exact tool name yet, autocomplete instead of submitting incomplete token
+        if (picked && picked.name.toLowerCase() !== typed && `mcp-${picked.name.toLowerCase()}` !== typed && typed !== 'mcp' && typed !== 'help') {
+          e.preventDefault();
+          pickSlashToolIntoInput(picked);
+          return true;
+        }
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        hideSlashSuggestMenu();
+        return true;
+      }
+      return false;
+    }
+
+    function appendMcpStreamLine(line) {
+      if (!line) return;
+      ensureStreamExpanded();
+      const targetKey = viewedSessionKey || runSessionKey;
+      const store = getStore();
+      const entry = `${streamBuffer && !streamBuffer.endsWith('\n') ? '\n' : ''}${line}\n`;
+      if (targetKey && typeof store.appendStream === 'function') {
+        store.appendStream(targetKey, entry);
+      }
+      streamBuffer += entry;
+      if (streamBuffer.length > MAX_STREAM_TAIL * 2) {
+        streamBuffer = streamBuffer.slice(-MAX_STREAM_TAIL);
+      }
+      updateStreamBox(true);
+    }
+
+    async function runSlashMcpCommand(rawText) {
+      const runner = root && root.Elab2ArcMcpSlash;
+      const targetKey = viewedSessionKey || runSessionKey;
+      hideSlashSuggestMenu();
+      closePromptHistoryPopover();
+      if (!runner || typeof runner.executeSlashCommand !== 'function') {
+        recordAndRenderTimelineItem(targetKey, {
+          kind: 'notice',
+          variant: 'warning',
+          text: 'MCP slash runner is not loaded.',
+          ts: Date.now()
+        }, true);
+        return;
+      }
+
+      const parsed = runner.parseSlashCommand(rawText);
+      if (!parsed) return;
+      if (parsed.kind === 'help') {
+        const tools = typeof runner.getCachedTools === 'function' ? runner.getCachedTools() : [];
+        const helpItem = {
+          kind: 'mcp_help',
+          endpoint: typeof runner.getMcpEndpoint === 'function' ? runner.getMcpEndpoint() : 'https://mcp.dataplan.top/mcp',
+          tools,
+          ts: Date.now()
+        };
+        recordAndRenderTimelineItem(targetKey, helpItem, true);
+        return;
+      }
+
+      const callId = `mcp_${Date.now()}_${++mcpCallSeq}`;
+      const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      if (ac) activeMcpAborts.set(callId, ac);
+
+      const liveItem = {
+        kind: 'mcp_call',
+        callId,
+        toolName: parsed.toolName,
+        endpoint: typeof runner.getMcpEndpoint === 'function' ? runner.getMcpEndpoint() : 'https://mcp.dataplan.top/mcp',
+        status: 'connecting',
+        elapsedMs: 0,
+        message: `Starting /${parsed.toolName}…`,
+        argsPreview: '',
+        summary: '',
+        resultJson: '',
+        error: '',
+        extractedDraft: null,
+        ts: Date.now()
+      };
+
+      const ownerDoc = getDoc();
+      let liveNode = buildTimelineNode(liveItem, ownerDoc, toolNodes, timelineActions);
+      appendTimelineNodeToDom(liveNode);
+      appendMcpStreamLine(`[MCP] Calling /${parsed.toolName} on ${liveItem.endpoint}…`);
+
+      const rerenderLiveCard = () => {
+        if (!liveNode || !liveNode.parentNode) return;
+        const nextNode = buildTimelineNode(liveItem, ownerDoc, toolNodes, timelineActions);
+        liveNode.parentNode.replaceChild(nextNode, liveNode);
+        liveNode = nextNode;
+      };
+
+      try {
+        const res = await runner.executeSlashCommand({
+          rawInput: rawText,
+          session: getActiveViewedSession(),
+          quotes: pendingQuotes.slice(),
+          signal: ac ? ac.signal : null,
+          onProgress: (ev) => {
+            liveItem.status = ev.phase || liveItem.status;
+            liveItem.elapsedMs = ev.elapsedMs ?? liveItem.elapsedMs;
+            if (ev.endpoint) liveItem.endpoint = ev.endpoint;
+            if (ev.message) liveItem.message = ev.message;
+            if (ev.argsPreview) liveItem.argsPreview = ev.argsPreview;
+            if (ev.summary) liveItem.summary = ev.summary;
+            if (ev.error) liveItem.error = ev.error;
+            if (ev.extractedDraft) liveItem.extractedDraft = ev.extractedDraft;
+            if (ev.result !== undefined) {
+              try {
+                const rawJson = JSON.stringify(ev.result, null, 2);
+                liveItem.resultJson = rawJson.length > 8000 ? `${rawJson.slice(0, 8000)}\n… (truncated)` : rawJson;
+              } catch (_) {}
+            }
+            rerenderLiveCard();
+          }
+        });
+
+        liveItem.status = 'completed';
+        liveItem.elapsedMs = res.elapsedMs ?? liveItem.elapsedMs;
+        liveItem.summary = res.summary || liveItem.summary;
+        liveItem.extractedDraft = res.extractedDraft || null;
+        if (res.result !== undefined && !liveItem.resultJson) {
+          try {
+            const rawJson = JSON.stringify(res.result, null, 2);
+            liveItem.resultJson = rawJson.length > 8000 ? `${rawJson.slice(0, 8000)}\n… (truncated)` : rawJson;
+          } catch (_) {}
+        }
+        rerenderLiveCard();
+        appendMcpStreamLine(`[MCP] ✓ /${parsed.toolName} (${formatElapsedSec(liveItem.elapsedMs)}): ${liveItem.summary}`);
+      } catch (err) {
+        const aborted = Boolean(ac?.signal?.aborted || err?.code === 'MCP_ABORTED' || err?.name === 'AbortError');
+        liveItem.status = aborted ? 'aborted' : 'error';
+        liveItem.error = aborted ? 'Cancelled by user' : String(err?.message || err || 'MCP tool call failed');
+        rerenderLiveCard();
+        appendMcpStreamLine(`[MCP] ${aborted ? '⏹ Cancelled' : '✗ Error'} /${parsed.toolName}: ${liveItem.error}`);
+      } finally {
+        activeMcpAborts.delete(callId);
+        const store = getStore();
+        if (targetKey && typeof store.appendTimeline === 'function') {
+          store.appendTimeline(targetKey, { ...liveItem, callId: undefined });
+        }
+      }
+    }
+
+    function recordWarningFeedback({
+      sessionKey = '', historyId = null, instruction = '',
+      warningsBefore = null, warningsAfter = null,
+      resolvedCodes = [], remainingCodes = []
+    } = {}) {
+      const targetKey = sessionKey || viewedSessionKey || runSessionKey;
+      const store = getStore();
+      const before = typeof warningsBefore === 'number' ? warningsBefore : null;
+      const after = typeof warningsAfter === 'number' ? warningsAfter : null;
+      const delta = (before !== null && after !== null) ? (after - before) : null;
+
+      if (historyId && typeof store.updatePromptHistoryImpact === 'function') {
+        store.updatePromptHistoryImpact(historyId, {
+          warningsBefore: before,
+          warningsAfter: after,
+          resolvedCodes
+        });
+      }
+
+      const warningNote = delta !== null && delta < 0
+        ? `Reduced warnings ${before}→${after} (${delta})`
+        : (after === 0 && before !== null ? `Cleared ${before} warning${before === 1 ? '' : 's'}` : '');
+
+      const item = {
+        kind: 'warning_feedback',
+        historyId: historyId || null,
+        instruction: String(instruction || '').trim(),
+        rawInstruction: String(instruction || '').trim(),
+        warningsBefore: before,
+        warningsAfter: after,
+        warningDelta: delta,
+        warningNote,
+        resolvedCodes: Array.isArray(resolvedCodes) ? resolvedCodes.slice(0, 8) : [],
+        remainingCodes: Array.isArray(remainingCodes) ? remainingCodes.slice(0, 8) : [],
+        phase: 'warning_feedback',
+        ts: Date.now()
+      };
+      const renderToDom = !targetKey || targetKey === viewedSessionKey || isViewingActiveRun();
+      recordAndRenderTimelineItem(targetKey, item, renderToDom);
+      return item;
     }
 
     function renderSessionChanges(session) {
@@ -1681,7 +2601,7 @@
         const ownerDoc = getDoc();
         const items = Array.isArray(session.timeline) ? session.timeline.slice(-MAX_TIMELINE_NODES) : [];
         const activeToolMap = (isRunning && runSessionKey === session.key) ? toolNodes : null;
-        const nodes = items.map((item) => buildTimelineNode(item, ownerDoc, activeToolMap)).filter(Boolean);
+        const nodes = items.map((item) => buildTimelineNode(item, ownerDoc, activeToolMap, timelineActions)).filter(Boolean);
         feed.replaceChildren(...nodes);
         feed.scrollTop = feed.scrollHeight;
       }
@@ -1838,20 +2758,33 @@
 
       input.value = '';
       clearQuotes();
+      hideSlashSuggestMenu();
+      closePromptHistoryPopover();
       hideTooltip(queueBtn);
+      syncSubmitButtonForInput();
 
+      const recorded = recordUserInstructionToStore(entryKey, rawText, quotes, 'post_convert');
+      const historyId = recorded?.historyId || null;
       const displayText = quotes.length > 0
         ? `✨ Refining (${quotes.length} quote${quotes.length === 1 ? '' : 's'}): ${rawText || formatQuoteChipLabel(quotes[0])}`
         : `✨ Refining: ${rawText}`;
-      recordAndRenderTimelineItem(entryKey, { kind: 'user_queue', text: displayText, badge: 'Refining', ts: Date.now() }, true);
-      recordUserInstructionToStore(entryKey, rawText, quotes, 'post_convert');
+      recordAndRenderTimelineItem(entryKey, {
+        kind: 'user_queue',
+        text: displayText,
+        rawInstruction: rawText,
+        quotesSummary: summarizeQuotes(quotes),
+        historyId,
+        phase: 'post_convert',
+        badge: 'Refining',
+        ts: Date.now()
+      }, true);
 
       const cb = activeCallbacks.onPostConvertRefine;
       if (typeof cb !== 'function') return;
 
       setStatusBadge('✨ Refining conversion…', 'primary');
       try {
-        const ret = cb({ entryKey, instruction: rawText, quotes, formattedInstruction });
+        const ret = cb({ entryKey, instruction: rawText, quotes, formattedInstruction, historyId });
         if (ret && typeof ret.then === 'function') {
           isSubmittingRefine = true;
           input.disabled = true;
@@ -1914,8 +2847,16 @@
       const formatted = formatInstructionWithQuotes(rawText, quotes);
       input.value = '';
       clearQuotes();
+      hideSlashSuggestMenu();
+      closePromptHistoryPopover();
       hideTooltip(interruptNow ? intBtn : queueBtn);
-      recordUserInstructionToStore(runSessionKey, rawText, quotes, 'live');
+      syncSubmitButtonForInput();
+      const recorded = recordUserInstructionToStore(runSessionKey, rawText, quotes, 'live');
+      const historyId = recorded?.historyId || null;
+      if (rawText) {
+        runLastUserInstruction = rawText;
+        runLastHistoryId = historyId;
+      }
 
       const quoteTag = quotes.length > 0 ? ` [${quotes.length} quote${quotes.length === 1 ? '' : 's'}]` : '';
       if (isPausedBetweenTurns && typeof activeSteering.resume === 'function') {
@@ -1926,6 +2867,10 @@
         recordAndRenderTimelineItem(runSessionKey, {
           kind: 'user_queue',
           text: `💬 Resuming with instruction${quoteTag}: ${rawText || formatted}`,
+          rawInstruction: rawText,
+          quotesSummary: summarizeQuotes(quotes),
+          historyId,
+          phase: 'live',
           badge: 'Applied',
           ts: Date.now()
         }, true);
@@ -1939,9 +2884,70 @@
         recordAndRenderTimelineItem(runSessionKey, {
           kind: 'user_queue',
           text: `💬 Queued for next turn${quoteTag}: ${rawText || formatted}`,
+          rawInstruction: rawText,
+          quotesSummary: summarizeQuotes(quotes),
+          historyId,
+          phase: 'live',
           badge: 'Queued',
           ts: Date.now()
         }, true);
+      }
+    }
+
+    function bindInputHelperListeners(input, ownerDoc) {
+      const mcpBtn = q('agentMcpPaletteBtn');
+      const histBtn = q('agentPromptHistoryBtn');
+      const histCloseBtn = q('agentPromptHistoryCloseBtn');
+      const editMemBtn = q('agentEditMemoryBtn');
+
+      if (mcpBtn) {
+        mcpBtn.addEventListener('click', () => {
+          closePromptHistoryPopover();
+          if (!input) return;
+          input.disabled = false;
+          if (!String(input.value || '').trim().startsWith('/')) {
+            input.value = '/';
+          }
+          syncSubmitButtonForInput();
+          renderSlashSuggestMenu(input.value);
+          if (typeof input.focus === 'function') input.focus();
+        });
+      }
+      if (histBtn) {
+        histBtn.addEventListener('click', (e) => {
+          if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+          togglePromptHistoryPopover();
+        });
+      }
+      const histPop = q('agentPromptHistoryPopover');
+      if (histPop) {
+        histPop.addEventListener('click', (e) => {
+          if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+        });
+      }
+      if (histCloseBtn) {
+        histCloseBtn.addEventListener('click', () => closePromptHistoryPopover());
+      }
+      if (editMemBtn) {
+        editMemBtn.addEventListener('click', (e) => {
+          if (e) {
+            if (typeof e.preventDefault === 'function') e.preventDefault();
+            if (typeof e.stopPropagation === 'function') e.stopPropagation();
+          }
+          openPromptEditorMemoryTabFromAgent();
+        });
+      }
+      if (ownerDoc && typeof ownerDoc.addEventListener === 'function') {
+        ownerDoc.addEventListener('click', (e) => {
+          const composer = panelRoot && typeof panelRoot.querySelector === 'function'
+            ? panelRoot.querySelector('.agent-input-composer')
+            : null;
+          if (composer && e.target && typeof composer.contains === 'function' && composer.contains(e.target)) {
+            return;
+          }
+          hideSlashSuggestMenu();
+          closePromptHistoryPopover();
+        });
       }
     }
 
@@ -1958,10 +2964,22 @@
       const quoteStreamBtn = q('agentQuoteStreamBtn');
       const quotePromptBtn = q('agentQuotePromptBtn');
       const clearLearnedBtn = q('agentClearLearnedBtn');
+      const ownerDoc = getDoc();
       initControlTooltips();
 
       const submitSteer = (interruptNow) => {
         if (!input) return;
+        const trimmedVal = String(input.value || '').trim();
+        if (isSlashInputText(trimmedVal)) {
+          if (trimmedVal === '/') {
+            renderSlashSuggestMenu('/');
+            return;
+          }
+          input.value = '';
+          syncSubmitButtonForInput();
+          runSlashMcpCommand(trimmedVal);
+          return;
+        }
         if (isRunning && activeSteering) {
           const viewingRunning = !runSessionKey || !viewedSessionKey || viewedSessionKey === runSessionKey;
           if (!viewingRunning) return;
@@ -1989,13 +3007,25 @@
         });
       }
       if (input) {
+        input.addEventListener('input', () => {
+          syncSubmitButtonForInput();
+          renderSlashSuggestMenu(input.value);
+        });
         input.addEventListener('keydown', (e) => {
+          if (handleSlashInputKeydown(e, input)) return;
+          if (e.key === 'Escape') {
+            closePromptHistoryPopover();
+            hideSlashSuggestMenu();
+            return;
+          }
           if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
             submitSteer(Boolean(e.metaKey || e.ctrlKey));
           }
         });
       }
+      bindInputHelperListeners(input, ownerDoc);
+
       if (quoteStreamBtn) {
         quoteStreamBtn.addEventListener('mousedown', (e) => {
           if (e) {
@@ -2016,7 +3046,6 @@
         });
         quotePromptBtn.addEventListener('click', handleQuotePromptClick);
       }
-      const ownerDoc = getDoc();
       if (ownerDoc && typeof ownerDoc.addEventListener === 'function') {
         ownerDoc.addEventListener('selectionchange', syncQuoteSelectionButtons);
       }
@@ -2048,6 +3077,9 @@
           const store = getStore();
           if (typeof store.clearLearnedInstructions === 'function') {
             store.clearLearnedInstructions();
+          }
+          if (typeof activeCallbacks.onProjectMemoryChange === 'function') {
+            try { activeCallbacks.onProjectMemoryChange({ action: 'clear', scope: 'all' }); } catch (_) {}
           }
           renderLearnedPreferences();
         });
@@ -2113,6 +3145,16 @@
     function handleToolEndEvent(ev) {
       const toolKey = ev.id || `${ev.turn}:${ev.name}`;
       const hasWarn = Array.isArray(ev.warnings) && ev.warnings.length > 0;
+      if (Array.isArray(ev.warnings) || ev.name === 'isa_validate_draft') {
+        const warnArr = Array.isArray(ev.warnings) ? ev.warnings : [];
+        const codes = warnArr.map((w) => String(w?.code || w?.message || w || '').trim()).filter(Boolean);
+        if (runFirstWarnCount === null) {
+          runFirstWarnCount = warnArr.length;
+          runFirstWarnCodes = codes;
+        }
+        runLastWarnCount = warnArr.length;
+        runLastWarnCodes = codes;
+      }
       const summaryLines = [];
       if (ev.summary) summaryLines.push(ev.summary);
       if (Array.isArray(ev.errors) && ev.errors.length) {
@@ -2204,6 +3246,25 @@
       if (noticeItem) {
         recordAndRenderTimelineItem(finishedKey, noticeItem, viewing);
       }
+      if (ev.ok && runFirstWarnCount !== null && runLastWarnCount !== null && runLastWarnCount < runFirstWarnCount) {
+        const lastSet = new Set(runLastWarnCodes);
+        const resolvedCodes = runFirstWarnCodes.filter((c) => !lastSet.has(c));
+        recordWarningFeedback({
+          sessionKey: finishedKey,
+          historyId: runLastHistoryId,
+          instruction: runLastUserInstruction,
+          warningsBefore: runFirstWarnCount,
+          warningsAfter: runLastWarnCount,
+          resolvedCodes,
+          remainingCodes: runLastWarnCodes
+        });
+      }
+      runFirstWarnCount = null;
+      runLastWarnCount = null;
+      runFirstWarnCodes = [];
+      runLastWarnCodes = [];
+      runLastUserInstruction = '';
+      runLastHistoryId = null;
 
       const store = getStore();
       if (finishedKey) {
@@ -2359,6 +3420,12 @@
         activeOnStopLlm = typeof onStopLlm === 'function' ? onStopLlm : null;
         isPausedBetweenTurns = false;
         isSubmittingRefine = false;
+        runFirstWarnCount = null;
+        runLastWarnCount = null;
+        runFirstWarnCodes = [];
+        runLastWarnCodes = [];
+        runLastUserInstruction = '';
+        runLastHistoryId = null;
         runStartTs = Date.now();
         runSessionKey = resolvedKey;
         viewedSessionKey = resolvedKey;
@@ -2383,7 +3450,7 @@
 
         if (keepRecentTimeline && feed) {
           const ownerDoc = getDoc();
-          const nodes = existing.timeline.slice(-MAX_TIMELINE_NODES).map((item) => buildTimelineNode(item, ownerDoc, toolNodes)).filter(Boolean);
+          const nodes = existing.timeline.slice(-MAX_TIMELINE_NODES).map((item) => buildTimelineNode(item, ownerDoc, toolNodes, timelineActions)).filter(Boolean);
           feed.replaceChildren(...nodes);
           feed.scrollTop = feed.scrollHeight;
         }
@@ -2531,6 +3598,9 @@
       renderEntrySwitcher,
       enterPostConversionMode,
       renderLearnedPreferences,
+      renderPromptHistoryPopover,
+      recordWarningFeedback,
+      runSlashMcpCommand,
       addQuote,
       clearQuotes,
       getPendingQuotes: () => pendingQuotes.slice(),

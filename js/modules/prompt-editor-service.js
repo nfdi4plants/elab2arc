@@ -1438,8 +1438,9 @@ Return ONLY valid JSON, no additional text.`
       document.getElementById('extractionRulesInput').value = currentPrompt.extractionRules;
       document.getElementById('examplesInput').value = currentPrompt.examples;
 
-      // Update preview
+      // Update preview & opt-in memory tab
       updateFullPromptPreview();
+      renderPromptMemoryTab();
 
       // Check if this is the first time opening the prompt editor
       const hasVisited = localStorage.getItem('promptEditorVisited');
@@ -1472,7 +1473,14 @@ Return ONLY valid JSON, no additional text.`
       };
 
       const fullPrompt = assembleFullPrompt(sections);
-      document.getElementById('fullPromptPreview').value = fullPrompt;
+      const store = root.Elab2ArcAgentSessionStore;
+      const memoryBlock = store && typeof store.buildLearnedPreferencesPromptBlock === 'function'
+        ? String(store.buildLearnedPreferencesPromptBlock() || '').trim()
+        : '';
+      const previewEl = document.getElementById('fullPromptPreview');
+      if (previewEl) {
+        previewEl.value = memoryBlock ? `${fullPrompt}\n\n${memoryBlock}` : fullPrompt;
+      }
     }
 
     // Update preview when switching to Full Prompt tab
@@ -2062,6 +2070,394 @@ ${version.sections.examples}
       }
     });
 
+    // ========== OPT-IN MEMORY & PROMPT HISTORY TAB ==========
+
+    function getAgentMemoryStore() {
+      return root.Elab2ArcAgentSessionStore && typeof root.Elab2ArcAgentSessionStore.getLearnedInstructions === 'function'
+        ? root.Elab2ArcAgentSessionStore
+        : null;
+    }
+
+    function persistPromptEditorProjectMemory(store) {
+      if (!store || typeof store.saveProjectMemoryToArcMemfs !== 'function') return;
+      const activeFs = (root.FS && root.FS.fs) || root.fs || null;
+      if (!activeFs) return;
+      const meta = typeof store.getActiveProjectMemoryMeta === 'function' ? store.getActiveProjectMemoryMeta() : null;
+      let gitRoot = meta && meta.gitRoot ? String(meta.gitRoot) : '';
+      if (!gitRoot) {
+        const arcName = String(
+          root.Elab2ArcAppState?.getSelectedArcName?.()
+          || document.getElementById('arcNameInput')?.value
+          || ''
+        ).trim();
+        if (arcName) {
+          const cand = arcName.endsWith('/') ? arcName : `${arcName}/`;
+          try {
+            if (typeof activeFs.existsSync === 'function' && activeFs.existsSync(cand)) {
+              gitRoot = cand;
+            }
+          } catch (_) {}
+        }
+      }
+      if (gitRoot) {
+        try {
+          store.saveProjectMemoryToArcMemfs({ fs: activeFs, gitRoot });
+        } catch (err) {
+          console.warn('[Prompt Memory] Could not persist project memory to ARC:', err);
+        }
+      }
+    }
+
+    function formatWarningImpactBadge(item) {
+      if (!item || typeof item !== 'object') return null;
+      if (typeof item.warningsBefore === 'number' && typeof item.warningsAfter === 'number') {
+        const delta = item.warningsAfter - item.warningsBefore;
+        if (delta < 0) {
+          return {
+            text: `✓ ${item.warningsBefore}→${item.warningsAfter} warnings (${delta})`,
+            cls: 'badge bg-success-subtle text-success-emphasis border'
+          };
+        }
+        if (item.warningsAfter === 0) {
+          return {
+            text: '✓ 0 warnings',
+            cls: 'badge bg-success-subtle text-success-emphasis border'
+          };
+        }
+        if (delta > 0) {
+          return {
+            text: `⚠ ${item.warningsBefore}→${item.warningsAfter} warnings (+${delta})`,
+            cls: 'badge bg-warning-subtle text-warning-emphasis border'
+          };
+        }
+        return {
+          text: `${item.warningsAfter} warning${item.warningsAfter === 1 ? '' : 's'}`,
+          cls: 'badge bg-secondary-subtle text-secondary border'
+        };
+      }
+      if (item.warningNote) {
+        const isImproved = typeof item.warningDelta === 'number' && item.warningDelta < 0;
+        return {
+          text: String(item.warningNote),
+          cls: isImproved
+            ? 'badge bg-success-subtle text-success-emphasis border'
+            : 'badge bg-info-subtle text-info-emphasis border'
+        };
+      }
+      return null;
+    }
+
+    function buildMemoryRuleRow(rule, store) {
+      const isProject = rule.scope === 'project';
+      const card = document.createElement('div');
+      card.className = `prompt-memory-item border rounded p-2 mb-2 bg-white ${isProject ? 'scope-project' : 'scope-personal'}`;
+      card.dataset.memoryId = String(rule.id || '');
+      card.dataset.memoryScope = isProject ? 'project' : 'personal';
+
+      const header = document.createElement('div');
+      header.className = 'd-flex flex-wrap align-items-center justify-content-between gap-1 mb-1';
+
+      const badgesWrap = document.createElement('div');
+      badgesWrap.className = 'd-flex flex-wrap align-items-center gap-1';
+      const scopeBadge = document.createElement('span');
+      scopeBadge.className = `badge ${isProject ? 'bg-success-subtle text-success-emphasis border' : 'bg-info-subtle text-info-emphasis border'}`;
+      scopeBadge.textContent = isProject ? 'Project (ARC)' : 'Personal (Browser)';
+      badgesWrap.appendChild(scopeBadge);
+
+      const impact = formatWarningImpactBadge(rule);
+      if (impact) {
+        const impactBadge = document.createElement('span');
+        impactBadge.className = impact.cls;
+        impactBadge.textContent = impact.text;
+        badgesWrap.appendChild(impactBadge);
+      }
+
+      const actions = document.createElement('div');
+      actions.className = 'd-flex align-items-center gap-1';
+
+      if (typeof store.setLearnedInstructionScope === 'function') {
+        const scopeBtn = document.createElement('button');
+        scopeBtn.type = 'button';
+        scopeBtn.className = 'btn btn-outline-secondary btn-xs prompt-memory-scope-btn';
+        scopeBtn.textContent = isProject ? '→ Personal' : '→ Project ARC';
+        scopeBtn.title = isProject
+          ? 'Move rule to Personal (browser localStorage only)'
+          : 'Move rule to Project ARC (elab2arc-metadata/project-memory.json)';
+        scopeBtn.addEventListener('click', () => {
+          const nextScope = isProject ? 'personal' : 'project';
+          store.setLearnedInstructionScope(rule.id, nextScope);
+          persistPromptEditorProjectMemory(store);
+          renderPromptMemoryTab();
+          updateFullPromptPreview();
+        });
+        actions.appendChild(scopeBtn);
+      }
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'btn btn-outline-danger btn-xs prompt-memory-delete-btn';
+      delBtn.textContent = 'Delete';
+      delBtn.addEventListener('click', () => {
+        store.deleteLearnedInstruction?.(rule.id);
+        persistPromptEditorProjectMemory(store);
+        renderPromptMemoryTab();
+        updateFullPromptPreview();
+      });
+      actions.appendChild(delBtn);
+
+      header.append(badgesWrap, actions);
+
+      const editRow = document.createElement('div');
+      editRow.className = 'd-flex align-items-center gap-1';
+      const editInput = document.createElement('input');
+      editInput.type = 'text';
+      editInput.className = 'form-control form-control-sm prompt-memory-edit-input';
+      editInput.value = String(rule.instruction || '');
+      editInput.setAttribute('aria-label', 'Edit memory rule');
+
+      const saveBtn = document.createElement('button');
+      saveBtn.type = 'button';
+      saveBtn.className = 'btn btn-outline-primary btn-xs prompt-memory-save-btn flex-shrink-0';
+      saveBtn.textContent = 'Save';
+      const commitEdit = () => {
+        const nextText = editInput.value.trim();
+        if (!nextText) {
+          showWarningToast('Memory rule cannot be empty.');
+          editInput.value = String(rule.instruction || '');
+          return;
+        }
+        if (typeof store.updateLearnedInstruction === 'function') {
+          store.updateLearnedInstruction(rule.id, { instruction: nextText });
+          persistPromptEditorProjectMemory(store);
+          updateFullPromptPreview();
+          showSuccessToast('Memory rule updated.');
+          renderPromptMemoryTab();
+        }
+      };
+      saveBtn.addEventListener('click', commitEdit);
+      editInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          commitEdit();
+        }
+      });
+
+      editRow.append(editInput, saveBtn);
+      card.append(header, editRow);
+
+      const metaParts = [rule.entryTitle, rule.quotesSummary].filter(Boolean);
+      if (metaParts.length > 0) {
+        const metaLine = document.createElement('div');
+        metaLine.className = 'small text-muted mt-1 text-truncate';
+        metaLine.textContent = metaParts.join(' · ');
+        card.appendChild(metaLine);
+      }
+
+      return card;
+    }
+
+    function buildPromptHistoryRow(item, store, activeRuleIds) {
+      const card = document.createElement('div');
+      card.className = 'prompt-memory-history-item border rounded p-2 mb-2 bg-light';
+      card.dataset.historyId = String(item.id || '');
+
+      const textEl = document.createElement('div');
+      textEl.className = 'small fw-medium text-dark mb-1';
+      textEl.textContent = String(item.text || '');
+      card.appendChild(textEl);
+
+      const metaRow = document.createElement('div');
+      metaRow.className = 'd-flex flex-wrap align-items-center justify-content-between gap-1';
+
+      const infoWrap = document.createElement('div');
+      infoWrap.className = 'd-flex flex-wrap align-items-center gap-1';
+      const impact = formatWarningImpactBadge(item);
+      if (impact) {
+        const badge = document.createElement('span');
+        badge.className = impact.cls;
+        badge.textContent = impact.text;
+        infoWrap.appendChild(badge);
+      }
+      if (item.entryTitle) {
+        const entrySpan = document.createElement('span');
+        entrySpan.className = 'small text-muted';
+        entrySpan.textContent = String(item.entryTitle).slice(0, 48);
+        infoWrap.appendChild(entrySpan);
+      }
+
+      const btnWrap = document.createElement('div');
+      btnWrap.className = 'd-flex flex-wrap align-items-center gap-1';
+      const alreadySaved = Boolean(item.savedToMemoryId && activeRuleIds.has(item.savedToMemoryId));
+      if (alreadySaved) {
+        const savedBadge = document.createElement('span');
+        savedBadge.className = 'badge bg-success-subtle text-success-emphasis border';
+        savedBadge.textContent = item.savedScope === 'project' ? '✓ In Project Memory' : '✓ In Personal Memory';
+        btnWrap.appendChild(savedBadge);
+      } else if (typeof store.promotePromptHistoryToMemory === 'function') {
+        const addPersonalBtn = document.createElement('button');
+        addPersonalBtn.type = 'button';
+        addPersonalBtn.className = 'btn btn-outline-primary btn-xs prompt-history-save-personal-btn';
+        addPersonalBtn.textContent = '+ Personal';
+        addPersonalBtn.title = 'Save this prompt to Personal browser memory';
+        addPersonalBtn.addEventListener('click', () => {
+          store.promotePromptHistoryToMemory(item.id, { scope: 'personal' });
+          renderPromptMemoryTab();
+          updateFullPromptPreview();
+        });
+
+        const addProjectBtn = document.createElement('button');
+        addProjectBtn.type = 'button';
+        addProjectBtn.className = 'btn btn-outline-success btn-xs prompt-history-save-project-btn';
+        addProjectBtn.textContent = '+ Project ARC';
+        addProjectBtn.title = 'Save this prompt to Project ARC memory (elab2arc-metadata/project-memory.json)';
+        addProjectBtn.addEventListener('click', () => {
+          store.promotePromptHistoryToMemory(item.id, { scope: 'project' });
+          persistPromptEditorProjectMemory(store);
+          renderPromptMemoryTab();
+          updateFullPromptPreview();
+        });
+        btnWrap.append(addPersonalBtn, addProjectBtn);
+      }
+
+      const rmBtn = document.createElement('button');
+      rmBtn.type = 'button';
+      rmBtn.className = 'btn btn-link btn-xs text-muted p-0 px-1 text-decoration-none';
+      rmBtn.textContent = '×';
+      rmBtn.title = 'Remove from prompt history';
+      rmBtn.setAttribute('aria-label', 'Remove from prompt history');
+      rmBtn.addEventListener('click', () => {
+        store.deletePromptHistoryItem?.(item.id);
+        renderPromptMemoryTab();
+      });
+      btnWrap.appendChild(rmBtn);
+
+      metaRow.append(infoWrap, btnWrap);
+      card.appendChild(metaRow);
+      return card;
+    }
+
+    function renderPromptMemoryTab() {
+      const store = getAgentMemoryStore();
+      const rules = store ? store.getLearnedInstructions() : [];
+      const history = store && typeof store.getPromptHistory === 'function' ? store.getPromptHistory() : [];
+
+      const tabBadge = document.getElementById('promptMemoryTabBadge');
+      if (tabBadge) tabBadge.textContent = String(rules.length);
+      const countText = document.getElementById('promptMemoryCountText');
+      if (countText) countText.textContent = String(rules.length);
+      const histCountText = document.getElementById('promptMemoryHistoryCountText');
+      if (histCountText) histCountText.textContent = String(history.length);
+
+      const clearMemBtn = document.getElementById('promptMemoryClearAllBtn');
+      if (clearMemBtn) clearMemBtn.disabled = rules.length === 0;
+      const clearHistBtn = document.getElementById('promptMemoryHistoryClearBtn');
+      if (clearHistBtn) clearHistBtn.disabled = history.length === 0;
+
+      const listEl = document.getElementById('promptMemoryList');
+      if (listEl) {
+        if (rules.length === 0) {
+          const empty = document.createElement('p');
+          empty.className = 'text-muted small mb-0';
+          empty.textContent = 'No saved memory rules yet. Add one above or promote a prompt from Recent Prompts Used.';
+          listEl.replaceChildren(empty);
+        } else {
+          listEl.replaceChildren(...rules.map((r) => buildMemoryRuleRow(r, store)));
+        }
+      }
+
+      const histListEl = document.getElementById('promptMemoryHistoryList');
+      if (histListEl) {
+        if (history.length === 0) {
+          const empty = document.createElement('p');
+          empty.className = 'text-muted small mb-0';
+          empty.textContent = 'Prompts you enter during conversions or refinements appear here so you can explicitly save helpful ones to memory.';
+          histListEl.replaceChildren(empty);
+        } else {
+          const activeRuleIds = new Set(rules.map((r) => r.id));
+          histListEl.replaceChildren(...history.map((item) => buildPromptHistoryRow(item, store, activeRuleIds)));
+        }
+      }
+    }
+
+    function openPromptEditorMemoryTab() {
+      const modalEl = document.getElementById('promptEditorModal');
+      if (modalEl && root.bootstrap?.Modal) {
+        root.bootstrap.Modal.getOrCreateInstance(modalEl).show();
+      }
+      const memTab = document.getElementById('promptMemory-tab');
+      if (memTab && root.bootstrap?.Tab) {
+        root.bootstrap.Tab.getOrCreateInstance(memTab).show();
+      }
+      renderPromptMemoryTab();
+    }
+
+    function handleAddPromptMemoryRule() {
+      const inputEl = document.getElementById('promptMemoryNewInput');
+      const scopeEl = document.getElementById('promptMemoryNewScope');
+      const store = getAgentMemoryStore();
+      if (!inputEl || !store) return;
+      const text = inputEl.value.trim();
+      if (!text) {
+        showWarningToast('Enter a memory rule first.');
+        inputEl.focus();
+        return;
+      }
+      const scope = scopeEl && scopeEl.value === 'project' ? 'project' : 'personal';
+      store.recordLearnedInstruction({
+        instruction: text,
+        scope,
+        phase: 'prompt_editor'
+      });
+      if (scope === 'project') persistPromptEditorProjectMemory(store);
+      inputEl.value = '';
+      renderPromptMemoryTab();
+      updateFullPromptPreview();
+      showSuccessToast(`Saved rule to ${scope === 'project' ? 'Project (ARC)' : 'Personal (Browser)'} memory.`);
+    }
+
+    document.getElementById('promptMemoryAddBtn')?.addEventListener('click', handleAddPromptMemoryRule);
+    document.getElementById('promptMemoryNewInput')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        handleAddPromptMemoryRule();
+      }
+    });
+    document.getElementById('promptMemoryClearAllBtn')?.addEventListener('click', () => {
+      const store = getAgentMemoryStore();
+      if (!store) return;
+      store.clearLearnedInstructions?.();
+      persistPromptEditorProjectMemory(store);
+      renderPromptMemoryTab();
+      updateFullPromptPreview();
+    });
+    document.getElementById('promptMemoryHistoryClearBtn')?.addEventListener('click', () => {
+      const store = getAgentMemoryStore();
+      if (!store) return;
+      store.clearPromptHistory?.();
+      renderPromptMemoryTab();
+    });
+    document.getElementById('promptMemory-tab')?.addEventListener('shown.bs.tab', renderPromptMemoryTab);
+
+    const initialMemStore = getAgentMemoryStore();
+    if (initialMemStore && typeof initialMemStore.subscribe === 'function') {
+      initialMemStore.subscribe((ev) => {
+        if (!ev || ev.type === 'learned' || ev.type === 'prompt_history' || ev.type === 'project_memory') {
+          const tabBadge = document.getElementById('promptMemoryTabBadge');
+          if (tabBadge) tabBadge.textContent = String(initialMemStore.getLearnedInstructions().length);
+          const pane = document.getElementById('promptMemory');
+          const activeEl = document.activeElement;
+          const isEditingRule = Boolean(activeEl && activeEl.classList?.contains('prompt-memory-edit-input'));
+          if (pane && pane.classList.contains('active') && !isEditingRule) {
+            renderPromptMemoryTab();
+          }
+        }
+      });
+    }
+    renderPromptMemoryTab();
+    root.openPromptEditorMemoryTab = openPromptEditorMemoryTab;
+
+    // ========== END OPT-IN MEMORY & PROMPT HISTORY TAB ==========
+
     // ========== END VERSION HISTORY UI HANDLERS ==========
 
     root.Elab2ArcPromptEditor = {
@@ -2078,7 +2474,9 @@ ${version.sections.examples}
       restorePromptVersion,
       deletePromptVersion,
       comparePrompts,
-      runPromptSeedMigration
+      runPromptSeedMigration,
+      renderPromptMemoryTab,
+      openPromptEditorMemoryTab
     };
   }
 

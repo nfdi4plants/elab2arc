@@ -810,7 +810,9 @@ describe('Conversion Metadata Accuracy & Half-Context Telemetry', () => {
     });
     const ctrl = wUi.Elab2ArcAgentUI.createAgentPanelController(panel);
     ctrl.attachRun({ steering: null });
-    assert.equal(steerInput.disabled, true, 'steer input disabled when steering is null (Fast/one-shot)');
+    assert.equal(steerInput.disabled, false, 'input remains enabled so /mcp-tool-name can be called during Fast/one-shot');
+    assert.equal(steerQueueBtn.disabled, true, 'steer Send button disabled for non-slash input when steering is null');
+    assert.equal(steerIntBtn.disabled, true, 'steer Interrupt button disabled when steering is null');
     assert.equal(stopBtn.disabled, false, 'stop button remains active during Fast/one-shot run');
 
     // Stress-test timeline cap (120 tool events -> <= 60 DOM nodes)

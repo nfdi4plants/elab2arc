@@ -676,24 +676,35 @@ test('refineConvertedEntry refines existing draft, persists JSON/ISA/metadata wi
       title: 'Growth'
     }
   });
-  w.Elab2ArcAgentSessionStore.recordUserMessage(key, {
+  const recordedMsg = w.Elab2ArcAgentSessionStore.recordUserMessage(key, {
     text: 'Split Washing into 2 steps',
     quotes: [{ kind: 'cell', sheet: 'Washing', row: 1, col: 'Parameter [buffer]', value: 'PBS' }],
     phase: 'post_convert'
+  });
+  // Opt-in memory: recording a user message goes to Prompt History, NOT automatically to Learned Memory!
+  assert.equal(w.Elab2ArcAgentSessionStore.getLearnedInstructions().length, 0);
+  assert.equal(w.Elab2ArcAgentSessionStore.getPromptHistory().length, 1);
+  // Explicitly save a rule to memory and confirm it is injected into learnedPreferences
+  w.Elab2ArcAgentSessionStore.recordLearnedInstruction({
+    instruction: 'Always preserve buffer composition as Parameter',
+    scope: 'personal',
+    phase: 'prompt_editor'
   });
 
   const res = await w.Elab2ArcConversionPipeline.refineConvertedEntry({
     entryKey: key,
     instruction: 'Split Washing into 2 steps',
     quotes: [{ kind: 'cell', sheet: 'Washing', row: 1, col: 'Parameter [buffer]', value: 'PBS' }],
-    formattedInstruction: '[Referenced context]\n- Washing · Row 1 · Parameter [buffer] = "PBS"\n\n[User instruction]\nSplit Washing into 2 steps'
+    formattedInstruction: '[Referenced context]\n- Washing · Row 1 · Parameter [buffer] = "PBS"\n\n[User instruction]\nSplit Washing into 2 steps',
+    historyId: recordedMsg.historyId
   });
 
   assert.equal(res.ok, true);
   assert.equal(extractionCalls.length, 1);
   assert.deepEqual(extractionCalls[0].existingDraft, initialDraft);
   assert.match(extractionCalls[0].refinementInstruction, /Split Washing into 2 steps/);
-  assert.match(extractionCalls[0].learnedPreferences, /Split Washing into 2 steps/);
+  assert.match(extractionCalls[0].learnedPreferences, /Always preserve buffer composition as Parameter/);
+  assert.ok(!extractionCalls[0].learnedPreferences.includes('Split Washing into 2 steps'), 'unpromoted user prompt must not be auto-injected as memory');
   assert.equal(extractionCalls[0].bypassPreviewCache, true);
   assert.equal(isaCalled, 1);
   assert.equal(pushCalls.length, 1, 'refineConvertedEntry must commit & push updated ARC');

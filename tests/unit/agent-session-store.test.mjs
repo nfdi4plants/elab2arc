@@ -683,4 +683,47 @@ describe('Elab2ArcAgentSessionStore: ARC stream/prompt hydration, column quotes,
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
+
+  it('keeps memory strictly opt-in, records short prompt history with warning-reduction impact, supports editing & promotion', () => {
+    const storage = createMockStorage();
+    const store = SessionStoreMod.createSessionStore({ storage });
+
+    // Submitting a normal user message records into Prompt History, NOT Learned Memory!
+    const msg = store.recordUserMessage('elabftw:experiment:70', {
+      text: 'Split incubation temperature and duration into separate Parameter columns',
+      phase: 'post_convert',
+      warningsBefore: 4
+    });
+    assert.ok(msg && msg.historyId);
+    assert.equal(store.getLearnedInstructions().length, 0, 'recordUserMessage must NOT auto-save to memory');
+    assert.equal(store.getPromptHistory().length, 1);
+
+    // Record warning-reduction feedback on that prompt history item
+    const impacted = store.updatePromptHistoryImpact(msg.historyId, {
+      warningsBefore: 4,
+      warningsAfter: 1,
+      resolvedCodes: ['MISSING_UNIT', 'MERGED_PARAM']
+    });
+    assert.equal(impacted.warningDelta, -3);
+    assert.deepEqual(impacted.resolvedCodes, ['MISSING_UNIT', 'MERGED_PARAM']);
+
+    // Explicitly promote prompt from history to Personal memory (carries warningNote + warningDelta!)
+    const promoted = store.promotePromptHistoryToMemory(msg.historyId, { scope: 'personal' });
+    assert.ok(promoted);
+    assert.equal(store.getLearnedInstructions().length, 1);
+    assert.match(promoted.warningNote, /4→1|Reduced/);
+    assert.equal(promoted.warningDelta, -3);
+
+    // Edit memory rule inline (updateLearnedInstruction) and verify persistence across reload
+    const edited = store.updateLearnedInstruction(promoted.id, {
+      instruction: 'Always split temperature and duration into separate unitized Parameter columns'
+    });
+    assert.equal(edited.instruction, 'Always split temperature and duration into separate unitized Parameter columns');
+
+    const reloaded = SessionStoreMod.createSessionStore({ storage });
+    assert.equal(reloaded.getLearnedInstructions().length, 1);
+    assert.equal(reloaded.getLearnedInstructions()[0].instruction, 'Always split temperature and duration into separate unitized Parameter columns');
+    assert.equal(reloaded.getPromptHistory().length, 1);
+    assert.equal(reloaded.getPromptHistory()[0].savedToMemoryId, promoted.id);
+  });
 });

@@ -345,7 +345,15 @@ test('3. Stream & prompt quoting ONLY quotes mouse-selected text inside each box
   assert.equal(ctrl.getPendingQuotes().length, 0, 'quote chips must clear after submit');
   assert.equal(doc.getElementById('agentQuoteChips').classList.contains('d-none'), true);
 
-  // Verify live steering message was ALSO persisted to Learned User Instructions
+  // Opt-in memory: live steering records into Prompt History (0 auto-saved memory rules) until user explicitly clicks + Personal
+  assert.equal(store.getLearnedInstructions().length, 0, 'submitting steer instruction must NOT auto-save to memory');
+  assert.equal(doc.getElementById('agentLearnedCountBadge').textContent, '0');
+  assert.equal(store.getPromptHistory().length, 1);
+  assert.equal(store.getPromptHistory()[0].text, 'Always record centrifugation speed as RCF (g)');
+
+  const savePersonalBtn = doc.querySelector('#agentTimelineFeed .agent-save-memory-btn[data-memory-scope="personal"]');
+  assert.ok(savePersonalBtn, 'user message bubble must offer opt-in + Personal save button');
+  savePersonalBtn.click();
   const learned = store.getLearnedInstructions();
   assert.equal(learned.length, 1);
   assert.equal(learned[0].instruction, 'Always record centrifugation speed as RCF (g)');
@@ -520,6 +528,11 @@ test('6. Graceful fallback without Elab2ArcAgentSessionStore & defensive auto-cr
   assert.equal(refined.length, 1);
   assert.equal(refined[0].entryKey, 'legacy:1');
   assert.match(refined[0].formattedInstruction, /Keep units in Celsius/);
+  // Opt-in memory on fallback store too: 0 until user explicitly clicks + Personal
+  assert.equal(doc.getElementById('agentLearnedCountBadge').textContent, '0');
+  const optInBtn = doc.querySelector('#agentTimelineFeed .agent-save-memory-btn[data-memory-scope="personal"]');
+  assert.ok(optInBtn);
+  optInBtn.click();
   assert.equal(doc.getElementById('agentLearnedCountBadge').textContent, '1');
 });
 
@@ -690,6 +703,137 @@ test('9. Column header click quotes column name without resize conflict, switche
   assert.equal(projectChanges[0].scope, 'project');
   assert.equal(doc.querySelector('#agentLearnedList .agent-learned-item').dataset.learnedScope, 'project');
 });
+
+test('10. Warning-reduction feedback card, Prompt History popover reuse/promotion, and Prompt Editor Memory tab edit/preview', () => {
+  const PROMPT_EDITOR_SRC = fs.readFileSync(path.join(MODULES_DIR, 'prompt-editor-service.js'), 'utf8');
+  const w = createWorkspaceDom();
+  w.eval(PROMPT_EDITOR_SRC);
+  if (!w.Elab2ArcPromptEditor) {
+    w.document.dispatchEvent(new w.Event('DOMContentLoaded'));
+  }
+  const doc = w.document;
+  const panel = doc.getElementById('agentActivityPanel');
+  const store = w.Elab2ArcAgentSessionStore;
+  const ctrl = w.Elab2ArcAgentUI.createAgentPanelController(panel);
+
+  // Record a prompt in history via recordUserMessage and attach warning-reduction feedback
+  const msg = store.recordUserMessage('elabftw:experiment:70', {
+    text: 'Keep all incubation units split into value and unit',
+    phase: 'post_convert',
+    warningsBefore: 3
+  });
+  ctrl.recordWarningFeedback({
+    sessionKey: 'elabftw:experiment:70',
+    historyId: msg.historyId,
+    instruction: 'Keep all incubation units split into value and unit',
+    warningsBefore: 3,
+    warningsAfter: 0,
+    resolvedCodes: ['MISSING_UNIT', 'FREE_TEXT_TEMP']
+  });
+
+  const feedbackCard = doc.querySelector('#agentTimelineFeed .agent-warning-feedback');
+  assert.ok(feedbackCard, 'warning feedback card must render in timeline');
+  assert.match(feedbackCard.textContent, /Warnings reduced: 3 → 0 \(-3\)/);
+  assert.match(feedbackCard.textContent, /MISSING_UNIT/);
+
+  // Open Prompt History popover in input bar: verify impact badge, Use button, and + Personal promotion
+  doc.getElementById('agentPromptHistoryBtn').click();
+  const pop = doc.getElementById('agentPromptHistoryPopover');
+  assert.equal(pop.classList.contains('d-none'), false, 'prompt history popover must open');
+  assert.match(pop.textContent, /3→0 warnings \(-3\)/);
+
+  // Click Use -> populates #agentSteerInput
+  pop.querySelector('.agent-history-use-btn').click();
+  assert.equal(doc.getElementById('agentSteerInput').value, 'Keep all incubation units split into value and unit');
+  assert.equal(pop.classList.contains('d-none'), true);
+
+  // Reopen popover and promote prompt to Personal memory
+  doc.getElementById('agentPromptHistoryBtn').click();
+  pop.querySelector('.agent-history-promote-btn').click();
+  assert.equal(store.getLearnedInstructions().length, 1);
+  assert.equal(store.getLearnedInstructions()[0].warningDelta, -3);
+
+  // Prompt Editor Memory tab: render, add new rule, edit existing rule inline, and inspect Full Prompt Preview
+  w.Elab2ArcPromptEditor.renderPromptMemoryTab();
+  assert.equal(doc.getElementById('promptMemoryTabBadge').textContent, '1');
+
+  const newInput = doc.getElementById('promptMemoryNewInput');
+  newInput.value = 'Prefer OBI accessions for assay protocols';
+  doc.getElementById('promptMemoryAddBtn').click();
+  assert.equal(store.getLearnedInstructions().length, 2);
+  assert.equal(doc.getElementById('promptMemoryTabBadge').textContent, '2');
+
+  // Edit the newly added rule inline
+  const firstEditInput = doc.querySelector('#promptMemoryList .prompt-memory-edit-input');
+  firstEditInput.value = 'Prefer OBI and NCIT accessions for assay protocols';
+  doc.querySelector('#promptMemoryList .prompt-memory-save-btn').click();
+  assert.equal(store.getLearnedInstructions()[0].instruction, 'Prefer OBI and NCIT accessions for assay protocols');
+
+  // Full Prompt Preview includes active memory block while assembleFullPrompt stays untouched
+  const fullPreview = doc.getElementById('fullPromptPreview').value;
+  assert.match(fullPreview, /Prefer OBI and NCIT accessions for assay protocols/);
+  const baseAssembled = w.Elab2ArcPromptEditor.assembleFullPrompt(w.Elab2ArcPromptEditor.DEFAULT_PROMPT);
+  assert.equal(baseAssembled.includes('Prefer OBI and NCIT'), false, 'assembleFullPrompt must stay pure');
+});
+
+test('11. Callable /mcp-tool-name slash autocomplete, real-time monitoring card, Quote result, and Preview draft', async () => {
+  const MCP_SLASH_SRC = fs.readFileSync(path.join(MODULES_DIR, 'mcp-slash-runner.js'), 'utf8');
+  const w = createWorkspaceDom();
+  w.eval(MCP_SLASH_SRC);
+  const doc = w.document;
+  const panel = doc.getElementById('agentActivityPanel');
+  const ctrl = w.Elab2ArcAgentUI.createAgentPanelController(panel);
+
+  // Mock Elab2ArcDmpBridge.callDataplanMcpTool so /mcp-tool-name runs live without network
+  const mcpCalls = [];
+  w.Elab2ArcDmpBridge = {
+    callDataplanMcpTool: async (toolName, args) => {
+      mcpCalls.push({ toolName, args });
+      return {
+        suggestions: [
+          { label: 'drought stress', accession: 'PECO:0007404', ontology: 'PECO' }
+        ]
+      };
+    }
+  };
+
+  // Click /MCP button -> inserts "/" and opens autocomplete listbox
+  const input = doc.getElementById('agentSteerInput');
+  doc.getElementById('agentMcpPaletteBtn').click();
+  assert.equal(input.value, '/');
+  const menu = doc.getElementById('agentSlashSuggestMenu');
+  assert.equal(menu.classList.contains('d-none'), false, 'slash autocomplete menu must open');
+  assert.ok(menu.querySelectorAll('.agent-slash-item').length >= 5);
+
+  // Filter by typing /get_ontology
+  input.value = '/get_ontology';
+  input.dispatchEvent(new w.Event('input', { bubbles: true }));
+  const queueBtn = doc.getElementById('agentSteerQueueBtn');
+  assert.equal(queueBtn.disabled, false, 'slash command enables Run MCP button even when idle');
+  assert.match(queueBtn.textContent, /Run MCP/);
+  assert.equal(menu.querySelectorAll('.agent-slash-item').length, 1);
+  assert.equal(menu.querySelector('.agent-slash-item').dataset.toolName, 'get_ontology_term_suggestions');
+
+  // Execute /mcp-get-ontology-term-suggestions drought stress
+  await ctrl.runSlashMcpCommand('/mcp-get-ontology-term-suggestions drought stress');
+  assert.equal(mcpCalls.length, 1);
+  assert.equal(mcpCalls[0].toolName, 'get_ontology_term_suggestions');
+  assert.equal(mcpCalls[0].args.query, 'drought stress');
+
+  const mcpCard = doc.querySelector('#agentTimelineFeed .agent-mcp-card');
+  assert.ok(mcpCard, 'real-time MCP monitor card must appear in timeline');
+  assert.equal(mcpCard.dataset.mcpStatus, 'completed');
+  assert.match(mcpCard.textContent, /drought stress.*PECO:0007404/);
+  assert.match(doc.getElementById('agentLiveStreamPre').textContent, /\[MCP\] ✓ \/get_ontology_term_suggestions/);
+
+  // Quote MCP result into prompt input chips!
+  const quoteBtn = mcpCard.querySelector('.agent-mcp-quote-btn');
+  assert.ok(quoteBtn);
+  quoteBtn.click();
+  assert.equal(ctrl.getPendingQuotes().length, 1);
+  assert.match(ctrl.getPendingQuotes()[0].text, /PECO:0007404/);
+});
+
 
 
 

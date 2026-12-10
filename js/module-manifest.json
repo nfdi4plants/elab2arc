@@ -1,5 +1,5 @@
 {
-  "assetVersion": "20261210g",
+  "assetVersion": "20261210h",
   "layers": {
     "store": [
       "js/vendor/zustand-vanilla.js",
@@ -32,6 +32,7 @@
       "js/modules/arc-agent-20261202.js",
       "js/modules/agent-ui.js",
       "js/modules/dataplan-dmp-bridge.js",
+      "js/modules/mcp-slash-runner.js",
       "js/modules/fair-evaluator.js",
       "js/modules/edge-ocr-20261202.js",
       "js/modules/alt-input-parsers-20260730.js",
