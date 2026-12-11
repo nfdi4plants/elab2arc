@@ -490,6 +490,24 @@
     return network;
   }
 
+  function bgSetTimeout(fn, ms) {
+    const guard = root && root.Elab2ArcBackgroundGuard;
+    if (guard && typeof guard.setTimeout === 'function') {
+      return guard.setTimeout(fn, ms);
+    }
+    return setTimeout(fn, ms);
+  }
+
+  function bgClearTimeout(id) {
+    if (id == null) return;
+    const guard = root && root.Elab2ArcBackgroundGuard;
+    if (guard && typeof guard.clearTimeout === 'function') {
+      guard.clearTimeout(id);
+      return;
+    }
+    clearTimeout(id);
+  }
+
   function renderLLMGraphAndCapturePNG(llmData, cacheKey, containerId, keepNetworkAlive) {
     return new Promise((resolve) => {
       if (!llmData) { resolve(null); return; }
@@ -503,13 +521,40 @@
 
       let settled = false;
       let fallbackTimer = null;
+      let drawTimer = null;
+      let eventTimer = null;
+      let onVisibilityHide = null;
+
+      const scheduleCaptureOnce = (reason, delayMs) => {
+        if (settled) return;
+        if (eventTimer !== null) {
+          bgClearTimeout(eventTimer);
+          eventTimer = null;
+        }
+        eventTimer = bgSetTimeout(() => {
+          eventTimer = null;
+          capture(reason);
+        }, delayMs);
+      };
 
       const capture = (reason) => {
         if (settled) return;
         settled = true;
-        if (fallbackTimer) {
-          clearTimeout(fallbackTimer);
+        if (fallbackTimer !== null) {
+          bgClearTimeout(fallbackTimer);
           fallbackTimer = null;
+        }
+        if (drawTimer !== null) {
+          bgClearTimeout(drawTimer);
+          drawTimer = null;
+        }
+        if (eventTimer !== null) {
+          bgClearTimeout(eventTimer);
+          eventTimer = null;
+        }
+        if (onVisibilityHide && typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+          document.removeEventListener('visibilitychange', onVisibilityHide);
+          onVisibilityHide = null;
         }
         let pngDataUrl = null;
         try {
@@ -534,26 +579,38 @@
         resolve(pngDataUrl);
       };
 
+      const isHidden = typeof document !== 'undefined' && Boolean(document.hidden || document.visibilityState === 'hidden');
       const physicsEnabled = Boolean(network.__elab2arcPhysicsEnabled);
-      if ((typeof document !== 'undefined' && document.hidden) || !physicsEnabled) {
+      if (isHidden || !physicsEnabled) {
         if (typeof network.once === 'function') {
           network.once('afterDrawing', () => {
             // Defer outside vis-network's own draw stack so destroy() never runs re-entrantly.
-            setTimeout(() => capture(physicsEnabled ? 'hidden-drawn' : 'static-drawn'), 0);
+            scheduleCaptureOnce(physicsEnabled ? 'hidden-drawn' : 'static-drawn', 0);
           });
         }
-        const schedule = typeof requestAnimationFrame === 'function'
-          ? (fn) => requestAnimationFrame(() => setTimeout(fn, 20))
-          : (fn) => setTimeout(fn, 30);
-        schedule(() => capture(physicsEnabled ? 'hidden-raf' : 'static-raf'));
-        fallbackTimer = setTimeout(() => capture('static-fallback'), 1500);
+        // Trigger a synchronous draw so hidden tabs (where requestAnimationFrame is 0 FPS)
+        // paint immediately and capture via the unthrottled Web Worker timer.
+        try {
+          if (typeof network.fit === 'function') network.fit({ animation: false });
+          if (typeof network.redraw === 'function') network.redraw();
+        } catch (_) {}
+        drawTimer = bgSetTimeout(() => capture(physicsEnabled ? 'hidden-bg-timer' : 'static-bg-timer'), 25);
+        fallbackTimer = bgSetTimeout(() => capture('static-fallback'), 1500);
       } else {
         if (typeof network.once === 'function') {
           network.once('stabilizationIterationsDone', () => {
-            setTimeout(() => capture('stabilized'), 0);
+            scheduleCaptureOnce('stabilized', 0);
           });
         }
-        fallbackTimer = setTimeout(() => capture('timeout'), 4000);
+        if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+          onVisibilityHide = () => {
+            if (document.hidden || document.visibilityState === 'hidden') {
+              scheduleCaptureOnce('hidden-mid-stabilization', 10);
+            }
+          };
+          document.addEventListener('visibilitychange', onVisibilityHide);
+        }
+        fallbackTimer = bgSetTimeout(() => capture('timeout'), 4000);
       }
     });
   }
@@ -611,120 +668,128 @@
       graphModalEl.addEventListener('hidden.bs.modal', onModalHiddenAbort, { once: true });
     }
 
-    try {
-      const data = root.elabJSON;
-      if (!data) {
-        if (typeof root.showWarningToast === 'function') root.showWarningToast('No experiment loaded. Please open an experiment preview first.');
-        return;
-      }
-
-      const datamapSwitch = document.getElementById('enableDatamapSwitch');
-      if (datamapSwitch && typeof root.toggleTogetherAPIKeyField === 'function') {
-        datamapSwitch.checked = true;
-        await root.toggleTogetherAPIKeyField();
-        if (!datamapSwitch.checked) {
-          if (typeof root.showInfoToast === 'function') root.showInfoToast('LLM preview cancelled: no consent for the selected cloud LLM provider.');
+    const runPreviewBody = async () => {
+      try {
+        const data = root.elabJSON;
+        if (!data) {
+          if (typeof root.showWarningToast === 'function') root.showWarningToast('No experiment loaded. Please open an experiment preview first.');
           return;
         }
-      }
 
-      const rawBody = data.body || '';
-      const cleanedBody = typeof root.stripDownloadPhp === 'function' ? root.stripDownloadPhp(rawBody) : rawBody;
-      const markdown = typeof root.turndownService !== 'undefined'
-        ? root.turndownService.turndown(cleanedBody)
-        : String(cleanedBody);
-      const assayId = (data.title || 'untitled').replace(/\//g, '|').replace(/[^a-zA-Z0-9_\-]/g, '_');
-      const metadata = { assayId, protocolPath: `protocols/${assayId}.md` };
-      const entryId = data._previewElabId || data.id || data.elabid;
-      const entryType = data._previewEntryType || 'experiment';
-      const instance = data._previewInstance || '';
-      const extMod = root.Elab2ArcEntryExtraction;
-      const contentHash = extMod && typeof extMod.computeEntryContentHash === 'function'
-        ? extMod.computeEntryContentHash(cleanedBody, data.metadata_decoded)
-        : '';
-      const cacheKey = (extMod && typeof extMod.makePreviewCacheKey === 'function' && entryId != null)
-        ? extMod.makePreviewCacheKey({ id: entryId, entryType, instance })
-        : entryId;
+        const datamapSwitch = document.getElementById('enableDatamapSwitch');
+        if (datamapSwitch && typeof root.toggleTogetherAPIKeyField === 'function') {
+          datamapSwitch.checked = true;
+          await root.toggleTogetherAPIKeyField();
+          if (!datamapSwitch.checked) {
+            if (typeof root.showInfoToast === 'function') root.showInfoToast('LLM preview cancelled: no consent for the selected cloud LLM provider.');
+            return;
+          }
+        }
 
-      const graphModal = bootstrap.Modal.getOrCreateInstance(graphModalEl);
-      setGraphModalElements({ loading: true, showStream: true, showGraph: false });
+        const rawBody = data.body || '';
+        const cleanedBody = typeof root.stripDownloadPhp === 'function' ? root.stripDownloadPhp(rawBody) : rawBody;
+        const markdown = typeof root.turndownService !== 'undefined'
+          ? root.turndownService.turndown(cleanedBody)
+          : String(cleanedBody);
+        const assayId = (data.title || 'untitled').replace(/\//g, '|').replace(/[^a-zA-Z0-9_\-]/g, '_');
+        const metadata = { assayId, protocolPath: `protocols/${assayId}.md` };
+        const entryId = data._previewElabId || data.id || data.elabid;
+        const entryType = data._previewEntryType || 'experiment';
+        const instance = data._previewInstance || '';
+        const extMod = root.Elab2ArcEntryExtraction;
+        const contentHash = extMod && typeof extMod.computeEntryContentHash === 'function'
+          ? extMod.computeEntryContentHash(cleanedBody, data.metadata_decoded)
+          : '';
+        const cacheKey = (extMod && typeof extMod.makePreviewCacheKey === 'function' && entryId != null)
+          ? extMod.makePreviewCacheKey({ id: entryId, entryType, instance })
+          : entryId;
 
-      const graphStream = document.getElementById('llmGraphStream');
-      if (graphStream) graphStream.textContent = '';
-      if (root.Elab2ArcLLM?.clearLLMStream) root.Elab2ArcLLM.clearLLMStream('llmGraphStream');
-      graphModal.show();
+        const graphModal = bootstrap.Modal.getOrCreateInstance(graphModalEl);
+        setGraphModalElements({ loading: true, showStream: true, showGraph: false });
 
-      const llmCfg = root.Elab2ArcStore?.getState?.()?.getLlmExecutionConfig?.() || null;
-      const forceOneShot = Boolean(llmCfg?.aiFlags?.explicitOneShotOff);
-      const agentAvailable = Boolean(root.Elab2ArcAgent?.runExtractionAgent);
+        const graphStream = document.getElementById('llmGraphStream');
+        if (graphStream) graphStream.textContent = '';
+        if (root.Elab2ArcLLM?.clearLLMStream) root.Elab2ArcLLM.clearLLMStream('llmGraphStream');
+        graphModal.show();
 
-      let llmData = null;
-      if (agentAvailable && !forceOneShot) {
-        const steering = typeof root.Elab2ArcAgent.createSteeringController === 'function'
-          ? root.Elab2ArcAgent.createSteeringController()
-          : null;
-        activePreviewSteering = steering;
-        const agentRes = await root.Elab2ArcAgent.runExtractionAgent({
-          protocolText: markdown,
-          metadata,
-          steering,
-          signal,
-          streamContainerId: 'llmGraphStream'
-        });
-        if ((signal && signal.aborted) || agentRes?.report?.aborted) return;
-        llmData = agentRes?.llmData || null;
-      } else {
-        if (!root.Elab2ArcLLM?.callTogetherAI) throw new Error('LLM service not available');
-        llmData = await root.Elab2ArcLLM.callTogetherAI(markdown, false, metadata, {
-          streamContainerId: 'llmGraphStream',
-          signal
-        });
+        const llmCfg = root.Elab2ArcStore?.getState?.()?.getLlmExecutionConfig?.() || null;
+        const forceOneShot = Boolean(llmCfg?.aiFlags?.explicitOneShotOff);
+        const agentAvailable = Boolean(root.Elab2ArcAgent?.runExtractionAgent);
+
+        let llmData = null;
+        if (agentAvailable && !forceOneShot) {
+          const steering = typeof root.Elab2ArcAgent.createSteeringController === 'function'
+            ? root.Elab2ArcAgent.createSteeringController()
+            : null;
+          activePreviewSteering = steering;
+          const agentRes = await root.Elab2ArcAgent.runExtractionAgent({
+            protocolText: markdown,
+            metadata,
+            steering,
+            signal,
+            streamContainerId: 'llmGraphStream'
+          });
+          if ((signal && signal.aborted) || agentRes?.report?.aborted) return;
+          llmData = agentRes?.llmData || null;
+        } else {
+          if (!root.Elab2ArcLLM?.callTogetherAI) throw new Error('LLM service not available');
+          llmData = await root.Elab2ArcLLM.callTogetherAI(markdown, false, metadata, {
+            streamContainerId: 'llmGraphStream',
+            signal
+          });
+          if (signal && signal.aborted) return;
+          if (llmData && root.Elab2ArcAgent?.verifyAndGroundDraftOntologies) {
+            try { await root.Elab2ArcAgent.verifyAndGroundDraftOntologies(llmData); } catch (_) {}
+          }
+        }
         if (signal && signal.aborted) return;
-        if (llmData && root.Elab2ArcAgent?.verifyAndGroundDraftOntologies) {
-          try { await root.Elab2ArcAgent.verifyAndGroundDraftOntologies(llmData); } catch (_) {}
+        if (!llmData) throw new Error('LLM extraction returned no data');
+
+        if (typeof root.normalizeAndCacheLLMData === 'function') {
+          llmData = root.normalizeAndCacheLLMData(llmData, cacheKey, assayId, data.title, {
+            entryType,
+            instance,
+            contentHash
+          });
+        }
+        await renderLLMGraphAndCapturePNG(llmData, cacheKey, 'llmGraphContainer');
+
+        if (entryId) {
+          const normType = extMod && typeof extMod.normalizeEntryType === 'function'
+            ? extMod.normalizeEntryType(entryType)
+            : (/res|item/i.test(String(entryType || '')) ? 'resource' : 'experiment');
+          const btnId = normType === 'resource' ? `graphRes${entryId}` : `graphExp${entryId}`;
+          const graphBtn = document.getElementById(btnId) || document.getElementById(`graphExp${entryId}`) || document.getElementById(`graphRes${entryId}`);
+          if (graphBtn) graphBtn.classList.remove('d-none');
+        }
+        if (graphStream) graphStream.style.display = 'none';
+      } catch (error) {
+        if ((signal && signal.aborted) || error?.name === 'AbortError' || error?.isUserAbort) {
+          console.log('[Preview LLM] Cancelled because graph modal was closed.');
+          return;
+        }
+        console.error('[Preview LLM] Error:', error);
+        setGraphModalElements({ loading: false, error: `LLM extraction failed: ${error.message || error}`, showStream: false, showGraph: false });
+      } finally {
+        if (graphModalEl) {
+          graphModalEl.removeEventListener('hidden.bs.modal', onModalHiddenAbort);
+        }
+        if (activePreviewAbortController === abortController) {
+          activePreviewAbortController = null;
+          activePreviewSteering = null;
+        }
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = '🔮 Pre-conversion with LLM';
         }
       }
-      if (signal && signal.aborted) return;
-      if (!llmData) throw new Error('LLM extraction returned no data');
+    };
 
-      if (typeof root.normalizeAndCacheLLMData === 'function') {
-        llmData = root.normalizeAndCacheLLMData(llmData, cacheKey, assayId, data.title, {
-          entryType,
-          instance,
-          contentHash
-        });
-      }
-      await renderLLMGraphAndCapturePNG(llmData, cacheKey, 'llmGraphContainer');
-
-      if (entryId) {
-        const normType = extMod && typeof extMod.normalizeEntryType === 'function'
-          ? extMod.normalizeEntryType(entryType)
-          : (/res|item/i.test(String(entryType || '')) ? 'resource' : 'experiment');
-        const btnId = normType === 'resource' ? `graphRes${entryId}` : `graphExp${entryId}`;
-        const graphBtn = document.getElementById(btnId) || document.getElementById(`graphExp${entryId}`) || document.getElementById(`graphRes${entryId}`);
-        if (graphBtn) graphBtn.classList.remove('d-none');
-      }
-      if (graphStream) graphStream.style.display = 'none';
-    } catch (error) {
-      if ((signal && signal.aborted) || error?.name === 'AbortError' || error?.isUserAbort) {
-        console.log('[Preview LLM] Cancelled because graph modal was closed.');
-        return;
-      }
-      console.error('[Preview LLM] Error:', error);
-      setGraphModalElements({ loading: false, error: `LLM extraction failed: ${error.message || error}`, showStream: false, showGraph: false });
-    } finally {
-      if (graphModalEl) {
-        graphModalEl.removeEventListener('hidden.bs.modal', onModalHiddenAbort);
-      }
-      if (activePreviewAbortController === abortController) {
-        activePreviewAbortController = null;
-        activePreviewSteering = null;
-      }
-      if (btn) {
-        btn.disabled = false;
-        btn.innerHTML = '🔮 Pre-conversion with LLM';
-      }
+    const guard = root && root.Elab2ArcBackgroundGuard;
+    if (guard && typeof guard.runWithBackgroundGuard === 'function') {
+      return guard.runWithBackgroundGuard('preview-llm', runPreviewBody);
     }
+    return runPreviewBody();
   }
 
   function openLlmProcessGraphFromData(llmData, titleLabel = '') {

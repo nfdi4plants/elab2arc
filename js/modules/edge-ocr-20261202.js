@@ -56,13 +56,22 @@
   }
 
   function withTimeout(promise, ms, label) {
-    let timer;
+    const bgGuard = root && root.Elab2ArcBackgroundGuard;
+    const scheduleTimer = bgGuard && typeof bgGuard.setTimeout === 'function'
+      ? bgGuard.setTimeout
+      : setTimeout;
+    const cancelTimer = bgGuard && typeof bgGuard.clearTimeout === 'function'
+      ? bgGuard.clearTimeout
+      : clearTimeout;
+    let timer = null;
     return Promise.race([
       promise,
       new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+        timer = scheduleTimer(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
       })
-    ]).finally(() => clearTimeout(timer));
+    ]).finally(() => {
+      if (timer !== null) cancelTimer(timer);
+    });
   }
 
   function loadScript(url) {

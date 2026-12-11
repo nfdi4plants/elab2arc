@@ -1949,24 +1949,33 @@
       logCollapse.addEventListener('hide.bs.collapse', () => { logToggleBtn.textContent = 'Show log'; });
     }
 
-    // A8: Live visibilitychange warning + freshness re-check on returning to tab
+    // A8: Live visibilitychange status notice (background-guard aware) + freshness re-check on returning to tab
     document.addEventListener('visibilitychange', () => {
       const warn = document.getElementById('tabHiddenWarning');
       if (document.visibilityState === 'hidden' && state.conversionActive && warn) {
         warn.classList.remove('d-none');
-        appendInlineLog('Warning: browser tab was hidden during active conversion.');
-      } else if (document.visibilityState === 'visible' && !state.conversionActive) {
-        if (typeof window.refreshElabTableIfStale === 'function') {
-          window.refreshElabTableIfStale({ minIntervalMs: 20000 });
-        }
-        if (typeof window.scheduleArcSyncCheck === 'function') {
-          window.scheduleArcSyncCheck({ checkFreshness: true });
+        appendInlineLog('Tab hidden — background execution guard is keeping conversion running.');
+      } else if (document.visibilityState === 'visible') {
+        if (warn) warn.classList.add('d-none');
+        if (!state.conversionActive) {
+          if (typeof window.refreshElabTableIfStale === 'function') {
+            window.refreshElabTableIfStale({ minIntervalMs: 20000 });
+          }
+          if (typeof window.scheduleArcSyncCheck === 'function') {
+            window.scheduleArcSyncCheck({ checkFreshness: true });
+          }
         }
       }
     });
-    window.addEventListener('elab2arc:visibility-warning', () => {
+    window.addEventListener('elab2arc:visibility-warning', (e) => {
       const warn = document.getElementById('tabHiddenWarning');
-      if (warn) warn.classList.remove('d-none');
+      if (!warn) return;
+      const detail = e && e.detail ? e.detail : null;
+      if (detail && (detail.hidden === false || detail.ended)) {
+        warn.classList.add('d-none');
+      } else {
+        warn.classList.remove('d-none');
+      }
     });
 
     // A4: Listen to @harness-analyst's model-fallback event

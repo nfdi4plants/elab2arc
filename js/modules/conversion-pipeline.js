@@ -15,6 +15,22 @@
   function getFs() { return deps.getFs ? deps.getFs() : root.FS?.fs; }
   function getGit() { return deps.getGit ? deps.getGit() : root.git; }
   function getBranch() { return deps.getBranch ? deps.getBranch() : 'main'; }
+  function bgSetTimeout(fn, ms) {
+    const g = root.Elab2ArcBackgroundGuard;
+    return (g && typeof g.setTimeout === 'function') ? g.setTimeout(fn, ms) : setTimeout(fn, ms);
+  }
+  function bgSleep(ms, signal) {
+    const g = root.Elab2ArcBackgroundGuard;
+    if (g && typeof g.sleep === 'function') return g.sleep(ms, signal);
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+  function runGuarded(taskName, fn, options) {
+    const g = root.Elab2ArcBackgroundGuard;
+    if (g && typeof g.runWithBackgroundGuard === 'function') {
+      return g.runWithBackgroundGuard(taskName, fn, options);
+    }
+    return fn();
+  }
   function escapeHtml(s) {
     if (root.Elab2ArcTables && typeof root.Elab2ArcTables.escapeHtml === 'function') {
       return root.Elab2ArcTables.escapeHtml(s);
@@ -923,7 +939,7 @@ ${filesDesc}
             const waitForFile = async (filePath, maxRetries = 5, delayMs = 100) => {
               for (let i = 0; i < maxRetries; i++) {
                 if (fs.existsSync(filePath)) return true;
-                await new Promise(resolve => setTimeout(resolve, delayMs));
+                await bgSleep(delayMs);
               }
               return false;
             };
@@ -1668,152 +1684,155 @@ ${filesDesc}
     sessionStore?.upsertSession?.(entryKey, { status: 'running', updatedAt: Date.now() });
 
     let agentUiCtrl = ensureAgentPanelController(true);
-    try {
-      const markdown = await ensureRefinementWorkspaceAndMarkdown(ctx, session);
-      const existingDraft = session.draft || await readExistingDraftFromArc({
-        fs: ctx.fs, git: ctx.git, gitRoot: ctx.gitRoot,
-        baseAssayPath: ctx.baseAssayPath, protocolFilename: ctx.protocolFilename, prevSyncRecord: ctx.prevSyncRecord
-      });
-      const learnedPreferences = sessionStore?.buildLearnedPreferencesPromptBlock?.() || '';
-      const dataDir = memfsPathJoin(ctx.baseAssayPath, ctx.isStudy ? 'resources' : 'dataset');
+    const runRefineBody = async () => {
+      try {
+        const markdown = await ensureRefinementWorkspaceAndMarkdown(ctx, session);
+        const existingDraft = session.draft || await readExistingDraftFromArc({
+          fs: ctx.fs, git: ctx.git, gitRoot: ctx.gitRoot,
+          baseAssayPath: ctx.baseAssayPath, protocolFilename: ctx.protocolFilename, prevSyncRecord: ctx.prevSyncRecord
+        });
+        const learnedPreferences = sessionStore?.buildLearnedPreferencesPromptBlock?.() || '';
+        const dataDir = memfsPathJoin(ctx.baseAssayPath, ctx.isStudy ? 'resources' : 'dataset');
 
-      updateUnifiedProgress({ text: `✨ Refining <b>${escapeHtml(ctx.title)}</b> with user instruction…`, pct: 20 });
+        updateUnifiedProgress({ text: `✨ Refining <b>${escapeHtml(ctx.title)}</b> with user instruction…`, pct: 20 });
 
-      const extractionRes = await root.Elab2ArcEntryExtraction.runEntryExtraction({
-        llmConfig,
-        markdown: markdown || `Refine existing ARC extraction for ${ctx.title}.`,
-        assayId: ctx.assayId,
-        elabid: ctx.entryId,
-        entryType: ctx.entryType,
-        instance: ctx.instance,
-        protocolMetadata: {
-          protocolFilename: ctx.protocolFilename,
-          protocolPath: toRepoRelPathSafe(ctx.gitRoot, memfsPathJoin(ctx.baseAssayPath, 'protocols', ctx.protocolFilename)),
-          assayId: ctx.assayId
-        },
-        gitRoot: ctx.gitRoot,
-        datasetPath: dataDir,
-        baseProgress: 20,
-        existingDraft,
-        refinementInstruction: refText,
-        learnedPreferences,
-        bypassPreviewCache: true,
-        fs: ctx.fs,
-        edgeOcr: root.Elab2ArcEdgeOCR || null,
-        agent: root.Elab2ArcAgent || null,
-        llm: root.Elab2ArcLLM || null,
-        dmpBridge: root.Elab2ArcDmpBridge || null,
-        signal: abortCtrl ? abortCtrl.signal : null,
-        createAbortError: createUserAbortError,
-        onInfo: (msg, pct) => updateUnifiedProgress({ text: msg, pct }),
-        onToast: (msg, level) => deps.showToast?.(msg, level),
-        onAgentStart: ({ steering, onStopLlm }) => {
-          root._elab2arcActiveSteering = steering || null;
-          agentUiCtrl = ensureAgentPanelController(true);
-          agentUiCtrl?.attachRun?.({
-            steering,
-            onStopLlm,
+        const extractionRes = await root.Elab2ArcEntryExtraction.runEntryExtraction({
+          llmConfig,
+          markdown: markdown || `Refine existing ARC extraction for ${ctx.title}.`,
+          assayId: ctx.assayId,
+          elabid: ctx.entryId,
+          entryType: ctx.entryType,
+          instance: ctx.instance,
+          protocolMetadata: {
+            protocolFilename: ctx.protocolFilename,
+            protocolPath: toRepoRelPathSafe(ctx.gitRoot, memfsPathJoin(ctx.baseAssayPath, 'protocols', ctx.protocolFilename)),
+            assayId: ctx.assayId
+          },
+          gitRoot: ctx.gitRoot,
+          datasetPath: dataDir,
+          baseProgress: 20,
+          existingDraft,
+          refinementInstruction: refText,
+          learnedPreferences,
+          bypassPreviewCache: true,
+          fs: ctx.fs,
+          edgeOcr: root.Elab2ArcEdgeOCR || null,
+          agent: root.Elab2ArcAgent || null,
+          llm: root.Elab2ArcLLM || null,
+          dmpBridge: root.Elab2ArcDmpBridge || null,
+          signal: abortCtrl ? abortCtrl.signal : null,
+          createAbortError: createUserAbortError,
+          onInfo: (msg, pct) => updateUnifiedProgress({ text: msg, pct }),
+          onToast: (msg, level) => deps.showToast?.(msg, level),
+          onAgentStart: ({ steering, onStopLlm }) => {
+            root._elab2arcActiveSteering = steering || null;
+            agentUiCtrl = ensureAgentPanelController(true);
+            agentUiCtrl?.attachRun?.({
+              steering,
+              onStopLlm,
+              sessionKey: entryKey,
+              title: ctx.title,
+              sourceType: ctx.sourceType,
+              entryType: ctx.entryType,
+              entryId: ctx.entryId,
+              protocolText: markdown
+            });
+          },
+          onAgentEnd: () => { root._elab2arcActiveSteering = null; },
+          onAgentEvent: (ev) => { agentUiCtrl?.handleEvent?.(ev); }
+        });
+
+        if (!extractionRes || !extractionRes.llmData) {
+          const failMsg = extractionRes?.failReason || 'Refinement returned no updated ISA draft.';
+          sessionStore?.upsertSession?.(entryKey, { status: 'failed', updatedAt: Date.now() });
+          setStatusModalHeaderBadge('⚠ Refine Failed', 'danger');
+          updateUnifiedProgress({ text: `⚠️ Refinement failed for <b>${escapeHtml(ctx.title)}</b>: ${escapeHtml(failMsg)}`, pct: 100 });
+          agentUiCtrl?.enterPostConversionMode?.(entryKey);
+          return { ok: false, reason: failMsg };
+        }
+
+        const persisted = await persistRefinedEntryFiles({
+          ctx, llmData: extractionRes.llmData, extractionRes, markdown, instruction, quotes, session, conversionStartTime, llmConfig
+        });
+
+        const warningDelta = computeRefinementWarningDelta({
+          existingDraft,
+          nextDraft: persisted.normalizedDraft,
+          markdown,
+          prevMetadata: session.metadata,
+          extractionRes
+        });
+
+        sessionStore?.upsertSession?.(entryKey, {
+          status: 'refined',
+          draft: persisted.normalizedDraft,
+          metadata: persisted.conversionMetadata,
+          diffHtml: persisted.diffHtml,
+          fileUrl: persisted.specificFileUrl || session.fileUrl || '',
+          updatedAt: Date.now()
+        });
+
+        if (typeof warningDelta.warningsBefore === 'number' || typeof warningDelta.warningsAfter === 'number') {
+          agentUiCtrl?.recordWarningFeedback?.({
+            sessionKey: entryKey,
+            historyId,
+            instruction,
+            warningsBefore: warningDelta.warningsBefore,
+            warningsAfter: warningDelta.warningsAfter,
+            resolvedCodes: warningDelta.resolvedCodes,
+            remainingCodes: warningDelta.remainingCodes
+          });
+        } else if (historyId) {
+          sessionStore?.updatePromptHistoryImpact?.(historyId, warningDelta);
+        }
+
+        if (persisted.diffHtml || persisted.specificFileUrl) {
+          agentUiCtrl?.recordEntryChanges?.({
             sessionKey: entryKey,
             title: ctx.title,
-            sourceType: ctx.sourceType,
-            entryType: ctx.entryType,
-            entryId: ctx.entryId,
-            protocolText: markdown
+            entryLabel: `${ctx.sourceType === 'kadi4mat' ? 'Kadi4Mat' : (ctx.sourceType === 'file' ? 'File' : (ctx.entryType === 'resource' ? 'Resource' : 'Experiment'))} #${ctx.entryId} (Refined)`,
+            fileUrl: persisted.specificFileUrl || '',
+            diffHtml: persisted.diffHtml
           });
-        },
-        onAgentEnd: () => { root._elab2arcActiveSteering = null; },
-        onAgentEvent: (ev) => { agentUiCtrl?.handleEvent?.(ev); }
-      });
+        }
 
-      if (!extractionRes || !extractionRes.llmData) {
-        const failMsg = extractionRes?.failReason || 'Refinement returned no updated ISA draft.';
-        sessionStore?.upsertSession?.(entryKey, { status: 'failed', updatedAt: Date.now() });
-        setStatusModalHeaderBadge('⚠ Refine Failed', 'danger');
-        updateUnifiedProgress({ text: `⚠️ Refinement failed for <b>${escapeHtml(ctx.title)}</b>: ${escapeHtml(failMsg)}`, pct: 100 });
+        agentUiCtrl?.renderEntrySwitcher?.();
         agentUiCtrl?.enterPostConversionMode?.(entryKey);
-        return { ok: false, reason: failMsg };
-      }
-
-      const persisted = await persistRefinedEntryFiles({
-        ctx, llmData: extractionRes.llmData, extractionRes, markdown, instruction, quotes, session, conversionStartTime, llmConfig
-      });
-
-      const warningDelta = computeRefinementWarningDelta({
-        existingDraft,
-        nextDraft: persisted.normalizedDraft,
-        markdown,
-        prevMetadata: session.metadata,
-        extractionRes
-      });
-
-      sessionStore?.upsertSession?.(entryKey, {
-        status: 'refined',
-        draft: persisted.normalizedDraft,
-        metadata: persisted.conversionMetadata,
-        diffHtml: persisted.diffHtml,
-        fileUrl: persisted.specificFileUrl || session.fileUrl || '',
-        updatedAt: Date.now()
-      });
-
-      if (typeof warningDelta.warningsBefore === 'number' || typeof warningDelta.warningsAfter === 'number') {
-        agentUiCtrl?.recordWarningFeedback?.({
-          sessionKey: entryKey,
-          historyId,
-          instruction,
-          warningsBefore: warningDelta.warningsBefore,
-          warningsAfter: warningDelta.warningsAfter,
-          resolvedCodes: warningDelta.resolvedCodes,
-          remainingCodes: warningDelta.remainingCodes
+        setStatusModalHeaderBadge('✓ Refined', 'success');
+        const warnSuffix = (typeof warningDelta.warningsBefore === 'number' && typeof warningDelta.warningsAfter === 'number')
+          ? ` (warnings: ${warningDelta.warningsBefore} → ${warningDelta.warningsAfter})`
+          : '';
+        updateUnifiedProgress({
+          text: `✓ Refined and updated ARC for <b>${escapeHtml(ctx.title)}</b>${escapeHtml(warnSuffix)}`,
+          pct: 100,
+          links: persisted.specificFileUrl ? [{ label: '🔗 View ARC', url: persisted.specificFileUrl }] : null
         });
-      } else if (historyId) {
-        sessionStore?.updatePromptHistoryImpact?.(historyId, warningDelta);
+        deps.showSuccessToast?.(`✓ Refined "${ctx.title}" and updated ARC.${warnSuffix}`);
+        return {
+          ok: true,
+          entryKey,
+          draft: persisted.normalizedDraft,
+          metadata: persisted.conversionMetadata,
+          diffHtml: persisted.diffHtml,
+          fileUrl: persisted.specificFileUrl,
+          warningDelta
+        };
+      } catch (err) {
+        const msg = err?.message || String(err);
+        sessionStore?.upsertSession?.(entryKey, { status: 'failed', updatedAt: Date.now() });
+        setStatusModalHeaderBadge('✗ Refine Error', 'danger');
+        updateUnifiedProgress({ text: `✗ Refinement error: ${escapeHtml(msg)}`, pct: 100 });
+        agentUiCtrl?.enterPostConversionMode?.(entryKey);
+        deps.showErrorToast?.(`Refinement failed: ${msg}`);
+        return { ok: false, reason: msg, error: err };
+      } finally {
+        root._conversionRunning = false;
+        root._activeBatchAbortController = null;
+        root._elab2arcActiveSteering = null;
+        setBatchRunningControls(false);
       }
-
-      if (persisted.diffHtml || persisted.specificFileUrl) {
-        agentUiCtrl?.recordEntryChanges?.({
-          sessionKey: entryKey,
-          title: ctx.title,
-          entryLabel: `${ctx.sourceType === 'kadi4mat' ? 'Kadi4Mat' : (ctx.sourceType === 'file' ? 'File' : (ctx.entryType === 'resource' ? 'Resource' : 'Experiment'))} #${ctx.entryId} (Refined)`,
-          fileUrl: persisted.specificFileUrl || '',
-          diffHtml: persisted.diffHtml
-        });
-      }
-
-      agentUiCtrl?.renderEntrySwitcher?.();
-      agentUiCtrl?.enterPostConversionMode?.(entryKey);
-      setStatusModalHeaderBadge('✓ Refined', 'success');
-      const warnSuffix = (typeof warningDelta.warningsBefore === 'number' && typeof warningDelta.warningsAfter === 'number')
-        ? ` (warnings: ${warningDelta.warningsBefore} → ${warningDelta.warningsAfter})`
-        : '';
-      updateUnifiedProgress({
-        text: `✓ Refined and updated ARC for <b>${escapeHtml(ctx.title)}</b>${escapeHtml(warnSuffix)}`,
-        pct: 100,
-        links: persisted.specificFileUrl ? [{ label: '🔗 View ARC', url: persisted.specificFileUrl }] : null
-      });
-      deps.showSuccessToast?.(`✓ Refined "${ctx.title}" and updated ARC.${warnSuffix}`);
-      return {
-        ok: true,
-        entryKey,
-        draft: persisted.normalizedDraft,
-        metadata: persisted.conversionMetadata,
-        diffHtml: persisted.diffHtml,
-        fileUrl: persisted.specificFileUrl,
-        warningDelta
-      };
-    } catch (err) {
-      const msg = err?.message || String(err);
-      sessionStore?.upsertSession?.(entryKey, { status: 'failed', updatedAt: Date.now() });
-      setStatusModalHeaderBadge('✗ Refine Error', 'danger');
-      updateUnifiedProgress({ text: `✗ Refinement error: ${escapeHtml(msg)}`, pct: 100 });
-      agentUiCtrl?.enterPostConversionMode?.(entryKey);
-      deps.showErrorToast?.(`Refinement failed: ${msg}`);
-      return { ok: false, reason: msg, error: err };
-    } finally {
-      root._conversionRunning = false;
-      root._activeBatchAbortController = null;
-      root._elab2arcActiveSteering = null;
-      setBatchRunningControls(false);
-    }
+    };
+    return runGuarded('elabftw-refine', runRefineBody);
   }
 
   function makePipelineSessionKey({ sourceType, entryType, entryId }) {
@@ -2632,7 +2651,7 @@ ${filesDesc}
     root._clonedArcKey = '';
     root._conversionAttempts = (root._conversionAttempts || 0) + 1;
     try {
-      return await root.Elab2ArcBackgroundGuard.runWithBackgroundGuard(
+      return await runGuarded(
         'elabftw-convert',
         () => multiConvertUnlocked(opts),
         {
@@ -2640,7 +2659,7 @@ ${filesDesc}
             if (hidden) {
               const pbar = document.getElementById('pbarModal');
               const currentPct = pbar ? Number(pbar.getAttribute('aria-valuenow') || 0) : 0;
-              deps.updateInfo?.('⚠️ Browser tab is hidden — browsers may throttle background tabs. Keep this tab visible for fastest conversion.', currentPct);
+              deps.updateInfo?.('ℹ️ Browser tab is hidden — conversion continues in the background via Web Worker scheduler & Web Lock.', currentPct);
             }
           }
         }
@@ -2650,7 +2669,7 @@ ${filesDesc}
       if (root._pendingArcSyncCheck && typeof root.scheduleArcSyncCheck === 'function') {
         const pendingOpts = typeof root._pendingArcSyncCheck === 'object' ? root._pendingArcSyncCheck : {};
         root._pendingArcSyncCheck = null;
-        setTimeout(() => root.scheduleArcSyncCheck(pendingOpts), 100);
+        bgSetTimeout(() => root.scheduleArcSyncCheck(pendingOpts), 100);
       }
     }
   }
@@ -2669,22 +2688,24 @@ ${filesDesc}
   }
 
   async function updateAll(elabidText, elabtoken, datahubtoken, instance = 'https://elab.dataplan.top/api/v2/', gitURL, elabResourceidText) {
-    try {
-      ensureAgentPanelController(false)?.clearChanges?.();
-      deps.setStatusInfo?.('');
-      const params = await deps.getParameters(elabidText, elabResourceidText, elabtoken, datahubtoken, instance);
-      const gitlabURL = document.getElementById('gitlabInfo')?.textContent || '';
-      const arcName = document.getElementById('arcInfo')?.textContent || '';
-      if (arcName.includes('Please select your ARC')) {
-        deps.showWarningToast?.('Please select your ARC.');
-        return;
+    return runGuarded('elabftw-update', async () => {
+      try {
+        ensureAgentPanelController(false)?.clearChanges?.();
+        deps.setStatusInfo?.('');
+        const params = await deps.getParameters(elabidText, elabResourceidText, elabtoken, datahubtoken, instance);
+        const gitlabURL = document.getElementById('gitlabInfo')?.textContent || '';
+        const arcName = document.getElementById('arcInfo')?.textContent || '';
+        if (arcName.includes('Please select your ARC')) {
+          deps.showWarningToast?.('Please select your ARC.');
+          return;
+        }
+        const users = await deps.fetchElabJSON(params.elabtoken, 'users', params.instance);
+        await processElabEntries(params, users, gitlabURL, arcName);
+      } catch (error) {
+        console.error(error);
+        handleError(error);
       }
-      const users = await deps.fetchElabJSON(params.elabtoken, 'users', params.instance);
-      await processElabEntries(params, users, gitlabURL, arcName);
-    } catch (error) {
-      console.error(error);
-      handleError(error);
-    }
+    });
   }
 
   function init(injectedDeps) {

@@ -306,8 +306,15 @@
         opts.signal.addEventListener('abort', onExternalAbort, { once: true });
       }
     }
+    const bgGuard = root && root.Elab2ArcBackgroundGuard;
+    const scheduleTimer = bgGuard && typeof bgGuard.setTimeout === 'function'
+      ? bgGuard.setTimeout
+      : setTimeout;
+    const cancelTimer = bgGuard && typeof bgGuard.clearTimeout === 'function'
+      ? bgGuard.clearTimeout
+      : clearTimeout;
     const timer = controller
-      ? setTimeout(() => {
+      ? scheduleTimer(() => {
           timedOut = true;
           controller.abort();
         }, timeoutMs)
@@ -379,7 +386,7 @@
       }
       return res;
     } finally {
-      if (timer) clearTimeout(timer);
+      if (timer !== null) cancelTimer(timer);
       if (opts.signal && typeof opts.signal.removeEventListener === 'function') {
         opts.signal.removeEventListener('abort', onExternalAbort);
       }
@@ -1683,7 +1690,14 @@
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
     const ms = Number(timeoutMs) > 0 ? Number(timeoutMs) : 5000;
     let timedOut = false;
-    const timer = controller ? setTimeout(() => { timedOut = true; controller.abort(); }, ms) : null;
+    const bgGuard = root && root.Elab2ArcBackgroundGuard;
+    const scheduleTimer = bgGuard && typeof bgGuard.setTimeout === 'function'
+      ? bgGuard.setTimeout
+      : setTimeout;
+    const cancelTimer = bgGuard && typeof bgGuard.clearTimeout === 'function'
+      ? bgGuard.clearTimeout
+      : clearTimeout;
+    const timer = controller ? scheduleTimer(() => { timedOut = true; controller.abort(); }, ms) : null;
     try {
       const resp = await fetchFn(safeUrl, {
         method: 'POST',
@@ -1698,7 +1712,7 @@
         : (err && err.message ? err.message : String(err));
       return { ok: false, error: msg, callback_url: safeUrl };
     } finally {
-      if (timer) clearTimeout(timer);
+      if (timer !== null) cancelTimer(timer);
     }
   }
 

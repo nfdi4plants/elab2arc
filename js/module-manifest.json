@@ -1,8 +1,9 @@
 {
-  "assetVersion": "20261210j",
+  "assetVersion": "20261211a",
   "layers": {
     "store": [
       "js/vendor/zustand-vanilla.js",
+      "js/modules/background-execution.js",
       "js/modules/conversion-settings-store.js",
       "js/modules/llm-consent-store.js",
       "js/modules/agent-session-store.js"

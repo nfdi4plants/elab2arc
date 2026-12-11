@@ -619,9 +619,11 @@
       argsPreview
     });
 
+    const bgGuard = root && root.Elab2ArcBackgroundGuard;
+    const useBgInterval = Boolean(bgGuard && typeof bgGuard.setInterval === 'function' && typeof bgGuard.clearInterval === 'function');
     let tickTimer = null;
-    if (typeof setInterval === 'function') {
-      tickTimer = setInterval(() => {
+    if (useBgInterval || typeof setInterval === 'function') {
+      const tickFn = () => {
         emit({
           phase: 'running',
           toolName,
@@ -629,19 +631,25 @@
           elapsedMs: Date.now() - startTs,
           message: `Waiting for ${toolName} response…`
         });
-      }, 300);
+      };
+      tickTimer = useBgInterval ? bgGuard.setInterval(tickFn, 300) : setInterval(tickFn, 300);
       if (tickTimer && typeof tickTimer.unref === 'function') tickTimer.unref();
     }
 
-    try {
-      let rawResult;
+    const invokeTool = async () => {
       if (typeof callToolImpl === 'function') {
-        rawResult = await callToolImpl(toolName, safeArgs, { mcpUrl: endpoint, fetchImpl, signal });
-      } else if (root?.Elab2ArcDmpBridge && typeof root.Elab2ArcDmpBridge.callDataplanMcpTool === 'function') {
-        rawResult = await root.Elab2ArcDmpBridge.callDataplanMcpTool(toolName, safeArgs, { mcpUrl: endpoint, fetchImpl, signal });
-      } else {
-        throw new Error('DataPLAN MCP client (Elab2ArcDmpBridge.callDataplanMcpTool) is not loaded');
+        return callToolImpl(toolName, safeArgs, { mcpUrl: endpoint, fetchImpl, signal });
       }
+      if (root?.Elab2ArcDmpBridge && typeof root.Elab2ArcDmpBridge.callDataplanMcpTool === 'function') {
+        return root.Elab2ArcDmpBridge.callDataplanMcpTool(toolName, safeArgs, { mcpUrl: endpoint, fetchImpl, signal });
+      }
+      throw new Error('DataPLAN MCP client (Elab2ArcDmpBridge.callDataplanMcpTool) is not loaded');
+    };
+
+    try {
+      const rawResult = (bgGuard && typeof bgGuard.runWithBackgroundGuard === 'function')
+        ? await bgGuard.runWithBackgroundGuard(`mcp-${toolName}`, invokeTool)
+        : await invokeTool();
 
       const safeResult = scrub(rawResult);
       const summary = summarizeMcpResult(toolName, safeResult);
@@ -681,7 +689,10 @@
       });
       throw err;
     } finally {
-      if (tickTimer) clearInterval(tickTimer);
+      if (tickTimer !== null) {
+        if (useBgInterval) bgGuard.clearInterval(tickTimer);
+        else clearInterval(tickTimer);
+      }
     }
   }
 

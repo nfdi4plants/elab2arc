@@ -480,7 +480,7 @@
     }
   }
 
-  async function createNewArc() {
+  async function createNewArcUnlocked() {
     try {
       deps.resetViewArcButton?.();
       deps.getLoadingModal?.()?.show();
@@ -496,6 +496,10 @@
       const createdRepo = await createGitLabRepo(projectName, projectDescription, accessToken);
       const url = createdRepo?.http_url_to_repo || `${deps.getDatahubURL()}/${username}/${projectName}.git`;
 
+      const bgSleep = (ms) => {
+        const g = root && root.Elab2ArcBackgroundGuard;
+        return (g && typeof g.sleep === 'function') ? g.sleep(ms) : new Promise((r) => setTimeout(r, ms));
+      };
       const cloneBackoffsMs = [400, 800, 1500, 2500];
       let lastCloneErr = null;
       for (let attempt = 0; attempt <= cloneBackoffsMs.length; attempt++) {
@@ -507,7 +511,7 @@
           lastCloneErr = cloneErr;
           if (attempt < cloneBackoffsMs.length) {
             console.warn(`[createNewArc] Initial clone attempt ${attempt + 1} failed (${cloneErr.message || cloneErr}); retrying after ${cloneBackoffsMs[attempt]}ms...`);
-            await new Promise(r => setTimeout(r, cloneBackoffsMs[attempt]));
+            await bgSleep(cloneBackoffsMs[attempt]);
           }
         }
       }
@@ -587,6 +591,14 @@
     } finally {
       deps.getLoadingModal?.()?.hide();
     }
+  }
+
+  async function createNewArc() {
+    const guard = root && root.Elab2ArcBackgroundGuard;
+    if (guard && typeof guard.runWithBackgroundGuard === 'function') {
+      return guard.runWithBackgroundGuard('create-new-arc', createNewArcUnlocked);
+    }
+    return createNewArcUnlocked();
   }
 
   async function cloneARCWithLoading(http_url_to_repo, name) {
@@ -695,34 +707,41 @@
   }
 
   async function downloadARCAsZip(gitRoot, repoName) {
-    try {
-      deps.updateInfo?.('Preparing ZIP archive...', 5);
-      deps.showToast?.('Preparing ZIP archive...', 'info', 3000);
-      const { blob, filename, totalSize } = await root.Elab2ArcGitCommitPush.buildZipArchive({
-        fs: getFs(),
-        JSZip: root.JSZip,
-        gitRoot,
-        repoName,
-        yieldAsync: () => (root.Elab2ArcBackgroundGuard ? root.Elab2ArcBackgroundGuard.yieldAsync() : Promise.resolve()),
-        onProgress: (msg, progress) => deps.updateInfo?.(msg, progress)
-      });
-      deps.updateInfo?.('Starting download...', 99);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-      deps.updateInfo?.('Download started!', 100);
-      deps.showToast?.(`ZIP archive downloaded: ${filename} (${formatBytes(totalSize)})`, 'success', 5000);
-      deps.updateProgressBar?.(100);
-    } catch (error) {
-      console.error('[downloadARCAsZip] Error creating ZIP:', error);
-      deps.showToast?.(`Failed to create ZIP: ${error.message}`, 'error', 8000);
-      deps.updateInfo?.('ZIP creation failed', 0);
+    const runZip = async () => {
+      try {
+        deps.updateInfo?.('Preparing ZIP archive...', 5);
+        deps.showToast?.('Preparing ZIP archive...', 'info', 3000);
+        const { blob, filename, totalSize } = await root.Elab2ArcGitCommitPush.buildZipArchive({
+          fs: getFs(),
+          JSZip: root.JSZip,
+          gitRoot,
+          repoName,
+          yieldAsync: () => (root.Elab2ArcBackgroundGuard ? root.Elab2ArcBackgroundGuard.yieldAsync() : Promise.resolve()),
+          onProgress: (msg, progress) => deps.updateInfo?.(msg, progress)
+        });
+        deps.updateInfo?.('Starting download...', 99);
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        deps.updateInfo?.('Download started!', 100);
+        deps.showToast?.(`ZIP archive downloaded: ${filename} (${formatBytes(totalSize)})`, 'success', 5000);
+        deps.updateProgressBar?.(100);
+      } catch (error) {
+        console.error('[downloadARCAsZip] Error creating ZIP:', error);
+        deps.showToast?.(`Failed to create ZIP: ${error.message}`, 'error', 8000);
+        deps.updateInfo?.('ZIP creation failed', 0);
+      }
+    };
+    const guard = root && root.Elab2ArcBackgroundGuard;
+    if (guard && typeof guard.runWithBackgroundGuard === 'function') {
+      return guard.runWithBackgroundGuard('download-arc-zip', runZip);
     }
+    return runZip();
   }
 
   function init(injectedDeps) {

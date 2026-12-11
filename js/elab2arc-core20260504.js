@@ -2390,73 +2390,20 @@ CC BY 4.0
       return window.Elab2ArcConversionRunner.formatCompletionMessage(counts);
     }
 
-    // Background-tab execution guard:
-    //  - Uses MessageChannel (non-RAF, non-throttled macrotask) for cooperative yields.
-    //  - Acquires a Web Lock (navigator.locks) while active so Chromium/WebKit do not freeze the tab.
-    //  - Emits `elab2arc:visibility-warning` + status log notice when the tab is hidden mid-conversion.
-    window.Elab2ArcBackgroundGuard = {
-      yieldAsync() {
-        if (typeof MessageChannel === 'function') {
-          return new Promise((resolve) => {
-            const ch = new MessageChannel();
-            ch.port1.onmessage = () => {
-              try { ch.port1.close(); ch.port2.close(); } catch (_) {}
-              resolve();
-            };
-            ch.port2.postMessage(null);
-          });
-        }
-        return Promise.resolve();
-      },
-      async runWithBackgroundGuard(taskName, fn, options = {}) {
-        const name = String(taskName || 'conversion');
-        const logFn = typeof options.onVisibilityChange === 'function' ? options.onVisibilityChange : null;
-        let lastHidden = null;
-
-        const notifyVisibility = () => {
-          if (typeof document === 'undefined') return;
-          const hidden = Boolean(document.hidden || document.visibilityState === 'hidden');
-          if (hidden === lastHidden) return;
-          lastHidden = hidden;
-          const detail = { hidden, taskName: name, timestamp: Date.now() };
-          try {
-            window.dispatchEvent(new CustomEvent('elab2arc:visibility-warning', { detail }));
-          } catch (_) {}
-          if (logFn) {
-            try { logFn(hidden, detail); } catch (_) {}
-          }
-        };
-
-        if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
-          document.addEventListener('visibilitychange', notifyVisibility);
-          if (document.hidden || document.visibilityState === 'hidden') {
-            notifyVisibility();
-          }
-        }
-
-        const runBody = async () => {
-          try {
-            return await fn();
-          } finally {
-            if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
-              document.removeEventListener('visibilitychange', notifyVisibility);
-            }
-            if (lastHidden) {
-              try {
-                window.dispatchEvent(new CustomEvent('elab2arc:visibility-warning', {
-                  detail: { hidden: false, taskName: name, ended: true, timestamp: Date.now() }
-                }));
-              } catch (_) {}
-            }
-          }
-        };
-
-        if (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function') {
-          return navigator.locks.request(`elab2arc-${name}`, { mode: 'exclusive' }, () => runBody());
-        }
-        return runBody();
-      }
-    };
+    // Background-tab execution guard is provided by js/modules/background-execution.js
+    // (Dedicated Web Worker scheduler + Web Locks + Wake Lock + silent WebAudio keep-alive).
+    // Keep a minimal no-op fallback here only if the module failed to load.
+    if (!window.Elab2ArcBackgroundGuard) {
+      window.Elab2ArcBackgroundGuard = {
+        setTimeout: (fn, ms) => setTimeout(fn, ms),
+        clearTimeout: (id) => clearTimeout(id),
+        setInterval: (fn, ms) => setInterval(fn, ms),
+        clearInterval: (id) => clearInterval(id),
+        sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+        yieldAsync: () => Promise.resolve(),
+        runWithBackgroundGuard: (_taskName, fn) => Promise.resolve().then(fn)
+      };
+    }
 
     // =============================================================================
     // MODEL FALLBACK VISIBILITY & CORE HELPERS
@@ -2978,111 +2925,119 @@ CC BY 4.0
       let arcName = '';
       let gitlabURL = '';
 
-      try {
-        const target = await resolveCheckArcTarget({ opts, store, silent, inlineWorkbench });
-        if (!target) return null;
-        ({ gitlabURL, arcName } = target);
-        const { canonicalArcKey, targetPathNow } = target;
+      const runCheckBody = async () => {
+        try {
+          const target = await resolveCheckArcTarget({ opts, store, silent, inlineWorkbench });
+          if (!target) return null;
+          ({ gitlabURL, arcName } = target);
+          const { canonicalArcKey, targetPathNow } = target;
 
-        if (!window.Elab2ArcSync) {
-          if (!silent) showErrorToast('Change detection module is not loaded.');
-          return null;
-        }
-
-        if (!silent) {
-          setSyncCheckUiBusy({ inlineWorkbench, arcName, gitlabURL, body, modalEl, checkBtn, inlineCheckBtn });
-        }
-
-        const params = await getParameters();
-        const datahubTokenVal = (params.datahubtoken || document.getElementById('datahubToken')?.value || TokenStore.get('datahubtoken') || '').trim();
-        const targetPathInput = document.getElementById('targetPath');
-        const targetPath = targetPathInput ? targetPathInput.value.trim() : targetPathNow;
-        const extraEntries = collectSyncCheckEntries({ silent, inlineWorkbench, store, params });
-
-        const outcome = await window.Elab2ArcSyncRunner.runSyncCheck({
-          silent,
-          force,
-          onlySelected: (opts && typeof opts.onlySelected === 'boolean') ? opts.onlySelected : undefined,
-          inlineWorkbench,
-          canonicalArcKey,
-          arcName,
-          gitUrl: gitlabURL,
-          targetPath,
-          instance: params.instance,
-          datahubToken: datahubTokenVal,
-          extraEntries,
-          store,
-          workspaceManager: getWorkspaceManager(),
-          syncEngine: Elab2ArcSync,
-          storeFactory: window.Elab2ArcStoreFactory,
-          globalFs: fs,
-          clonedArcKey: window._clonedArcKey || '',
-          onGlobalCloned: () => {
-            window._clonedArcKey = canonicalArcKey;
-            refreshTree('./' + arcName);
-          },
-          probeRemoteHead: (url, tok) => probeRemoteArcHead(url, tok),
-          cloneRepo: ({ fs: cloneFs, gitUrl: u, dir: d, token: t, silent: sFlag, allowEmptyRepo }) =>
-            datahubClone(u, d, t, { fs: cloneFs, silent: sFlag, allowEmptyRepo }),
-          fetchEntry: makeSyncEntryFetcher(params.elabtoken, params.instance),
-          expectedTargetFor: (type, entry) => entryTargetInArc(targetPath, arcName, entry.title),
-          applyPolicy: (rawRow, id) => applyConversionPolicy(rawRow, id),
-          freshnessTtlMs: ARC_SYNC_FRESHNESS_TTL_MS,
-          concurrency: 4
-        });
-
-        if (!silent) {
-          window._clonedArcKey = canonicalArcKey;
-          setViewArcBtnState(true, gitlabURL.replace(/\.git$/, ''));
-        }
-        const result = outcome ? outcome.result : null;
-        if (!result) return null;
-
-        if (!silent) {
-          window._lastSyncCheck = { arcName, instance: params.instance, ...result };
-          renderSyncCheck(result);
-          if (typeof window.renderSideBySideArcPane === 'function') {
-            await window.renderSideBySideArcPane({ arcName, gitUrl: gitlabURL, syncResult: result, cloned: true });
+          if (!window.Elab2ArcSync) {
+            if (!silent) showErrorToast('Change detection module is not loaded.');
+            return null;
           }
-          if (inlineWorkbench) {
-            if (extraEntries.length === 0) {
-              showSuccessToast(`ARC "${arcName}" loaded & indexed. Select eLabFTW entries to see modified, synced, and new items.`, 4500);
-            } else {
-              const changedN = result.rows.filter(r => r.status === 'changed' || r.status === 'edited' || r.status === 'llm-model-changed' || r.status === 'llm-requested' || r.status === 'missing' || r.status === 'retargeted' || r.status === 'invalid-record').length;
-              const syncedN = result.rows.filter(r => r.status === 'unchanged').length;
-              const newN = result.rows.filter(r => r.status === 'new').length;
-              showSuccessToast(`ARC analyzed (${extraEntries.length} selected): ${newN} new, ${changedN} modified, ${syncedN} synced.`, 5000);
+
+          if (!silent) {
+            setSyncCheckUiBusy({ inlineWorkbench, arcName, gitlabURL, body, modalEl, checkBtn, inlineCheckBtn });
+          }
+
+          const params = await getParameters();
+          const datahubTokenVal = (params.datahubtoken || document.getElementById('datahubToken')?.value || TokenStore.get('datahubtoken') || '').trim();
+          const targetPathInput = document.getElementById('targetPath');
+          const targetPath = targetPathInput ? targetPathInput.value.trim() : targetPathNow;
+          const extraEntries = collectSyncCheckEntries({ silent, inlineWorkbench, store, params });
+
+          const outcome = await window.Elab2ArcSyncRunner.runSyncCheck({
+            silent,
+            force,
+            onlySelected: (opts && typeof opts.onlySelected === 'boolean') ? opts.onlySelected : undefined,
+            inlineWorkbench,
+            canonicalArcKey,
+            arcName,
+            gitUrl: gitlabURL,
+            targetPath,
+            instance: params.instance,
+            datahubToken: datahubTokenVal,
+            extraEntries,
+            store,
+            workspaceManager: getWorkspaceManager(),
+            syncEngine: Elab2ArcSync,
+            storeFactory: window.Elab2ArcStoreFactory,
+            globalFs: fs,
+            clonedArcKey: window._clonedArcKey || '',
+            onGlobalCloned: () => {
+              window._clonedArcKey = canonicalArcKey;
+              refreshTree('./' + arcName);
+            },
+            probeRemoteHead: (url, tok) => probeRemoteArcHead(url, tok),
+            cloneRepo: ({ fs: cloneFs, gitUrl: u, dir: d, token: t, silent: sFlag, allowEmptyRepo }) =>
+              datahubClone(u, d, t, { fs: cloneFs, silent: sFlag, allowEmptyRepo }),
+            fetchEntry: makeSyncEntryFetcher(params.elabtoken, params.instance),
+            expectedTargetFor: (type, entry) => entryTargetInArc(targetPath, arcName, entry.title),
+            applyPolicy: (rawRow, id) => applyConversionPolicy(rawRow, id),
+            freshnessTtlMs: ARC_SYNC_FRESHNESS_TTL_MS,
+            concurrency: 4
+          });
+
+          if (!silent) {
+            window._clonedArcKey = canonicalArcKey;
+            setViewArcBtnState(true, gitlabURL.replace(/\.git$/, ''));
+          }
+          const result = outcome ? outcome.result : null;
+          if (!result) return null;
+
+          if (!silent) {
+            window._lastSyncCheck = { arcName, instance: params.instance, ...result };
+            renderSyncCheck(result);
+            if (typeof window.renderSideBySideArcPane === 'function') {
+              await window.renderSideBySideArcPane({ arcName, gitUrl: gitlabURL, syncResult: result, cloned: true });
+            }
+            if (inlineWorkbench) {
+              if (extraEntries.length === 0) {
+                showSuccessToast(`ARC "${arcName}" loaded & indexed. Select eLabFTW entries to see modified, synced, and new items.`, 4500);
+              } else {
+                const changedN = result.rows.filter(r => r.status === 'changed' || r.status === 'edited' || r.status === 'llm-model-changed' || r.status === 'llm-requested' || r.status === 'missing' || r.status === 'retargeted' || r.status === 'invalid-record').length;
+                const syncedN = result.rows.filter(r => r.status === 'unchanged').length;
+                const newN = result.rows.filter(r => r.status === 'new').length;
+                showSuccessToast(`ARC analyzed (${extraEntries.length} selected): ${newN} new, ${changedN} modified, ${syncedN} synced.`, 5000);
+              }
             }
           }
-        }
-        return result;
-      } catch (error) {
-        console.error('[Sync] Check for changes failed:', error);
-        if (!silent) {
-          if (body) body.innerHTML = `<div class="alert alert-danger">Check failed: ${escapeSyncHtml(error.message || error)}</div>`;
-          if (inlineWorkbench && typeof window.renderSideBySideArcPane === 'function') {
-            await window.renderSideBySideArcPane({ arcName, gitUrl: gitlabURL, error: error.message || String(error), cloned: false });
+          return result;
+        } catch (error) {
+          console.error('[Sync] Check for changes failed:', error);
+          if (!silent) {
+            if (body) body.innerHTML = `<div class="alert alert-danger">Check failed: ${escapeSyncHtml(error.message || error)}</div>`;
+            if (inlineWorkbench && typeof window.renderSideBySideArcPane === 'function') {
+              await window.renderSideBySideArcPane({ arcName, gitUrl: gitlabURL, error: error.message || String(error), cloned: false });
+            }
+          }
+          return null;
+        } finally {
+          if (silent) {
+            silentSyncCheckRunning = false;
+          } else {
+            syncCheckRunning = false;
+            window._syncCheckRunning = false;
+            if (checkBtn) checkBtn.disabled = false;
+            if (inlineCheckBtn) {
+              inlineCheckBtn.disabled = false;
+              inlineCheckBtn.textContent = '🔄 Check for Changes';
+            }
+          }
+          if (window._pendingArcSyncCheck && !window._conversionRunning) {
+            const pendingOpts = typeof window._pendingArcSyncCheck === 'object' ? window._pendingArcSyncCheck : {};
+            window._pendingArcSyncCheck = null;
+            const bgTimer = window.Elab2ArcBackgroundGuard?.setTimeout || setTimeout;
+            bgTimer(() => window.scheduleArcSyncCheck(pendingOpts), 50);
           }
         }
-        return null;
-      } finally {
-        if (silent) {
-          silentSyncCheckRunning = false;
-        } else {
-          syncCheckRunning = false;
-          window._syncCheckRunning = false;
-          if (checkBtn) checkBtn.disabled = false;
-          if (inlineCheckBtn) {
-            inlineCheckBtn.disabled = false;
-            inlineCheckBtn.textContent = '🔄 Check for Changes';
-          }
-        }
-        if (window._pendingArcSyncCheck && !window._conversionRunning) {
-          const pendingOpts = typeof window._pendingArcSyncCheck === 'object' ? window._pendingArcSyncCheck : {};
-          window._pendingArcSyncCheck = null;
-          setTimeout(() => window.scheduleArcSyncCheck(pendingOpts), 50);
-        }
+      };
+
+      if (!silent && window.Elab2ArcBackgroundGuard && typeof window.Elab2ArcBackgroundGuard.runWithBackgroundGuard === 'function') {
+        return window.Elab2ArcBackgroundGuard.runWithBackgroundGuard('arc-sync-check', runCheckBody);
       }
+      return runCheckBody();
     };
 
     // -------------------------------------------------------------------------

@@ -14,6 +14,27 @@
     return joined.replace(/\/+/g, '/').replace(/(?!^)\/$/, '') || '.';
   }
 
+  function bgSetTimeout(fn, ms) {
+    const g = window.Elab2ArcBackgroundGuard;
+    return (g && typeof g.setTimeout === 'function') ? g.setTimeout(fn, ms) : setTimeout(fn, ms);
+  }
+
+  function bgClearTimeout(id) {
+    if (id == null) return;
+    const g = window.Elab2ArcBackgroundGuard;
+    if (g && typeof g.clearTimeout === 'function') {
+      g.clearTimeout(id);
+      return;
+    }
+    clearTimeout(id);
+  }
+
+  function bgSleep(ms, signal) {
+    const g = window.Elab2ArcBackgroundGuard;
+    if (g && typeof g.sleep === 'function') return g.sleep(ms, signal);
+    return new Promise(resolve => setTimeout(resolve, ms));
+  }
+
   // Valid model IDs available in Together AI
   const VALID_MODELS = [
     'Qwen/Qwen3-235B-A22B-Instruct-2507-tput',
@@ -871,7 +892,7 @@
     const p = (async () => {
       try {
         const controller = typeof AbortController === 'function' ? new AbortController() : null;
-        const timer = controller ? setTimeout(() => controller.abort(), 5000) : null;
+        const timer = controller ? bgSetTimeout(() => controller.abort(), 5000) : null;
         try {
           const resp = await fetch(quotaUrl, {
             method: 'GET',
@@ -895,7 +916,7 @@
           communityQuotaFailureCount = Math.min(communityQuotaFailureCount + 1, 4);
           return getCommunityQuota();
         } finally {
-          if (timer) clearTimeout(timer);
+          if (timer !== null) bgClearTimeout(timer);
         }
       } catch (_) {
         communityQuotaFailureCount = Math.min(communityQuotaFailureCount + 1, 4);
@@ -1040,7 +1061,7 @@
               // No more fallback models, use delay
               const delay = 5000;
               console.warn(`[Datamap LLM] No more fallback models, retrying with delay ${delay/1000}s (attempt ${attempt + 1}/${maxRetries})...`);
-              await new Promise(resolve => setTimeout(resolve, delay));
+              await bgSleep(delay);
               continue;
             }
           }
@@ -1066,7 +1087,7 @@
           }
           const delay = initialDelay * Math.pow(2, attempt);
           console.warn(`[Datamap LLM] Server error ${response.status}, retrying in ${delay}ms (attempt ${attempt + 1}/${maxRetries})...`);
-          await new Promise(resolve => setTimeout(resolve, delay));
+          await bgSleep(delay);
           continue;
         }
 
@@ -1100,7 +1121,7 @@
           }
           const delay = initialDelay * Math.pow(2, attempt);
           console.warn(`[Datamap LLM] Network error, retrying in ${delay}ms (attempt ${attempt + 1}/${maxRetries})...`, error.message);
-          await new Promise(resolve => setTimeout(resolve, delay));
+          await bgSleep(delay);
         }
       }
     }
@@ -2660,7 +2681,7 @@ Return ONLY valid JSON, no additional text.`;
     const sendOnce = async (bodyObj) => {
       if (signal && signal.aborted) throw makeStreamAbortError(abortMessage);
       const abortController = new AbortController();
-      const timeoutId = setTimeout(() => abortController.abort(), requestTimeoutMs);
+      const timeoutId = bgSetTimeout(() => abortController.abort(), requestTimeoutMs);
       const onExternalAbort = () => abortController.abort();
       if (signal) signal.addEventListener('abort', onExternalAbort, { once: true });
       try {
@@ -2677,7 +2698,7 @@ Return ONLY valid JSON, no additional text.`;
         }
         throw fetchError;
       } finally {
-        clearTimeout(timeoutId);
+        bgClearTimeout(timeoutId);
         if (signal) signal.removeEventListener('abort', onExternalAbort);
       }
     };
@@ -2812,7 +2833,7 @@ Return ONLY valid JSON, no additional text.`;
           const racers = [
             reader.read(),
             new Promise((_, reject) => {
-              idleTimer = setTimeout(() => {
+              idleTimer = bgSetTimeout(() => {
                 safeCancelReader(reader);
                 reject(new Error(`Stream inactivity timeout after ${Math.round(stepTimeoutMs / 1000)}s`));
               }, stepTimeoutMs);
@@ -2829,7 +2850,7 @@ Return ONLY valid JSON, no additional text.`;
           }
           readResult = await Promise.race(racers);
         } catch (streamErr) {
-          if (idleTimer) clearTimeout(idleTimer);
+          if (idleTimer !== null) bgClearTimeout(idleTimer);
           if (signal && onAbort) signal.removeEventListener('abort', onAbort);
           const isAbort = Boolean(streamErr?.isUserAbort || (signal && signal.aborted));
           if (isAbort) {
@@ -2846,7 +2867,7 @@ Return ONLY valid JSON, no additional text.`;
           appendToLLMStream(`\n\n[warning] ${timeoutError}\n`);
           break;
         }
-        if (idleTimer) clearTimeout(idleTimer);
+        if (idleTimer !== null) bgClearTimeout(idleTimer);
         if (signal && onAbort) signal.removeEventListener('abort', onAbort);
 
         const { done, value } = readResult;
@@ -2976,7 +2997,7 @@ Return ONLY valid JSON, no additional text.`;
     const id = containerId || currentStreamContainerId;
     const state = streamDisplayBuffers.get(id);
     if (!state) return;
-    if (state.timerId) { clearTimeout(state.timerId); state.timerId = null; }
+    if (state.timerId !== null) { bgClearTimeout(state.timerId); state.timerId = null; }
     if (state.rafId && typeof cancelAnimationFrame === 'function') {
       try { cancelAnimationFrame(state.rafId); } catch (_) {}
       state.rafId = null;
@@ -3036,7 +3057,7 @@ Return ONLY valid JSON, no additional text.`;
     }
     if (!state.timerId && !state.rafId) {
       const waitMs = Math.max(16, STREAM_DOM_FLUSH_INTERVAL_MS - (now - state.lastFlushAt));
-      state.timerId = setTimeout(() => {
+      state.timerId = bgSetTimeout(() => {
         state.timerId = null;
         if (typeof requestAnimationFrame === 'function' && (typeof document === 'undefined' || !document.hidden)) {
           state.rafId = requestAnimationFrame(() => {
@@ -3058,7 +3079,7 @@ Return ONLY valid JSON, no additional text.`;
     const id = containerId || currentStreamContainerId;
     const state = streamDisplayBuffers.get(id);
     if (state) {
-      if (state.timerId) clearTimeout(state.timerId);
+      if (state.timerId !== null) bgClearTimeout(state.timerId);
       if (state.rafId && typeof cancelAnimationFrame === 'function') {
         try { cancelAnimationFrame(state.rafId); } catch (_) {}
       }

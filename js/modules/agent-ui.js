@@ -1827,8 +1827,23 @@
       }
     }
 
+    function bgSetTimeout(fn, ms) {
+      const g = root && root.Elab2ArcBackgroundGuard;
+      return (g && typeof g.setTimeout === 'function') ? g.setTimeout(fn, ms) : setTimeout(fn, ms);
+    }
+
+    function bgClearTimeout(id) {
+      if (id == null) return;
+      const g = root && root.Elab2ArcBackgroundGuard;
+      if (g && typeof g.clearTimeout === 'function') {
+        g.clearTimeout(id);
+        return;
+      }
+      clearTimeout(id);
+    }
+
     function flushStreamBox() {
-      if (streamTimerId) { clearTimeout(streamTimerId); streamTimerId = null; }
+      if (streamTimerId !== null) { bgClearTimeout(streamTimerId); streamTimerId = null; }
       if (streamRafId && typeof cancelAnimationFrame === 'function') {
         try { cancelAnimationFrame(streamRafId); } catch (_) {}
         streamRafId = null;
@@ -1857,7 +1872,7 @@
       }
       if (!streamTimerId && !streamRafId) {
         const waitMs = Math.max(16, STREAM_FLUSH_INTERVAL_MS - (now - streamLastFlushAt));
-        streamTimerId = setTimeout(() => {
+        streamTimerId = bgSetTimeout(() => {
           streamTimerId = null;
           const doc = getDoc();
           if (typeof requestAnimationFrame === 'function' && (!doc || !doc.hidden)) {

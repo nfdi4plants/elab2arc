@@ -415,15 +415,18 @@
   async function fetchLocalModelsJson(url, onSlowHint, timeoutMs = 30000) {
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const isHttps = typeof root !== 'undefined' && root.location && root.location.protocol === 'https:';
-    const slowTimer = isHttps && typeof onSlowHint === 'function' ? setTimeout(() => onSlowHint(), 1500) : null;
-    const abortTimer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    const bgGuard = root && root.Elab2ArcBackgroundGuard;
+    const scheduleTimer = bgGuard && typeof bgGuard.setTimeout === 'function' ? bgGuard.setTimeout : setTimeout;
+    const cancelTimer = bgGuard && typeof bgGuard.clearTimeout === 'function' ? bgGuard.clearTimeout : clearTimeout;
+    const slowTimer = isHttps && typeof onSlowHint === 'function' ? scheduleTimer(() => onSlowHint(), 1500) : null;
+    const abortTimer = controller ? scheduleTimer(() => controller.abort(), timeoutMs) : null;
     try {
       const response = await fetch(url, { method: 'GET', signal: controller ? controller.signal : undefined });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       return await response.json();
     } finally {
-      if (slowTimer) clearTimeout(slowTimer);
-      if (abortTimer) clearTimeout(abortTimer);
+      if (slowTimer !== null) cancelTimer(slowTimer);
+      if (abortTimer !== null) cancelTimer(abortTimer);
     }
   }
 

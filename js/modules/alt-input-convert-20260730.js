@@ -1247,67 +1247,67 @@
     let finalFileUrl = arcWebUrl;
 
     try {
-      const fs = window.FS.fs;
-      if (!fs.existsSync(gitRoot)) {
-        log(`Cloning ${cloneUrl} -> ${gitRoot}`);
-        pipeline?.updateUnifiedProgress?.({ text: `Cloning ${arcName}…`, pct: 5 });
-        await window.datahubClone(cloneUrl, gitRoot, datahubtoken);
-      } else {
-        log(`Using already-cloned ${gitRoot}`);
-      }
-      assertNotAborted();
+      const runImport = async () => {
+        const fs = window.FS.fs;
+        if (!fs.existsSync(gitRoot)) {
+          log(`Cloning ${cloneUrl} -> ${gitRoot}`);
+          pipeline?.updateUnifiedProgress?.({ text: `Cloning ${arcName}…`, pct: 5 });
+          await window.datahubClone(cloneUrl, gitRoot, datahubtoken);
+        } else {
+          log(`Using already-cloned ${gitRoot}`);
+        }
+        assertNotAborted();
 
-      if (window.Elab2ArcSkeleton && typeof window.Elab2ArcSkeleton.ensureArcSkeleton === 'function') {
-        await window.Elab2ArcSkeleton.ensureArcSkeleton(fs, window.git, gitRoot);
-      }
-      if (window.Elab2ArcAgentSessionStore?.loadProjectMemoryFromArcMemfs) {
-        try { window.Elab2ArcAgentSessionStore.loadProjectMemoryFromArcMemfs({ fs, gitRoot, arcName }); } catch (_) {}
-      }
+        if (window.Elab2ArcSkeleton && typeof window.Elab2ArcSkeleton.ensureArcSkeleton === 'function') {
+          await window.Elab2ArcSkeleton.ensureArcSkeleton(fs, window.git, gitRoot);
+        }
+        if (window.Elab2ArcAgentSessionStore?.loadProjectMemoryFromArcMemfs) {
+          try { window.Elab2ArcAgentSessionStore.loadProjectMemoryFromArcMemfs({ fs, gitRoot, arcName }); } catch (_) {}
+        }
 
-      const investigation = await window.Elab2ArcISA.readOrCreateInvestigation(gitRoot, arcName, {
-        title: arcName,
-        description: `Imported from ${sourceLabel}`
-      });
+        const investigation = await window.Elab2ArcISA.readOrCreateInvestigation(gitRoot, arcName, {
+          title: arcName,
+          description: `Imported from ${sourceLabel}`
+        });
 
-      for (const exp of experiments) {
-        const people = Array.isArray(exp.authors) && exp.authors.length > 0
-          ? exp.authors
-          : [{ firstname: exp.firstname, lastname: exp.lastname, email: exp.email, orcid: exp.orcid, affiliation: exp.teamName }];
-        for (const p of people) {
-          if ((p.firstname || p.lastname || p.email) && window.Elab2ArcISA.addInvestigationContact) {
-            window.Elab2ArcISA.addInvestigationContact(investigation, {
-              firstName: p.firstname || '',
-              lastName: p.lastname || '',
-              email: p.email || '',
-              orcid: p.orcid || '',
-              affiliation: p.affiliation || exp.teamName || ''
-            });
+        for (const exp of experiments) {
+          const people = Array.isArray(exp.authors) && exp.authors.length > 0
+            ? exp.authors
+            : [{ firstname: exp.firstname, lastname: exp.lastname, email: exp.email, orcid: exp.orcid, affiliation: exp.teamName }];
+          for (const p of people) {
+            if ((p.firstname || p.lastname || p.email) && window.Elab2ArcISA.addInvestigationContact) {
+              window.Elab2ArcISA.addInvestigationContact(investigation, {
+                firstName: p.firstname || '',
+                lastName: p.lastname || '',
+                email: p.email || '',
+                orcid: p.orcid || '',
+                affiliation: p.affiliation || exp.teamName || ''
+              });
+            }
           }
         }
-      }
 
-      const ctx = {
-        gitlabURL,
-        cloneUrl,
-        datahubtoken,
-        arcName,
-        gitRoot,
-        llmEnabled: llmConfig.enabled,
-        llmConfig,
-        llmMode: llmConfig.aiMode || storageGet('llmAgenticMode') || 'auto',
-        unchangedHandling,
-        usedAssayNames: new Set(),
-        investigation,
-        total: experiments.length,
-        sourceLabel: sourcePrefix || sourceLabel,
-        signal,
-        assertNotAborted,
-        llmFailedEntries
-      };
+        const ctx = {
+          gitlabURL,
+          cloneUrl,
+          datahubtoken,
+          arcName,
+          gitRoot,
+          llmEnabled: llmConfig.enabled,
+          llmConfig,
+          llmMode: llmConfig.aiMode || storageGet('llmAgenticMode') || 'auto',
+          unchangedHandling,
+          usedAssayNames: new Set(),
+          investigation,
+          total: experiments.length,
+          sourceLabel: sourcePrefix || sourceLabel,
+          signal,
+          assertNotAborted,
+          llmFailedEntries
+        };
 
-      window.Elab2ArcStore?.getState?.().updateConversionJob?.({ phase: 'converting' });
+        window.Elab2ArcStore?.getState?.().updateConversionJob?.({ phase: 'converting' });
 
-      const runLoop = async () => {
         for (let i = 0; i < experiments.length; i++) {
           assertNotAborted();
           const exp = experiments[i];
@@ -1330,13 +1330,13 @@
       };
 
       if (window.Elab2ArcBackgroundGuard && typeof window.Elab2ArcBackgroundGuard.runWithBackgroundGuard === 'function') {
-        await window.Elab2ArcBackgroundGuard.runWithBackgroundGuard('alt-input-convert', runLoop, {
+        await window.Elab2ArcBackgroundGuard.runWithBackgroundGuard('alt-input-convert', runImport, {
           onVisibilityChange(hidden) {
-            if (hidden) log('⚠️ Browser tab hidden during import — keep tab visible for fastest conversion.');
+            if (hidden) log('ℹ️ Browser tab hidden during import — conversion continues in the background via Web Worker scheduler & Web Lock.');
           }
         });
       } else {
-        await runLoop();
+        await runImport();
       }
 
       if (window.Elab2ArcAgentSessionStore?.loadSessionsFromArcMemfs) {

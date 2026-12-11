@@ -211,11 +211,18 @@
       return fetchFn(url, init);
     }
     const ctrl = new AbortController();
-    const timer = setTimeout(() => { try { ctrl.abort(); } catch (_) {} }, timeoutMs);
+    const bgGuard = root && root.Elab2ArcBackgroundGuard;
+    const scheduleTimer = bgGuard && typeof bgGuard.setTimeout === 'function'
+      ? bgGuard.setTimeout
+      : setTimeout;
+    const cancelTimer = bgGuard && typeof bgGuard.clearTimeout === 'function'
+      ? bgGuard.clearTimeout
+      : clearTimeout;
+    const timer = scheduleTimer(() => { try { ctrl.abort(); } catch (_) {} }, timeoutMs);
     try {
       return await fetchFn(url, { ...init, signal: ctrl.signal });
     } finally {
-      clearTimeout(timer);
+      cancelTimer(timer);
     }
   }
 
