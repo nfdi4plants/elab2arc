@@ -298,7 +298,7 @@
           ` : ''}
 
           <details class="mt-3">
-            <summary style="cursor: pointer;"><strong>Prompt Used (Click to Expand)</strong></summary>
+            <summary style="cursor: pointer;"><strong>Prompt Used${metadata.llm.prompt?.source ? ` (${escapeHtml(metadata.llm.prompt.source)})` : ''} (Click to Expand)</strong></summary>
             <pre style="max-height: 300px; overflow-y: auto; background: #f8f9fa; padding: 10px; border-radius: 4px; font-size: 11px;">${escapeHtml(metadata.llm.prompt?.full || 'No prompt available')}</pre>
           </details>
           ` : `

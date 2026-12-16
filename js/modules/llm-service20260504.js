@@ -1631,146 +1631,22 @@
       : bestRecoveredDraft;
   }
 
-  /**
-   * Call Together.AI API to extract structured data from protocol text
-   * Supports chunking for long protocols and model selection
-   * @param {string} protocolText - Protocol markdown text
-   * @returns {Promise<Object>} - Extracted parameters, inputs, outputs
-   */
-  async function callTogetherAI(protocolText, useTestData = false, metadata = {}, options = {}) {
-    // Allow callers to redirect the streaming output to a specific container (e.g. llmGraphStream)
-    currentStreamContainerId = options.streamContainerId || '';
-    lastLLMError = null;
+  function loadSavedCustomPrompt() {
     try {
-      // Get provider and API configuration
-      const provider = getSelectedProvider();
-      const endpoint = getApiEndpoint();
-      const apiKey = window.localStorage.getItem('togetherAPIKey');
-
-      // Debug: Log raw localStorage value
-      console.log(`[Datamap LLM] Raw localStorage llmApiProvider: "${window.localStorage.getItem('llmApiProvider')}"`);
-      console.log(`[Datamap LLM] Provider: ${provider}`);
-      console.log(`[Datamap LLM] Endpoint: ${endpoint}`);
-
-      // Fail closed: nothing leaves the browser for a cloud provider without the user's
-      // recorded privacy consent, whichever code path called this (preview, conversion,
-      // README generation, alt-input). providerConsentGiven() lives in the core script.
-      if (typeof window.providerConsentGiven === 'function' && !window.providerConsentGiven(provider)) {
-        console.warn(`[Datamap LLM] No privacy consent for provider ${provider} - not sending protocol text`);
-        lastLLMError = 'No privacy consent for the selected cloud LLM provider';
-        return null;
+      const savedPrompt = window.localStorage.getItem('customLLMPrompt');
+      if (savedPrompt) {
+        const parsed = JSON.parse(savedPrompt);
+        console.log('[Datamap LLM] Using custom prompt from localStorage');
+        return parsed;
       }
+    } catch (_e) {
+      console.warn('[Datamap LLM] Could not parse custom prompt, using default');
+    }
+    return null;
+  }
 
-      if (!protocolText || !protocolText.trim()) {
-        console.warn('[Datamap LLM] Protocol text is empty - skipping LLM extraction');
-        lastLLMError = 'Protocol content is empty';
-        return null;
-      }
-
-      // Only require API key for Together.AI provider
-      if (provider === 'together' && !apiKey) {
-        console.warn('[Datamap LLM] Together.AI requires an API key');
-        lastLLMError = 'Missing Together.AI API key';
-        return null;
-      }
-
-      // Get selected model and context window
-      const selectedModel = getSelectedModel();
-      const contextWindow = getModelContextWindow(selectedModel);
-      const headers = getApiHeaders(apiKey);
-
-      console.log(`[Datamap LLM] Provider: ${provider}`);
-      console.log(`[Datamap LLM] Endpoint: ${endpoint}`);
-      console.log(`[Datamap LLM] Using model: ${selectedModel}`);
-      console.log(`[Datamap LLM] Context window: ${contextWindow} tokens`);
-
-      // Reserve tokens for prompt template and half of context window for output (never overflow small 8k contexts)
-      const defaultMaxTokens = getDefaultMaxTokens(selectedModel);
-      const promptOverhead = Math.min(4500, Math.floor(contextWindow * 0.35)); // Tokens for instructions and schema
-      const responseBuffer = Math.min(defaultMaxTokens, Math.floor(contextWindow * 0.5));
-      const availableInput = contextWindow - promptOverhead - responseBuffer;
-      const maxInputTokens = contextWindow >= 16384
-        ? Math.max(4096, availableInput)
-        : Math.max(1024, availableInput);
-
-      // Clean raw HTML table/style bloat for LLM extraction (saves 55-75% tokens on eLabFTW HTML tables)
-      if (!options.rawPrompt && typeof window !== 'undefined' && window.Elab2ArcAgent && typeof window.Elab2ArcAgent.cleanProtocolTextForExtraction === 'function') {
-        const cleaned = window.Elab2ArcAgent.cleanProtocolTextForExtraction(protocolText);
-        if (cleaned) protocolText = cleaned;
-      }
-
-      // Check if chunking is needed
-      const estimatedTokens = estimateTokens(protocolText);
-      console.log(`[Datamap LLM] Protocol estimated tokens: ${estimatedTokens}`);
-
-      let chunks = [];
-      if (estimatedTokens > maxInputTokens) {
-        console.log(`[Datamap LLM] Protocol exceeds limit, chunking required`);
-        chunks = chunkProtocolText(protocolText, maxInputTokens);
-        console.log(`[Datamap LLM] Created ${chunks.length} chunk(s)`);
-      } else {
-        console.log(`[Datamap LLM] Protocol fits in single request`);
-        chunks = [protocolText];
-      }
-
-      // Process each chunk
-      const chunkResults = [];
-      const oneShotTelemetryState = {
-        chunkTokenSizes: chunks.map(c => estimateTokens(c)),
-        usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
-        hasReportedUsage: false
-      };
-      for (let i = 0; i < chunks.length; i++) {
-        const chunk = chunks[i];
-        const chunkInfo = chunks.length > 1 ? ` (chunk ${i + 1}/${chunks.length})` : '';
-        console.log(`[Datamap LLM] Processing${chunkInfo}...`);
-
-        // Build context information if metadata provided
-        let contextInfo = '';
-        if (metadata.protocolFilename) {
-          contextInfo += `\nProtocol File: ${metadata.protocolFilename}`;
-        }
-        if (metadata.protocolPath) {
-          contextInfo += `\nProtocol Path: ${metadata.protocolPath}`;
-        }
-        if (metadata.assayId) {
-          contextInfo += `\nAssay/Experiment ID: ${metadata.assayId}`;
-        }
-
-        // Check for custom prompt from localStorage (set via Prompt Editor)
-        let customPrompt = null;
-        try {
-          const savedPrompt = window.localStorage.getItem('customLLMPrompt');
-          if (savedPrompt) {
-            customPrompt = JSON.parse(savedPrompt);
-            console.log('[Datamap LLM] Using custom prompt from localStorage');
-          }
-        } catch (e) {
-          console.warn('[Datamap LLM] Could not parse custom prompt, using default');
-        }
-
-        // Build prompt template (use custom if available, otherwise use default)
-        // If options.rawPrompt is set, send the input text directly without wrapping
-        let promptTemplate;
-        if (options.rawPrompt) {
-          promptTemplate = chunk;
-        } else if (customPrompt) {
-          // Assemble custom prompt
-          promptTemplate = `${customPrompt.systemRole}${chunks.length > 1 ? ' Analyze this experimental protocol section and extract structured information.' : ''}
-${contextInfo}
-Protocol Text${chunkInfo}:
-"""
-${chunk}
-"""
-
-${customPrompt.jsonSchema}
-
-${customPrompt.extractionRules}
-
-${chunks.length > 1 ? 'NOTE: This is part of a larger protocol, extract what you can from this section\n\n' : ''}${customPrompt.examples}`;
-        } else {
-          // Use default prompt
-          promptTemplate = `You are a scientific data extraction assistant. Analyze this experimental protocol${chunks.length > 1 ? ' section' : ''} and extract structured information.
+  function buildDefaultOneShotPromptText({ chunk, chunks = [1], chunkInfo = '', contextInfo = '', metadata = {} }) {
+    const promptTemplate = `You are a scientific data extraction assistant. Analyze this experimental protocol${chunks.length > 1 ? ' section' : ''} and extract structured information.
 ${contextInfo}
 Protocol Text${chunkInfo}:
 """
@@ -2034,6 +1910,204 @@ files to rows in the order given and pad the rest with empty strings:
 - dataFiles: ["plate_layout.png", "results_summary.png", "", "", ""]
 
 Return ONLY valid JSON, no additional text.`;
+    return promptTemplate;
+  }
+
+  function splitDefaultOneShotPromptSections(fullTemplate) {
+    const schemaIdx = fullTemplate.indexOf('Extract and return ONLY a JSON object');
+    const rulesIdx = fullTemplate.indexOf('CRITICAL - PARAMETER EXTRACTION RULES:');
+    const examplesIdx = fullTemplate.indexOf('EXAMPLES:');
+    if (schemaIdx < 0 || rulesIdx <= schemaIdx || examplesIdx <= rulesIdx) {
+      return { systemRole: '', jsonSchema: '', extractionRules: '', examples: '' };
+    }
+    return {
+      systemRole: 'You are a scientific data extraction assistant. Analyze this experimental protocol and extract structured information.',
+      jsonSchema: fullTemplate.slice(schemaIdx, rulesIdx).trim(),
+      extractionRules: fullTemplate.slice(rulesIdx, examplesIdx).trim(),
+      examples: fullTemplate.slice(examplesIdx).trim()
+    };
+  }
+
+  function buildOneShotPromptPayload({ chunk, chunks, chunkInfo, contextInfo, metadata, options }) {
+    const chunkCount = Array.isArray(chunks) ? chunks.length : 1;
+    if (options && options.rawPrompt) {
+      return {
+        promptTemplate: chunk,
+        recordedPrompt: {
+          source: 'oneshot_raw',
+          systemRole: '',
+          jsonSchema: '',
+          extractionRules: '',
+          examples: '',
+          full: '<RAW_PROTOCOL_PROMPT>'
+        }
+      };
+    }
+    const customPrompt = loadSavedCustomPrompt();
+    if (customPrompt) {
+      const promptTemplate = `${customPrompt.systemRole}${chunkCount > 1 ? ' Analyze this experimental protocol section and extract structured information.' : ''}
+${contextInfo}
+Protocol Text${chunkInfo}:
+"""
+${chunk}
+"""
+
+${customPrompt.jsonSchema}
+
+${customPrompt.extractionRules}
+
+${chunkCount > 1 ? 'NOTE: This is part of a larger protocol, extract what you can from this section\n\n' : ''}${customPrompt.examples}`;
+      const sections = {
+        systemRole: String(customPrompt.systemRole || ''),
+        jsonSchema: String(customPrompt.jsonSchema || ''),
+        extractionRules: String(customPrompt.extractionRules || ''),
+        examples: String(customPrompt.examples || '')
+      };
+      return {
+        promptTemplate,
+        recordedPrompt: {
+          source: 'oneshot_custom',
+          ...sections,
+          full: [sections.systemRole, sections.jsonSchema, sections.extractionRules, sections.examples].filter(Boolean).join('\n\n')
+        }
+      };
+    }
+    const promptTemplate = buildDefaultOneShotPromptText({ chunk, chunks, chunkInfo, contextInfo, metadata });
+    const canonicalFull = buildDefaultOneShotPromptText({
+      chunk: '<PROTOCOL_TEXT>',
+      chunks: [1],
+      chunkInfo: '',
+      contextInfo,
+      metadata
+    });
+    const sections = splitDefaultOneShotPromptSections(canonicalFull);
+    return {
+      promptTemplate,
+      recordedPrompt: {
+        source: 'oneshot_default',
+        ...sections,
+        full: canonicalFull
+      }
+    };
+  }
+
+  /**
+   * Call Together.AI API to extract structured data from protocol text
+   * Supports chunking for long protocols and model selection
+   * @param {string} protocolText - Protocol markdown text
+   * @returns {Promise<Object>} - Extracted parameters, inputs, outputs
+   */
+  async function callTogetherAI(protocolText, useTestData = false, metadata = {}, options = {}) {
+    // Allow callers to redirect the streaming output to a specific container (e.g. llmGraphStream)
+    currentStreamContainerId = options.streamContainerId || '';
+    lastLLMError = null;
+    try {
+      // Get provider and API configuration
+      const provider = getSelectedProvider();
+      const endpoint = getApiEndpoint();
+      const apiKey = window.localStorage.getItem('togetherAPIKey');
+
+      // Debug: Log raw localStorage value
+      console.log(`[Datamap LLM] Raw localStorage llmApiProvider: "${window.localStorage.getItem('llmApiProvider')}"`);
+      console.log(`[Datamap LLM] Provider: ${provider}`);
+      console.log(`[Datamap LLM] Endpoint: ${endpoint}`);
+
+      // Fail closed: nothing leaves the browser for a cloud provider without the user's
+      // recorded privacy consent, whichever code path called this (preview, conversion,
+      // README generation, alt-input). providerConsentGiven() lives in the core script.
+      if (typeof window.providerConsentGiven === 'function' && !window.providerConsentGiven(provider)) {
+        console.warn(`[Datamap LLM] No privacy consent for provider ${provider} - not sending protocol text`);
+        lastLLMError = 'No privacy consent for the selected cloud LLM provider';
+        return null;
+      }
+
+      if (!protocolText || !protocolText.trim()) {
+        console.warn('[Datamap LLM] Protocol text is empty - skipping LLM extraction');
+        lastLLMError = 'Protocol content is empty';
+        return null;
+      }
+
+      // Only require API key for Together.AI provider
+      if (provider === 'together' && !apiKey) {
+        console.warn('[Datamap LLM] Together.AI requires an API key');
+        lastLLMError = 'Missing Together.AI API key';
+        return null;
+      }
+
+      // Get selected model and context window
+      const selectedModel = getSelectedModel();
+      const contextWindow = getModelContextWindow(selectedModel);
+      const headers = getApiHeaders(apiKey);
+
+      console.log(`[Datamap LLM] Provider: ${provider}`);
+      console.log(`[Datamap LLM] Endpoint: ${endpoint}`);
+      console.log(`[Datamap LLM] Using model: ${selectedModel}`);
+      console.log(`[Datamap LLM] Context window: ${contextWindow} tokens`);
+
+      // Reserve tokens for prompt template and half of context window for output (never overflow small 8k contexts)
+      const defaultMaxTokens = getDefaultMaxTokens(selectedModel);
+      const promptOverhead = Math.min(4500, Math.floor(contextWindow * 0.35)); // Tokens for instructions and schema
+      const responseBuffer = Math.min(defaultMaxTokens, Math.floor(contextWindow * 0.5));
+      const availableInput = contextWindow - promptOverhead - responseBuffer;
+      const maxInputTokens = contextWindow >= 16384
+        ? Math.max(4096, availableInput)
+        : Math.max(1024, availableInput);
+
+      // Clean raw HTML table/style bloat for LLM extraction (saves 55-75% tokens on eLabFTW HTML tables)
+      if (!options.rawPrompt && typeof window !== 'undefined' && window.Elab2ArcAgent && typeof window.Elab2ArcAgent.cleanProtocolTextForExtraction === 'function') {
+        const cleaned = window.Elab2ArcAgent.cleanProtocolTextForExtraction(protocolText);
+        if (cleaned) protocolText = cleaned;
+      }
+
+      // Check if chunking is needed
+      const estimatedTokens = estimateTokens(protocolText);
+      console.log(`[Datamap LLM] Protocol estimated tokens: ${estimatedTokens}`);
+
+      let chunks = [];
+      if (estimatedTokens > maxInputTokens) {
+        console.log(`[Datamap LLM] Protocol exceeds limit, chunking required`);
+        chunks = chunkProtocolText(protocolText, maxInputTokens);
+        console.log(`[Datamap LLM] Created ${chunks.length} chunk(s)`);
+      } else {
+        console.log(`[Datamap LLM] Protocol fits in single request`);
+        chunks = [protocolText];
+      }
+
+      // Process each chunk
+      const chunkResults = [];
+      const oneShotTelemetryState = {
+        chunkTokenSizes: chunks.map(c => estimateTokens(c)),
+        usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+        hasReportedUsage: false
+      };
+      for (let i = 0; i < chunks.length; i++) {
+        const chunk = chunks[i];
+        const chunkInfo = chunks.length > 1 ? ` (chunk ${i + 1}/${chunks.length})` : '';
+        console.log(`[Datamap LLM] Processing${chunkInfo}...`);
+
+        // Build context information if metadata provided
+        let contextInfo = '';
+        if (metadata.protocolFilename) {
+          contextInfo += `\nProtocol File: ${metadata.protocolFilename}`;
+        }
+        if (metadata.protocolPath) {
+          contextInfo += `\nProtocol Path: ${metadata.protocolPath}`;
+        }
+        if (metadata.assayId) {
+          contextInfo += `\nAssay/Experiment ID: ${metadata.assayId}`;
+        }
+
+        // Build prompt template (custom from localStorage if available, otherwise default Prompt v8)
+        const { promptTemplate, recordedPrompt } = buildOneShotPromptPayload({
+          chunk,
+          chunks,
+          chunkInfo,
+          contextInfo,
+          metadata,
+          options
+        });
+        if (!oneShotTelemetryState.recordedPrompt) {
+          oneShotTelemetryState.recordedPrompt = recordedPrompt;
         }
 
         // Reasoning models can occasionally fall into a degenerate repetition
@@ -2554,6 +2628,7 @@ Return ONLY valid JSON, no additional text.`;
       mode: 'oneshot',
       modelRequested: selectedModel,
       modelUsed: usedModel,
+      ...(state.recordedPrompt ? { prompt: { ...state.recordedPrompt } } : {}),
       apiParams: extractSafeApiParams(requestBody, usedModel),
       chunking: { required: chunkCount > 1, chunkCount, chunkSizes: state.chunkTokenSizes },
       estimatedInputTokens: estimatedTokens,
@@ -2572,6 +2647,7 @@ Return ONLY valid JSON, no additional text.`;
     if (!lastCallTelemetry) return null;
     return {
       ...lastCallTelemetry,
+      prompt: lastCallTelemetry.prompt ? { ...lastCallTelemetry.prompt } : null,
       apiParams: lastCallTelemetry.apiParams ? { ...lastCallTelemetry.apiParams } : null,
       chunking: lastCallTelemetry.chunking
         ? { ...lastCallTelemetry.chunking, chunkSizes: Array.isArray(lastCallTelemetry.chunking.chunkSizes) ? [...lastCallTelemetry.chunking.chunkSizes] : [] }

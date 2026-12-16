@@ -814,7 +814,97 @@ function makeSseResponse(lines) {
     assert.ok(capturedAgentSystem.includes('NEVER invent or assume an organism'), 'buildAgentSystemPrompt must include unstated-organism guard');
   }
 
-  console.log('arc-agent: 10/10 test groups passed');
+  // 11. Recorded prompt provenance for hybrid_fast (Turn 1 + Turn 2 repair) and agentic tool loop (with secret scrubbing)
+  {
+    const w = loadAgentWindow({ llmApiProvider: 'dataplan' });
+    const mockNoOntologyFetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => []
+    });
+    const fakeSecret = 'sk-supersecret-prompt-token-999';
+    let hybridTurn = 0;
+    const hybridMockLlm = {
+      getSelectedProvider: () => 'dataplan',
+      getSelectedModel: () => 'MiniMax-M3.1-Flash',
+      stripThinkingBlocks: (s) => s,
+      async chatCompletion({ messages }) {
+        hybridTurn++;
+        if (hybridTurn === 1) {
+          // Return draft with inputs/outputs length mismatch so Turn 2 surgical repair fires
+          return {
+            content: JSON.stringify({
+              samples: [{ name: 'S1', organism: 'E. coli', characteristics: [] }, { name: 'S2', organism: 'E. coli', characteristics: [] }],
+              protocols: [{
+                name: 'Growth',
+                inputs: ['S1', 'S2'],
+                outputs: ['S1_out'],
+                parameters: [{ name: 'Temp', value: '37', unit: '°C' }]
+              }]
+            }),
+            finishReason: 'stop',
+            usage: { prompt_tokens: 100, completion_tokens: 50, total_tokens: 150 }
+          };
+        }
+        return {
+          content: JSON.stringify({
+            patchProtocols: [{ index: 0, outputs: ['S1_grown', 'S2_grown'] }]
+          }),
+          finishReason: 'stop',
+          usage: { prompt_tokens: 120, completion_tokens: 30, total_tokens: 150 }
+        };
+      }
+    };
+    const hybridRes = await w.Elab2ArcAgent.runExtractionAgent({
+      protocolText: 'Grow E. coli S1 at 37 °C for 2 hours.',
+      metadata: { assayId: 'Hybrid_Prov_Test' },
+      refinementInstruction: `Check temperature and keep ${fakeSecret} private`,
+      extraSecrets: [fakeSecret],
+      llmImpl: hybridMockLlm,
+      fetchImpl: mockNoOntologyFetch
+    });
+    assert.equal(hybridRes.report.mode, 'hybrid_fast');
+    assert.ok(hybridRes.report.prompt, 'hybrid_fast must attach report.prompt');
+    assert.equal(hybridRes.report.prompt.source, 'hybrid_fast');
+    assert.ok(hybridRes.report.prompt.systemPrompt.includes("You are elab2ARC's ISA-Tab scientific extractor"), 'hybrid_fast prompt must contain HYBRID_FAST_SYSTEM_PROMPT');
+    assert.ok((hybridRes.report.prompt.repairPrompt || '').includes('Fix ONLY the issues below'), 'hybrid_fast prompt must capture Turn 2 surgical repair prompt when triggered');
+    assert.ok(hybridRes.report.prompt.full.includes('=== System Prompt ===') && hybridRes.report.prompt.full.includes('=== Turn 2 Surgical Repair Prompt ==='));
+    assert.equal(hybridRes.report.prompt.full.includes(fakeSecret), false, 'report.prompt must scrub secrets');
+
+    const agentMockLlm = {
+      getSelectedProvider: () => 'dataplan',
+      getSelectedModel: () => 'glm-5.3',
+      async chatCompletion() {
+        return {
+          content: '',
+          toolCalls: [{
+            id: 'sub1',
+            name: 'submit_extraction',
+            arguments: {
+              samples: [{ name: 'S1', organism: '', characteristics: [] }],
+              protocols: [{ name: 'Growth', inputs: ['S1'], outputs: ['S1_out'], parameters: [{ name: 'Temperature', value: '37', unit: '°C' }] }]
+            }
+          }]
+        };
+      }
+    };
+    const agentRes = await w.Elab2ArcAgent.runExtractionAgent({
+      protocolText: 'Grow sample at 37 °C.',
+      metadata: { assayId: 'Agentic_Prov_Test' },
+      forceToolLoop: true,
+      maxTurns: 2,
+      llmImpl: agentMockLlm,
+      fetchImpl: mockNoOntologyFetch
+    });
+    assert.equal(agentRes.report.mode, 'agentic');
+    assert.ok(agentRes.report.prompt, 'agentic loop must attach report.prompt');
+    assert.equal(agentRes.report.prompt.source, 'agentic');
+    assert.ok(agentRes.report.prompt.systemPrompt.includes("ISA-Tab extraction agent"), 'agentic prompt must contain buildAgentSystemPrompt');
+    assert.ok(Array.isArray(agentRes.report.prompt.tools) && agentRes.report.prompt.tools.includes('isa_validate_draft'), 'agentic prompt must list active tools');
+    assert.ok(agentRes.report.prompt.full.includes('=== Available Tools ==='));
+  }
+
+  console.log('arc-agent: 11/11 test groups passed');
 })().catch((err) => {
   console.error(err);
   process.exit(1);

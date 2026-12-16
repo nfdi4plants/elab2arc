@@ -1062,4 +1062,154 @@ describe('Conversion Metadata Accuracy & Half-Context Telemetry', () => {
     assert.equal(retryModalBtn.classList.contains('d-none'), true, 'retry must hide header Retry button while retrying');
     void bannerTitle;
   });
+
+  it('records actual hybrid_fast / oneshot prompts in conversion metadata instead of legacy custom prompt sections', async () => {
+    const memFiles = new Map();
+    const memDirs = new Set();
+    const fakeFs = {
+      existsSync: (p) => memFiles.has(p) || memDirs.has(p) || [...memFiles.keys()].some((k) => k.startsWith(`${p}/`)),
+      mkdirSync: (p) => { memDirs.add(p); },
+      writeFileSync: (p, data) => memFiles.set(p, String(data)),
+      readdirSync: (dir) => {
+        const prefix = `${dir}/`;
+        return [...memFiles.keys()]
+          .filter((k) => k.startsWith(prefix))
+          .map((k) => k.slice(prefix.length).split('/')[0]);
+      },
+      readFileSync: (p) => memFiles.get(p) || '',
+      unlinkSync: (p) => memFiles.delete(p)
+    };
+    const savedRecords = [];
+    const wPipe = loadBrowserModules(
+      ['js/modules/conversion-metadata.js', 'js/modules/conversion-pipeline.js'],
+      {
+        FS: { fs: fakeFs },
+        git: { add: async () => {} },
+        ELAB2ARC_VERSION: '2026-12-16-eab1193',
+        ELAB2ARC_GIT_COMMIT: 'eab1193',
+        Elab2ArcFsService: { generateUploadFileName: (name, id) => `${id}_${name}` },
+        displayConversionMetadata: (m) => { savedRecords.push(m); },
+        getCustomPromptSections: () => ({
+          systemRole: 'LEGACY ONE-SHOT SYSTEM ROLE',
+          jsonSchema: 'LEGACY SCHEMA',
+          extractionRules: 'LEGACY RULES',
+          examples: 'LEGACY EXAMPLES'
+        }),
+        Elab2ArcLLM: {
+          getSelectedModel: () => 'MiniMax-M3.1-Flash',
+          getSelectedProvider: () => 'dataplan',
+          getDefaultMaxTokens: () => 500000,
+          getModelContextWindow: () => 1000000,
+          estimateTokens: (s) => Math.ceil(String(s || '').length / 4),
+          lastUsedModel: 'MiniMax-M3.1-Flash'
+        }
+      }
+    );
+    wPipe.Elab2ArcConversionPipeline.init({
+      toRepoRelPath: (_root, p) => p.replace(/^\/arc\//, ''),
+      buildRepoFileUrl: (_git, _br, p) => `https://git.example/${p}`
+    });
+
+    // 1. hybrid_fast conversion must record the hybrid_fast prompt + Turn 2 repair prompt, never LEGACY ONE-SHOT
+    await wPipe.Elab2ArcConversionPipeline.saveExperimentMetadataAndSyncRecord({
+      elabid: 70,
+      res: { title: 'Hybrid Prompt Test', fullname: 'Lab User', uploads: [] },
+      users: [],
+      params: { instance: 'https://elab.dataplan.top/api/v2/' },
+      entryType: 'experiment',
+      isStudy: false,
+      baseAssayPath: '/arc/assays/Hybrid_Prompt_Test',
+      gitRoot: '/arc',
+      gitName: 'https://git.example/elab/test',
+      protocolFilename: 'proto.elab2arc.md',
+      llmConfig: { enabled: true, provider: 'dataplan', modelRequested: 'MiniMax-M3.1-Flash' },
+      llmData: { samples: [{ name: 'S1' }], protocols: [{ name: 'P1' }] },
+      hasProtocolText: true,
+      lastAgentTrace: null,
+      currIsaSnapshot: null,
+      conversionStartTime: Date.now() - 500,
+      extractionRes: {
+        status: 'extracted',
+        mode: 'agentic',
+        llmTelemetry: {
+          provider: 'dataplan',
+          mode: 'hybrid_fast',
+          modelRequested: 'MiniMax-M3.1-Flash',
+          modelUsed: 'MiniMax-M3.1-Flash'
+        },
+        agentReport: {
+          mode: 'hybrid_fast',
+          model: 'MiniMax-M3.1-Flash',
+          prompt: {
+            source: 'hybrid_fast',
+            systemPrompt: 'HYBRID_FAST_SYSTEM_PROMPT_BODY',
+            systemRole: 'HYBRID_FAST_SYSTEM_PROMPT_BODY',
+            jsonSchema: '',
+            extractionRules: '',
+            examples: '',
+            userContextHeader: 'Assay/Entry ID: Hybrid_Prompt_Test',
+            repairPrompt: 'Fix ONLY the issues below',
+            full: '=== System Prompt ===\nHYBRID_FAST_SYSTEM_PROMPT_BODY\n\n=== Turn 2 Surgical Repair Prompt ===\nFix ONLY the issues below'
+          }
+        }
+      },
+      markdown: 'B'.repeat(400)
+    });
+
+    const hybridMeta = savedRecords[0];
+    assert.ok(hybridMeta, 'hybrid_fast conversion must save metadata');
+    assert.equal(hybridMeta.llm.prompt.source, 'hybrid_fast');
+    assert.match(hybridMeta.llm.prompt.full, /HYBRID_FAST_SYSTEM_PROMPT_BODY/);
+    assert.match(hybridMeta.llm.prompt.full, /Fix ONLY the issues below/);
+    assert.equal(hybridMeta.llm.prompt.full.includes('LEGACY ONE-SHOT SYSTEM ROLE'), false, 'hybrid_fast must never record legacy one-shot prompt');
+    assert.equal(wPipe.Elab2ArcMetadata.validateMetadata(hybridMeta).valid, true, 'hybrid_fast metadata must pass validation');
+    assert.equal(hybridMeta.tool.version, '2026-12-16-eab1193');
+    assert.equal(hybridMeta.tool.commit, 'eab1193');
+    assert.equal(hybridMeta.tool.repository, 'https://github.com/nfdi4plants/elab2arc');
+
+    // 2. oneshot conversion must record telemetry.prompt (actual built-in Prompt v8 / custom template)
+    await wPipe.Elab2ArcConversionPipeline.saveExperimentMetadataAndSyncRecord({
+      elabid: 71,
+      res: { title: 'Oneshot Prompt Test', fullname: 'Lab User', uploads: [] },
+      users: [],
+      params: { instance: 'https://elab.dataplan.top/api/v2/' },
+      entryType: 'experiment',
+      isStudy: false,
+      baseAssayPath: '/arc/assays/Oneshot_Prompt_Test',
+      gitRoot: '/arc',
+      gitName: 'https://git.example/elab/test',
+      protocolFilename: 'proto2.elab2arc.md',
+      llmConfig: { enabled: true, provider: 'dataplan', modelRequested: 'MiniMax-M3.1-Flash' },
+      llmData: { samples: [{ name: 'S1' }], protocols: [{ name: 'P1' }] },
+      hasProtocolText: true,
+      lastAgentTrace: null,
+      currIsaSnapshot: null,
+      conversionStartTime: Date.now() - 400,
+      extractionRes: {
+        status: 'extracted',
+        mode: 'oneshot',
+        llmTelemetry: {
+          provider: 'dataplan',
+          mode: 'oneshot',
+          modelRequested: 'MiniMax-M3.1-Flash',
+          modelUsed: 'MiniMax-M3.1-Flash',
+          prompt: {
+            source: 'oneshot_default',
+            systemRole: 'You are a scientific data extraction assistant.',
+            jsonSchema: 'SCHEMA_BLOCK',
+            extractionRules: 'RULES_BLOCK',
+            examples: 'EXAMPLES_BLOCK',
+            full: 'ONESHOT_DEFAULT_PROMPT_V8_TEMPLATE'
+          }
+        }
+      },
+      markdown: 'C'.repeat(200)
+    });
+
+    const oneshotMeta = savedRecords[1];
+    assert.ok(oneshotMeta, 'oneshot conversion must save metadata');
+    assert.equal(oneshotMeta.llm.prompt.source, 'oneshot_default');
+    assert.equal(oneshotMeta.llm.prompt.full, 'ONESHOT_DEFAULT_PROMPT_V8_TEMPLATE');
+    assert.equal(wPipe.Elab2ArcMetadata.validateMetadata(oneshotMeta).valid, true, 'oneshot metadata must pass validation');
+  });
 });

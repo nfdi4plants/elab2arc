@@ -3788,11 +3788,93 @@
     }
   }
 
-  function buildHybridFastUserContent(ctx) {
-    const info = ctx.refinementInfo || {};
-    const closing = (info.hasExistingDraft || info.hasRefinement)
+  function getHybridFastClosingInstruction(info) {
+    return (info && (info.hasExistingDraft || info.hasRefinement))
       ? 'Produce the improved, complete ISA-Tab JSON object now (or a surgical patch object against the Existing Conversion Draft), preserving accurate existing samples/protocols/parameters while applying all user instructions and learned preferences.'
       : 'Extract the complete ISA-Tab JSON object now.';
+  }
+
+  function getAgentLoopClosingInstruction(info) {
+    return (info && info.hasExistingDraft)
+      ? 'The Existing Conversion Draft is preloaded. Improve or refine it according to the protocol data, learned preferences, and any user instructions (you may call isa_patch_draft directly or isa_validate_draft with the updated {samples, protocols} JSON), look up ontology terms via ontology_batch_search when helpful, and call submit_extraction.'
+      : 'Extract structured samples and protocols, look up key ontology terms via ontology_batch_search (or ontology_search) when helpful, validate with isa_validate_draft, and call submit_extraction.';
+  }
+
+  function formatRecordedAgentPromptFull(fields = {}) {
+    const sections = [];
+    if (fields.systemPrompt) sections.push(`=== System Prompt ===\n${fields.systemPrompt}`);
+    if (fields.userContextHeader) sections.push(`=== Auto-Generated Context Header ===\n${fields.userContextHeader}`);
+    if (fields.refinementContext) sections.push(`=== Refinement / Learned Preferences ===\n${fields.refinementContext}`);
+    if (fields.userInstruction) sections.push(`=== Turn 1 User Instruction ===\n${fields.userInstruction}`);
+    if (Array.isArray(fields.tools) && fields.tools.length > 0) {
+      sections.push(`=== Available Tools ===\n${fields.tools.join(', ')}`);
+    }
+    if (fields.oneShotFallbackPrompt) sections.push(`=== Turn 1 One-Shot Fallback Prompt ===\n${fields.oneShotFallbackPrompt}`);
+    if (fields.repairPrompt) sections.push(`=== Turn 2 Surgical Repair Prompt ===\n${fields.repairPrompt}`);
+    return sections.join('\n\n');
+  }
+
+  function buildRecordedAgentPrompt({
+    source,
+    systemPrompt = '',
+    contextHeader = '',
+    refinementBlock = '',
+    userInstruction = '',
+    tools = null,
+    repairPrompt = '',
+    oneShotFallbackPrompt = '',
+    usedOneShotFallback = false,
+    extraSecrets = []
+  }) {
+    const clean = (v) => (v ? scrubSecrets(String(v), extraSecrets).trim() : '');
+    const cleanSys = clean(systemPrompt);
+    const cleanCtx = clean(contextHeader);
+    const cleanRef = clean(refinementBlock);
+    const cleanInst = clean(userInstruction);
+    const cleanRepair = clean(repairPrompt);
+    const cleanFallback = clean(oneShotFallbackPrompt);
+    const toolList = Array.isArray(tools) && tools.length ? [...tools] : null;
+    const full = formatRecordedAgentPromptFull({
+      systemPrompt: cleanSys,
+      userContextHeader: cleanCtx,
+      refinementContext: cleanRef,
+      userInstruction: cleanInst,
+      tools: toolList,
+      oneShotFallbackPrompt: cleanFallback,
+      repairPrompt: cleanRepair
+    });
+    return {
+      source,
+      systemPrompt: cleanSys,
+      systemRole: cleanSys,
+      jsonSchema: '',
+      extractionRules: '',
+      examples: '',
+      ...(cleanCtx ? { userContextHeader: cleanCtx } : {}),
+      ...(cleanRef ? { refinementContext: cleanRef } : {}),
+      ...(cleanInst ? { userInstruction: cleanInst } : {}),
+      ...(toolList ? { tools: toolList } : {}),
+      ...(cleanFallback ? { oneShotFallbackPrompt: cleanFallback } : {}),
+      ...(usedOneShotFallback ? { usedOneShotFallback: true } : {}),
+      ...(cleanRepair ? { repairPrompt: cleanRepair } : {}),
+      full
+    };
+  }
+
+  function updateRecordedPromptFields(report, patch = {}, extraSecrets = []) {
+    if (!report || !report.prompt || typeof report.prompt !== 'object') return;
+    const clean = (v) => (v ? scrubSecrets(String(v), extraSecrets).trim() : '');
+    const repair = clean(patch.repairPrompt);
+    const fallback = clean(patch.oneShotFallbackPrompt);
+    if (repair) report.prompt.repairPrompt = repair;
+    if (fallback) report.prompt.oneShotFallbackPrompt = fallback;
+    if (patch.usedOneShotFallback) report.prompt.usedOneShotFallback = true;
+    report.prompt.full = formatRecordedAgentPromptFull(report.prompt);
+  }
+
+  function buildHybridFastUserContent(ctx) {
+    const info = ctx.refinementInfo || {};
+    const closing = getHybridFastClosingInstruction(info);
     return [
       ctx.contextHeader,
       info.block || '',
@@ -3803,9 +3885,7 @@
 
   function buildAgentLoopUserContent(ctx) {
     const info = ctx.refinementInfo || {};
-    const closing = info.hasExistingDraft
-      ? 'The Existing Conversion Draft is preloaded. Improve or refine it according to the protocol data, learned preferences, and any user instructions (you may call isa_patch_draft directly or isa_validate_draft with the updated {samples, protocols} JSON), look up ontology terms via ontology_batch_search when helpful, and call submit_extraction.'
-      : 'Extract structured samples and protocols, look up key ontology terms via ontology_batch_search (or ontology_search) when helpful, validate with isa_validate_draft, and call submit_extraction.';
+    const closing = getAgentLoopClosingInstruction(info);
     return [
       ctx.contextHeader,
       info.block || '',
@@ -4035,17 +4115,16 @@
       } catch (_) {}
     }
 
+    const repairUserContent = [
+      'Fix ONLY the issues below by returning a compact surgical JSON patch (do NOT re-emit unchanged steps).',
+      'Allowed patch schema:',
+      '{"patchProtocols":[{"index":0,"inputs":["..."],"outputs":["..."],"addParameters":[{"name":"...","value":"...","unit":"..."}],"updateParameters":[{"name":"...","value":"...","unit":"..."}],"removeParameters":["..."],"addFactors":[{"name":"...","value":"...","unit":"..."}],"rowDesign":{}}],"addProtocols":[...],"removeProtocols":[0],"patchSamples":[{"index":0,"name":"...","organism":"..."}],"addSamples":[...],"assayMetadata":{}}',
+      'Tip: for PARAM_ARRAY_LENGTH_MISMATCH where a parameter lists multi-item options/fragment sizes rather than 1 value per input row, convert its value to a single semicolon-separated string via updateParameters.',
+      `\nCurrent ISA summary:\n${buildCompactIsaPreview(draft, 1400)}\n\nIssues to fix:\n${repairIssues}`
+    ].join('\n');
     fastMessages.push({ role: 'assistant', content: cleanTurn1Assistant });
-    fastMessages.push({
-      role: 'user',
-      content: [
-        'Fix ONLY the issues below by returning a compact surgical JSON patch (do NOT re-emit unchanged steps).',
-        'Allowed patch schema:',
-        '{"patchProtocols":[{"index":0,"inputs":["..."],"outputs":["..."],"addParameters":[{"name":"...","value":"...","unit":"..."}],"updateParameters":[{"name":"...","value":"...","unit":"..."}],"removeParameters":["..."],"addFactors":[{"name":"...","value":"...","unit":"..."}],"rowDesign":{}}],"addProtocols":[...],"removeProtocols":[0],"patchSamples":[{"index":0,"name":"...","organism":"..."}],"addSamples":[...],"assayMetadata":{}}',
-        'Tip: for PARAM_ARRAY_LENGTH_MISMATCH where a parameter lists multi-item options/fragment sizes rather than 1 value per input row, convert its value to a single semicolon-separated string via updateParameters.',
-        `\nCurrent ISA summary:\n${buildCompactIsaPreview(draft, 1400)}\n\nIssues to fix:\n${repairIssues}`
-      ].join('\n')
-    });
+    fastMessages.push({ role: 'user', content: repairUserContent });
+    updateRecordedPromptFields(report, { repairPrompt: repairUserContent }, ctx.extraSecrets);
 
     try {
       emit({ type: 'turn_start', turn: 2, maxTurns: 2 });
@@ -4150,6 +4229,14 @@
 
     recordTrace({ event: 'hybrid_fast_start', model });
     report.mode = 'hybrid_fast';
+    report.prompt = buildRecordedAgentPrompt({
+      source: 'hybrid_fast',
+      systemPrompt: HYBRID_FAST_SYSTEM_PROMPT,
+      contextHeader: ctx.contextHeader,
+      refinementBlock: ctx.refinementInfo?.block || '',
+      userInstruction: getHybridFastClosingInstruction(ctx.refinementInfo),
+      extraSecrets: ctx.extraSecrets
+    });
     emit({ type: 'run_start', provider, model, mode: 'hybrid_fast', maxTurns: 2, assayId: metadata.assayId || '', title: metadata.title || metadata.assayId || 'Protocol' });
     emitRefinementContextEvents(ctx);
 
@@ -4189,6 +4276,8 @@
             signal: fbSignal,
             onStreamDelta: (d) => emit({ type: 'stream_delta', turn: 1, kind: d?.kind, delta: d?.delta })
           });
+          const fbPromptFull = llm.getLastCallTelemetry?.()?.prompt?.full || '';
+          updateRecordedPromptFields(report, { usedOneShotFallback: true, oneShotFallbackPrompt: fbPromptFull }, ctx.extraSecrets);
         } finally {
           if (fastSteering) fastSteering.endTurn();
         }
@@ -4570,22 +4659,35 @@
     return null;
   }
 
-  async function runAgentToolLoop(ctx) {
-    const { llm, opts, provider, model, capKey, metadata, report, signal, fetchImpl, sourceTables, cleanedProtocolText, contextHeader, allowedLinkedIds, context, sessionVerifiedMap, maxTurns, extraSecrets, emit, recordTrace, fallbackToOneShot } = ctx;
-    const hasLinkedLookup = typeof context.fetchLinkedEntry === 'function' && allowedLinkedIds.size > 0;
-    const hasTruncatedTables = sourceTables.some(t => t.rowCount > 2);
+  function prepareAgentLoopSetup(ctx) {
+    const hasLinkedLookup = typeof ctx.context.fetchLinkedEntry === 'function' && ctx.allowedLinkedIds.size > 0;
+    const hasTruncatedTables = ctx.sourceTables.some(t => t.rowCount > 2);
     const activeTools = AGENT_TOOLS.filter(t => {
       const nm = t.function.name;
       if (nm === 'eln_get_linked_entry' && !hasLinkedLookup) return false;
       if (nm === 'protocol_inspect_structure' && !hasTruncatedTables) return false;
       return true;
     });
-
+    const systemPrompt = buildAgentSystemPrompt(hasLinkedLookup);
     const messages = [
-      { role: 'system', content: buildAgentSystemPrompt(hasLinkedLookup) },
+      { role: 'system', content: systemPrompt },
       { role: 'user', content: buildAgentLoopUserContent(ctx) }
     ];
-    const steering = opts.steering || null;
+    ctx.report.prompt = buildRecordedAgentPrompt({
+      source: 'agentic',
+      systemPrompt,
+      contextHeader: ctx.contextHeader,
+      refinementBlock: ctx.refinementInfo?.block || '',
+      userInstruction: getAgentLoopClosingInstruction(ctx.refinementInfo),
+      tools: activeTools.map(t => t.function.name),
+      extraSecrets: ctx.extraSecrets
+    });
+    return { activeTools, messages, steering: ctx.opts.steering || null };
+  }
+
+  async function runAgentToolLoop(ctx) {
+    const { llm, opts, provider, model, capKey, metadata, report, signal, fetchImpl, extraSecrets, sessionVerifiedMap, maxTurns, emit, recordTrace, fallbackToOneShot } = ctx;
+    const { activeTools, messages, steering } = prepareAgentLoopSetup(ctx);
     emit({ type: 'run_start', assayId: metadata.assayId || '', title: metadata.title || metadata.assayId || 'Protocol', model, provider, maxTurns });
     emitRefinementContextEvents(ctx);
 
@@ -4831,6 +4933,17 @@
       } finally {
         if (opts.steering) opts.steering.endTurn();
       }
+      const fbPrompt = typeof llm.getLastCallTelemetry === 'function' ? llm.getLastCallTelemetry()?.prompt : null;
+      report.prompt = fbPrompt && fbPrompt.full
+        ? { ...fbPrompt, source: 'oneshot_fallback' }
+        : buildRecordedAgentPrompt({
+            source: 'oneshot_fallback',
+            systemPrompt: '',
+            contextHeader: '',
+            refinementBlock: refinementInfo?.block || '',
+            userInstruction: '',
+            extraSecrets
+          });
       if (signal?.aborted || opts.steering?.isStopped?.()) {
         report.aborted = true;
         return { llmData: null, report };

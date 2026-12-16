@@ -635,7 +635,7 @@
     return record;
   }
 
-  async function saveAltInputConversionMetadata(fs, baseAssayPath, exp, assayName, ctx, llmData, llmStatus) {
+  async function saveAltInputConversionMetadata(fs, baseAssayPath, exp, assayName, ctx, llmData, llmStatus, extractionRes = null) {
     const metaDir = memfsJoin(baseAssayPath, 'elab2arc-metadata');
     ensureDir(fs, metaDir);
     const isKadi = exp.sourceFormat === 'kadi4mat';
@@ -644,14 +644,16 @@
         typeof window.Elab2ArcMetadata.saveMetadataToARC === 'function') {
       const llmEnabled = Boolean(ctx.llmEnabled);
       const llm = window.Elab2ArcLLM;
-      const telemetry = (llmEnabled && llm && typeof llm.getLastCallTelemetry === 'function')
-        ? llm.getLastCallTelemetry()
-        : null;
+      const telemetry = extractionRes?.llmTelemetry
+        || ((llmEnabled && llm && typeof llm.getLastCallTelemetry === 'function') ? llm.getLastCallTelemetry() : null);
       const llmModel = llmEnabled
         ? (telemetry?.modelRequested || llm?.getSelectedModel?.() || 'unknown')
         : null;
       const llmModelUsed = llmEnabled
-        ? (telemetry?.modelUsed || llm?.lastUsedModel || llmModel)
+        ? (telemetry?.modelUsed || extractionRes?.agentReport?.model || llm?.lastUsedModel || llmModel)
+        : null;
+      const llmMode = llmEnabled
+        ? (extractionRes?.agentReport?.mode || telemetry?.mode || extractionRes?.mode || null)
         : null;
       const defaultMax = (llm && typeof llm.getDefaultMaxTokens === 'function')
         ? llm.getDefaultMaxTokens(llmModelUsed || '')
@@ -667,6 +669,16 @@
       const promptTokens = Number(usage?.prompt_tokens) || 0;
       const completionTokens = Number(usage?.completion_tokens) || 0;
       const actualTokens = Number(usage?.total_tokens) || (promptTokens + completionTokens);
+      const customPromptSections = llmEnabled && window.getCustomPromptSections ? window.getCustomPromptSections() : null;
+      const resolvedPrompt = llmEnabled && typeof window.Elab2ArcMetadata.resolvePromptMetadata === 'function'
+        ? window.Elab2ArcMetadata.resolvePromptMetadata({
+            llmEnabled,
+            llmMode,
+            agentReport: extractionRes?.agentReport || null,
+            telemetry,
+            customPromptSections
+          })
+        : (extractionRes?.agentReport?.prompt || telemetry?.prompt || null);
       const meta = window.Elab2ArcMetadata.createConversionMetadata({
         elabftw: {
           experimentId: entryIdStr,
@@ -678,9 +690,12 @@
         },
         llmEnabled,
         llmProvider: llmEnabled ? (telemetry?.provider || llm?.getSelectedProvider?.() || null) : null,
-        llmMode: llmEnabled ? (telemetry?.mode || null) : null,
+        llmMode,
         llmModel,
         llmModelUsed,
+        prompt: resolvedPrompt,
+        promptSections: resolvedPrompt,
+        fullPrompt: resolvedPrompt?.full || '',
         apiParams,
         chunkInfo: telemetry?.chunking ? { ...telemetry.chunking } : { required: false, chunkCount: 1, chunkSizes: [] },
         tokenInfo: {
@@ -693,14 +708,17 @@
           status: llmStatus || (llmData ? 'success' : (llmEnabled ? 'failed' : 'llm_disabled')),
           samplesExtracted: llmData && Array.isArray(llmData.samples) ? llmData.samples.length : 0,
           protocolsExtracted: llmData && Array.isArray(llmData.protocols) ? llmData.protocols.length : 0,
-          errors: [],
-          warnings: []
+          errors: extractionRes?.failReason ? [String(extractionRes.failReason)] : [],
+          warnings: Array.isArray(extractionRes?.agentReport?.validation?.warnings)
+            ? extractionRes.agentReport.validation.warnings.map(w => typeof w === 'string' ? w : (w?.message || JSON.stringify(w)))
+            : []
         },
         files: {
           protocolPath: exp.protocolFilename ? `protocols/${exp.protocolFilename}` : '',
           isaPath: 'isa.assay.xlsx',
           dataFiles: Array.isArray(exp.uploads) ? exp.uploads.map(u => u.real_name || u.name || '').filter(Boolean) : []
-        }
+        },
+        agentTrace: extractionRes?.agentTrace || null
       });
       if (meta && meta.source) {
         if (isKadi) {
@@ -1010,7 +1028,7 @@
 
     let savedMeta = null;
     try {
-      savedMeta = await saveAltInputConversionMetadata(fs, baseAssayPath, exp, assayName, ctx, llmData, llmStatus);
+      savedMeta = await saveAltInputConversionMetadata(fs, baseAssayPath, exp, assayName, ctx, llmData, llmStatus, extractionRes);
     } catch (metaErr) {
       log(`Metadata write skipped for "${exp.title}": ${metaErr.message}`);
     }

@@ -10,7 +10,11 @@
 var fs = window.FS.fs;
 var elabJSON;
 var statusInfo = "";
-const version = "2025-12-04";
+const version = "2026-12-16-7685766";
+const gitCommit = "7685766";
+window.version = version;
+window.ELAB2ARC_VERSION = version;
+window.ELAB2ARC_GIT_COMMIT = gitCommit;
 var blobb = [];
 var conversionHistory = []; // Store last 5 conversions
 var conversionStartTime = null; // Track when conversion starts

@@ -826,7 +826,34 @@ ${filesDesc}
       }
     }
 
-    return { resolvedModelUsed, llmProvider, llmMode, apiParams, chunkInfo, tokenInfo, errors, warnings };
+    return { resolvedModelUsed, llmProvider, llmMode, apiParams, chunkInfo, tokenInfo, errors, warnings, telemetry };
+  }
+
+  const DEFAULT_TOOL_VERSION = '2026-12-16-7685766';
+  const DEFAULT_GIT_COMMIT = '7685766';
+
+  function buildToolMetadataPayload() {
+    return {
+      name: 'elab2arc',
+      version: (deps.getVersion && deps.getVersion()) || root.ELAB2ARC_VERSION || DEFAULT_TOOL_VERSION,
+      commit: root.ELAB2ARC_GIT_COMMIT || DEFAULT_GIT_COMMIT,
+      repository: 'https://github.com/nfdi4plants/elab2arc'
+    };
+  }
+
+  function buildResolvedMetadataPrompt({ llmRequestedNow, llmDetails, extractionRes }) {
+    if (!llmRequestedNow) return null;
+    const customPromptSections = root.getCustomPromptSections ? root.getCustomPromptSections() : null;
+    if (root.Elab2ArcMetadata && typeof root.Elab2ArcMetadata.resolvePromptMetadata === 'function') {
+      return root.Elab2ArcMetadata.resolvePromptMetadata({
+        llmEnabled: true,
+        llmMode: llmDetails?.llmMode || null,
+        agentReport: extractionRes?.agentReport || null,
+        telemetry: llmDetails?.telemetry || null,
+        customPromptSections
+      });
+    }
+    return extractionRes?.agentReport?.prompt || llmDetails?.telemetry?.prompt || null;
   }
 
   /**
@@ -882,10 +909,7 @@ ${filesDesc}
 
     if (root.Elab2ArcMetadata) {
       try {
-        const promptData = llmRequestedNow && root.getCustomPromptSections ? root.getCustomPromptSections() : null;
-        const fullPrompt = promptData
-          ? `${promptData.systemRole}\n\n${promptData.jsonSchema}\n\n${promptData.extractionRules}\n\n${promptData.examples}`
-          : '';
+        const resolvedPrompt = buildResolvedMetadataPrompt({ llmRequestedNow, llmDetails, extractionRes });
         const conversionMetadata = root.Elab2ArcMetadata.createConversionMetadata({
           elabftw: { experimentId: elabid, title: res.title, author: res.fullname, team: res.team_name || '', instance: params.instance, type: entryType },
           llmEnabled: llmRequestedNow,
@@ -893,8 +917,9 @@ ${filesDesc}
           llmMode: llmDetails.llmMode,
           llmModel,
           llmModelUsed,
-          promptSections: promptData,
-          fullPrompt,
+          prompt: resolvedPrompt,
+          promptSections: resolvedPrompt,
+          fullPrompt: resolvedPrompt?.full || '',
           apiParams: llmDetails.apiParams,
           chunkInfo: llmDetails.chunkInfo,
           tokenInfo: llmDetails.tokenInfo,
@@ -916,10 +941,7 @@ ${filesDesc}
             })
           },
           agentTrace: lastAgentTrace,
-          tool: {
-            name: 'elab2arc',
-            version: (deps.getVersion && deps.getVersion()) || '20261209'
-          },
+          tool: buildToolMetadataPayload(),
           startTime: conversionStartTime,
           endTime: Date.now()
         });
@@ -1394,6 +1416,7 @@ ${filesDesc}
     });
 
     if (root.Elab2ArcMetadata?.createConversionMetadata) {
+      const resolvedPrompt = buildResolvedMetadataPrompt({ llmRequestedNow: true, llmDetails, extractionRes });
       conversionMetadata = root.Elab2ArcMetadata.createConversionMetadata({
         elabftw: { experimentId: entryId, title, author, team: teamName, instance, type: entryType },
         llmEnabled: true,
@@ -1401,6 +1424,9 @@ ${filesDesc}
         llmMode: llmDetails.llmMode || 'refine',
         llmModel: llmConfig.modelRequested || 'unknown',
         llmModelUsed: llmDetails.resolvedModelUsed || llmConfig.modelRequested || 'unknown',
+        prompt: resolvedPrompt,
+        promptSections: resolvedPrompt,
+        fullPrompt: resolvedPrompt?.full || '',
         apiParams: llmDetails.apiParams,
         chunkInfo: llmDetails.chunkInfo,
         tokenInfo: llmDetails.tokenInfo,
@@ -1417,7 +1443,7 @@ ${filesDesc}
           dataFiles: []
         },
         agentTrace: extractionRes?.agentTrace || null,
-        tool: { name: 'elab2arc', version: (deps.getVersion && deps.getVersion()) || '20261210' },
+        tool: buildToolMetadataPayload(),
         startTime: conversionStartTime,
         endTime: Date.now()
       });
