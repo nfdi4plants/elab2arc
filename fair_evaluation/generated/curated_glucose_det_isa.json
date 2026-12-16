@@ -4,7 +4,7 @@
   "identifier": "Curated_glucose_cccp",
   "title": "Curated eLabFTW ARC: Glucose and CCCP Treatment",
   "description": "27-page E. coli Glucose and CCCP multi-run treatment workflow converted into ISA-Tab ARC.",
-  "submissionDate": "2026-12-01",
+  "submissionDate": "2026-12-15",
   "people": [
     {
       "@id": "0000-0002-1825-0097",
@@ -108,8 +108,8 @@
       "processSequence": [],
       "publications": [],
       "characteristicCategories": [],
-      "unitCategories": [],
-      "factors": []
+      "factors": [],
+      "unitCategories": []
     }
   ],
   "publications": [],

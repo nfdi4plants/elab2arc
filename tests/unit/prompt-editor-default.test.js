@@ -36,18 +36,26 @@ const check = (name, ok) => { console.log((ok ? 'PASS  ' : 'FAIL  ') + name); if
 
 const CHUNK = 'SAMPLE PROTOCOL TEXT';
 const dflt = editorDefault('DEFAULT_PROMPT');
-check('editor default == embedded prompt version 7 (character by character)', assemble(dflt, CHUNK) === embeddedDefault(CHUNK));
+check('editor default == embedded prompt version 8 (character by character)', assemble(dflt, CHUNK) === embeddedDefault(CHUNK));
 check('editor default contains the per-row parameter rule', dflt.jsonSchema.includes('DIFFERS BETWEEN ROWS'));
+check('editor default v8 contains factors, assayMetadata, mixed-unit, dimensionless OD600/pH, and never-invent-organism rules',
+  dflt.jsonSchema.includes('"factors"') &&
+  dflt.jsonSchema.includes('"assayMetadata"') &&
+  dflt.extractionRules.includes('15 mg/mL') &&
+  /OD600.*pH|pH.*OD600/.test(dflt.extractionRules) &&
+  dflt.extractionRules.includes('NEVER invent or assume an organism'));
 check('editor default does not teach category accessions on date/lab values', !dflt.examples.includes('NCIT:C81286') && !dflt.examples.includes('NCIT:C25341'));
 const v3 = editorDefault('DEFAULT_PROMPT_V3');
 const v4 = editorDefault('DEFAULT_PROMPT_V4');
-check('previous editor default kept as DEFAULT_PROMPT_V4 and different from the new one', JSON.stringify(v4) !== JSON.stringify(dflt) && v4.examples.includes('NCIT:C81286'));
+const v5 = editorDefault('DEFAULT_PROMPT_V5');
+check('previous editor default kept as DEFAULT_PROMPT_V5 (v7) and different from v8', JSON.stringify(v5) !== JSON.stringify(dflt) && v5.examples.includes('NCBITaxon:562') && !v5.jsonSchema.includes('"assayMetadata"'));
+check('prior editor default kept as DEFAULT_PROMPT_V4 and different from the new one', JSON.stringify(v4) !== JSON.stringify(dflt) && v4.examples.includes('NCIT:C81286'));
 check('older DEFAULT_PROMPT_V3 kept and different from V4/new default', JSON.stringify(v3) !== JSON.stringify(dflt) && !v3.jsonSchema.includes('DIFFERS BETWEEN ROWS'));
-check('KNOWN_DEFAULT_PROMPTS lists DEFAULT_PROMPT_V3 and DEFAULT_PROMPT_V4 (so unedited users are upgraded)', /KNOWN_DEFAULT_PROMPTS = \[[^\]]*DEFAULT_PROMPT_V3[^\]]*DEFAULT_PROMPT_V4[^\]]*\]/.test(core));
-check('PROMPT_SEED_VERSION is at least 5', parseInt(core.match(/const PROMPT_SEED_VERSION = (\d+)/)[1], 10) >= 5);
+check('KNOWN_DEFAULT_PROMPTS lists DEFAULT_PROMPT_V3, DEFAULT_PROMPT_V4, and DEFAULT_PROMPT_V5 (so unedited users are upgraded)', /KNOWN_DEFAULT_PROMPTS = \[[^\]]*DEFAULT_PROMPT_V3[^\]]*DEFAULT_PROMPT_V4[^\]]*DEFAULT_PROMPT_V5[^\]]*\]/.test(core));
+check('PROMPT_SEED_VERSION is at least 6', parseInt(core.match(/const PROMPT_SEED_VERSION = (\d+)/)[1], 10) >= 6);
 // control: the comparison must be able to fail
 const broken = { ...dflt, extractionRules: dflt.extractionRules.replace('CRITICAL', 'CRITICA') };
 check('control: a one-character change in a section is detected', assemble(broken, CHUNK) !== embeddedDefault(CHUNK));
-check('control: the OLD editor defaults (V3, V4) are detected as different', assemble(v3, CHUNK) !== embeddedDefault(CHUNK) && assemble(v4, CHUNK) !== embeddedDefault(CHUNK));
+check('control: the OLD editor defaults (V3, V4, V5) are detected as different', assemble(v3, CHUNK) !== embeddedDefault(CHUNK) && assemble(v4, CHUNK) !== embeddedDefault(CHUNK) && assemble(v5, CHUNK) !== embeddedDefault(CHUNK));
 if (failed) { console.log(failed + ' FAILED'); process.exit(1); }
 console.log('prompt-editor-default: all cases pass');

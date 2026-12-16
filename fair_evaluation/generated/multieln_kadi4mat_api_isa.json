@@ -4,7 +4,7 @@
   "identifier": "MultiELN_Kadi4Mat_API",
   "title": "Kadi4Mat REST API ARC",
   "description": "ARC built from three Kadi4Mat records fetched via Elab2ArcElnAdapter.",
-  "submissionDate": "2026-12-01",
+  "submissionDate": "2026-12-15",
   "people": [
     {
       "@id": "0000-0002-1825-0097",
@@ -224,8 +224,8 @@
       "processSequence": [],
       "publications": [],
       "characteristicCategories": [],
-      "unitCategories": [],
-      "factors": []
+      "factors": [],
+      "unitCategories": []
     }
   ],
   "publications": [],

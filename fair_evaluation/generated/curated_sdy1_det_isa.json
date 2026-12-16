@@ -4,7 +4,7 @@
   "identifier": "Curated_sdy1",
   "title": "Curated eLabFTW ARC: SDY1 Phenotyping SSD1",
   "description": "Single-entry eLabFTW ARC for SDY1 Phenotyping SSD1 (S11/S13 benchmark entry).",
-  "submissionDate": "2026-12-01",
+  "submissionDate": "2026-12-15",
   "people": [
     {
       "@id": "0000-0002-1825-0097",
@@ -47,33 +47,33 @@
           "@id": "assays/SDY1_phenotyping_SSD1/",
           "comments": [
             {
-              "@id": "#Comment_protocol_name_eLabFTW_protocol_51585_SDY1_phenotyping_SSD1.elab2arc",
+              "@id": "#Comment_protocol_name_sdy1",
               "name": "protocol_name",
-              "value": "eLabFTW_protocol_51585_SDY1_phenotyping_SSD1.elab2arc"
+              "value": "sdy1"
             },
             {
-              "@id": "#Comment_protocol_files_eLabFTW_protocol_51585_SDY1_phenotyping_SSD1.elab2arc.md",
+              "@id": "#Comment_protocol_files_sdy1.md",
               "name": "protocol_files",
-              "value": "eLabFTW_protocol_51585_SDY1_phenotyping_SSD1.elab2arc.md"
+              "value": "sdy1.md"
             },
             {
-              "@id": "#Comment_protocol_description_See_details_in:_eLabFTW_protocol_51585_SDY1_phenotyping_SSD1.elab2arc.md",
+              "@id": "#Comment_protocol_description_See_details_in:_sdy1.md",
               "name": "protocol_description",
-              "value": "See details in: eLabFTW_protocol_51585_SDY1_phenotyping_SSD1.elab2arc.md"
+              "value": "See details in: sdy1.md"
             },
             {
               "@id": "#Comment_dataset_files",
               "name": "dataset_files"
             },
             {
-              "@id": "#Comment_title_eLabFTW_protocol_51585_SDY1_phenotyping_SSD1.elab2arc",
+              "@id": "#Comment_title_sdy1",
               "name": "title",
-              "value": "eLabFTW_protocol_51585_SDY1_phenotyping_SSD1.elab2arc"
+              "value": "sdy1"
             },
             {
-              "@id": "#Comment_description_See_details_in:_eLabFTW_protocol_51585_SDY1_phenotyping_SSD1.elab2arc.md",
+              "@id": "#Comment_description_See_details_in:_sdy1.md",
               "name": "description",
-              "value": "See details in: eLabFTW_protocol_51585_SDY1_phenotyping_SSD1.elab2arc.md"
+              "value": "See details in: sdy1.md"
             }
           ],
           "measurementType": {
@@ -108,8 +108,8 @@
       "processSequence": [],
       "publications": [],
       "characteristicCategories": [],
-      "unitCategories": [],
-      "factors": []
+      "factors": [],
+      "unitCategories": []
     }
   ],
   "publications": [],

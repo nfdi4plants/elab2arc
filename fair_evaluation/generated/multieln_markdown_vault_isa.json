@@ -4,7 +4,7 @@
   "identifier": "MultiELN_Markdown_Vault",
   "title": "Generic Markdown/HTML Vault ARC",
   "description": "ARC built from a three-note Markdown/HTML experimental vault.",
-  "submissionDate": "2026-12-01",
+  "submissionDate": "2026-12-15",
   "people": [
     {
       "@id": "vault@example.test",
@@ -238,8 +238,8 @@
       "processSequence": [],
       "publications": [],
       "characteristicCategories": [],
-      "unitCategories": [],
-      "factors": []
+      "factors": [],
+      "unitCategories": []
     }
   ],
   "publications": [],

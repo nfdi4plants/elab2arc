@@ -60,5 +60,68 @@ check('table: per-row unitized cells keep the unit', same(column('Parameter [Sus
 check('table: a single value is repeated', same(column('Parameter [Centrifugation speed]'), ['4000 rpm', '4000 rpm', '4000 rpm']));
 check('table: rows line up with inputs', table.RowCount === 3);
 
+// 1-3: Mixed-unit, pseudo-unit, wrong-column-unit override, and double-unit protection in createProcessTable
+const mixedTable = ISA.createProcessTable({
+  name: 'Inhibitor prep',
+  inputs: ['S1', 'S2', 'S3'],
+  outputs: ['S1_out', 'S2_out', 'S3_out'],
+  parameters: [
+    { name: 'Stock concentration', value: ['15 mg/mL', '10%', '200 nM'], unit: '' },
+    { name: 'Pseudo mixed unit', value: ['15 mg/mL', '10%', '200 nM'], unit: 'mixed' },
+    { name: 'Wrong column unit', value: ['15 mg/mL', '10%', '200 nM'], unit: 'mg/mL' },
+    { name: 'Double unit temp', value: '37 °C', unit: '°C' },
+  ],
+  factors: [
+    { name: 'Dose factor', value: ['15 mg/mL', '10%', '200 nM'], unit: '' },
+  ],
+}, 2, null, null);
+const colDetails = (header) => {
+  for (let k = 0; k < mixedTable.ColumnCount; k++) {
+    const col = mixedTable.GetColumn(k);
+    if (col.Header.toString() === header) {
+      return col.Cells.map(c => ({
+        unitized: c.isUnitized,
+        val: c.isUnitized ? c.AsUnitized[0] : c.AsTerm.NameText,
+        unit: c.isUnitized ? c.AsUnitized[1].NameText : '',
+        acc: c.isUnitized ? c.AsUnitized[1].TermAccessionNumber : '',
+      }));
+    }
+  }
+  return null;
+};
+check('mixed-unit parameter column (unit:"") emits individual UO unitized cells',
+  same(colDetails('Parameter [Stock concentration]'), [
+    { unitized: true, val: '15', unit: 'mg/mL', acc: 'http://purl.obolibrary.org/obo/UO_0000176' },
+    { unitized: true, val: '10', unit: '%', acc: 'http://purl.obolibrary.org/obo/UO_0000187' },
+    { unitized: true, val: '200', unit: 'nM', acc: 'http://purl.obolibrary.org/obo/UO_0000065' },
+  ]));
+check('mixed-unit parameter column strips pseudo-unit "mixed"',
+  same(colDetails('Parameter [Pseudo mixed unit]'), colDetails('Parameter [Stock concentration]')));
+check('mixed-unit row overrides conflicting column unit ("10%" inside "mg/mL" column)',
+  same(colDetails('Parameter [Wrong column unit]'), colDetails('Parameter [Stock concentration]')));
+check('double-unit protection ("37 °C" + unit "°C") emits "37" + UO:0000027',
+  same(colDetails('Parameter [Double unit temp]'), [
+    { unitized: true, val: '37', unit: '°C', acc: 'http://purl.obolibrary.org/obo/UO_0000027' },
+    { unitized: true, val: '37', unit: '°C', acc: 'http://purl.obolibrary.org/obo/UO_0000027' },
+    { unitized: true, val: '37', unit: '°C', acc: 'http://purl.obolibrary.org/obo/UO_0000027' },
+  ]));
+check('mixed-unit factor column emits individual UO unitized cells',
+  same(colDetails('Factor [Dose factor]'), colDetails('Parameter [Stock concentration]')));
+
+// 4: Characteristic inline unit ("8 weeks") emits a Unitized cell
+const sampleTbl = ISA.createSampleTable([
+  { name: 'Mouse_1', characteristics: [{ category: 'age', value: '8 weeks', unit: '' }] },
+]);
+let ageCell = null;
+for (let k = 0; k < sampleTbl.ColumnCount; k++) {
+  const col = sampleTbl.GetColumn(k);
+  if (col.Header.toString() === 'Characteristic [age]') {
+    const c = col.Cells[0];
+    ageCell = { unitized: c.isUnitized, val: c.isUnitized ? c.AsUnitized[0] : c.AsTerm.NameText, unit: c.isUnitized ? c.AsUnitized[1].NameText : '' };
+  }
+}
+check('characteristic inline unit ("8 weeks") emits Unitized cell',
+  same(ageCell, { unitized: true, val: '8', unit: 'weeks' }), JSON.stringify(ageCell));
+
 console.log(failed ? `${failed} PER-ROW PARAMETER TEST(S) FAILED` : 'ALL PER-ROW PARAMETER TESTS PASS');
 process.exit(failed ? 1 : 0);

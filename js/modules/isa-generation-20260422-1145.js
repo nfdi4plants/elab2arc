@@ -489,25 +489,16 @@
             return window.arctrl.CompositeCell.createTerm(new window.arctrl.OntologyAnnotation("", "", ""));
           }
 
-          // Characteristic columns are term columns - values must be OntologyAnnotations
-          // Sanitize cell-value annotations (strip date/number/category leaks & normalize prefix case)
-          const cleanValOnt = sanitizeValueOntologyAnnotation(charValueStr, char?.termSource, char?.termAccession);
-          const valueTermSource = cleanValOnt.termSource;
-          const valueTermAccession = cleanValOnt.termAccession;
-
-          // Check if unit is provided (strip dimensionless pseudo-units like OD600, pH, A260/280)
-          const rawUnitStr = char ? safeString(char.unit).trim() : "";
-          const unitStr = /^(?:od\s*_?\d*|a\d{3}(?:\s*\/\s*a?\d{3})?|ph|dimensionless|unitless|none|n\/a|[-–—])$/i.test(rawUnitStr) ? "" : rawUnitStr;
-          if (unitStr !== '') {
-            // Create unitized cell with OntologyAnnotation for unit (grounded in UO when known)
-            const resolvedCharUnit = resolveUnitOntology(unitStr, char?.unitTermSource, char?.unitTermAccession);
-            const unitOA = new window.arctrl.OntologyAnnotation(resolvedCharUnit.name, resolvedCharUnit.termSource, resolvedCharUnit.termAccession);
-            return window.arctrl.CompositeCell.createUnitized(charValueStr, unitOA);
-          }
-
-          // Create term cell with OntologyAnnotation (free text converted to OA with empty terms)
-          const valueOA = new window.arctrl.OntologyAnnotation(charValueStr, valueTermSource, valueTermAccession);
-          return window.arctrl.CompositeCell.createTerm(valueOA);
+          // Check if unit is provided (strip dimensionless pseudo-units & mixed-unit column placeholders)
+          const unitStr = normalizeColumnUnit(char ? char.unit : "");
+          return buildUnitizedOrTermCell(
+            charValueStr,
+            unitStr,
+            char?.unitTermSource,
+            char?.unitTermAccession,
+            char?.termSource,
+            char?.termAccession
+          );
         });
         sampleTable.AddColumn(charHeader, charCells);
         console.log(`  - Added characteristic: ${category} (${headerTermSource || 'no header term source'})`);
@@ -747,6 +738,61 @@
       };
     }
     return { name: u, termSource: '', termAccession: '' };
+  }
+
+  const DIMENSIONLESS_OR_MIXED_UNIT_RE = /^(?:od\s*_?\d*|a\d{3}(?:\s*\/\s*a?\d{3})?|ph|dimensionless|unitless|none|n\/a|mixed|various|varies|multiple|per[- ]?row|[-–—])$/i;
+  const INLINE_NUMERIC_UNIT_RE = /^([+-]?\d+(?:[.,]\d+)?)\s*(mg\/mL|mg\/ml|mg\/L|mg\/l|mg\/kg|µg\/mL|μg\/mL|ug\/mL|µg\/ml|μg\/ml|ug\/ml|ng\/µL|ng\/μL|ng\/uL|ng\/µl|ng\/μl|ng\/ul|g\/L|g\/l|µM|μM|uM|mM|nM|pM|M|µg|μg|ug|mg|ng|g|kg|µL|μL|uL|µl|μl|ul|mL|ml|L|%|°C|℃|K|min|minutes?|hr|hrs|hours?|h|sec|seconds?|s|days?|d|weeks?|wk|wks|months?|years?|yr|yrs|rpm|×\s*g|xg|rcf|nm|µm|μm|um|mm|cm|m|bp|kbp|kb|Mbp|Gb|X|x)$/;
+
+  /**
+   * Normalize a column-level unit string, stripping dimensionless pseudo-units
+   * and heterogeneous-column placeholders ("mixed", "various") so per-row inline
+   * units can still be split cleanly.
+   */
+  function normalizeColumnUnit(rawUnit) {
+    const trimmed = safeString(rawUnit).trim();
+    if (!trimmed) return '';
+    return DIMENSIONLESS_OR_MIXED_UNIT_RE.test(trimmed) ? '' : trimmed;
+  }
+
+  /**
+   * Split an inline numeric+unit string (e.g. "0.5 mg/mL", "200 nM", "0.05%", "8 weeks")
+   * into its numeric value (with '.' decimal separator) and unit token.
+   */
+  function splitInlineNumericUnit(rawVal) {
+    const s = String(rawVal ?? '').trim();
+    const m = s.match(INLINE_NUMERIC_UNIT_RE);
+    if (!m) return null;
+    return { value: m[1].replace(',', '.'), unit: m[2] };
+  }
+
+  /**
+   * Build a Unitized or Term CompositeCell for a characteristic, parameter, or factor cell,
+   * prioritizing per-row inline unit splitting over column-level unit metadata.
+   */
+  function buildUnitizedOrTermCell(rawVal, columnUnit, explicitUnitSource, explicitUnitAccession, valueTermSource, valueTermAccession) {
+    const rawStr = safeString(rawVal);
+    if (!rawStr.trim()) {
+      return window.arctrl.CompositeCell.createTerm(new window.arctrl.OntologyAnnotation('', '', ''));
+    }
+    const inline = splitInlineNumericUnit(rawStr);
+    if (inline) {
+      const sameUnit = Boolean(columnUnit) && inline.unit.toLowerCase() === columnUnit.toLowerCase();
+      const resolvedUnit = resolveUnitOntology(
+        inline.unit,
+        sameUnit ? explicitUnitSource : '',
+        sameUnit ? explicitUnitAccession : ''
+      );
+      const unitOA = new window.arctrl.OntologyAnnotation(resolvedUnit.name, resolvedUnit.termSource, resolvedUnit.termAccession);
+      return window.arctrl.CompositeCell.createUnitized(inline.value, unitOA);
+    }
+    if (columnUnit) {
+      const resolvedUnit = resolveUnitOntology(columnUnit, explicitUnitSource, explicitUnitAccession);
+      const unitOA = new window.arctrl.OntologyAnnotation(resolvedUnit.name, resolvedUnit.termSource, resolvedUnit.termAccession);
+      return window.arctrl.CompositeCell.createUnitized(rawStr, unitOA);
+    }
+    const cleanOnt = sanitizeValueOntologyAnnotation(rawStr, valueTermSource, valueTermAccession);
+    const valueOA = new window.arctrl.OntologyAnnotation(rawStr, cleanOnt.termSource, cleanOnt.termAccession);
+    return window.arctrl.CompositeCell.createTerm(valueOA);
   }
 
   /**
@@ -1089,44 +1135,19 @@
             // One value per row (reconcileProtocolIO: a single value is repeated,
             // a per-row array gives each row its own value)
             const rowValues = io.paramValues[paramIndex];
-            const rawParamUnit = safeString(param.unit).trim();
-            const paramUnit = /^(?:od\s*_?\d*|a\d{3}(?:\s*\/\s*a?\d{3})?|ph|dimensionless|unitless|none|n\/a|[-–—])$/i.test(rawParamUnit) ? '' : rawParamUnit;
+            const paramUnit = normalizeColumnUnit(param.unit);
 
-            // Helper for P3: split inline numeric+unit values (e.g. "0.5 mg/mL", "200 nM", "150 µg", "0.05%")
-            // when a column has mixed units across rows and leaves column-wide `unit` empty.
-            const splitInlineNumericUnit = (rawVal) => {
-              const s = String(rawVal ?? '').trim();
-              const m = s.match(/^([+-]?\d+(?:[.,]\d+)?)\s*(mg\/mL|µg\/mL|μg\/mL|ug\/mL|ng\/µL|ng\/μL|ng\/uL|g\/L|g\/l|µM|μM|uM|mM|nM|M|µg|μg|ug|mg|ng|g|µL|μL|uL|mL|ml|L|%|°C|℃|min|minutes?|hr|hrs|hours?|h|sec|seconds?|s|rpm|×\s*g|xg|rcf|nm|bp|kbp|kb|Gb|X|x)$/);
-              if (!m) return null;
-              return { value: m[1].replace(',', '.'), unit: m[2] };
-            };
-
-            // Parameters are term columns - use OntologyAnnotation for values
-            const paramCells = rowValues.map(paramValue => {
-              if (!paramValue || paramValue.trim() === '') {
-                // No value provided - empty term cell
-                return window.arctrl.CompositeCell.createTerm(new window.arctrl.OntologyAnnotation("", "", ""));
-              }
-
-              if (paramUnit && paramUnit.trim() !== '') {
-                // Value with unit - ground standard SI/lab units in Unit Ontology (UO)
-                const resolvedUnit = resolveUnitOntology(paramUnit, param.unitTermSource, param.unitTermAccession);
-                const unitOA = new window.arctrl.OntologyAnnotation(resolvedUnit.name, resolvedUnit.termSource, resolvedUnit.termAccession);
-                return window.arctrl.CompositeCell.createUnitized(paramValue, unitOA);
-              } else {
-                // P3: Per-row mixed-unit value (e.g. "0.5 mg/mL", "200 nM", "0.05%")
-                const inline = splitInlineNumericUnit(paramValue);
-                if (inline) {
-                  const resolvedUnit = resolveUnitOntology(inline.unit, '', '');
-                  const unitOA = new window.arctrl.OntologyAnnotation(resolvedUnit.name, resolvedUnit.termSource, resolvedUnit.termAccession);
-                  return window.arctrl.CompositeCell.createUnitized(inline.value, unitOA);
-                }
-                // Value without unit - use term cell with sanitized OntologyAnnotation
-                const cleanParamOnt = sanitizeValueOntologyAnnotation(paramValue, param.termSource, param.termAccession);
-                const valueOA = new window.arctrl.OntologyAnnotation(paramValue, cleanParamOnt.termSource, cleanParamOnt.termAccession);
-                return window.arctrl.CompositeCell.createTerm(valueOA);
-              }
-            });
+            // Parameters are term columns - use OntologyAnnotation or Unitized cells for values
+            const paramCells = rowValues.map(paramValue =>
+              buildUnitizedOrTermCell(
+                paramValue,
+                paramUnit,
+                param.unitTermSource,
+                param.unitTermAccession,
+                param.termSource,
+                param.termAccession
+              )
+            );
 
             processTable.AddColumn(paramHeader, paramCells);
             const distinct = [...new Set(rowValues)];
@@ -1148,35 +1169,18 @@
             const factorOA = new window.arctrl.OntologyAnnotation(factorName, safeString(factor.headerTermSource), safeString(factor.headerTermAccession));
             const factorHeader = window.arctrl.CompositeHeader.factor(factorOA);
             const rowValues = io.factorValues[factorIndex] || Array(rowCount).fill(safeString(factor.value));
-            const rawFactorUnit = safeString(factor.unit).trim();
-            const factorUnit = /^(?:od\s*_?\d*|a\d{3}(?:\s*\/\s*a?\d{3})?|ph|dimensionless|unitless|none|n\/a|[-–—])$/i.test(rawFactorUnit) ? '' : rawFactorUnit;
+            const factorUnit = normalizeColumnUnit(factor.unit);
 
-            const splitInlineFactorUnit = (rawVal) => {
-              const s = String(rawVal ?? '').trim();
-              const m = s.match(/^([+-]?\d+(?:[.,]\d+)?)\s*(mg\/mL|µg\/mL|μg\/mL|ug\/mL|ng\/µL|ng\/μL|ng\/uL|g\/L|g\/l|µM|μM|uM|mM|nM|M|µg|μg|ug|mg|ng|g|µL|μL|uL|mL|ml|L|%|°C|℃|min|minutes?|hr|hrs|hours?|h|sec|seconds?|s|rpm|×\s*g|xg|rcf|nm|bp|kbp|kb|Gb|X|x)$/);
-              if (!m) return null;
-              return { value: m[1].replace(',', '.'), unit: m[2] };
-            };
-
-            const factorCells = rowValues.map(factorValue => {
-              if (!factorValue || factorValue.trim() === '') {
-                return window.arctrl.CompositeCell.createTerm(new window.arctrl.OntologyAnnotation('', '', ''));
-              }
-              if (factorUnit && factorUnit.trim() !== '') {
-                const resolvedUnit = resolveUnitOntology(factorUnit, factor.unitTermSource, factor.unitTermAccession);
-                const unitOA = new window.arctrl.OntologyAnnotation(resolvedUnit.name, resolvedUnit.termSource, resolvedUnit.termAccession);
-                return window.arctrl.CompositeCell.createUnitized(factorValue, unitOA);
-              }
-              const inline = splitInlineFactorUnit(factorValue);
-              if (inline) {
-                const resolvedUnit = resolveUnitOntology(inline.unit, '', '');
-                const unitOA = new window.arctrl.OntologyAnnotation(resolvedUnit.name, resolvedUnit.termSource, resolvedUnit.termAccession);
-                return window.arctrl.CompositeCell.createUnitized(inline.value, unitOA);
-              }
-              const cleanFacOnt = sanitizeValueOntologyAnnotation(factorValue, factor.termSource, factor.termAccession);
-              const valueOA = new window.arctrl.OntologyAnnotation(factorValue, cleanFacOnt.termSource, cleanFacOnt.termAccession);
-              return window.arctrl.CompositeCell.createTerm(valueOA);
-            });
+            const factorCells = rowValues.map(factorValue =>
+              buildUnitizedOrTermCell(
+                factorValue,
+                factorUnit,
+                factor.unitTermSource,
+                factor.unitTermAccession,
+                factor.termSource,
+                factor.termAccession
+              )
+            );
 
             processTable.AddColumn(factorHeader, factorCells);
             console.log(`  - Added factor: ${factorName} (${rowCount} row(s))`);
@@ -1882,6 +1886,8 @@
     uniqueTableName: uniqueTableName,
     reconcileProtocolIO: reconcileProtocolIO,
     resolveUnitOntology: resolveUnitOntology,
+    normalizeColumnUnit: normalizeColumnUnit,
+    splitInlineNumericUnit: splitInlineNumericUnit,
     sanitizeValueOntologyAnnotation: sanitizeValueOntologyAnnotation,
     resolveProtocolInputs: resolveProtocolInputs,
     generateIsaAssayElab2arcWithDatamap: generateIsaAssayElab2arcWithDatamap,

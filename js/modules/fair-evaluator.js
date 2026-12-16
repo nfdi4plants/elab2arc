@@ -10,6 +10,20 @@
 
   const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
   const ORCID_RE = /^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$/;
+  const CURIE_RE = /^[A-Za-z][A-Za-z0-9_-]*:[A-Za-z0-9_.-]+$/;
+  const ID_CURIE_RE = /^#(?:MaterialAttribute|Factor|ProtocolParameter|Unit)\/([A-Za-z][A-Za-z0-9_-]*:[A-Za-z0-9_.-]+)$/;
+  const HTTP_BIO_RE = /\/([A-Za-z][A-Za-z0-9_-]*):[^/]+$/i;
+  const HTTP_OBO_RE = /\/obo\/([A-Za-z][A-Za-z0-9_-]*)_[^/]+$/i;
+  const ACC_PREF_RE = /^([A-Za-z][A-Za-z0-9_-]*)[_:]/;
+  const KNOWN_OBSOLETE_RE = /(?:OBI_0000094|OBI_0000856|EFO_0000716|EFO_0000408|OBI:0000094|OBI:0000856|EFO:0000716|EFO:0000408)\b/;
+  const SPDX_LIKE_RE = /(?:CC[-_ ]?BY|MIT|Apache|GPL|LGPL|BSD|CC0|ODC|MPL)/i;
+
+  const LEVELS = [0.25, 0.50, 0.75, 1.00];
+  const AUTH_SCALE = ['none', 'manual', 'adhoc', 'token_rbac', 'open_or_federated'];
+  const FORMAT_SCALE = ['unstructured', 'semi', 'structured', 'community_valid', 'populated_semantic_graph'];
+  const LICENSE_SCALE = ['none', 'free_text', 'field', 'spdx', 'open_spdx_consistent'];
+  const INTRINSIC_INDICATORS = ['F2', 'F3', 'I1', 'I2', 'I3', 'R1', 'R1.1', 'R1.2', 'R1.3'];
+  const DEPLOYMENT_INDICATORS = ['F1', 'F4', 'A1', 'A1.1', 'A1.2', 'A2'];
 
   const INDICATORS = [
     { code: 'F1', pillar: 'F', label: 'Globally unique & persistent identifier' },
@@ -39,12 +53,12 @@
   const RAW_BASELINES = {
     elabftw_freetext: {
       id: 'elabftw_freetext',
-      label: 'eLabFTW free-text entry',
+      label: 'eLabFTW entry (REST API v2)',
       hasStructuredIds: true,
-      hasStructuredMetadataFile: false,
-      hasMachineReadableLinks: false,
+      hasStructuredMetadataFile: true,
+      hasMachineReadableLinks: true,
       hasStandardVocabularies: false,
-      hasProvenanceRecord: false,
+      hasProvenanceRecord: true,
       hasLicense: false
     },
     protocols_text: {
@@ -56,6 +70,16 @@
       hasStandardVocabularies: false,
       hasProvenanceRecord: false,
       hasLicense: false
+    },
+    protocols_io_public: {
+      id: 'protocols_io_public',
+      label: 'protocols.io public protocol (DOI)',
+      hasStructuredIds: true,
+      hasStructuredMetadataFile: true,
+      hasMachineReadableLinks: true,
+      hasStandardVocabularies: false,
+      hasProvenanceRecord: true,
+      hasLicense: true
     },
     eln_rocrate: {
       id: 'eln_rocrate',
@@ -79,19 +103,69 @@
     }
   };
 
-  // Published 20-ARC (115-assay) reference summary from fair_evaluation/FAIR_EVALUATION_REPORT.md
+  // Verified 20-ARC (115-assay) reference summary from fair_evaluation/FAIR_EVALUATION_REPORT.md
+  // Rubric: symmetric 5-level (0.00 / 0.25 / 0.50 / 0.75 / 1.00), 9 intrinsic + 6 deployment indicators
   const BENCHMARK_20_ARC = {
+    rubricVersion: '5-level-symmetric-v2',
     distinctArcs: 20,
     uniqueAssays: 115,
-    rawPct: 11.9,
-    deterministicPct: 76.9,
-    llmAssistedPct: 90.0,
-    corpusMeanPct: 86.8
+    rawPct: 30.1,
+    rawIntrinsicPct: 26.8,
+    deterministicPct: 62.2,
+    deterministicLocalPct: 35.5,
+    deterministicIntrinsicPct: 48.0,
+    llmAssistedPct: 81.4,
+    llmAssistedLocalPct: 53.1,
+    llmAssistedIntrinsicPct: 77.3,
+    llmAssistedLiveIntrinsicPct: 80.1,
+    curatedRawPct: 50.0,
+    curatedRawIntrinsicPct: 36.1,
+    curatedDetLivePct: 61.7,
+    curatedDetLocalPct: 35.0,
+    curatedDetIntrinsicPct: 47.2,
+    curatedV8LivePct: 83.0,
+    curatedV8LocalPct: 54.7,
+    curatedV8IntrinsicPct: 80.0,
+    curatedV8LiveIntrinsicPct: 82.8,
+    corpusMeanPct: 76.3,
+    corpusLocalPct: 47.1,
+    corpusIntrinsicPct: 71.7,
+    corpusLocalIntrinsicPct: 67.4
   };
 
   function round1(n) {
     const num = Number(n);
     return Number.isFinite(num) ? Math.round(num * 10) / 10 : 0;
+  }
+
+  function round2(n) {
+    const num = Number(n);
+    return Number.isFinite(num) ? Math.round(num * 100) / 100 : 0;
+  }
+
+  /**
+   * Cumulative 5-level maturity ladder: level 0.25*k requires criteria[0..k-1] all true.
+   * @param {...boolean} criteria
+   * @returns {number}
+   */
+  function ladder(...criteria) {
+    let score = 0;
+    for (let i = 0; i < LEVELS.length && i < criteria.length; i++) {
+      if (!criteria[i]) break;
+      score = LEVELS[i];
+    }
+    return score;
+  }
+
+  /**
+   * Map an ordinal stage string onto the 0.00-1.00 5-level scale.
+   * @param {string} value
+   * @param {string[]} scale
+   * @returns {number}
+   */
+  function ordinal(value, scale) {
+    const idx = scale.indexOf(value);
+    return idx >= 0 ? round2(0.25 * idx) : 0;
   }
 
   function cleanRoot(repoRoot) {
@@ -163,46 +237,269 @@
   }
 
   /**
+   * Resolve @id lookup & return { grounded, source }, rejecting #UserTerm_* placeholders.
+   * @param {any} obj
+   * @param {Record<string, any> | null} lookup
+   * @returns {{ grounded: boolean, source: string }}
+   */
+  function extractOntologyInfo(obj, lookup) {
+    if (!obj || typeof obj !== 'object') return { grounded: false, source: '' };
+    const idKey = obj['@id'];
+    const resolved = (lookup && idKey && Object.prototype.hasOwnProperty.call(lookup, idKey))
+      ? lookup[idKey]
+      : obj;
+    const candidates = [
+      resolved,
+      resolved.parameterName,
+      resolved.characteristicType,
+      resolved.factorType,
+      obj
+    ];
+    for (const cand of candidates) {
+      if (!cand || typeof cand !== 'object') continue;
+      const acc = String(cand.termAccession || '').trim();
+      const src = String(cand.termSource || '').trim();
+      const idv = String(cand['@id'] || '').trim();
+      if (acc && !acc.startsWith('#UserTerm')) {
+        const m = ACC_PREF_RE.exec(acc);
+        return { grounded: true, source: src || (m ? m[1] : '') };
+      }
+      if (idv && !idv.includes('#UserTerm')) {
+        const lower = idv.toLowerCase();
+        if (lower.startsWith('http://') || lower.startsWith('https://')) {
+          const bm = HTTP_BIO_RE.exec(idv) || HTTP_OBO_RE.exec(idv);
+          return { grounded: true, source: src || (bm ? bm[1] : '') };
+        }
+        if (CURIE_RE.test(idv)) {
+          return { grounded: true, source: src || idv.slice(0, idv.indexOf(':')) };
+        }
+        const pm = ID_CURIE_RE.exec(idv);
+        if (pm) {
+          return { grounded: true, source: src || pm[1].slice(0, pm[1].indexOf(':')) };
+        }
+      }
+    }
+    return { grounded: false, source: '' };
+  }
+
+  function registerScopeArray(arr, map) {
+    if (!Array.isArray(arr)) return;
+    for (const item of arr) {
+      if (item && typeof item === 'object' && item['@id']) {
+        map[item['@id']] = item;
+      }
+    }
+  }
+
+  function registerIsaScope(scope, maps) {
+    if (!scope || typeof scope !== 'object') return;
+    registerScopeArray(scope.unitCategories, maps.unitMap);
+    registerScopeArray(scope.characteristicCategories, maps.charMap);
+    registerScopeArray(scope.factors, maps.factorMap);
+    if (Array.isArray(scope.protocols)) {
+      for (const pr of scope.protocols) {
+        if (pr && typeof pr === 'object') {
+          registerScopeArray(pr.parameters, maps.paramMap);
+        }
+      }
+    }
+  }
+
+  function buildIsaMaps(data) {
+    const maps = {
+      unitMap: Object.create(null),
+      charMap: Object.create(null),
+      factorMap: Object.create(null),
+      paramMap: Object.create(null)
+    };
+    registerIsaScope(data, maps);
+    const studies = Array.isArray(data.studies) ? data.studies : [];
+    for (const st of studies) {
+      registerIsaScope(st, maps);
+      if (st && Array.isArray(st.assays)) {
+        for (const a of st.assays) registerIsaScope(a, maps);
+      }
+    }
+    return maps;
+  }
+
+  function addMaterialsFromBag(bag, addFn) {
+    if (!bag || typeof bag !== 'object') return;
+    for (const arr of [bag.sources, bag.samples, bag.otherMaterials]) {
+      if (Array.isArray(arr)) {
+        for (const m of arr) addFn(m);
+      }
+    }
+  }
+
+  function collectMaterials(studies) {
+    const seenIds = new Set();
+    const seenObjs = new Set();
+    const mats = [];
+    function add(mat) {
+      if (!mat || typeof mat !== 'object') return;
+      const hasChars = Array.isArray(mat.characteristics) && mat.characteristics.length > 0;
+      const hasFacs = Array.isArray(mat.factorValues) && mat.factorValues.length > 0;
+      if (!hasChars && !hasFacs) return;
+      const mid = mat['@id'];
+      if (mid) {
+        if (seenIds.has(mid)) return;
+        seenIds.add(mid);
+      } else {
+        if (seenObjs.has(mat)) return;
+        seenObjs.add(mat);
+      }
+      mats.push(mat);
+    }
+    for (const st of studies) {
+      if (!st || typeof st !== 'object') continue;
+      addMaterialsFromBag(st.materials, add);
+      if (Array.isArray(st.assays)) {
+        for (const a of st.assays) {
+          if (!a || typeof a !== 'object') continue;
+          addMaterialsFromBag(a.materials, add);
+          if (Array.isArray(a.processSequence)) {
+            for (const pr of a.processSequence) {
+              if (!pr || typeof pr !== 'object') continue;
+              for (const arr of [pr.inputs, pr.outputs]) {
+                if (Array.isArray(arr)) {
+                  for (const m of arr) add(m);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    return mats;
+  }
+
+  function recordOntologySource(src, realSources) {
+    if (src && src !== 'SCORO') realSources.add(src);
+  }
+
+  function checkUnitSlot(unitObj, unitMap, realSources) {
+    if (!unitObj || typeof unitObj !== 'object') return null;
+    if (!(unitObj['@id'] || unitObj.annotationValue || unitObj.termAccession)) return null;
+    const info = extractOntologyInfo(unitObj, unitMap);
+    if (info.grounded) recordOntologySource(info.source, realSources);
+    return info.grounded;
+  }
+
+  function scoreTypedSlot(item, countKey, catMap, unitMap, counters, realSources) {
+    if (!item || typeof item !== 'object') return;
+    if (countKey) counters[countKey]++;
+    counters.totalSemanticSlots++;
+    const valInfo = extractOntologyInfo(item.value, null);
+    const catInfo = extractOntologyInfo(item.category, catMap);
+    if (valInfo.grounded) {
+      counters.groundedSemanticSlots++;
+      recordOntologySource(valInfo.source, realSources);
+    } else if (catInfo.grounded) {
+      counters.groundedSemanticSlots++;
+      recordOntologySource(catInfo.source, realSources);
+    }
+    const uRes = checkUnitSlot(item.unit, unitMap, realSources);
+    if (uRes !== null) {
+      counters.unitAnnotations++;
+      counters.totalSemanticSlots++;
+      if (uRes) {
+        counters.groundedSemanticSlots++;
+        counters.groundedUnitAnnotations++;
+      } else {
+        counters.ungroundedUserTermUnits++;
+      }
+    }
+  }
+
+  function walkTermCounts(data) {
+    const counts = {
+      termRefs: 0,
+      nonRoleTermRefs: 0,
+      obsoleteAccessions: 0,
+      orphanTermSources: 0
+    };
+    const visited = typeof WeakSet === 'function' ? new WeakSet() : null;
+    function walk(obj, inRoles, parentKey) {
+      if (!obj || typeof obj !== 'object') return;
+      if (visited) {
+        if (visited.has(obj)) return;
+        visited.add(obj);
+      }
+      if (Array.isArray(obj)) {
+        for (const item of obj) walk(item, inRoles, parentKey);
+        return;
+      }
+      if (obj.termAccession) {
+        counts.termRefs++;
+        if (!inRoles) counts.nonRoleTermRefs++;
+        if (KNOWN_OBSOLETE_RE.test(String(obj.termAccession))) counts.obsoleteAccessions++;
+      } else if (obj.termSource && parentKey !== 'measurementType' && parentKey !== 'technologyType') {
+        counts.orphanTermSources++;
+      }
+      for (const k of Object.keys(obj)) {
+        walk(obj[k], inRoles || k === 'roles', k);
+      }
+    }
+    walk(data, false, '');
+    return counts;
+  }
+
+  function buildEmptyIsaStats() {
+    return {
+      errors: 1,
+      error_details: ['ISA-JSON object is missing or could not be serialized'],
+      studies: 0,
+      assays: 0,
+      protocols: 0,
+      processes: 0,
+      samples: 0,
+      parameter_values: 0,
+      unit_annotations: 0,
+      grounded_unit_annotations: 0,
+      term_annotations: 0,
+      non_role_term_annotations: 0,
+      obsolete_accessions: 0,
+      orphan_term_sources: 0,
+      ungrounded_userterm_units: 0,
+      ontology_hygiene: {
+        clean: true,
+        obsolete_accessions: 0,
+        orphan_term_sources: 0,
+        ungrounded_userterm_units: 0
+      },
+      total_semantic_slots: 0,
+      grounded_semantic_slots: 0,
+      characteristic_count: 0,
+      factor_count: 0,
+      data_file_count: 0,
+      units_complete: false,
+      has_populated_graph: false,
+      ontology_sources: 0,
+      ontology_source_names: [],
+      domain_ontology_sources: [],
+      real_ontology_sources: [],
+      has_study_assay_links: false,
+      has_executes_protocol: false,
+      has_process_chain: false,
+      investigation_identifier: '',
+      investigation_title: '',
+      investigation_description: '',
+      has_date: false,
+      has_assay_types: false,
+      contacts: []
+    };
+  }
+
+  /**
    * Layer 1: Inspect an ISA-JSON object (exact mirror of evaluate_fair.py inspect_isa_json).
+   * @param {any} isaJson
    */
   function inspectIsaJson(isaJson) {
     const data = parseIsaJsonInput(isaJson);
+    if (!data) return buildEmptyIsaStats();
+
     const structuralErrors = [];
-
-    if (!data) {
-      return {
-        errors: 1,
-        error_details: ['ISA-JSON object is missing or could not be serialized'],
-        studies: 0,
-        assays: 0,
-        protocols: 0,
-        processes: 0,
-        samples: 0,
-        parameter_values: 0,
-        unit_annotations: 0,
-        term_annotations: 0,
-        non_role_term_annotations: 0,
-        obsolete_accessions: 0,
-        orphan_term_sources: 0,
-        ungrounded_userterm_units: 0,
-        ontology_hygiene: {
-          clean: true,
-          obsolete_accessions: 0,
-          orphan_term_sources: 0,
-          ungrounded_userterm_units: 0
-        },
-        ontology_sources: 0,
-        ontology_source_names: [],
-        domain_ontology_sources: [],
-        has_study_assay_links: false,
-        has_executes_protocol: false,
-        has_process_chain: false,
-        investigation_title: '',
-        investigation_description: '',
-        contacts: []
-      };
-    }
-
     if (!data.identifier && !data.title) {
       structuralErrors.push('Investigation is missing both identifier and title');
     }
@@ -235,52 +532,35 @@
       }
     }
 
-    let unitRefs = 0;
-    for (const pv of paramVals) {
-      const u = pv.unit;
-      if (u && typeof u === 'object' && (u['@id'] || u.annotationValue)) {
-        unitRefs++;
-      }
-    }
+    const termCounts = walkTermCounts(data);
+    const maps = buildIsaMaps(data);
+    const mats = collectMaterials(studies);
+    const realSources = new Set();
+    const counters = {
+      totalSemanticSlots: 0,
+      groundedSemanticSlots: 0,
+      unitAnnotations: 0,
+      groundedUnitAnnotations: 0,
+      ungroundedUserTermUnits: 0,
+      characteristicCount: 0,
+      factorValueCount: 0
+    };
 
-    const KNOWN_OBSOLETE_RE = /(?:OBI_0000094|OBI_0000856|EFO_0000716|EFO_0000408|OBI:0000094|OBI:0000856|EFO:0000716|EFO:0000408)\b/;
-    let termRefs = 0;
-    let nonRoleTermRefs = 0;
-    let obsoleteAccessions = 0;
-    let orphanTermSources = 0;
-    let ungroundedUserTermUnits = 0;
+    for (const m of mats) {
+      for (const ch of (Array.isArray(m.characteristics) ? m.characteristics : [])) {
+        scoreTypedSlot(ch, 'characteristicCount', maps.charMap, maps.unitMap, counters, realSources);
+      }
+      for (const fv of (Array.isArray(m.factorValues) ? m.factorValues : [])) {
+        scoreTypedSlot(fv, 'factorValueCount', maps.factorMap, maps.unitMap, counters, realSources);
+      }
+    }
     for (const pv of paramVals) {
-      const u = pv.unit;
-      if (u && typeof u === 'object' && !u.termAccession && typeof u['@id'] === 'string' && u['@id'].startsWith('#UserTerm_')) {
-        ungroundedUserTermUnits++;
-      }
+      scoreTypedSlot(pv, '', maps.paramMap, maps.unitMap, counters, realSources);
     }
-    const visited = typeof WeakSet === 'function' ? new WeakSet() : null;
-    function walkTerms(obj, inRoles, parentKey) {
-      if (!obj || typeof obj !== 'object') return;
-      if (visited) {
-        if (visited.has(obj)) return;
-        visited.add(obj);
-      }
-      if (Array.isArray(obj)) {
-        for (const item of obj) walkTerms(item, inRoles, parentKey);
-        return;
-      }
-      if (obj.termAccession) {
-        termRefs++;
-        if (!inRoles) nonRoleTermRefs++;
-        if (KNOWN_OBSOLETE_RE.test(String(obj.termAccession))) obsoleteAccessions++;
-      } else if (obj.termSource && parentKey !== 'measurementType' && parentKey !== 'technologyType') {
-        orphanTermSources++;
-      }
-      for (const k of Object.keys(obj)) {
-        walkTerms(obj[k], inRoles || k === 'roles', k);
-      }
-    }
-    walkTerms(data, false, '');
 
     let samples = 0;
     let protocols = 0;
+    let studyFactors = 0;
     for (const st of studies) {
       if (st && st.materials && Array.isArray(st.materials.samples)) {
         samples += st.materials.samples.length;
@@ -288,14 +568,19 @@
       if (st && Array.isArray(st.protocols)) {
         protocols += st.protocols.length;
       }
+      if (st && Array.isArray(st.factors)) {
+        studyFactors += st.factors.length;
+      }
     }
+    let dataFileCount = 0;
     for (const a of assays) {
       if (a && a.materials && Array.isArray(a.materials.samples)) {
         samples += a.materials.samples.length;
       }
+      if (a && Array.isArray(a.dataFiles)) {
+        dataFileCount += a.dataFiles.length;
+      }
     }
-    // Raw ARCtrl Investigation.toISAJsonString() may embed protocols on assay processSequence[].executesProtocol
-    // without duplicating them in study.protocols until enrichment runs.
     if (protocols === 0 && processes.length > 0) {
       const seenProtoIds = new Set();
       for (const p of processes) {
@@ -312,11 +597,13 @@
     const ontologySourceNames = ontoArr
       .map(o => (o && o.name ? String(o.name).trim() : ''))
       .filter(Boolean);
-    const domainOntologySources = ontologySourceNames.filter(n => n !== 'SCORO' && n !== 'OBI');
+    const domainOntologySources = [...realSources].sort();
 
     const hasStudyAssayLinks = studies.length > 0 && assays.length > 0;
     const hasExecutesProtocol = processes.some(p => Boolean(p && p.executesProtocol));
     const hasProcessChain = processes.some(p => Boolean(p && (p.nextProcess || p.previousProcess)));
+    const hasPopulatedGraph = processes.length > 0 && samples > 0 && hasExecutesProtocol;
+    const unitsComplete = counters.unitAnnotations > 0 && counters.ungroundedUserTermUnits === 0;
 
     const people = Array.isArray(data.people) ? data.people : [];
     const contacts = people.map(c => ({
@@ -336,26 +623,40 @@
       processes: processes.length,
       samples,
       parameter_values: paramVals.length,
-      unit_annotations: unitRefs,
-      term_annotations: termRefs,
-      non_role_term_annotations: nonRoleTermRefs,
-      obsolete_accessions: obsoleteAccessions,
-      orphan_term_sources: orphanTermSources,
-      ungrounded_userterm_units: ungroundedUserTermUnits,
+      unit_annotations: counters.unitAnnotations,
+      grounded_unit_annotations: counters.groundedUnitAnnotations,
+      term_annotations: termCounts.termRefs,
+      non_role_term_annotations: termCounts.nonRoleTermRefs,
+      obsolete_accessions: termCounts.obsoleteAccessions,
+      orphan_term_sources: termCounts.orphanTermSources,
+      ungrounded_userterm_units: counters.ungroundedUserTermUnits,
       ontology_hygiene: {
-        clean: obsoleteAccessions === 0 && orphanTermSources === 0 && ungroundedUserTermUnits === 0,
-        obsolete_accessions: obsoleteAccessions,
-        orphan_term_sources: orphanTermSources,
-        ungrounded_userterm_units: ungroundedUserTermUnits
+        clean: termCounts.obsoleteAccessions === 0 &&
+          termCounts.orphanTermSources === 0 &&
+          counters.ungroundedUserTermUnits === 0,
+        obsolete_accessions: termCounts.obsoleteAccessions,
+        orphan_term_sources: termCounts.orphanTermSources,
+        ungrounded_userterm_units: counters.ungroundedUserTermUnits
       },
+      total_semantic_slots: counters.totalSemanticSlots,
+      grounded_semantic_slots: counters.groundedSemanticSlots,
+      characteristic_count: counters.characteristicCount,
+      factor_count: Math.max(counters.factorValueCount, studyFactors),
+      data_file_count: dataFileCount,
+      units_complete: unitsComplete,
+      has_populated_graph: hasPopulatedGraph,
       ontology_sources: ontoArr.length,
       ontology_source_names: ontologySourceNames,
       domain_ontology_sources: domainOntologySources,
+      real_ontology_sources: domainOntologySources,
       has_study_assay_links: hasStudyAssayLinks,
       has_executes_protocol: hasExecutesProtocol,
       has_process_chain: hasProcessChain,
+      investigation_identifier: String(data.identifier || '').trim(),
       investigation_title: String(data.title || '').trim(),
       investigation_description: String(data.description || '').trim(),
+      has_date: Boolean(data.submissionDate || data.publicReleaseDate),
+      has_assay_types: assays.some(a => Boolean(a && (a.measurementType || a.technologyType))),
       contacts
     };
   }
@@ -378,6 +679,7 @@
         hasInvestigation: false,
         hasLicenseFile: false,
         metadataLicense: '',
+        hasSourceUrl: false,
         investigationTitle: String(stats.investigation_title || '').trim(),
         investigationDescription: String(stats.investigation_description || '').trim(),
         contacts: Array.isArray(stats.contacts) ? stats.contacts : [],
@@ -385,6 +687,7 @@
         assayCount: statsAssayCount,
         assayXlsxCount: 0,
         protocolFileCount: 0,
+        datasetFileCount: 0,
         metadataRecordCount: 0,
         syncRecordCount: 0,
         detectedSource: '',
@@ -407,9 +710,11 @@
     let assayDirCount = 0;
     let assayXlsxCount = 0;
     let protocolFileCount = 0;
+    let datasetFileCount = 0;
     let metadataRecordCount = 0;
     let metadataLicense = '';
     let detectedSource = '';
+    let hasSourceUrl = false;
     let llmUsedAny = false;
 
     const assaysRoot = `${rootDir}/assays`;
@@ -428,6 +733,11 @@
           protocolFileCount++;
         }
       }
+      const datasetDir = `${assayDir}/dataset`;
+      for (const df of safeReaddir(fsImpl, datasetDir)) {
+        if (!df || df.startsWith('.') || df === '.gitkeep' || df === 'README.elab2arc.md') continue;
+        datasetFileCount++;
+      }
       // Check conversion provenance metadata file(s)
       const metaCandidates = [
         `${assayDir}/elab2arc-metadata/latest.json`,
@@ -442,11 +752,13 @@
           if (!parsed || typeof parsed !== 'object') continue;
           metadataRecordCount++;
           if (parsed.llm && parsed.llm.enabled) llmUsedAny = true;
-          const inst = String(
+          const instRaw = String(
             (parsed.elabftw && parsed.elabftw.instance) ||
             (parsed.source && parsed.source.system) ||
             ''
-          ).toLowerCase();
+          ).trim();
+          if (/^https?:\/\//i.test(instRaw)) hasSourceUrl = true;
+          const inst = instRaw.toLowerCase();
           if (inst && !detectedSource) detectedSource = inst;
           const lic = String(
             parsed.license ||
@@ -474,7 +786,9 @@
           if (!rec || typeof rec !== 'object') continue;
           syncRecordCount++;
           if (rec.llm) llmUsedAny = true;
-          const inst = String((rec.source && rec.source.instance) || '').toLowerCase();
+          const instRaw = String((rec.source && rec.source.instance) || '').trim();
+          if (/^https?:\/\//i.test(instRaw)) hasSourceUrl = true;
+          const inst = instRaw.toLowerCase();
           if (inst && !detectedSource) detectedSource = inst;
         } catch (_) {
           // ignore parse failure
@@ -493,6 +807,7 @@
       hasInvestigation,
       hasLicenseFile,
       metadataLicense,
+      hasSourceUrl,
       investigationTitle: String(stats.investigation_title || '').trim(),
       investigationDescription: String(stats.investigation_description || '').trim(),
       contacts: Array.isArray(stats.contacts) ? stats.contacts : [],
@@ -500,6 +815,7 @@
       assayCount: effectiveAssayCount,
       assayXlsxCount,
       protocolFileCount,
+      datasetFileCount,
       metadataRecordCount,
       syncRecordCount,
       detectedSource,
@@ -556,6 +872,7 @@
   function inferRawBaselineId(artifacts, explicitId) {
     if (explicitId && RAW_BASELINES[explicitId]) return explicitId;
     const src = String((artifacts && artifacts.detectedSource) || '').toLowerCase();
+    if (src.includes('protocols.io')) return 'protocols_io_public';
     if (src.includes('kadi')) return 'kadi4mat_api';
     if (src.includes('rspace') || src.includes('.eln') || src.includes('rocrate')) return 'eln_rocrate';
     if (src.includes('markdown') || src.includes('vault') || src.includes('plain')) return 'protocols_text';
@@ -563,91 +880,344 @@
   }
 
   /**
-   * Layer 3 (Before): Score raw ELN / protocol input baseline
-   * (exact mirror of evaluate_fair.py score_raw_baseline).
+   * Single symmetric 5-level (0.00/0.25/0.50/0.75/1.00) 15-indicator RDA FAIR scorer
+   * (exact mirror of evaluate_fair.py score_fair).
+   * @param {Record<string, any>} ev
+   * @returns {Record<string, number>}
    */
-  function scoreRawBaseline(rawBase, hasLicense) {
-    const rb = rawBase || RAW_BASELINES.elabftw_freetext;
-    const ids = Boolean(rb.hasStructuredIds);
-    const meta = Boolean(rb.hasStructuredMetadataFile);
-    const links = Boolean(rb.hasMachineReadableLinks);
-    const voc = Boolean(rb.hasStandardVocabularies);
-    const prov = Boolean(rb.hasProvenanceRecord);
-    const lic = Boolean(rb.hasLicense || hasLicense);
+  function scoreFair(ev) {
+    const e = ev || {};
+    const slots = Number(e.n_semantic_slots || 0);
+    const grounded = Number(e.n_grounded_slots || 0);
+    const g = slots > 0 ? (grounded / slots) : 0;
+    let i2 = 0;
+    if (slots === 0) {
+      i2 = e.has_documented_local_vocab ? 0.25 : 0;
+    } else {
+      i2 = ladder(
+        Boolean(e.has_documented_local_vocab) || g > 0,
+        g >= 0.25,
+        g >= 0.50 && Number(e.n_real_onto_sources || 0) >= 1,
+        g >= 0.80 &&
+          Number(e.n_ungrounded_userterm_units || 0) === 0 &&
+          Number(e.n_obsolete_accessions || 0) === 0 &&
+          Number(e.n_orphan_term_sources || 0) === 0 &&
+          Number(e.n_real_onto_sources || 0) >= 2 &&
+          grounded >= 4
+      );
+    }
+    const hasGraph = Boolean(e.has_populated_graph);
+    const nStruct = Number(e.n_attr_classes_structured || 0);
     return {
-      F1: ids ? 0.5 : 0.0,
-      F2: meta ? 0.5 : 0.0,
-      F3: links ? 0.5 : 0.0,
-      F4: 0.0,
-      A1: meta ? 0.5 : 0.0,
-      'A1.1': meta ? 1.0 : 0.5,
-      'A1.2': (ids && meta) ? 1.0 : 0.0,
-      A2: 0.0,
-      I1: (meta && links) ? 0.5 : 0.0,
-      I2: voc ? 0.5 : 0.0,
-      I3: links ? 0.5 : 0.0,
-      R1: meta ? 0.5 : 0.0,
-      'R1.1': lic ? 1.0 : 0.0,
-      'R1.2': (prov || meta) ? 0.5 : 0.0,
-      'R1.3': (meta && links) ? 0.5 : 0.0
+      F1: ladder(Boolean(e.id_local), Boolean(e.id_global_unique), Boolean(e.id_resolvable), Boolean(e.id_pid)),
+      F2: ladder(Boolean(e.meta_structured), Number(e.core_count || 0) >= 4, Number(e.core_count || 0) >= 7, hasGraph && Boolean(e.has_domain_descriptor)),
+      F3: ladder(Boolean(e.meta_embeds_id), Boolean(e.explicit_artifact_links), Number(e.n_linked_files || 0) > 0 && Boolean(e.has_checksums), Boolean(e.data_ids_resolvable_and_reciprocal)),
+      F4: ladder(Boolean(e.in_searchable_system), Boolean(e.publicly_searchable), Boolean(e.harvestable_metadata), Boolean(e.external_registry)),
+      A1: ladder(Boolean(e.transferable), Boolean(e.standard_protocol), Boolean(e.id_dereferences), Boolean(e.machine_readable_response)),
+      'A1.1': ladder(Boolean(e.network_access), Boolean(e.open_protocol_partial), Boolean(e.open_protocol_both), Boolean(e.documented_api)),
+      'A1.2': ordinal(String(e.auth || 'none'), AUTH_SCALE),
+      A2: ladder(Boolean(e.versioned_or_separable), Boolean(e.hosted_offdevice), Boolean(e.preservation_policy), Boolean(e.pid_metadata_deposited)),
+      I1: ordinal(String(e.format || 'unstructured'), FORMAT_SCALE),
+      I2: i2,
+      I3: ladder(Boolean(e.unqualified_refs), Boolean(e.internal_id_links), Boolean(e.typed_relation_graph), Boolean(e.typed_relation_graph) && Boolean(e.external_pid_refs)),
+      R1: ladder(Boolean(e.has_any_experimental_content), nStruct >= 2, hasGraph && nStruct >= 5, hasGraph && nStruct >= 7 && Boolean(e.units_complete)),
+      'R1.1': ordinal(String(e.license || 'none'), LICENSE_SCALE),
+      'R1.2': ladder(Boolean(e.who_when), Boolean(e.history_or_conversion_meta), Boolean(e.process_provenance), Boolean(e.full_chain_and_conversion_prov)),
+      'R1.3': ladder(
+        Boolean(e.platform_native_documented),
+        Boolean(e.package_standard_valid),
+        Boolean(e.package_standard_valid) && hasGraph && Boolean(e.has_domain_descriptor),
+        Boolean(e.package_standard_valid) && hasGraph && Boolean(e.domain_checklist_satisfied)
+      )
+    };
+  }
+
+  const SHARED_RAW_FIELDS = {
+    has_populated_graph: false,
+    external_registry: false,
+    pid_metadata_deposited: false,
+    n_semantic_slots: 0,
+    n_grounded_slots: 0,
+    n_real_onto_sources: 0,
+    n_ungrounded_userterm_units: 0,
+    n_obsolete_accessions: 0,
+    n_orphan_term_sources: 0,
+    unqualified_refs: true,
+    typed_relation_graph: false,
+    has_any_experimental_content: true,
+    units_complete: false,
+    process_provenance: false,
+    full_chain_and_conversion_prov: false,
+    domain_checklist_satisfied: false
+  };
+
+  const RAW_EVIDENCE_PRESETS = {
+    protocols_text: {
+      id_local: true, id_global_unique: false, id_resolvable: false, id_pid: false,
+      meta_structured: false, core_count: 1, has_domain_descriptor: false,
+      meta_embeds_id: true, explicit_artifact_links: false, n_linked_files: 0, has_checksums: false, data_ids_resolvable_and_reciprocal: false,
+      in_searchable_system: false, publicly_searchable: false, harvestable_metadata: false,
+      transferable: true, standard_protocol: false, id_dereferences: false, machine_readable_response: false,
+      network_access: false, open_protocol_partial: false, open_protocol_both: false, documented_api: false,
+      auth: 'none', versioned_or_separable: false, hosted_offdevice: false, preservation_policy: false,
+      format: 'semi', has_documented_local_vocab: false,
+      internal_id_links: false, external_pid_refs: false, n_attr_classes_structured: 0,
+      who_when: false, history_or_conversion_meta: false,
+      platform_native_documented: false, package_standard_valid: false
+    },
+    protocols_io_public: {
+      id_local: true, id_global_unique: true, id_resolvable: true, id_pid: true,
+      meta_structured: true, core_count: 7, has_domain_descriptor: true,
+      meta_embeds_id: true, explicit_artifact_links: true, n_linked_files: 0, has_checksums: false, data_ids_resolvable_and_reciprocal: false,
+      in_searchable_system: true, publicly_searchable: true, harvestable_metadata: true,
+      transferable: true, standard_protocol: true, id_dereferences: true, machine_readable_response: true,
+      network_access: true, open_protocol_partial: true, open_protocol_both: true, documented_api: true,
+      auth: 'open_or_federated', versioned_or_separable: true, hosted_offdevice: true, preservation_policy: true,
+      format: 'structured', has_documented_local_vocab: false,
+      internal_id_links: true, external_pid_refs: true, n_attr_classes_structured: 3,
+      who_when: true, history_or_conversion_meta: true,
+      platform_native_documented: true, package_standard_valid: false
+    },
+    eln_rocrate: {
+      id_local: true, id_global_unique: true, id_resolvable: false, id_pid: false,
+      meta_structured: true, core_count: 5, has_domain_descriptor: true,
+      meta_embeds_id: true, explicit_artifact_links: true, n_linked_files: 1, has_checksums: true, data_ids_resolvable_and_reciprocal: false,
+      in_searchable_system: false, publicly_searchable: false, harvestable_metadata: false,
+      transferable: true, standard_protocol: false, id_dereferences: false, machine_readable_response: false,
+      network_access: false, open_protocol_partial: false, open_protocol_both: false, documented_api: false,
+      auth: 'none', versioned_or_separable: true, hosted_offdevice: false, preservation_policy: false,
+      format: 'community_valid', has_documented_local_vocab: true,
+      internal_id_links: true, external_pid_refs: false, n_attr_classes_structured: 2,
+      who_when: true, history_or_conversion_meta: true,
+      platform_native_documented: true, package_standard_valid: true
+    },
+    kadi4mat_api: {
+      id_local: true, id_global_unique: true, id_resolvable: true, id_pid: false,
+      meta_structured: true, core_count: 7, has_domain_descriptor: true,
+      meta_embeds_id: true, explicit_artifact_links: true, n_linked_files: 3, has_checksums: true, data_ids_resolvable_and_reciprocal: false,
+      in_searchable_system: true, publicly_searchable: false, harvestable_metadata: false,
+      transferable: true, standard_protocol: true, id_dereferences: true, machine_readable_response: true,
+      network_access: true, open_protocol_partial: true, open_protocol_both: true, documented_api: true,
+      auth: 'token_rbac', versioned_or_separable: true, hosted_offdevice: true, preservation_policy: false,
+      format: 'structured', has_documented_local_vocab: false,
+      internal_id_links: true, external_pid_refs: true, n_attr_classes_structured: 3,
+      who_when: true, history_or_conversion_meta: true,
+      platform_native_documented: true, package_standard_valid: false
+    },
+    elabftw_freetext: {
+      id_local: true, id_global_unique: true, id_resolvable: true, id_pid: false,
+      meta_structured: true, core_count: 6, has_domain_descriptor: false,
+      meta_embeds_id: true, explicit_artifact_links: true, n_linked_files: 0, has_checksums: false, data_ids_resolvable_and_reciprocal: false,
+      in_searchable_system: true, publicly_searchable: false, harvestable_metadata: false,
+      transferable: true, standard_protocol: true, id_dereferences: true, machine_readable_response: true,
+      network_access: true, open_protocol_partial: true, open_protocol_both: true, documented_api: true,
+      auth: 'token_rbac', versioned_or_separable: true, hosted_offdevice: true, preservation_policy: false,
+      format: 'structured', has_documented_local_vocab: false,
+      internal_id_links: true, external_pid_refs: false, n_attr_classes_structured: 2,
+      who_when: true, history_or_conversion_meta: true,
+      platform_native_documented: true, package_standard_valid: false
+    }
+  };
+
+  /**
+   * Build observable evidence dictionary for a raw ELN / protocol input baseline.
+   * @param {string} baselineId
+   * @param {any} rawBase
+   * @param {boolean} [hasLicense]
+   * @param {string} [metadataLicense]
+   */
+  function buildRawEvidence(baselineId, rawBase, hasLicense, metadataLicense) {
+    const rb = (rawBase && typeof rawBase === 'object') ? rawBase : {};
+    const bid = String(rb.baselineId || rb.id || baselineId || 'elabftw_freetext');
+    const licPresent = Boolean(rb.hasLicense || hasLicense || metadataLicense);
+    const licLevel = (licPresent && SPDX_LIKE_RE.test(String(metadataLicense || 'CC-BY-4.0')))
+      ? 'spdx'
+      : (licPresent ? 'field' : 'none');
+
+    let license = licLevel;
+    if (bid === 'protocols_io_public' && !licPresent) license = 'spdx';
+    else if (bid === 'eln_rocrate') license = licPresent ? 'field' : 'none';
+    else if (bid === 'kadi4mat_api') license = licPresent ? 'spdx' : 'none';
+
+    const preset = RAW_EVIDENCE_PRESETS[bid] || RAW_EVIDENCE_PRESETS.elabftw_freetext;
+    return Object.assign({}, SHARED_RAW_FIELDS, preset, { license });
+  }
+
+  /**
+   * Build observable evidence dictionary for a converted ARC (local vs live DataHUB deployment).
+   * @param {any} isaStats
+   * @param {any} artifacts
+   * @param {'local'|'live'|string} [deployment='local']
+   * @param {any} [invenio=null]
+   */
+  function buildArcEvidence(isaStats, artifacts, deployment, invenio) {
+    const isa = isaStats || {};
+    const art = (artifacts && typeof artifacts === 'object') ? artifacts : {};
+    const isLive = deployment === 'live';
+    const invAuto = Number((invenio && invenio.automated_passed) || (isLive ? 7 : 0));
+
+    const title = String(art.investigationTitle || isa.investigation_title || '').trim();
+    const desc = String(art.investigationDescription || isa.investigation_description || '').trim();
+    const contacts = (Array.isArray(art.contacts) && art.contacts.length > 0)
+      ? art.contacts
+      : (Array.isArray(isa.contacts) ? isa.contacts : []);
+
+    const hasContactName = contacts.some(c => Boolean(c && c.firstName && c.lastName));
+    const validOrcid = contacts.some(c => ORCID_RE.test(String((c && c.orcid) || '')));
+    const validEmail = contacts.some(c => EMAIL_RE.test(String((c && c.email) || '')));
+    const hasAffil = contacts.some(c => Boolean(String((c && c.affiliation) || '').trim()));
+    const metaCount = Number(art.metadataRecordCount || 0);
+    const syncCount = Number(art.syncRecordCount || 0);
+    const protoCount = Number(isa.protocols || 0);
+    const protoFiles = Number(art.protocolFileCount || 0);
+    const datasetFiles = Number(art.datasetFileCount || 0);
+    const dataFiles = Number(isa.data_file_count || 0);
+
+    const hasDateOrMeta = Boolean(isa.has_date || metaCount > 0 || syncCount > 0);
+    const hasKeywords = Boolean(isa.has_assay_types || Number(art.assayCount || 0) > 0);
+    const hasIdent = Boolean(isa.investigation_identifier || title);
+    const hasRel = Boolean(protoCount > 0 || protoFiles > 0 || isa.has_study_assay_links);
+
+    const coreFlags = [
+      Boolean(title), Boolean(desc), hasContactName, validOrcid, validEmail,
+      hasAffil, hasDateOrMeta, hasKeywords, hasIdent, hasRel
+    ];
+    const coreCount = coreFlags.filter(Boolean).length;
+
+    const realSources = Array.isArray(isa.real_ontology_sources)
+      ? isa.real_ontology_sources
+      : (Array.isArray(isa.domain_ontology_sources) ? isa.domain_ontology_sources : []);
+    const hasGraph = Boolean(isa.has_populated_graph);
+    const errs = Number(isa.errors || 0);
+    const hasFiles = Boolean(dataFiles > 0 || protoCount > 0 || protoFiles > 0 || datasetFiles > 0);
+
+    const attrFlags = [
+      Boolean(title && desc),
+      Number(isa.samples || 0) > 0,
+      Number(isa.characteristic_count || 0) > 0,
+      Number(isa.processes || 0) > 0,
+      Number(isa.parameter_values || 0) > 0,
+      Number(isa.unit_annotations || 0) > 0,
+      Number(isa.factor_count || 0) > 0,
+      hasFiles
+    ];
+    const nAttrClasses = attrFlags.filter(Boolean).length;
+
+    const hasDomainDesc = Boolean(
+      Number(isa.characteristic_count || 0) > 0 ||
+      Number(isa.factor_count || 0) > 0 ||
+      realSources.length > 0 ||
+      Number(isa.parameter_values || 0) > 0
+    );
+
+    const nLinked = Math.max(protoCount, protoFiles) + datasetFiles + dataFiles;
+    const hasChecksums = Boolean(syncCount > 0 || metaCount > 0 || isLive);
+    const hasSkel = Boolean(art.skeletonPresent || isLive);
+    const hasPkg = Boolean(art.hasValidationPkg || isLive);
+    const pkgValid = Boolean(errs === 0 && hasSkel && hasPkg);
+
+    const hasLicFile = Boolean(art.hasLicenseFile);
+    const metaLic = String(art.metadataLicense || '').trim();
+    let licLevel = 'none';
+    if (hasLicFile) licLevel = 'open_spdx_consistent';
+    else if (metaLic && SPDX_LIKE_RE.test(metaLic)) licLevel = 'spdx';
+    else if (metaLic) licLevel = 'field';
+
+    let formatStage = 'structured';
+    if (errs === 0 && hasGraph) formatStage = 'populated_semantic_graph';
+    else if (errs === 0) formatStage = 'community_valid';
+
+    return {
+      id_local: true,
+      id_global_unique: true,
+      id_resolvable: isLive,
+      id_pid: false,
+      meta_structured: Boolean(art.hasInvestigation || isLive || (errs === 0 && hasIdent)),
+      core_count: coreCount,
+      has_populated_graph: hasGraph,
+      has_domain_descriptor: hasDomainDesc,
+      meta_embeds_id: Boolean(errs === 0 && (art.hasInvestigation || isLive || hasIdent)),
+      explicit_artifact_links: Boolean(errs === 0 && (protoCount > 0 || protoFiles > 0)),
+      n_linked_files: nLinked,
+      has_checksums: hasChecksums,
+      data_ids_resolvable_and_reciprocal: Boolean(isLive && hasGraph && isa.has_executes_protocol),
+      in_searchable_system: isLive,
+      publicly_searchable: isLive,
+      harvestable_metadata: isLive,
+      external_registry: false,
+      transferable: true,
+      standard_protocol: isLive,
+      id_dereferences: isLive,
+      machine_readable_response: isLive,
+      network_access: isLive,
+      open_protocol_partial: isLive,
+      open_protocol_both: isLive,
+      documented_api: isLive,
+      auth: isLive ? 'open_or_federated' : 'none',
+      versioned_or_separable: true,
+      hosted_offdevice: isLive,
+      preservation_policy: false,
+      pid_metadata_deposited: false,
+      format: formatStage,
+      has_documented_local_vocab: false,
+      n_semantic_slots: Number(isa.total_semantic_slots || 0),
+      n_grounded_slots: Number(isa.grounded_semantic_slots || 0),
+      n_real_onto_sources: realSources.length,
+      n_ungrounded_userterm_units: Number(isa.ungrounded_userterm_units || 0),
+      n_obsolete_accessions: Number(isa.obsolete_accessions || 0),
+      n_orphan_term_sources: Number(isa.orphan_term_sources || 0),
+      unqualified_refs: Boolean(protoCount > 0 || protoFiles > 0),
+      internal_id_links: Boolean(isa.has_study_assay_links),
+      typed_relation_graph: Boolean(isa.has_study_assay_links && hasGraph && isa.has_executes_protocol),
+      external_pid_refs: Boolean(validOrcid || realSources.length > 0 || art.hasSourceUrl),
+      has_any_experimental_content: Boolean(protoCount > 0 || protoFiles > 0 || hasGraph),
+      n_attr_classes_structured: nAttrClasses,
+      units_complete: Boolean(isa.units_complete),
+      license: licLevel,
+      who_when: Boolean(hasContactName || isLive),
+      history_or_conversion_meta: Boolean(metaCount > 0 || syncCount > 0 || isLive),
+      process_provenance: Boolean(hasGraph && isa.has_executes_protocol),
+      full_chain_and_conversion_prov: Boolean(hasGraph && isa.has_process_chain && (metaCount > 0 || syncCount > 0)),
+      platform_native_documented: true,
+      package_standard_valid: pkgValid,
+      domain_checklist_satisfied: Boolean(
+        invAuto >= 7 &&
+        hasGraph &&
+        realSources.length >= 2 &&
+        (Number(isa.factor_count || 0) > 0 || Number(isa.characteristic_count || 0) > 0) &&
+        Number(isa.ungrounded_userterm_units || 0) === 0
+      )
     };
   }
 
   /**
-   * Layer 3 (After): Score converted ARC across all 15 RDA FAIR indicators
-   * (exact mirror of evaluate_fair.py score_converted_arc).
+   * Layer 3 (Before): Score raw ELN / protocol input baseline.
+   * @param {any} rawBase
+   * @param {boolean} [hasLicense]
+   * @param {string} [metadataLicense]
    */
-  function scoreConvertedArc(isaStats, artifacts, isLive) {
-    const isa = isaStats || {};
-    const art = artifacts || {};
-    const live = Boolean(isLive);
+  function scoreRawBaseline(rawBase, hasLicense, metadataLicense) {
+    const rb = (rawBase && typeof rawBase === 'object') ? rawBase : RAW_BASELINES.elabftw_freetext;
+    const bid = String(rb.baselineId || rb.id || (rb.hasLicense ? 'kadi4mat_api' : 'elabftw_freetext'));
+    return scoreFair(buildRawEvidence(bid, rb, hasLicense, metadataLicense));
+  }
 
-    const hasMeta = live
-      ? true
-      : (Boolean(art.hasInvestigation) && (Number(art.metadataRecordCount || 0) > 0 || Boolean(art.investigationTitle)));
-    const contacts = live ? (isa.contacts || []) : (art.contacts || isa.contacts || []);
-    const hasRichContact = contacts.some(c =>
-      Boolean(c && c.firstName && c.lastName && (c.email || c.affiliation))
-    );
-    const hasSkeleton = live ? true : Boolean(art.skeletonPresent);
-    const hasPkg = live ? true : Boolean(art.hasValidationPkg);
-    const hasLicenseFile = Boolean(art.hasLicenseFile);
-    const hasMetaLicense = Boolean(art.metadataLicense);
-
-    const hasOntoRefs = Number(isa.ontology_sources || 0) > 0;
-    const hasDomainOrUnitVocab =
-      Number(isa.unit_annotations || 0) > 0 ||
-      (Array.isArray(isa.domain_ontology_sources) && isa.domain_ontology_sources.length > 0);
-    const hasProcesses = Number(isa.processes || 0) > 0;
-    const hasSamplesAndParams =
-      Number(isa.samples || 0) > 0 && Number(isa.parameter_values || 0) > 0;
-
-    return {
-      // Full F1=1.0 requires repository-minted DOI upon PLANTdataHUB/Invenio release
-      F1: 0.5,
-      F2: (hasMeta && hasRichContact) ? 1.0 : 0.5,
-      F3: (Number(isa.errors || 0) === 0 && Number(isa.protocols || 0) > 0) ? 1.0 : 0.5,
-      F4: (hasSkeleton && hasPkg) ? 1.0 : 0.5,
-      A1: 1.0,
-      'A1.1': 1.0,
-      'A1.2': 1.0,
-      A2: 1.0,
-      I1: Number(isa.errors || 0) === 0 ? 1.0 : 0.0,
-      I2: (hasOntoRefs && hasDomainOrUnitVocab) ? 1.0 : (hasOntoRefs ? 0.5 : 0.0),
-      I3: (isa.has_study_assay_links && hasProcesses && isa.has_executes_protocol)
-        ? 1.0
-        : (isa.has_study_assay_links ? 0.5 : 0.0),
-      R1: hasSamplesAndParams ? 1.0 : 0.5,
-      // R1.1 requires explicit researcher-chosen LICENSE file in ARC (or source metadata license -> 0.5)
-      'R1.1': hasLicenseFile ? 1.0 : (hasMetaLicense ? 0.5 : 0.0),
-      'R1.2': hasMeta ? 1.0 : 0.5,
-      'R1.3': (Number(isa.errors || 0) === 0 && hasSkeleton && hasPkg) ? 1.0 : 0.5
-    };
+  /**
+   * Layer 3 (After): Score converted ARC across all 15 RDA FAIR indicators.
+   * @param {any} isaStats
+   * @param {any} [artifacts]
+   * @param {boolean} [isLive]
+   * @param {any} [invenio]
+   */
+  function scoreConvertedArc(isaStats, artifacts, isLive, invenio) {
+    return scoreFair(buildArcEvidence(isaStats, artifacts, isLive ? 'live' : 'local', invenio));
   }
 
   function summarizeScores(scoreMap) {
     const total = INDICATORS.reduce((acc, ind) => acc + Number(scoreMap[ind.code] || 0), 0);
     const overallPct = round1((total / INDICATORS.length) * 100);
+    const intrinsicTotal = INTRINSIC_INDICATORS.reduce((acc, code) => acc + Number(scoreMap[code] || 0), 0);
+    const intrinsicPct = round1((intrinsicTotal / INTRINSIC_INDICATORS.length) * 100);
     const pillars = {};
     for (const p of PILLARS) {
       const inds = INDICATORS.filter(ind => ind.pillar === p.key);
@@ -658,73 +1228,87 @@
         pct: round1((sum / inds.length) * 100)
       };
     }
-    return { overallPct, pillars };
+    return { overallPct, intrinsicPct, pillars };
   }
 
-  function buildIndicatorNote(code, afterScore, isa, art) {
+  function buildIndicatorNote(code, afterScore, isa, art, isLive) {
+    const live = Boolean(isLive);
     switch (code) {
       case 'F1':
-        return 'Unique ELN/ARC IDs & Git SHAs generated; full 1.0 requires minting a DOI on PLANTdataHUB/Invenio release.';
+        if (afterScore >= 1.0) return 'Repository-minted persistent identifier (DOI) resolves externally.';
+        return live
+          ? 'Live DataHUB HTTPS URL + ARC identifiers active (0.75); mint a DOI on Invenio release for 1.00.'
+          : 'Deterministic local ARC/assay IDs (0.50); push to DataHUB (0.75) & mint a DOI (1.00) for full persistence.';
       case 'F2':
         return afterScore >= 1.0
-          ? 'Investigation metadata and contact details (name + email/affiliation) are populated.'
-          : 'Populate Investigation title/description and at least one contact with email or affiliation.';
+          ? 'Investigation metadata, contact ORCID/affiliation, and domain descriptors in populated ISA graph.'
+          : `Populate Investigation core fields, contact ORCID/affiliation, and domain descriptors (score ${afterScore.toFixed(2)}).`;
       case 'F3':
         return afterScore >= 1.0
-          ? `${isa.protocols || 0} protocol reference(s) linked inside valid ISA-JSON.`
-          : 'Add or link assay protocol files so metadata explicitly references protocols.';
+          ? `${isa.protocols || 0} protocol reference(s) and checksums with resolvable live DataHUB links.`
+          : `${isa.protocols || 0} protocol reference(s) & ${art.datasetFileCount || 0} dataset file(s) linked locally; push to DataHUB for 1.00.`;
       case 'F4':
-        return afterScore >= 1.0
-          ? 'Canonical ARC skeleton + .arc/validation_packages.yml ready for PLANTdataHUB indexing.'
-          : 'Add canonical ARC folders (assays/studies/workflows/runs) and .arc/validation_packages.yml.';
+        return live
+          ? 'Hosted on DataHUB GitLab & indexed for ARC search (0.75); harvest via DataCite/Invenio for 1.00.'
+          : 'Local workspace only (0.00): push to DataHUB/PLANTdataHUB to become searchable & indexable.';
       case 'A1':
-        return 'ARC files & ISA metadata are retrievable via standard Git / HTTPS protocols.';
+        return live
+          ? 'ARC files & ISA metadata are dereferenceable over standard HTTPS / GitLab API.'
+          : 'Local Git filesystem only (0.25): push to DataHUB/GitLab for network-resolvable HTTPS access (1.00).';
       case 'A1.1':
-        return 'Open, free Git + XLSX/ISA-JSON formats require no proprietary software.';
+        return live
+          ? 'Open, free Git + HTTPS + XLSX/ISA-JSON protocols with documented DataHUB API.'
+          : 'Local repo only (0.00 network access): push to DataHUB over open HTTPS/Git to reach 1.00.';
       case 'A1.2':
-        return 'DataHUB/GitLab supports token-based authentication & project access controls.';
+        return live
+          ? 'DataHUB/GitLab provides federated OAuth/token RBAC authentication.'
+          : 'Local filesystem carries no network authentication (0.00); push to DataHUB for token/OAuth RBAC (1.00).';
       case 'A2':
-        return 'ISA metadata and provenance remain self-contained in Git even if source ELN changes.';
+        return live
+          ? 'Metadata stays self-contained off-device on DataHUB (0.50); deposit PID metadata for preservation policy (0.75–1.00).'
+          : 'Self-contained locally (0.25); push off-device to DataHUB (0.50) and mint PID for long-term preservation.';
       case 'I1':
         return afterScore >= 1.0
-          ? 'Valid ISA-Tab / ISA-JSON knowledge representation (0 structural errors).'
-          : 'Resolve ISA-JSON structural issues to reach valid ISA representation.';
+          ? 'Valid ISA-JSON with populated sample/process knowledge graph (1.00).'
+          : (afterScore >= 0.75
+            ? 'Valid ISA-Tab/ISA-JSON schema (0.75); run LLM structuring to populate sample/process graph (1.00).'
+            : 'Resolve ISA-JSON structural issues to reach valid community representation.');
       case 'I2': {
-        const hygieneIssues = [];
-        if (isa.obsolete_accessions > 0) hygieneIssues.push(`${isa.obsolete_accessions} obsolete accession(s)`);
-        if (isa.orphan_term_sources > 0) hygieneIssues.push(`${isa.orphan_term_sources} orphan termSource(s)`);
-        if (isa.ungrounded_userterm_units > 0) hygieneIssues.push(`${isa.ungrounded_userterm_units} ungrounded #UserTerm unit(s)`);
-        const hygieneSuffix = hygieneIssues.length ? ` (Ontology hygiene: ${hygieneIssues.join(', ')})` : '';
-        if (afterScore >= 1.0) {
-          return `${isa.ontology_sources || 0} ontology source(s), ${isa.unit_annotations || 0} unit annotation(s), ${isa.term_annotations || 0} term annotation(s).${hygieneSuffix}`;
-        }
-        return afterScore >= 0.5
-          ? `Base structural vocabularies (SCORO/OBI) declared; enable LLM structuring to add parameter units & domain ontologies.${hygieneSuffix}`
-          : 'Declare FAIR ontologies (SCORO, OBI, NCBITaxon, CHEBI, UO) in ISA sheets.';
+        const slots = Number(isa.total_semantic_slots || 0);
+        const grounded = Number(isa.grounded_semantic_slots || 0);
+        const pct = slots > 0 ? Math.round((grounded / slots) * 100) : 0;
+        const hygiene = [];
+        if (isa.obsolete_accessions > 0) hygiene.push(`${isa.obsolete_accessions} obsolete`);
+        if (isa.orphan_term_sources > 0) hygiene.push(`${isa.orphan_term_sources} orphan source`);
+        if (isa.ungrounded_userterm_units > 0) hygiene.push(`${isa.ungrounded_userterm_units} #UserTerm unit(s)`);
+        const suffix = hygiene.length ? ` (Hygiene: ${hygiene.join(', ')})` : '';
+        if (slots === 0) return '0 semantic slots extracted (0.00); run LLM structuring to ground parameters & units.';
+        return `${grounded}/${slots} semantic slots (${pct}%) grounded across ${(isa.real_ontology_sources || []).length} domain ontology(ies)${suffix}.`;
       }
       case 'I3':
         if (afterScore >= 1.0) {
-          return `${isa.processes || 0} process(es) linked to protocols across ${isa.assays || 0} assay(s).`;
+          return `${isa.processes || 0} process(es) linked via typed executesProtocol relations + external PID/ontology refs.`;
         }
         return afterScore >= 0.5
-          ? 'Study-to-assay links present; enable LLM structuring to populate process chains executing protocols.'
+          ? 'Study-to-assay links present (0.50); enable LLM structuring for typed protocol process chains.'
           : 'Link assays to studies and protocol executions in ISA tables.';
       case 'R1':
         return afterScore >= 1.0
-          ? `${isa.samples || 0} sample(s) and ${isa.parameter_values || 0} structured parameter value(s) extracted.`
-          : 'Enable LLM structuring to extract structured samples & protocol parameter values.';
+          ? `${isa.samples || 0} sample(s), ${isa.parameter_values || 0} param(s), ${isa.grounded_unit_annotations || 0} grounded unit(s) (units complete).`
+          : `Attribute coverage score ${afterScore.toFixed(2)}: ${isa.samples || 0} sample(s), ${isa.parameter_values || 0} param(s), units_complete=${Boolean(isa.units_complete)}.`;
       case 'R1.1':
-        if (afterScore >= 1.0) return 'Root LICENSE file detected in ARC repository.';
-        if (afterScore >= 0.5) return `Source license metadata (${art.metadataLicense}) preserved; add a root LICENSE file before publication.`;
-        return 'Honest boundary: add a root LICENSE file (e.g. CC-BY-4.0) before PLANTdataHUB/Invenio publication.';
+        if (afterScore >= 1.0) return 'Root LICENSE file detected in ARC repository (1.00).';
+        if (afterScore >= 0.75) return `SPDX license metadata (${art.metadataLicense}) preserved (0.75); add a root LICENSE file for 1.00.`;
+        if (afterScore >= 0.5) return `Source license metadata (${art.metadataLicense}) recorded (0.50); use SPDX & add root LICENSE file.`;
+        return 'No license found (0.00): add a root LICENSE file (e.g. CC-BY-4.0) before PLANTdataHUB/Invenio release.';
       case 'R1.2':
         return afterScore >= 1.0
-          ? 'Conversion provenance, sync records, and Git history preserved in ARC.'
-          : 'Include conversion_metadata.json or sync-state records for full provenance.';
+          ? 'Full process chain (previousProcess/nextProcess) + conversion/sync provenance preserved (1.00).'
+          : `Provenance score ${afterScore.toFixed(2)}: include conversion/sync records and process chains for 1.00.`;
       case 'R1.3':
         return afterScore >= 1.0
-          ? 'Conforms to DataPLANT ARC 2.0 & ISA community standards.'
-          : 'Complete ARC 2.0 skeleton and validation package metadata.';
+          ? 'Valid DataPLANT ARC 2.0 package satisfying full invenio + ontology domain checklist (1.00).'
+          : `Community standards score ${afterScore.toFixed(2)}: pass 7/7 Invenio checks, >=2 domain ontologies & 0 #UserTerm units for 1.00.`;
       default:
         return '';
     }
@@ -732,12 +1316,15 @@
 
   /**
    * Run full 3-layer FAIR evaluation and compute Before (Raw) -> After (Converted ARC) improvement.
+   * @param {any} [opts]
    */
   function evaluateArcFair(opts) {
     const o = (opts && typeof opts === 'object') ? opts : {};
     const arcName = String(o.arcName || 'ARC').trim() || 'ARC';
+    const isLive = Boolean(o.isLive);
     const parsedIsa = parseIsaJsonInput(o.isaJson);
     const isaStats = inspectIsaJson(parsedIsa);
+    const hasExplicitArtifactsOrFs = Boolean((o.artifacts && typeof o.artifacts === 'object') || (o.fsImpl && o.repoRoot));
     const artifacts = (o.artifacts && typeof o.artifacts === 'object')
       ? o.artifacts
       : (o.fsImpl && o.repoRoot ? inspectArcArtifacts(o.fsImpl, o.repoRoot, isaStats) : {});
@@ -757,11 +1344,15 @@
       )
     );
 
-    const rawScores = scoreRawBaseline(baselineSpec, Boolean(artifacts.metadataLicense));
+    const rawScores = scoreRawBaseline(
+      baselineSpec,
+      Boolean(artifacts.metadataLicense),
+      String(artifacts.metadataLicense || '')
+    );
     const beforeSummary = summarizeScores(rawScores);
 
-    // Pre-clone / empty-workspace guard: never fabricate a 50% score when no ARC exists yet.
-    if (!o.isLive && !parsedIsa && !hasArcArtifacts) {
+    // Pre-clone / empty-workspace guard: never fabricate an ARC score when no ARC exists yet.
+    if (!isLive && !parsedIsa && !hasArcArtifacts) {
       const zeroScores = {};
       for (const ind of INDICATORS) zeroScores[ind.code] = 0;
       const guidance = 'Select a target ARC in the ARC tab (or convert an eLabFTW entry first) so isa.investigation.xlsx and assays/ are present, then run FAIR Evaluation again.';
@@ -788,6 +1379,7 @@
         guidance,
         evaluatedAt: new Date().toISOString(),
         arcName,
+        deployment: 'local',
         conversionMode: 'none',
         baseline: {
           id: baselineId,
@@ -795,14 +1387,22 @@
         },
         before: {
           overallPct: beforeSummary.overallPct,
+          intrinsicPct: beforeSummary.intrinsicPct,
           scores: rawScores
         },
         after: {
           overallPct: 0,
+          intrinsicPct: 0,
+          scores: zeroScores
+        },
+        afterLive: {
+          overallPct: 0,
+          intrinsicPct: 0,
           scores: zeroScores
         },
         improvement: {
           overallDeltaPct: 0,
+          intrinsicDeltaPct: 0,
           improvedIndicators: 0,
           passingIndicators: 0,
           partialIndicators: 0,
@@ -816,9 +1416,15 @@
       };
     }
 
-    const arcScores = scoreConvertedArc(isaStats, artifacts, Boolean(o.isLive));
+    const invenioForScoring = hasExplicitArtifactsOrFs ? invenio : null;
+    const arcScores = scoreConvertedArc(isaStats, artifacts, isLive, invenioForScoring);
+    const arcLiveScores = isLive
+      ? arcScores
+      : scoreConvertedArc(isaStats, artifacts, true, invenioForScoring);
     const afterSummary = summarizeScores(arcScores);
+    const afterLiveSummary = summarizeScores(arcLiveScores);
     const overallDeltaPct = round1(afterSummary.overallPct - beforeSummary.overallPct);
+    const intrinsicDeltaPct = round1(afterSummary.intrinsicPct - beforeSummary.intrinsicPct);
 
     const pillars = PILLARS.map(p => {
       const beforePct = beforeSummary.pillars[p.key].pct;
@@ -841,8 +1447,8 @@
         label: ind.label,
         before,
         after,
-        delta: round1(after - before),
-        note: buildIndicatorNote(ind.code, after, isaStats, artifacts)
+        delta: round2(after - before),
+        note: buildIndicatorNote(ind.code, after, isaStats, artifacts, isLive)
       };
     });
 
@@ -854,6 +1460,7 @@
       ok: true,
       evaluatedAt: new Date().toISOString(),
       arcName,
+      deployment: isLive ? 'live' : 'local',
       conversionMode,
       baseline: {
         id: baselineId,
@@ -861,14 +1468,22 @@
       },
       before: {
         overallPct: beforeSummary.overallPct,
+        intrinsicPct: beforeSummary.intrinsicPct,
         scores: rawScores
       },
       after: {
         overallPct: afterSummary.overallPct,
+        intrinsicPct: afterSummary.intrinsicPct,
         scores: arcScores
+      },
+      afterLive: {
+        overallPct: afterLiveSummary.overallPct,
+        intrinsicPct: afterLiveSummary.intrinsicPct,
+        scores: arcLiveScores
       },
       improvement: {
         overallDeltaPct,
+        intrinsicDeltaPct,
         improvedIndicators: indicators.filter(i => i.delta > 0).length,
         passingIndicators: indicators.filter(i => i.after >= 1.0).length,
         partialIndicators: indicators.filter(i => i.after > 0 && i.after < 1.0).length,
@@ -884,6 +1499,8 @@
 
   const api = {
     INDICATORS,
+    INTRINSIC_INDICATORS,
+    DEPLOYMENT_INDICATORS,
     PILLARS,
     RAW_BASELINES,
     BENCHMARK_20_ARC,
@@ -891,8 +1508,12 @@
     inspectArcArtifacts,
     checkInvenioReadiness,
     inferRawBaselineId,
+    scoreFair,
+    buildRawEvidence,
+    buildArcEvidence,
     scoreRawBaseline,
     scoreConvertedArc,
+    summarizeScores,
     evaluateArcFair
   };
 

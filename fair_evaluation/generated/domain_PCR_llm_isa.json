@@ -4,7 +4,7 @@
   "identifier": "Domain_PCR",
   "title": "PCR Protocol Benchmark ARC",
   "description": "Ten microbiology protocols in category PCR converted by elab2ARC.",
-  "submissionDate": "2026-12-01",
+  "submissionDate": "2026-12-15",
   "people": [
     {
       "@id": "0000-0002-1825-0097",
@@ -115,7 +115,43 @@
             "otherMaterials": []
           },
           "characteristicCategories": [],
-          "unitCategories": [],
+          "unitCategories": [
+            {
+              "@id": "https://bioregistry.io/UO:0000064",
+              "annotationValue": "uM",
+              "termSource": "UO",
+              "termAccession": "http://purl.obolibrary.org/obo/UO_0000064"
+            },
+            {
+              "@id": "#UserTerm_\u00baC",
+              "annotationValue": "\u00baC"
+            },
+            {
+              "@id": "#UserTerm_minutes",
+              "annotationValue": "minute",
+              "termSource": "UO",
+              "termAccession": "http://purl.obolibrary.org/obo/UO_0000031"
+            },
+            {
+              "@id": "#UserTerm_\u03bcL_ligation_reactions",
+              "annotationValue": "\u03bcL ligation reactions"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000101",
+              "annotationValue": "\u03bcL",
+              "termSource": "UO",
+              "termAccession": "http://purl.obolibrary.org/obo/UO_0000101"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000031",
+              "annotationValue": "minute",
+              "termSource": "UO",
+              "termAccession": "http://purl.obolibrary.org/obo/UO_0000031"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000101"
+            }
+          ],
           "processSequence": [
             {
               "@id": "#Process_samples",
@@ -128,7 +164,7 @@
                     {
                       "@id": "#MaterialAttributeValue/Organism=Synthetic DNA",
                       "category": {
-                        "@id": "#MaterialAttribute/#UserTerm_Organism"
+                        "@id": "#MaterialAttribute/OBI:0100026"
                       },
                       "value": {
                         "@id": "#UserTerm_Synthetic_DNA",
@@ -191,7 +227,7 @@
                   },
                   "value": 400,
                   "unit": {
-                    "@id": "#UserTerm_uM"
+                    "@id": "https://bioregistry.io/UO:0000064"
                   }
                 },
                 {
@@ -285,7 +321,10 @@
                   },
                   "value": 5,
                   "unit": {
-                    "@id": "#UserTerm_minutes"
+                    "@id": "#UserTerm_minutes",
+                    "annotationValue": "minute",
+                    "termSource": "UO",
+                    "termAccession": "http://purl.obolibrary.org/obo/UO_0000031"
                   }
                 },
                 {
@@ -401,7 +440,7 @@
                   },
                   "value": 30,
                   "unit": {
-                    "@id": "#UserTerm_\u03bcL"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -414,7 +453,7 @@
                   },
                   "value": 350,
                   "unit": {
-                    "@id": "#UserTerm_\u03bcL"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -427,7 +466,7 @@
                   },
                   "value": 1,
                   "unit": {
-                    "@id": "#UserTerm_minute"
+                    "@id": "https://bioregistry.io/UO:0000031"
                   }
                 },
                 {
@@ -440,7 +479,7 @@
                   },
                   "value": 200,
                   "unit": {
-                    "@id": "#UserTerm_\u03bcL"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -466,7 +505,7 @@
                   },
                   "value": 30,
                   "unit": {
-                    "@id": "#UserTerm_uL"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -479,7 +518,10 @@
                   },
                   "value": 5,
                   "unit": {
-                    "@id": "#UserTerm_minutes"
+                    "@id": "#UserTerm_minutes",
+                    "annotationValue": "minute",
+                    "termSource": "UO",
+                    "termAccession": "http://purl.obolibrary.org/obo/UO_0000031"
                   }
                 }
               ],
@@ -687,7 +729,45 @@
             "otherMaterials": []
           },
           "characteristicCategories": [],
-          "unitCategories": [],
+          "unitCategories": [
+            {
+              "@id": "https://bioregistry.io/UO:0000101"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0010050",
+              "annotationValue": "ng/uL",
+              "termSource": "UO",
+              "termAccession": "http://purl.obolibrary.org/obo/UO_0010050"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000027",
+              "annotationValue": "\u00b0C",
+              "termSource": "UO",
+              "termAccession": "http://purl.obolibrary.org/obo/UO_0000027"
+            },
+            {
+              "@id": "#UserTerm_x",
+              "annotationValue": "x"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000187",
+              "annotationValue": "%",
+              "termSource": "UO",
+              "termAccession": "http://purl.obolibrary.org/obo/UO_0000187"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000010",
+              "annotationValue": "sec",
+              "termSource": "UO",
+              "termAccession": "http://purl.obolibrary.org/obo/UO_0000010"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000098",
+              "annotationValue": "mL",
+              "termSource": "UO",
+              "termAccession": "http://purl.obolibrary.org/obo/UO_0000098"
+            }
+          ],
           "processSequence": [
             {
               "@id": "#Process_samples",
@@ -801,7 +881,7 @@
                   },
                   "value": 5,
                   "unit": {
-                    "@id": "#UserTerm_uL"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -810,7 +890,7 @@
                   },
                   "value": 0.8,
                   "unit": {
-                    "@id": "#UserTerm_uL"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -819,7 +899,7 @@
                   },
                   "value": 3,
                   "unit": {
-                    "@id": "#UserTerm_uL"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -828,7 +908,7 @@
                   },
                   "value": 0.2,
                   "unit": {
-                    "@id": "#UserTerm_uL"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -837,7 +917,7 @@
                   },
                   "value": 12.5,
                   "unit": {
-                    "@id": "#UserTerm_uL"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -846,7 +926,7 @@
                   },
                   "value": 2.5,
                   "unit": {
-                    "@id": "#UserTerm_uL"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -855,7 +935,7 @@
                   },
                   "value": 1,
                   "unit": {
-                    "@id": "#UserTerm_uL"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -864,7 +944,7 @@
                   },
                   "value": 100,
                   "unit": {
-                    "@id": "#UserTerm_ng/uL"
+                    "@id": "https://bioregistry.io/UO:0010050"
                   }
                 },
                 {
@@ -873,7 +953,7 @@
                   },
                   "value": 96,
                   "unit": {
-                    "@id": "#UserTerm_\u00b0C"
+                    "@id": "https://bioregistry.io/UO:0000027"
                   }
                 },
                 {
@@ -882,7 +962,7 @@
                   },
                   "value": 98,
                   "unit": {
-                    "@id": "#UserTerm_\u00b0C"
+                    "@id": "https://bioregistry.io/UO:0000027"
                   }
                 },
                 {
@@ -891,7 +971,7 @@
                   },
                   "value": 70,
                   "unit": {
-                    "@id": "#UserTerm_\u00b0C"
+                    "@id": "https://bioregistry.io/UO:0000027"
                   }
                 },
                 {
@@ -900,7 +980,7 @@
                   },
                   "value": 72,
                   "unit": {
-                    "@id": "#UserTerm_\u00b0C"
+                    "@id": "https://bioregistry.io/UO:0000027"
                   }
                 }
               ],
@@ -952,7 +1032,7 @@
                   },
                   "value": 5,
                   "unit": {
-                    "@id": "#UserTerm_uL"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -961,7 +1041,7 @@
                   },
                   "value": 195,
                   "unit": {
-                    "@id": "#UserTerm_uL"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 }
               ],
@@ -995,7 +1075,7 @@
                   },
                   "value": 5,
                   "unit": {
-                    "@id": "#UserTerm_uL"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -1004,7 +1084,7 @@
                   },
                   "value": 0.5,
                   "unit": {
-                    "@id": "#UserTerm_uL"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -1017,7 +1097,7 @@
                   },
                   "value": 1.5,
                   "unit": {
-                    "@id": "#UserTerm_uL"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -1026,7 +1106,7 @@
                   },
                   "value": 0.2,
                   "unit": {
-                    "@id": "#UserTerm_uL"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -1039,7 +1119,7 @@
                   },
                   "value": 1.5,
                   "unit": {
-                    "@id": "#UserTerm_uL"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -1048,7 +1128,7 @@
                   },
                   "value": 15.3,
                   "unit": {
-                    "@id": "#UserTerm_uL"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -1061,7 +1141,7 @@
                   },
                   "value": 1,
                   "unit": {
-                    "@id": "#UserTerm_uL"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -1070,7 +1150,7 @@
                   },
                   "value": 70,
                   "unit": {
-                    "@id": "#UserTerm_\u00b0C"
+                    "@id": "https://bioregistry.io/UO:0000027"
                   }
                 },
                 {
@@ -1083,7 +1163,7 @@
                   },
                   "value": 57,
                   "unit": {
-                    "@id": "#UserTerm_\u00b0C"
+                    "@id": "https://bioregistry.io/UO:0000027"
                   }
                 }
               ],
@@ -1126,7 +1206,7 @@
                   },
                   "value": 5,
                   "unit": {
-                    "@id": "#UserTerm_uL"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -1135,7 +1215,7 @@
                   },
                   "value": 195,
                   "unit": {
-                    "@id": "#UserTerm_uL"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 }
               ],
@@ -1169,7 +1249,7 @@
                   },
                   "value": 10,
                   "unit": {
-                    "@id": "#UserTerm_uL"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -1178,7 +1258,7 @@
                   },
                   "value": 0.8,
                   "unit": {
-                    "@id": "#UserTerm_uL"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -1191,7 +1271,7 @@
                   },
                   "value": 2,
                   "unit": {
-                    "@id": "#UserTerm_uL"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -1200,7 +1280,7 @@
                   },
                   "value": 0.3,
                   "unit": {
-                    "@id": "#UserTerm_uL"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -1213,7 +1293,7 @@
                   },
                   "value": 2,
                   "unit": {
-                    "@id": "#UserTerm_uL"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -1222,7 +1302,7 @@
                   },
                   "value": 25.4,
                   "unit": {
-                    "@id": "#UserTerm_uL"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -1231,7 +1311,7 @@
                   },
                   "value": 2,
                   "unit": {
-                    "@id": "#UserTerm_uL"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -1240,7 +1320,7 @@
                   },
                   "value": 57,
                   "unit": {
-                    "@id": "#UserTerm_\u00b0C"
+                    "@id": "https://bioregistry.io/UO:0000027"
                   }
                 }
               ],
@@ -1278,7 +1358,7 @@
                   },
                   "value": 1,
                   "unit": {
-                    "@id": "#UserTerm_%"
+                    "@id": "https://bioregistry.io/UO:0000187"
                   }
                 },
                 {
@@ -1351,7 +1431,7 @@
                   },
                   "value": 42,
                   "unit": {
-                    "@id": "#UserTerm_\u00b0C"
+                    "@id": "https://bioregistry.io/UO:0000027"
                   }
                 },
                 {
@@ -1364,7 +1444,7 @@
                   },
                   "value": 30,
                   "unit": {
-                    "@id": "#UserTerm_sec"
+                    "@id": "https://bioregistry.io/UO:0000010"
                   }
                 },
                 {
@@ -1377,7 +1457,7 @@
                   },
                   "value": 5,
                   "unit": {
-                    "@id": "#UserTerm_mL"
+                    "@id": "https://bioregistry.io/UO:0000098"
                   }
                 }
               ],
@@ -1705,7 +1785,74 @@
             "otherMaterials": []
           },
           "characteristicCategories": [],
-          "unitCategories": [],
+          "unitCategories": [
+            {
+              "@id": "https://bioregistry.io/UO:0000101"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000064"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0010050"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000027"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000187"
+            },
+            {
+              "@id": "#UserTerm_X",
+              "annotationValue": "X"
+            },
+            {
+              "@id": "#UserTerm_rpm",
+              "annotationValue": "revolutions per minute",
+              "termSource": "NCIT",
+              "termAccession": "http://purl.obolibrary.org/obo/NCIT_C70469"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000063",
+              "annotationValue": "mM",
+              "termSource": "UO",
+              "termAccession": "http://purl.obolibrary.org/obo/UO_0000063"
+            },
+            {
+              "@id": "#UserTerm_U/\u00b5l",
+              "annotationValue": "U/\u00b5l"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000024",
+              "annotationValue": "ng",
+              "termSource": "UO",
+              "termAccession": "http://purl.obolibrary.org/obo/UO_0000024"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000032",
+              "annotationValue": "h",
+              "termSource": "UO",
+              "termAccession": "http://purl.obolibrary.org/obo/UO_0000032"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000021",
+              "annotationValue": "g",
+              "termSource": "UO",
+              "termAccession": "http://purl.obolibrary.org/obo/UO_0000021"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000031"
+            },
+            {
+              "@id": "#UserTerm_ng/100\u00b5l",
+              "annotationValue": "ng/100\u00b5l"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000062",
+              "annotationValue": "M",
+              "termSource": "UO",
+              "termAccession": "http://purl.obolibrary.org/obo/UO_0000062"
+            }
+          ],
           "processSequence": [
             {
               "@id": "#Process_samples",
@@ -1789,7 +1936,7 @@
                   },
                   "value": 21,
                   "unit": {
-                    "@id": "#UserTerm_\u00b5l"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -1798,7 +1945,7 @@
                   },
                   "value": 10,
                   "unit": {
-                    "@id": "#UserTerm_\u00b5M"
+                    "@id": "https://bioregistry.io/UO:0000064"
                   }
                 },
                 {
@@ -1807,7 +1954,7 @@
                   },
                   "value": 10,
                   "unit": {
-                    "@id": "#UserTerm_ng/\u00b5l"
+                    "@id": "https://bioregistry.io/UO:0010050"
                   }
                 },
                 {
@@ -1816,7 +1963,7 @@
                   },
                   "value": 30,
                   "unit": {
-                    "@id": "#UserTerm_\u00b5l"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -1825,7 +1972,7 @@
                   },
                   "value": 94,
                   "unit": {
-                    "@id": "#UserTerm_\u00b0C"
+                    "@id": "https://bioregistry.io/UO:0000027"
                   }
                 },
                 {
@@ -1834,7 +1981,7 @@
                   },
                   "value": 94,
                   "unit": {
-                    "@id": "#UserTerm_\u00b0C"
+                    "@id": "https://bioregistry.io/UO:0000027"
                   }
                 },
                 {
@@ -1843,7 +1990,7 @@
                   },
                   "value": 55,
                   "unit": {
-                    "@id": "#UserTerm_\u00b0C"
+                    "@id": "https://bioregistry.io/UO:0000027"
                   }
                 },
                 {
@@ -1852,7 +1999,7 @@
                   },
                   "value": 72,
                   "unit": {
-                    "@id": "#UserTerm_\u00b0C"
+                    "@id": "https://bioregistry.io/UO:0000027"
                   }
                 },
                 {
@@ -1870,7 +2017,7 @@
                   },
                   "value": 72,
                   "unit": {
-                    "@id": "#UserTerm_\u00b0C"
+                    "@id": "https://bioregistry.io/UO:0000027"
                   }
                 }
               ],
@@ -1909,7 +2056,7 @@
                   },
                   "value": 1,
                   "unit": {
-                    "@id": "#UserTerm_%"
+                    "@id": "https://bioregistry.io/UO:0000187"
                   }
                 },
                 {
@@ -1922,7 +2069,7 @@
                   },
                   "value": 1,
                   "unit": {
-                    "@id": "#UserTerm_\u00b5l"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -1973,7 +2120,7 @@
                   },
                   "value": 250,
                   "unit": {
-                    "@id": "#UserTerm_\u00b5l"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -1986,7 +2133,10 @@
                   },
                   "value": 13000,
                   "unit": {
-                    "@id": "#UserTerm_rpm"
+                    "@id": "#UserTerm_rpm",
+                    "annotationValue": "revolutions per minute",
+                    "termSource": "NCIT",
+                    "termAccession": "http://purl.obolibrary.org/obo/NCIT_C70469"
                   }
                 },
                 {
@@ -1999,7 +2149,7 @@
                   },
                   "value": 750,
                   "unit": {
-                    "@id": "#UserTerm_\u00b5l"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -2012,7 +2162,7 @@
                   },
                   "value": 50,
                   "unit": {
-                    "@id": "#UserTerm_\u00b5l"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 }
               ],
@@ -2114,7 +2264,7 @@
                   },
                   "value": 100,
                   "unit": {
-                    "@id": "#UserTerm_mM"
+                    "@id": "https://bioregistry.io/UO:0000063"
                   }
                 },
                 {
@@ -2153,7 +2303,7 @@
                   },
                   "value": 150,
                   "unit": {
-                    "@id": "#UserTerm_ng"
+                    "@id": "https://bioregistry.io/UO:0000024"
                   }
                 },
                 {
@@ -2166,7 +2316,7 @@
                   },
                   "value": 37,
                   "unit": {
-                    "@id": "#UserTerm_\u00b0C"
+                    "@id": "https://bioregistry.io/UO:0000027"
                   }
                 },
                 {
@@ -2179,7 +2329,7 @@
                   },
                   "value": 2,
                   "unit": {
-                    "@id": "#UserTerm_h"
+                    "@id": "https://bioregistry.io/UO:0000032"
                   }
                 }
               ],
@@ -2217,7 +2367,7 @@
                   },
                   "value": 735,
                   "unit": {
-                    "@id": "#UserTerm_g"
+                    "@id": "https://bioregistry.io/UO:0000021"
                   }
                 },
                 {
@@ -2230,7 +2380,7 @@
                   },
                   "value": 30,
                   "unit": {
-                    "@id": "#UserTerm_\u00b5l"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -2243,7 +2393,7 @@
                   },
                   "value": 750,
                   "unit": {
-                    "@id": "#UserTerm_g"
+                    "@id": "https://bioregistry.io/UO:0000021"
                   }
                 },
                 {
@@ -2256,7 +2406,7 @@
                   },
                   "value": 4,
                   "unit": {
-                    "@id": "#UserTerm_\u00b0C"
+                    "@id": "https://bioregistry.io/UO:0000027"
                   }
                 }
               ],
@@ -2316,7 +2466,7 @@
                   },
                   "value": 50,
                   "unit": {
-                    "@id": "#UserTerm_\u00b5l"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -2329,7 +2479,7 @@
                   },
                   "value": -80,
                   "unit": {
-                    "@id": "#UserTerm_\u00b0C"
+                    "@id": "https://bioregistry.io/UO:0000027"
                   }
                 }
               ],
@@ -2380,7 +2530,7 @@
                   },
                   "value": "-30 to -35",
                   "unit": {
-                    "@id": "#UserTerm_\u00b0C"
+                    "@id": "https://bioregistry.io/UO:0000027"
                   }
                 },
                 {
@@ -2393,7 +2543,7 @@
                   },
                   "value": "-20 to -25",
                   "unit": {
-                    "@id": "#UserTerm_\u00b0C"
+                    "@id": "https://bioregistry.io/UO:0000027"
                   }
                 },
                 {
@@ -2402,7 +2552,7 @@
                   },
                   "value": -80,
                   "unit": {
-                    "@id": "#UserTerm_\u00b0C"
+                    "@id": "https://bioregistry.io/UO:0000027"
                   }
                 }
               ],
@@ -2448,7 +2598,7 @@
                   },
                   "value": 5,
                   "unit": {
-                    "@id": "#UserTerm_min"
+                    "@id": "https://bioregistry.io/UO:0000031"
                   }
                 },
                 {
@@ -2474,7 +2624,7 @@
                   },
                   "value": 10,
                   "unit": {
-                    "@id": "#UserTerm_min"
+                    "@id": "https://bioregistry.io/UO:0000031"
                   }
                 },
                 {
@@ -2500,7 +2650,7 @@
                   },
                   "value": 10,
                   "unit": {
-                    "@id": "#UserTerm_min"
+                    "@id": "https://bioregistry.io/UO:0000031"
                   }
                 }
               ],
@@ -2575,7 +2725,7 @@
                   },
                   "value": 85,
                   "unit": {
-                    "@id": "#UserTerm_\u00b0C"
+                    "@id": "https://bioregistry.io/UO:0000027"
                   }
                 },
                 {
@@ -2588,7 +2738,7 @@
                   },
                   "value": 10,
                   "unit": {
-                    "@id": "#UserTerm_min"
+                    "@id": "https://bioregistry.io/UO:0000031"
                   }
                 },
                 {
@@ -2601,7 +2751,7 @@
                   },
                   "value": 150,
                   "unit": {
-                    "@id": "#UserTerm_\u00b5l"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -2627,7 +2777,7 @@
                   },
                   "value": 65,
                   "unit": {
-                    "@id": "#UserTerm_\u00b0C"
+                    "@id": "https://bioregistry.io/UO:0000027"
                   }
                 },
                 {
@@ -2640,7 +2790,7 @@
                   },
                   "value": "16-18",
                   "unit": {
-                    "@id": "#UserTerm_h"
+                    "@id": "https://bioregistry.io/UO:0000032"
                   }
                 }
               ],
@@ -2690,7 +2840,7 @@
                   },
                   "value": 65,
                   "unit": {
-                    "@id": "#UserTerm_\u00b0C"
+                    "@id": "https://bioregistry.io/UO:0000027"
                   }
                 },
                 {
@@ -2703,7 +2853,7 @@
                   },
                   "value": 65,
                   "unit": {
-                    "@id": "#UserTerm_\u00b0C"
+                    "@id": "https://bioregistry.io/UO:0000027"
                   }
                 },
                 {
@@ -2716,7 +2866,7 @@
                   },
                   "value": 10,
                   "unit": {
-                    "@id": "#UserTerm_min"
+                    "@id": "https://bioregistry.io/UO:0000031"
                   }
                 }
               ],
@@ -2773,7 +2923,7 @@
                   },
                   "value": 1.5,
                   "unit": {
-                    "@id": "#UserTerm_h"
+                    "@id": "https://bioregistry.io/UO:0000032"
                   }
                 },
                 {
@@ -2786,7 +2936,7 @@
                   },
                   "value": 0.001,
                   "unit": {
-                    "@id": "#UserTerm_%"
+                    "@id": "https://bioregistry.io/UO:0000187"
                   }
                 },
                 {
@@ -2812,7 +2962,7 @@
                   },
                   "value": 1,
                   "unit": {
-                    "@id": "#UserTerm_h"
+                    "@id": "https://bioregistry.io/UO:0000032"
                   }
                 }
               ],
@@ -2856,7 +3006,7 @@
                   },
                   "value": 0.1,
                   "unit": {
-                    "@id": "#UserTerm_M"
+                    "@id": "https://bioregistry.io/UO:0000062"
                   }
                 },
                 {
@@ -2869,7 +3019,7 @@
                   },
                   "value": 20,
                   "unit": {
-                    "@id": "#UserTerm_min"
+                    "@id": "https://bioregistry.io/UO:0000031"
                   }
                 },
                 {
@@ -2882,7 +3032,7 @@
                   },
                   "value": 3,
                   "unit": {
-                    "@id": "#UserTerm_%"
+                    "@id": "https://bioregistry.io/UO:0000187"
                   }
                 },
                 {
@@ -2895,7 +3045,7 @@
                   },
                   "value": 20,
                   "unit": {
-                    "@id": "#UserTerm_min"
+                    "@id": "https://bioregistry.io/UO:0000031"
                   }
                 },
                 {
@@ -2908,7 +3058,7 @@
                   },
                   "value": 4,
                   "unit": {
-                    "@id": "#UserTerm_\u00b0C"
+                    "@id": "https://bioregistry.io/UO:0000027"
                   }
                 }
               ],
@@ -2961,7 +3111,7 @@
                   },
                   "value": 1,
                   "unit": {
-                    "@id": "#UserTerm_h"
+                    "@id": "https://bioregistry.io/UO:0000032"
                   }
                 },
                 {
@@ -2982,7 +3132,7 @@
                   },
                   "value": 1,
                   "unit": {
-                    "@id": "#UserTerm_h"
+                    "@id": "https://bioregistry.io/UO:0000032"
                   }
                 },
                 {
@@ -2995,7 +3145,7 @@
                   },
                   "value": 20,
                   "unit": {
-                    "@id": "#UserTerm_min"
+                    "@id": "https://bioregistry.io/UO:0000031"
                   }
                 },
                 {
@@ -3249,7 +3399,44 @@
             "otherMaterials": []
           },
           "characteristicCategories": [],
-          "unitCategories": [],
+          "unitCategories": [
+            {
+              "@id": "https://bioregistry.io/UO:0000021"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000098"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000187"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000027"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000016",
+              "annotationValue": "mm",
+              "termSource": "UO",
+              "termAccession": "http://purl.obolibrary.org/obo/UO_0000016"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000031"
+            },
+            {
+              "@id": "#UserTerm_V",
+              "annotationValue": "volt",
+              "termSource": "UO",
+              "termAccession": "http://purl.obolibrary.org/obo/UO_0000218"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000015",
+              "annotationValue": "cm",
+              "termSource": "UO",
+              "termAccession": "http://purl.obolibrary.org/obo/UO_0000015"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000101"
+            }
+          ],
           "processSequence": [
             {
               "@id": "#Process_samples",
@@ -3321,7 +3508,7 @@
                   },
                   "value": 121,
                   "unit": {
-                    "@id": "#UserTerm_g"
+                    "@id": "https://bioregistry.io/UO:0000021"
                   }
                 },
                 {
@@ -3330,7 +3517,7 @@
                   },
                   "value": 10.25,
                   "unit": {
-                    "@id": "#UserTerm_g"
+                    "@id": "https://bioregistry.io/UO:0000021"
                   }
                 },
                 {
@@ -3339,7 +3526,7 @@
                   },
                   "value": 18.6,
                   "unit": {
-                    "@id": "#UserTerm_g"
+                    "@id": "https://bioregistry.io/UO:0000021"
                   }
                 },
                 {
@@ -3348,7 +3535,7 @@
                   },
                   "value": 750,
                   "unit": {
-                    "@id": "#UserTerm_mL"
+                    "@id": "https://bioregistry.io/UO:0000098"
                   }
                 },
                 {
@@ -3366,7 +3553,7 @@
                   },
                   "value": 1000,
                   "unit": {
-                    "@id": "#UserTerm_mL"
+                    "@id": "https://bioregistry.io/UO:0000098"
                   }
                 }
               ],
@@ -3401,7 +3588,7 @@
                   },
                   "value": 0.8,
                   "unit": {
-                    "@id": "#UserTerm_%"
+                    "@id": "https://bioregistry.io/UO:0000187"
                   }
                 },
                 {
@@ -3414,7 +3601,7 @@
                   },
                   "value": 0.2,
                   "unit": {
-                    "@id": "#UserTerm_g"
+                    "@id": "https://bioregistry.io/UO:0000021"
                   }
                 },
                 {
@@ -3427,7 +3614,7 @@
                   },
                   "value": 25,
                   "unit": {
-                    "@id": "#UserTerm_mL"
+                    "@id": "https://bioregistry.io/UO:0000098"
                   }
                 },
                 {
@@ -3436,7 +3623,7 @@
                   },
                   "value": 45,
                   "unit": {
-                    "@id": "#UserTerm_\u00b0C"
+                    "@id": "https://bioregistry.io/UO:0000027"
                   }
                 },
                 {
@@ -3449,7 +3636,7 @@
                   },
                   "value": 7.5,
                   "unit": {
-                    "@id": "#UserTerm_mm"
+                    "@id": "https://bioregistry.io/UO:0000016"
                   }
                 },
                 {
@@ -3462,7 +3649,7 @@
                   },
                   "value": 20,
                   "unit": {
-                    "@id": "#UserTerm_min"
+                    "@id": "https://bioregistry.io/UO:0000031"
                   }
                 }
               ],
@@ -3500,7 +3687,10 @@
                   },
                   "value": 100,
                   "unit": {
-                    "@id": "#UserTerm_V"
+                    "@id": "#UserTerm_V",
+                    "annotationValue": "volt",
+                    "termSource": "UO",
+                    "termAccession": "http://purl.obolibrary.org/obo/UO_0000218"
                   }
                 },
                 {
@@ -3513,7 +3703,7 @@
                   },
                   "value": "30-45",
                   "unit": {
-                    "@id": "#UserTerm_min"
+                    "@id": "https://bioregistry.io/UO:0000031"
                   }
                 },
                 {
@@ -3526,7 +3716,7 @@
                   },
                   "value": 1.5,
                   "unit": {
-                    "@id": "#UserTerm_cm"
+                    "@id": "https://bioregistry.io/UO:0000015"
                   }
                 },
                 {
@@ -3539,7 +3729,7 @@
                   },
                   "value": 1,
                   "unit": {
-                    "@id": "#UserTerm_\u00b5L"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -3552,7 +3742,7 @@
                   },
                   "value": 5,
                   "unit": {
-                    "@id": "#UserTerm_\u00b5L"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -3561,7 +3751,7 @@
                   },
                   "value": 2,
                   "unit": {
-                    "@id": "#UserTerm_\u00b5L"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 }
               ],
@@ -3742,7 +3932,41 @@
             "otherMaterials": []
           },
           "characteristicCategories": [],
-          "unitCategories": [],
+          "unitCategories": [
+            {
+              "@id": "https://bioregistry.io/UO:0000064"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000101"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000027"
+            },
+            {
+              "@id": "#UserTerm_x"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000187"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000244",
+              "annotationValue": "bp",
+              "termSource": "UO",
+              "termAccession": "http://purl.obolibrary.org/obo/UO_0000244"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000066",
+              "annotationValue": "pM",
+              "termSource": "UO",
+              "termAccession": "http://purl.obolibrary.org/obo/UO_0000066"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000065",
+              "annotationValue": "nM",
+              "termSource": "UO",
+              "termAccession": "http://purl.obolibrary.org/obo/UO_0000065"
+            }
+          ],
           "processSequence": [
             {
               "@id": "#Process_samples",
@@ -3800,7 +4024,7 @@
                   },
                   "value": 100,
                   "unit": {
-                    "@id": "#UserTerm_\u00b5M"
+                    "@id": "https://bioregistry.io/UO:0000064"
                   }
                 },
                 {
@@ -3809,7 +4033,7 @@
                   },
                   "value": 10,
                   "unit": {
-                    "@id": "#UserTerm_\u00b5l"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -3827,7 +4051,7 @@
                   },
                   "value": 5,
                   "unit": {
-                    "@id": "#UserTerm_\u00b5M"
+                    "@id": "https://bioregistry.io/UO:0000064"
                   }
                 }
               ],
@@ -3866,7 +4090,7 @@
                   },
                   "value": 5,
                   "unit": {
-                    "@id": "#UserTerm_\u00b5l"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -3879,7 +4103,7 @@
                   },
                   "value": 1.5,
                   "unit": {
-                    "@id": "#UserTerm_\u00b5l"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -3892,7 +4116,7 @@
                   },
                   "value": 4,
                   "unit": {
-                    "@id": "#UserTerm_\u00b5l"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -3905,7 +4129,7 @@
                   },
                   "value": 95,
                   "unit": {
-                    "@id": "#UserTerm_\u00b0C"
+                    "@id": "https://bioregistry.io/UO:0000027"
                   }
                 },
                 {
@@ -3914,7 +4138,7 @@
                   },
                   "value": 98,
                   "unit": {
-                    "@id": "#UserTerm_\u00b0C"
+                    "@id": "https://bioregistry.io/UO:0000027"
                   }
                 },
                 {
@@ -3927,7 +4151,7 @@
                   },
                   "value": 57,
                   "unit": {
-                    "@id": "#UserTerm_\u00b0C"
+                    "@id": "https://bioregistry.io/UO:0000027"
                   }
                 },
                 {
@@ -3940,7 +4164,7 @@
                   },
                   "value": 72,
                   "unit": {
-                    "@id": "#UserTerm_\u00b0C"
+                    "@id": "https://bioregistry.io/UO:0000027"
                   }
                 },
                 {
@@ -4006,7 +4230,7 @@
                   },
                   "value": 5,
                   "unit": {
-                    "@id": "#UserTerm_\u00b5l"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -4019,7 +4243,7 @@
                   },
                   "value": 0.25,
                   "unit": {
-                    "@id": "#UserTerm_\u00b5l"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -4032,7 +4256,7 @@
                   },
                   "value": 1,
                   "unit": {
-                    "@id": "#UserTerm_\u00b5l"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -4045,7 +4269,7 @@
                   },
                   "value": 1.25,
                   "unit": {
-                    "@id": "#UserTerm_\u00b5l"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -4058,7 +4282,7 @@
                   },
                   "value": 37,
                   "unit": {
-                    "@id": "#UserTerm_\u00b0C"
+                    "@id": "https://bioregistry.io/UO:0000027"
                   }
                 },
                 {
@@ -4071,7 +4295,7 @@
                   },
                   "value": 85,
                   "unit": {
-                    "@id": "#UserTerm_\u00b0C"
+                    "@id": "https://bioregistry.io/UO:0000027"
                   }
                 },
                 {
@@ -4084,7 +4308,7 @@
                   },
                   "value": 12.5,
                   "unit": {
-                    "@id": "#UserTerm_\u00b5l"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 }
               ],
@@ -4124,7 +4348,7 @@
                   },
                   "value": 5,
                   "unit": {
-                    "@id": "#UserTerm_\u00b5l"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -4137,7 +4361,7 @@
                   },
                   "value": 2,
                   "unit": {
-                    "@id": "#UserTerm_\u00b5l"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -4150,7 +4374,7 @@
                   },
                   "value": 3,
                   "unit": {
-                    "@id": "#UserTerm_\u00b5l"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -4163,7 +4387,7 @@
                   },
                   "value": 10,
                   "unit": {
-                    "@id": "#UserTerm_\u00b5M"
+                    "@id": "https://bioregistry.io/UO:0000064"
                   }
                 },
                 {
@@ -4176,7 +4400,7 @@
                   },
                   "value": 2.2,
                   "unit": {
-                    "@id": "#UserTerm_\u00b5l"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -4185,7 +4409,7 @@
                   },
                   "value": 98,
                   "unit": {
-                    "@id": "#UserTerm_\u00b0C"
+                    "@id": "https://bioregistry.io/UO:0000027"
                   }
                 },
                 {
@@ -4194,7 +4418,7 @@
                   },
                   "value": 65,
                   "unit": {
-                    "@id": "#UserTerm_\u00b0C"
+                    "@id": "https://bioregistry.io/UO:0000027"
                   }
                 },
                 {
@@ -4247,7 +4471,7 @@
                   },
                   "value": 4,
                   "unit": {
-                    "@id": "#UserTerm_\u00b5l"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -4273,7 +4497,7 @@
                   },
                   "value": 80,
                   "unit": {
-                    "@id": "#UserTerm_%"
+                    "@id": "https://bioregistry.io/UO:0000187"
                   }
                 },
                 {
@@ -4299,7 +4523,7 @@
                   },
                   "value": 57,
                   "unit": {
-                    "@id": "#UserTerm_\u00b0C"
+                    "@id": "https://bioregistry.io/UO:0000027"
                   }
                 }
               ],
@@ -4369,7 +4593,7 @@
                   },
                   "value": 473,
                   "unit": {
-                    "@id": "#UserTerm_bp"
+                    "@id": "https://bioregistry.io/UO:0000244"
                   }
                 },
                 {
@@ -4382,7 +4606,7 @@
                   },
                   "value": 500,
                   "unit": {
-                    "@id": "#UserTerm_bp"
+                    "@id": "https://bioregistry.io/UO:0000244"
                   }
                 }
               ],
@@ -4420,7 +4644,7 @@
                   },
                   "value": "0.1-10",
                   "unit": {
-                    "@id": "#UserTerm_pM"
+                    "@id": "https://bioregistry.io/UO:0000066"
                   }
                 },
                 {
@@ -4433,7 +4657,7 @@
                   },
                   "value": 200,
                   "unit": {
-                    "@id": "#UserTerm_pM"
+                    "@id": "https://bioregistry.io/UO:0000066"
                   }
                 },
                 {
@@ -4446,7 +4670,7 @@
                   },
                   "value": 16,
                   "unit": {
-                    "@id": "#UserTerm_\u00b5l"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -4455,7 +4679,7 @@
                   },
                   "value": 95,
                   "unit": {
-                    "@id": "#UserTerm_\u00b0C"
+                    "@id": "https://bioregistry.io/UO:0000027"
                   }
                 },
                 {
@@ -4464,7 +4688,7 @@
                   },
                   "value": 60,
                   "unit": {
-                    "@id": "#UserTerm_\u00b0C"
+                    "@id": "https://bioregistry.io/UO:0000027"
                   }
                 },
                 {
@@ -4510,7 +4734,7 @@
                   },
                   "value": 5,
                   "unit": {
-                    "@id": "#UserTerm_nM"
+                    "@id": "https://bioregistry.io/UO:0000065"
                   }
                 },
                 {
@@ -4523,7 +4747,7 @@
                   },
                   "value": 14,
                   "unit": {
-                    "@id": "#UserTerm_pM"
+                    "@id": "https://bioregistry.io/UO:0000066"
                   }
                 },
                 {
@@ -4536,7 +4760,7 @@
                   },
                   "value": 20,
                   "unit": {
-                    "@id": "#UserTerm_%"
+                    "@id": "https://bioregistry.io/UO:0000187"
                   }
                 }
               ],
@@ -5281,7 +5505,17 @@
             "otherMaterials": []
           },
           "characteristicCategories": [],
-          "unitCategories": [],
+          "unitCategories": [
+            {
+              "@id": "https://bioregistry.io/UO:0000187"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000101"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000032"
+            }
+          ],
           "processSequence": [
             {
               "@id": "#Process_samples",
@@ -5330,7 +5564,7 @@
                   },
                   "value": 70,
                   "unit": {
-                    "@id": "#UserTerm_%"
+                    "@id": "https://bioregistry.io/UO:0000187"
                   }
                 }
               ],
@@ -5396,7 +5630,7 @@
                   },
                   "value": "300, 50",
                   "unit": {
-                    "@id": "#UserTerm_uL"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -5448,7 +5682,7 @@
                   },
                   "value": 1,
                   "unit": {
-                    "@id": "#UserTerm_hour"
+                    "@id": "https://bioregistry.io/UO:0000032"
                   }
                 }
               ],
@@ -6341,7 +6575,20 @@
             "otherMaterials": []
           },
           "characteristicCategories": [],
-          "unitCategories": [],
+          "unitCategories": [
+            {
+              "@id": "https://bioregistry.io/UO:0000033",
+              "annotationValue": "days",
+              "termSource": "UO",
+              "termAccession": "http://purl.obolibrary.org/obo/UO_0000033"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000099",
+              "annotationValue": "L",
+              "termSource": "UO",
+              "termAccession": "http://purl.obolibrary.org/obo/UO_0000099"
+            }
+          ],
           "processSequence": [
             {
               "@id": "#Process_samples",
@@ -6392,7 +6639,7 @@
                   },
                   "value": "1-3",
                   "unit": {
-                    "@id": "#UserTerm_days"
+                    "@id": "https://bioregistry.io/UO:0000033"
                   }
                 },
                 {
@@ -6448,7 +6695,7 @@
                   },
                   "value": "1 sachet in 1",
                   "unit": {
-                    "@id": "#UserTerm_L"
+                    "@id": "https://bioregistry.io/UO:0000099"
                   }
                 },
                 {
@@ -6468,9 +6715,9 @@
                       "annotationValue": "target pH range"
                     }
                   },
-                  "value": "8.3-8.5",
-                  "unit": {
-                    "@id": "#UserTerm_pH"
+                  "value": {
+                    "@id": "#UserTerm_8.3-8.5",
+                    "annotationValue": "8.3-8.5"
                   }
                 },
                 {
@@ -6666,7 +6913,29 @@
             "otherMaterials": []
           },
           "characteristicCategories": [],
-          "unitCategories": [],
+          "unitCategories": [
+            {
+              "@id": "https://bioregistry.io/UO:0000098"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000064"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000027"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000187"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000101"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000101"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000098"
+            }
+          ],
           "processSequence": [
             {
               "@id": "#Process_samples",
@@ -6731,7 +7000,7 @@
                   },
                   "value": 10,
                   "unit": {
-                    "@id": "#UserTerm_mL"
+                    "@id": "https://bioregistry.io/UO:0000098"
                   }
                 },
                 {
@@ -6740,7 +7009,7 @@
                   },
                   "value": 0.22,
                   "unit": {
-                    "@id": "#UserTerm_uM"
+                    "@id": "https://bioregistry.io/UO:0000064"
                   }
                 },
                 {
@@ -6749,7 +7018,7 @@
                   },
                   "value": 4,
                   "unit": {
-                    "@id": "#UserTerm_\u00b0C"
+                    "@id": "https://bioregistry.io/UO:0000027"
                   }
                 },
                 {
@@ -6758,7 +7027,7 @@
                   },
                   "value": 10,
                   "unit": {
-                    "@id": "#UserTerm_mL"
+                    "@id": "https://bioregistry.io/UO:0000098"
                   }
                 },
                 {
@@ -6767,7 +7036,7 @@
                   },
                   "value": 20,
                   "unit": {
-                    "@id": "#UserTerm_%"
+                    "@id": "https://bioregistry.io/UO:0000187"
                   }
                 }
               ],
@@ -6893,7 +7162,7 @@
                   },
                   "value": 30,
                   "unit": {
-                    "@id": "#UserTerm_uL"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -6906,7 +7175,7 @@
                   },
                   "value": 8.8,
                   "unit": {
-                    "@id": "#UserTerm_ul"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -6919,7 +7188,7 @@
                   },
                   "value": 0.6,
                   "unit": {
-                    "@id": "#UserTerm_ul"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -6932,7 +7201,7 @@
                   },
                   "value": 2,
                   "unit": {
-                    "@id": "#UserTerm_ul"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -6945,7 +7214,7 @@
                   },
                   "value": 0.6,
                   "unit": {
-                    "@id": "#UserTerm_ul"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -6958,7 +7227,7 @@
                   },
                   "value": 3,
                   "unit": {
-                    "@id": "#UserTerm_ul"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -6971,7 +7240,7 @@
                   },
                   "value": 4.5,
                   "unit": {
-                    "@id": "#UserTerm_ul"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -6984,7 +7253,7 @@
                   },
                   "value": 0.5,
                   "unit": {
-                    "@id": "#UserTerm_ul"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 },
                 {
@@ -6997,7 +7266,7 @@
                   },
                   "value": 20,
                   "unit": {
-                    "@id": "#UserTerm_ul"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 }
               ],
@@ -7078,7 +7347,7 @@
                   },
                   "value": 0.2,
                   "unit": {
-                    "@id": "#UserTerm_ml"
+                    "@id": "https://bioregistry.io/UO:0000098"
                   }
                 },
                 {
@@ -7192,7 +7461,7 @@
                   },
                   "value": 1.5,
                   "unit": {
-                    "@id": "#UserTerm_%"
+                    "@id": "https://bioregistry.io/UO:0000187"
                   }
                 },
                 {
@@ -7413,7 +7682,24 @@
             "otherMaterials": []
           },
           "characteristicCategories": [],
-          "unitCategories": [],
+          "unitCategories": [
+            {
+              "@id": "#UserTerm_X"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000101"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000187"
+            },
+            {
+              "@id": "#UserTerm_V/cm",
+              "annotationValue": "V/cm"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000244"
+            }
+          ],
           "processSequence": [
             {
               "@id": "#Process_samples",
@@ -7579,9 +7865,9 @@
                   "category": {
                     "@id": "#ProtocolParameter/#UserTerm_Bead_Ratio"
                   },
-                  "value": {
-                    "@id": "#UserTerm_1X",
-                    "annotationValue": "1X"
+                  "value": 1,
+                  "unit": {
+                    "@id": "#UserTerm_X"
                   }
                 },
                 {
@@ -7645,7 +7931,7 @@
                   },
                   "value": 50,
                   "unit": {
-                    "@id": "#UserTerm_uL"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 }
               ],
@@ -7683,7 +7969,7 @@
                   },
                   "value": 4,
                   "unit": {
-                    "@id": "#UserTerm_%"
+                    "@id": "https://bioregistry.io/UO:0000187"
                   }
                 },
                 {
@@ -7785,7 +8071,7 @@
                   },
                   "value": 300,
                   "unit": {
-                    "@id": "#UserTerm_bp"
+                    "@id": "https://bioregistry.io/UO:0000244"
                   }
                 },
                 {
@@ -7798,7 +8084,7 @@
                   },
                   "value": 500,
                   "unit": {
-                    "@id": "#UserTerm_bp"
+                    "@id": "https://bioregistry.io/UO:0000244"
                   }
                 }
               ],
@@ -7830,8 +8116,9 @@
                   "category": {
                     "@id": "#ProtocolParameter/#UserTerm_Bead_Ratio"
                   },
-                  "value": {
-                    "@id": "#UserTerm_1X"
+                  "value": 1,
+                  "unit": {
+                    "@id": "#UserTerm_X"
                   }
                 }
               ],
@@ -8078,7 +8365,34 @@
             "otherMaterials": []
           },
           "characteristicCategories": [],
-          "unitCategories": [],
+          "unitCategories": [
+            {
+              "@id": "https://bioregistry.io/UO:0000063"
+            },
+            {
+              "@id": "https://bioregistry.io/UO:0000101"
+            },
+            {
+              "@id": "#UserTerm_degrees",
+              "annotationValue": "degrees"
+            },
+            {
+              "@id": "#UserTerm_seconds",
+              "annotationValue": "second",
+              "termSource": "UO",
+              "termAccession": "http://purl.obolibrary.org/obo/UO_0000010"
+            },
+            {
+              "@id": "#UserTerm_degrees_C",
+              "annotationValue": "degrees C"
+            },
+            {
+              "@id": "#UserTerm_minutes",
+              "annotationValue": "minute",
+              "termSource": "UO",
+              "termAccession": "http://purl.obolibrary.org/obo/UO_0000031"
+            }
+          ],
           "processSequence": [
             {
               "@id": "#Process_samples",
@@ -8190,7 +8504,7 @@
                   },
                   "value": 10,
                   "unit": {
-                    "@id": "#UserTerm_mM"
+                    "@id": "https://bioregistry.io/UO:0000063"
                   }
                 },
                 {
@@ -8203,7 +8517,7 @@
                   },
                   "value": 0.1,
                   "unit": {
-                    "@id": "#UserTerm_mM"
+                    "@id": "https://bioregistry.io/UO:0000063"
                   }
                 },
                 {
@@ -8265,7 +8579,7 @@
                   },
                   "value": 27,
                   "unit": {
-                    "@id": "#UserTerm_ul"
+                    "@id": "https://bioregistry.io/UO:0000101"
                   }
                 }
               ],
@@ -8322,7 +8636,10 @@
                   },
                   "value": 10,
                   "unit": {
-                    "@id": "#UserTerm_seconds"
+                    "@id": "#UserTerm_seconds",
+                    "annotationValue": "second",
+                    "termSource": "UO",
+                    "termAccession": "http://purl.obolibrary.org/obo/UO_0000010"
                   }
                 },
                 {
@@ -8348,7 +8665,10 @@
                   },
                   "value": 10,
                   "unit": {
-                    "@id": "#UserTerm_seconds"
+                    "@id": "#UserTerm_seconds",
+                    "annotationValue": "second",
+                    "termSource": "UO",
+                    "termAccession": "http://purl.obolibrary.org/obo/UO_0000010"
                   }
                 },
                 {
@@ -8425,7 +8745,10 @@
                   },
                   "value": 5,
                   "unit": {
-                    "@id": "#UserTerm_minutes"
+                    "@id": "#UserTerm_minutes",
+                    "annotationValue": "minute",
+                    "termSource": "UO",
+                    "termAccession": "http://purl.obolibrary.org/obo/UO_0000031"
                   }
                 },
                 {
@@ -8451,7 +8774,10 @@
                   },
                   "value": 5,
                   "unit": {
-                    "@id": "#UserTerm_minutes"
+                    "@id": "#UserTerm_minutes",
+                    "annotationValue": "minute",
+                    "termSource": "UO",
+                    "termAccession": "http://purl.obolibrary.org/obo/UO_0000031"
                   }
                 },
                 {
@@ -8473,7 +8799,10 @@
                   },
                   "value": 30,
                   "unit": {
-                    "@id": "#UserTerm_minutes"
+                    "@id": "#UserTerm_minutes",
+                    "annotationValue": "minute",
+                    "termSource": "UO",
+                    "termAccession": "http://purl.obolibrary.org/obo/UO_0000031"
                   }
                 },
                 {
@@ -10539,7 +10868,7 @@
           "protocolType": {
             "annotationValue": "nucleic acid extraction",
             "termSource": "OBI",
-            "termAccession": "http://purl.obolibrary.org/obo/OBI_0000856"
+            "termAccession": "http://purl.obolibrary.org/obo/OBI_0666667"
           },
           "parameters": [
             {
@@ -11130,8 +11459,8 @@
           "name": "228958 Electrophoresis.md",
           "protocolType": {
             "annotationValue": "material processing",
-            "termSource": "OBI",
-            "termAccession": "http://purl.obolibrary.org/obo/OBI_0000094"
+            "termSource": "COB",
+            "termAccession": "http://purl.obolibrary.org/obo/COB_0000110"
           },
           "parameters": [
             {
@@ -11249,8 +11578,8 @@
           "name": "230564 SIMPLseq protocol.md",
           "protocolType": {
             "annotationValue": "material processing",
-            "termSource": "OBI",
-            "termAccession": "http://purl.obolibrary.org/obo/OBI_0000094"
+            "termSource": "COB",
+            "termAccession": "http://purl.obolibrary.org/obo/COB_0000110"
           },
           "parameters": [
             {
@@ -11489,7 +11818,7 @@
           "protocolType": {
             "annotationValue": "nucleic acid extraction",
             "termSource": "OBI",
-            "termAccession": "http://purl.obolibrary.org/obo/OBI_0000856"
+            "termAccession": "http://purl.obolibrary.org/obo/OBI_0666667"
           },
           "parameters": [
             {
@@ -11547,8 +11876,8 @@
           "name": "65632 Physical property-Stability and pH T.md",
           "protocolType": {
             "annotationValue": "material processing",
-            "termSource": "OBI",
-            "termAccession": "http://purl.obolibrary.org/obo/OBI_0000094"
+            "termSource": "COB",
+            "termAccession": "http://purl.obolibrary.org/obo/COB_0000110"
           },
           "parameters": [
             {
@@ -11601,7 +11930,7 @@
           "protocolType": {
             "annotationValue": "nucleic acid extraction",
             "termSource": "OBI",
-            "termAccession": "http://purl.obolibrary.org/obo/OBI_0000856"
+            "termAccession": "http://purl.obolibrary.org/obo/OBI_0666667"
           },
           "parameters": [
             {
@@ -11869,7 +12198,7 @@
           "protocolType": {
             "annotationValue": "nucleic acid extraction",
             "termSource": "OBI",
-            "termAccession": "http://purl.obolibrary.org/obo/OBI_0000856"
+            "termAccession": "http://purl.obolibrary.org/obo/OBI_0666667"
           },
           "parameters": [
             {
@@ -12004,8 +12333,8 @@
       "processSequence": [],
       "publications": [],
       "characteristicCategories": [],
-      "unitCategories": [],
-      "factors": []
+      "factors": [],
+      "unitCategories": []
     }
   ],
   "publications": [],
@@ -12021,6 +12350,24 @@
       "file": "http://purl.obolibrary.org/obo/obi.owl",
       "version": "2024-01-01",
       "description": "Ontology for Biomedical Investigations"
+    },
+    {
+      "name": "UO",
+      "file": "http://purl.obolibrary.org/obo/uo.owl",
+      "version": "2023-01-01",
+      "description": "Units of Measurement Ontology"
+    },
+    {
+      "name": "NCIT",
+      "file": "http://purl.obolibrary.org/obo/ncit.owl",
+      "version": "24.01e",
+      "description": "NCI Thesaurus OBO Edition"
+    },
+    {
+      "name": "COB",
+      "file": "http://purl.obolibrary.org/obo/cob.owl",
+      "version": "2024-01-01",
+      "description": "Core Ontology for Biology and Biomedicine"
     }
   ]
 }

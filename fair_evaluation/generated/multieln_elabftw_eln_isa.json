@@ -4,7 +4,7 @@
   "identifier": "MultiELN_eLabFTW_RO_Crate",
   "title": "eLabFTW .eln RO-Crate ARC",
   "description": "ARC converted from an eLabFTW RO-Crate (.eln) archive via Elab2ArcAltInputParser.",
-  "submissionDate": "2026-12-01",
+  "submissionDate": "2026-12-15",
   "people": [
     {
       "@id": "elab@dataplan.top",
@@ -181,8 +181,8 @@
       "processSequence": [],
       "publications": [],
       "characteristicCategories": [],
-      "unitCategories": [],
-      "factors": []
+      "factors": [],
+      "unitCategories": []
     }
   ],
   "publications": [],

@@ -116,13 +116,13 @@ function buildIsaJsonDirectly(w, mfs, arcRoot, arcIdentifier) {
         const awb = await w.Xlsx.fromXlsxFile(assayIsa);
         const assay = w.arctrl.XlsxController.Assay.fromFsWorkbook(awb);
         isa.AddAssay(assay);
-        registered.push(assayName);
+        registered.push(assay.Identifier || assayName);
       }
     }
 
     isa.AddStudy(overallStudy);
-    for (const assayName of registered) {
-      isa.RegisterAssay(arcIdentifier, assayName);
+    for (const assayId of registered) {
+      isa.RegisterAssay(arcIdentifier, assayId);
     }
 
     const rawStr = w.arctrl.JsonController.Investigation.toISAJsonString(isa, void 0, true);
@@ -214,6 +214,9 @@ async function buildSingleArc(runtime, spec) {
     await w.Elab2ArcISA.generateIsaAssayElab2arcWithDatamap(
       baseAssayPath, assayName, isaMeta, protocolInfo, datasetInfo, llmClone
     );
+    if (entry.groundedXlsxPath && fs.existsSync(entry.groundedXlsxPath)) {
+      mfs.writeFileSync(`${baseAssayPath}/isa.assay.xlsx`, new w.Uint8Array(fs.readFileSync(entry.groundedXlsxPath)));
+    }
 
     const convMeta = w.Elab2ArcMetadata.createConversionMetadata({
       elabftw: {
@@ -227,7 +230,7 @@ async function buildSingleArc(runtime, spec) {
       llmEnabled: Boolean(llmClone),
       llmModel: llmClone ? (entry.llmModel || 'gemma-4-31b') : null,
       llmModelUsed: llmClone ? (entry.llmModel || 'gemma-4-31b') : null,
-      fullPrompt: llmClone ? 'prompt-v6' : '',
+      fullPrompt: llmClone ? (entry.fullPrompt || 'prompt-v6') : '',
       results: {
         status: llmClone ? 'success' : 'llm_disabled',
         samplesExtracted: (llmClone && llmClone.samples && llmClone.samples.length) || 0,
@@ -344,6 +347,7 @@ async function buildSingleArc(runtime, spec) {
     sourceSystem: spec.sourceSystem,
     entryCount: spec.entries.length,
     isaJsonPath: path.relative(REPO_ROOT, path.join(OUT_DIR, isaJsonFile)),
+    rawBaselineId: spec.rawBaselineId || 'elabftw_freetext',
     rawBaseline: spec.rawBaseline,
     artifacts: {
       skeletonPresent,
@@ -352,6 +356,8 @@ async function buildSingleArc(runtime, spec) {
       hasInvestigation,
       hasLicenseFile,
       metadataLicense: spec.metadataLicense || '',
+      hasSourceUrl: Boolean(spec.sourceInstance && /^https?:\/\//i.test(spec.sourceInstance)),
+      llmUsedAny: spec.mode === 'llm',
       investigationTitle: (investigation.Title || '').trim(),
       investigationDescription: (investigation.Description || '').trim(),
       contacts: invContacts,
@@ -462,7 +468,9 @@ async function main() {
         orcid: '0000-0002-1825-0097',
         affiliation: 'CEPLAS / DataPLANT'
       },
+      rawBaselineId: 'protocols_text',
       rawBaseline: {
+        baselineId: 'protocols_text',
         hasStructuredIds: false,
         hasStructuredMetadataFile: false,
         hasMachineReadableLinks: false,
@@ -487,9 +495,19 @@ async function main() {
     { key: 'pux782', id: 71968, assayId: 'Generation_of_pUX782-787', title: 'Generation of pUX782-787', author: { firstName: 'Pat', lastName: 'Plasmid', email: 'pat@ceplas.test', orcid: '0000-0002-1825-0097', affiliation: 'CEPLAS' } }
   ];
 
+  const V8_RUNS_DIR = '/Users/xr/.gemini/antigravity-cli/brain/96a16568-a640-413d-afb6-edf4caf83795/scratch/bench_oneshot_v8/runs/claude-opus-5-5';
   for (const item of s11Meta) {
     const md = fs.readFileSync(path.join(S11_INPUT_DIR, `${item.key}.md`), 'utf8');
-    const llmWrap = JSON.parse(fs.readFileSync(path.join(EVAL_BASE, `eval_${item.key}`, 'gemma4-31b-lms_v6_r1', 'llm.json'), 'utf8'));
+    const v8Dir = path.join(V8_RUNS_DIR, item.key);
+    const v8LlmPath = path.join(v8Dir, 'llm.json');
+    const v8XlsxPath = path.join(v8Dir, 'isa.assay.xlsx');
+    const hasV8 = fs.existsSync(v8LlmPath) && fs.existsSync(v8XlsxPath);
+    const llmWrap = JSON.parse(
+      fs.readFileSync(
+        hasV8 ? v8LlmPath : path.join(EVAL_BASE, `eval_${item.key}`, 'gemma4-31b-lms_v6_r1', 'llm.json'),
+        'utf8'
+      )
+    );
     const entryBase = {
       id: item.id,
       numericId: item.id,
@@ -510,7 +528,9 @@ async function main() {
       sourceSystem: 'eLabFTW (curated benchmark)',
       sourceInstance: 'https://elab.dataplan.top/api/v2/',
       contact: item.author,
+      rawBaselineId: 'elabftw_freetext',
       rawBaseline: {
+        baselineId: 'elabftw_freetext',
         hasStructuredIds: true,
         hasStructuredMetadataFile: false,
         hasMachineReadableLinks: false,
@@ -520,7 +540,18 @@ async function main() {
       }
     };
     specs.push({ ...common, buildId: `curated_${item.key}_det`, mode: 'deterministic', entries: [{ ...entryBase, llmData: null }] });
-    specs.push({ ...common, buildId: `curated_${item.key}_llm`, mode: 'llm', entries: [{ ...entryBase, llmData: llmWrap.llmData, llmModel: 'gemma-4-31b (prompt v6)' }] });
+    specs.push({
+      ...common,
+      buildId: `curated_${item.key}_llm`,
+      mode: 'llm',
+      entries: [{
+        ...entryBase,
+        llmData: llmWrap.llmData,
+        llmModel: hasV8 ? 'claude-opus-5-5 (prompt v8)' : 'gemma-4-31b (prompt v6)',
+        fullPrompt: hasV8 ? 'prompt-v8' : 'prompt-v6',
+        groundedXlsxPath: hasV8 ? v8XlsxPath : null
+      }]
+    });
   }
 
   // Glucose & CCCP treatment curated entry (golden_standard/output/)
@@ -547,7 +578,9 @@ async function main() {
       sourceSystem: 'eLabFTW (golden standard)',
       sourceInstance: 'https://elab.dataplan.top/api/v2/',
       contact,
+      rawBaselineId: 'elabftw_freetext',
       rawBaseline: {
+        baselineId: 'elabftw_freetext',
         hasStructuredIds: true,
         hasStructuredMetadataFile: false,
         hasMachineReadableLinks: false,
@@ -608,12 +641,14 @@ async function main() {
       contact: entries[0].contact,
       metadataLicense: parsedRealEln.experiments[0].license || '',
       entries,
+      rawBaselineId: 'eln_rocrate',
       rawBaseline: {
+        baselineId: 'eln_rocrate',
         hasStructuredIds: true,
         hasStructuredMetadataFile: true,
         hasMachineReadableLinks: true,
         hasStandardVocabularies: false,
-        hasProvenanceRecord: false,
+        hasProvenanceRecord: true,
         hasLicense: Boolean(parsedRealEln.experiments[0].license)
       }
     });
@@ -631,14 +666,17 @@ async function main() {
     title: 'RSpace .eln RO-Crate ARC',
     description: 'ARC converted from an RSpace-dialect ELN Consortium .eln archive.',
     sourceSystem: 'RSpace (.eln RO-Crate)',
+    sourceInstance: 'https://rspace.example.org/',
     contact: rspaceEntries[0].contact,
     entries: rspaceEntries,
+    rawBaselineId: 'eln_rocrate',
     rawBaseline: {
+      baselineId: 'eln_rocrate',
       hasStructuredIds: true,
       hasStructuredMetadataFile: true,
       hasMachineReadableLinks: true,
       hasStandardVocabularies: false,
-      hasProvenanceRecord: false,
+      hasProvenanceRecord: true,
       hasLicense: false
     }
   });
@@ -730,12 +768,14 @@ async function main() {
     metadataLicense: 'CC-BY-4.0',
     contact: kadiEntries[0].contact,
     entries: kadiEntries,
+    rawBaselineId: 'kadi4mat_api',
     rawBaseline: {
+      baselineId: 'kadi4mat_api',
       hasStructuredIds: true,
       hasStructuredMetadataFile: true,
       hasMachineReadableLinks: true,
       hasStandardVocabularies: false,
-      hasProvenanceRecord: false,
+      hasProvenanceRecord: true,
       hasLicense: true
     }
   });
@@ -756,7 +796,9 @@ async function main() {
     sourceSystem: 'Markdown/HTML Note Vault',
     contact: { firstName: 'Vault', lastName: 'Author', email: 'vault@example.test', orcid: '', affiliation: '' },
     entries: vaultEntries,
+    rawBaselineId: 'protocols_text',
     rawBaseline: {
+      baselineId: 'protocols_text',
       hasStructuredIds: false,
       hasStructuredMetadataFile: false,
       hasMachineReadableLinks: false,

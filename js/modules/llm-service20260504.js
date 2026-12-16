@@ -519,9 +519,30 @@
 
       const sampleMap = new Map(); // Track samples by name to merge duplicates
       const protocolMap = new Map(); // Track protocols by name to merge duplicates
+      const mergedAssayMetadata = { measurementType: null, technologyType: null };
+
+      const mergeNamedItems = (existingList, incomingList) => {
+        const byName = new Map((existingList || []).map(item => [item.name, item]));
+        for (const item of (incomingList || [])) {
+          if (item && !byName.has(item.name)) {
+            byName.set(item.name, item);
+          }
+        }
+        return Array.from(byName.values());
+      };
 
       for (const result of chunkResults) {
         if (!result) continue;
+
+        if (result.assayMetadata && typeof result.assayMetadata === 'object') {
+          const am = result.assayMetadata;
+          if (!mergedAssayMetadata.measurementType && am.measurementType?.name && String(am.measurementType.name).trim()) {
+            mergedAssayMetadata.measurementType = { ...am.measurementType };
+          }
+          if (!mergedAssayMetadata.technologyType && am.technologyType?.name && String(am.technologyType.name).trim()) {
+            mergedAssayMetadata.technologyType = { ...am.technologyType };
+          }
+        }
 
         // Merge samples
         if (result.samples) {
@@ -556,18 +577,19 @@
                 const inputSet = new Set([...(existing.inputs || []), ...(protocol.inputs || [])]);
                 existing.inputs = Array.from(inputSet);
 
-                // Merge parameters (by name)
-                const paramMap = new Map((existing.parameters || []).map(p => [p.name, p]));
-                for (const param of (protocol.parameters || [])) {
-                  if (!paramMap.has(param.name)) {
-                    paramMap.set(param.name, param);
-                  }
-                }
-                existing.parameters = Array.from(paramMap.values());
+                // Merge parameters and factors (by name)
+                existing.parameters = mergeNamedItems(existing.parameters, protocol.parameters);
+                existing.factors = mergeNamedItems(existing.factors, protocol.factors);
 
                 // Merge outputs (unique)
                 const outputSet = new Set([...(existing.outputs || []), ...(protocol.outputs || [])]);
                 existing.outputs = Array.from(outputSet);
+
+                if (Array.isArray(protocol.dataFiles)) {
+                  existing.dataFiles = Array.isArray(existing.dataFiles)
+                    ? existing.dataFiles.concat(protocol.dataFiles)
+                    : [...protocol.dataFiles];
+                }
 
                 // Combine descriptions
                 if (protocol.description && !existing.description.includes(protocol.description)) {
@@ -575,13 +597,18 @@
                 }
               } else {
                 // Add new protocol
-                protocolMap.set(key, {
+                const entry = {
                   name: protocol.name || 'Main Protocol',
                   description: protocol.description || '',
                   inputs: protocol.inputs || [],
                   parameters: protocol.parameters || [],
+                  factors: protocol.factors || [],
                   outputs: protocol.outputs || []
-                });
+                };
+                if (Array.isArray(protocol.dataFiles)) {
+                  entry.dataFiles = [...protocol.dataFiles];
+                }
+                protocolMap.set(key, entry);
               }
             }
           } catch (protocolError) {
@@ -593,6 +620,11 @@
 
       merged.samples = Array.from(sampleMap.values());
       merged.protocols = Array.from(protocolMap.values());
+      if (mergedAssayMetadata.measurementType || mergedAssayMetadata.technologyType) {
+        merged.assayMetadata = {};
+        if (mergedAssayMetadata.measurementType) merged.assayMetadata.measurementType = mergedAssayMetadata.measurementType;
+        if (mergedAssayMetadata.technologyType) merged.assayMetadata.technologyType = mergedAssayMetadata.technologyType;
+      }
 
       console.log(`[Merging] Merged into ${merged.samples.length} sample(s) and ${merged.protocols.length} protocol(s)`);
       return merged;
@@ -1750,14 +1782,14 @@ Extract and return ONLY a JSON object (no markdown, no explanation) with this st
   "samples": [
     {
       "name": "Sample identifier or name (e.g., Sample_1, Blood_Sample_A, Patient_001)",
-      "organism": "Scientific organism name (e.g., Homo sapiens, Escherichia coli, Arabidopsis thaliana)",
+      "organism": "Scientific organism name (e.g., Homo sapiens, Escherichia coli, Arabidopsis thaliana) or empty string if not explicitly stated in the protocol — NEVER invent or assume an organism",
       "characteristics": [
         {
           "category": "Characteristic category (e.g., age, strain, tissue type, genotype, treatment, location, collection date)",
           "value": "Characteristic value (actual value, not a description)",
-          "unit": "Unit if applicable (e.g., years, °C, mg/L) or empty string",
-          "termSource": "Ontology source (ONLY if verified by a lookup tool; otherwise empty string — never guess from memory or attach to dates/lab names)",
-          "termAccession": "Ontology term ID (ONLY if verified by a lookup tool; otherwise empty string — never guess from memory or attach to dates/lab names)"
+          "unit": "Unit if applicable (e.g., years, °C, mg/L) or empty string for dimensionless/mixed values",
+          "termSource": "Leave empty string — deterministic SwateDB/OLS4 grounding runs automatically afterward; never guess IDs from memory or attach to dates/lab names",
+          "termAccession": "Leave empty string — deterministic SwateDB/OLS4 grounding runs automatically afterward; never guess IDs from memory or attach to dates/lab names"
         }
       ]
     }
@@ -1770,15 +1802,25 @@ Extract and return ONLY a JSON object (no markdown, no explanation) with this st
       "parameters": [
         {
           "name": "parameter name (e.g., temperature, incubation time, buffer concentration)",
-          "value": "actual value if specified in protocol (e.g., '37', '60', '100'), empty string if not specified. If the value DIFFERS BETWEEN ROWS (e.g. an OD measured per sample), an array with ONE VALUE PER ROW, same length as inputs: ['0.27', '0.36', '0.33']",
-          "unit": "measurement unit (e.g., °C, min, mM, µL) or empty string",
-          "description": "what this parameter represents"
+          "value": "actual value if specified in protocol (e.g., '37', '60', '100'), empty string if not specified. If the value DIFFERS BETWEEN ROWS (e.g. an OD measured per sample), an array with ONE VALUE PER ROW, same length as inputs: ['0.27', '0.36', '0.33']. For mixed-unit columns across rows, put '<number> <unit>' in each row entry and leave unit empty: ['15 mg/mL', '10%', '200 nM']",
+          "unit": "uniform measurement unit (e.g., °C, min, h, mM, µM, µL, mL, ng/µL, rpm, %, × g), or empty string for dimensionless values (OD600, pH, ratios) and mixed-unit columns"
+        }
+      ],
+      "factors": [
+        {
+          "name": "experimentally varied factor (e.g., inhibitor concentration, carbon source, treatment dose)",
+          "value": "single value or per-row array matching inputs.length (use '<number> <unit>' per row with empty unit if mixed units across rows)",
+          "unit": "uniform measurement unit or empty string for dimensionless/mixed-unit columns"
         }
       ],
       "outputs": ["array of output sample/material names - ONE VALUE PER ROW. Length MUST match inputs. For 3 input samples, use 3 output entries: ['Output_1', 'Output_2', 'Output_3']"],
-      "dataFiles": ["array of CONCRETE data file names only - ONE VALUE PER ROW. MUST match length of inputs/outputs. Can repeat filenames if multiple samples share the same file. Use empty string when only a general description/pattern is given (not a real filename) or when there are no data files. Never use wildcards ('*.fastq') or external storage paths ('smb://...', 'https://...'). Examples: 'results.csv', 'plot.png', ''"]
+      "dataFiles": ["optional — OMIT when no concrete local filenames appear in the protocol; when present, length MUST match inputs/outputs (repeat shared filenames; never use wildcards '*.fastq' or external paths 'smb://...', 'https://...'). Examples: 'results.csv', 'plot.png', ''"]
     }
-  ]
+  ],
+  "assayMetadata": {
+    "measurementType": { "name": "primary assay measurement type (e.g., cell viability, optical density, DNA sequencing) or empty string" },
+    "technologyType": { "name": "primary technology/platform (e.g., plate spotting assay, fluorometry, Nanopore sequencing) or empty string" }
+  }
 }
 
 CRITICAL - PARAMETER EXTRACTION RULES:
@@ -1799,7 +1841,11 @@ CRITICAL - PARAMETER EXTRACTION RULES:
    - Reference databases (e.g., "NCBI RefSeq", "UniProt database")
    - File format specifications (e.g., "FASTQ format", "GFF3 format")
 
-3. **If a parameter value is mentioned**, include it in the description field
+3. **Units, dimensionless values & mixed-unit columns** - CRITICAL:
+   - Keep numeric values in "value" and their uniform unit separately in "unit" (e.g., {"name": "Temperature", "value": "37", "unit": "°C"}).
+   - Use "unit": "" for dimensionless quantities (OD600, pH, A260/280, ratios, fold changes, counts).
+   - For columns with MIXED/HETEROGENEOUS units across rows (e.g. a stock/inhibitor table mixing mg/mL, %, nM, µM in one column), leave "unit": "" and write "<number> <unit>" in each row value (e.g. {"name": "Stock concentration", "value": ["15 mg/mL", "10%", "200 nM"], "unit": ""}) so each cell is unitized individually.
+   - Omit redundant parameter "description" fields to keep JSON concise.
 4. **If a parameter is implied but not detailed**, still include it with empty unit
 5. **Even if parameters array would be empty**, try to find at least 2-3 key parameters stated in the protocol (never invent a value)
 6. **Per-row values** - CRITICAL when a value differs between the rows of one protocol:
@@ -1811,11 +1857,13 @@ CRITICAL - PARAMETER EXTRACTION RULES:
      {"name": "OD after washing", "value": ["0.27", "0.36", "0.33"], "unit": ""}
    - A table with N rows carries every per-row value the entry recorded as an N-entry array (each
      OD, volume, time) - do not drop readings because there are many rows.
+7. **Experimental factors & assay metadata**: Put experimentally varied independent variables (treatment, dose, inhibitor/media grid, stress condition) in "factors" (empty array [] if none), and populate top-level "assayMetadata" (measurementType, technologyType) when clear from the protocol.
 
 IMPORTANT - SAMPLE EXTRACTION:
 1. **Extract sample information** from protocol:
    - Sample names/identifiers mentioned in the protocol
    - Organism or source material (human, bacteria, plant, cell line, etc.)
+   - NEVER invent or assume an organism not explicitly stated in the protocol text (leave "organism": "" if unstated). Keep characteristics ATOMIC (Organism, Strain, Genotype, Plasmid, Tissue) — put measured process outputs in protocol parameters, not sample characteristics.
    - Sample characteristics (age, tissue type, genotype, treatment, condition, etc.)
    - If no specific samples mentioned, create generic samples (e.g., "Sample_1", "Sample_2")
 2. **Record the experiment as it was performed, not only the method** - CRITICAL:
@@ -1909,17 +1957,22 @@ IMPORTANT - DATA FILE LINKING:
      dataFiles values (they describe an external storage location, not a
      file committed to this ARC) - use "" instead
 7. **No data files**:
-   - If no files mentioned → use empty strings: ["", "", ""]
-   - Or omit dataFiles field entirely (backward compatible)
+   - Prefer omitting the "dataFiles" field when no concrete files appear in the protocol (or use empty strings: ["", "", ""])
 
 ${chunks.length > 1 ? 'NOTE: This is part of a larger protocol, extract what you can from this section\n\n' : ''}EXAMPLES:
 **Good parameter extraction with values and units**:
-- {"name": "Temperature", "value": "37", "unit": "°C", "description": "Incubation temperature"}
-- {"name": "FastQC version", "value": "0.11.9", "unit": "", "description": "Quality control tool version"}
-- {"name": "Minimum read length", "value": "50", "unit": "bp", "description": "Threshold for read trimming"}
-- {"name": "DNA concentration", "value": ["12.1", "15.4", "9.8"], "unit": "ng/µl", "description": "Qubit reading per library (one per row)"}
+- {"name": "Temperature", "value": "37", "unit": "°C"}
+- {"name": "FastQC version", "value": "0.11.9", "unit": ""}
+- {"name": "Minimum read length", "value": "50", "unit": "bp"}
+- {"name": "DNA concentration", "value": ["12.1", "15.4", "9.8"], "unit": "ng/µL"}
+- {"name": "Stock concentration", "value": ["15 mg/mL", "5 mg/mL", "10%"], "unit": ""}
+- {"name": "OD600", "value": ["0.27", "0.36", "0.33"], "unit": ""}
 
-Note: Keep numeric values in "value" and their unit separately in "unit" (e.g., "value": "37", "unit": "°C") so ISA-Tab generates proper Unitized cells.
+Note: Keep numeric values in "value" and their uniform unit separately in "unit" (e.g., "value": "37", "unit": "°C") so ISA-Tab generates proper Unitized cells. For mixed-unit columns across rows, leave "unit": "" and include each unit inline ("15 mg/mL", "10%", "200 nM").
+
+**Good experimental factors and assayMetadata**:
+- "factors": [{"name": "Inhibitor concentration", "value": ["150 µg", "200 nM", "0.1%"], "unit": ""}]
+- "assayMetadata": {"measurementType": {"name": "cell viability"}, "technologyType": {"name": "plate spotting assay"}}
 
 **Good protocol linking**:
 - Protocol 1: inputs: ["Raw sequencing data"], outputs: ["Quality report", "Trimmed reads"]

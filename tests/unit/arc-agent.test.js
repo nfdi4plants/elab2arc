@@ -745,7 +745,76 @@ function makeSseResponse(lines) {
     assert.equal(exhaustRes.llmData.protocols[0].name, 'Growth', 'cached draft must be returned so no work is lost');
   }
 
-  console.log('arc-agent: 9/9 test groups passed');
+  // 10. Prompt v8 / mixed-unit prompt parity + mergeChunkResults preservation of factors & assayMetadata
+  {
+    const w = loadAgentWindow({ llmApiProvider: 'dataplan' });
+    const merged = w.Elab2ArcLLM.mergeChunkResults([
+      {
+        samples: [{ name: 'S1', organism: 'E. coli', characteristics: [] }],
+        protocols: [{
+          name: 'Treatment',
+          inputs: ['S1'],
+          outputs: ['S1_t'],
+          parameters: [{ name: 'Temp', value: '37', unit: '°C' }],
+          factors: [{ name: 'Dose', value: ['15 mg/mL', '10%'], unit: '' }],
+          dataFiles: ['plate1.csv']
+        }],
+        assayMetadata: {
+          measurementType: { name: 'cell viability' },
+          technologyType: { name: 'plate spotting assay' }
+        }
+      },
+      {
+        samples: [],
+        protocols: [{
+          name: 'Treatment',
+          inputs: ['S2'],
+          outputs: ['S2_t'],
+          parameters: [{ name: 'Duration', value: '30', unit: 'min' }],
+          factors: [{ name: 'Strain', value: 'WT', unit: '' }],
+          dataFiles: ['plate2.csv']
+        }]
+      }
+    ]);
+    assert.equal(merged.protocols[0].factors.length, 2, 'mergeChunkResults must merge and preserve protocol factors');
+    assert.deepEqual(Array.from(merged.protocols[0].dataFiles), ['plate1.csv', 'plate2.csv'], 'mergeChunkResults must preserve dataFiles');
+    assert.equal(merged.assayMetadata.measurementType.name, 'cell viability', 'mergeChunkResults must preserve assayMetadata.measurementType');
+    assert.equal(merged.assayMetadata.technologyType.name, 'plate spotting assay', 'mergeChunkResults must preserve assayMetadata.technologyType');
+
+    // Verify both Agent and Hybrid-Fast system prompts include the explicit mixed-unit rule & organism guard
+    const agentSrc = fs.readFileSync(path.join(APP_JS, 'modules', 'arc-agent-20261202.js'), 'utf8');
+    const hybridBlockMatch = agentSrc.match(/const HYBRID_FAST_SYSTEM_PROMPT = \[([\s\S]*?)\]\.join\('\\n'\);/);
+    assert.ok(hybridBlockMatch && hybridBlockMatch[1].includes('mixed/heterogeneous units'), 'HYBRID_FAST_SYSTEM_PROMPT must include explicit mixed-unit rule');
+    let capturedAgentSystem = '';
+    const promptProbeLlm = {
+      getSelectedProvider: () => 'dataplan',
+      getSelectedModel: () => 'glm-5.3',
+      async chatCompletion({ messages }) {
+        capturedAgentSystem = String(messages?.[0]?.content || '');
+        return {
+          content: '',
+          toolCalls: [{
+            id: 'sub1',
+            name: 'submit_extraction',
+            arguments: {
+              samples: [{ name: 'S1', organism: '', characteristics: [] }],
+              protocols: [{ name: 'Growth', inputs: ['S1'], outputs: ['S1_out'], parameters: [{ name: 'Temperature', value: '37', unit: '°C' }] }]
+            }
+          }]
+        };
+      }
+    };
+    await w.Elab2ArcAgent.runExtractionAgent({
+      protocolText: 'Grow sample at 37 °C.',
+      maxTurns: 2,
+      forceToolLoop: true,
+      llmImpl: promptProbeLlm
+    });
+    assert.ok(capturedAgentSystem.includes('mixed/heterogeneous units'), 'buildAgentSystemPrompt must include explicit mixed-unit rule');
+    assert.ok(capturedAgentSystem.includes('NEVER invent or assume an organism'), 'buildAgentSystemPrompt must include unstated-organism guard');
+  }
+
+  console.log('arc-agent: 10/10 test groups passed');
 })().catch((err) => {
   console.error(err);
   process.exit(1);

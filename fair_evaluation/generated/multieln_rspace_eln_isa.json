@@ -4,7 +4,7 @@
   "identifier": "MultiELN_RSpace_RO_Crate",
   "title": "RSpace .eln RO-Crate ARC",
   "description": "ARC converted from an RSpace-dialect ELN Consortium .eln archive.",
-  "submissionDate": "2026-12-01",
+  "submissionDate": "2026-12-15",
   "people": [
     {
       "@id": "0000-0002-1825-0097",
@@ -167,8 +167,8 @@
       "processSequence": [],
       "publications": [],
       "characteristicCategories": [],
-      "unitCategories": [],
-      "factors": []
+      "factors": [],
+      "unitCategories": []
     }
   ],
   "publications": [],

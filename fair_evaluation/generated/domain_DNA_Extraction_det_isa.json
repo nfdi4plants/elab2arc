@@ -4,7 +4,7 @@
   "identifier": "Domain_DNA_Extraction",
   "title": "DNA Extraction Protocol Benchmark ARC",
   "description": "Ten microbiology protocols in category DNA Extraction converted by elab2ARC.",
-  "submissionDate": "2026-12-01",
+  "submissionDate": "2026-12-15",
   "people": [
     {
       "@id": "0000-0002-1825-0097",
@@ -612,8 +612,8 @@
       "processSequence": [],
       "publications": [],
       "characteristicCategories": [],
-      "unitCategories": [],
-      "factors": []
+      "factors": [],
+      "unitCategories": []
     }
   ],
   "publications": [],

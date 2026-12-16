@@ -33,14 +33,18 @@
 
   function fmtFairScoreBadge(val) {
     const n = Number(val || 0);
-    const cls = n >= 1.0 ? 'bg-success' : (n >= 0.5 ? 'bg-warning text-dark' : 'bg-secondary');
-    return dmpEl('span', `badge ${cls}`, n.toFixed(1));
+    let cls = 'bg-secondary';
+    if (n >= 1.0) cls = 'bg-success';
+    else if (n >= 0.75) cls = 'bg-primary';
+    else if (n >= 0.50) cls = 'bg-info text-dark';
+    else if (n >= 0.25) cls = 'bg-warning text-dark';
+    return dmpEl('span', `badge ${cls}`, n.toFixed(2));
   }
 
   function fmtFairDeltaBadge(delta) {
     const n = Number(delta || 0);
-    if (n > 0) return dmpEl('span', 'badge bg-success-subtle text-success border border-success-subtle', `+${n.toFixed(1)}`);
-    if (n < 0) return dmpEl('span', 'badge bg-danger-subtle text-danger border border-danger-subtle', n.toFixed(1));
+    if (n > 0) return dmpEl('span', 'badge bg-success-subtle text-success border border-success-subtle', `+${n.toFixed(2)}`);
+    if (n < 0) return dmpEl('span', 'badge bg-danger-subtle text-danger border border-danger-subtle', n.toFixed(2));
     return dmpEl('span', 'text-muted small', '—');
   }
 
@@ -132,7 +136,12 @@
     const beforePct = report.before.overallPct;
     const afterPct = report.after.overallPct;
     const deltaPct = report.improvement.overallDeltaPct;
+    const beforeInt = Number(report.before?.intrinsicPct ?? beforePct);
+    const afterInt = Number(report.after?.intrinsicPct ?? afterPct);
+    const deltaInt = Number(report.improvement?.intrinsicDeltaPct ?? deltaPct);
+    const isLive = report.deployment === 'live';
     const modeLabel = report.conversionMode === 'llm_assisted' ? 'LLM-Assisted ARC' : 'Deterministic ARC';
+    const deployLabel = isLive ? 'Live DataHUB ARC' : 'Local ARC';
 
     const hero = dmpEl('div', 'card border-success-subtle bg-light mb-3');
     const heroBody = dmpEl('div', 'card-body py-3');
@@ -143,35 +152,47 @@
     titleGroup.appendChild(dmpEl('span',
       report.conversionMode === 'llm_assisted' ? 'badge bg-primary' : 'badge bg-info text-dark',
       modeLabel));
+    titleGroup.appendChild(dmpEl('span',
+      isLive ? 'badge bg-success' : 'badge bg-secondary',
+      deployLabel));
     titleGroup.appendChild(dmpEl('span', 'badge bg-white text-dark border',
       `Baseline: ${report.baseline.label}`));
 
     const gainPill = dmpEl('span',
-      deltaPct > 0 ? 'badge bg-success fs-6' : 'badge bg-secondary fs-6',
-      `${deltaPct >= 0 ? '+' : ''}${deltaPct.toFixed(1)}% FAIR Improvement`);
+      deltaInt > 0 ? 'badge bg-success fs-6' : 'badge bg-secondary fs-6',
+      `Intrinsic ${deltaInt >= 0 ? '+' : ''}${deltaInt.toFixed(1)}% · Full ${deltaPct >= 0 ? '+' : ''}${deltaPct.toFixed(1)}%`);
     topRow.append(titleGroup, gainPill);
     heroBody.appendChild(topRow);
 
     const scoreRow = dmpEl('div', 'd-flex flex-wrap align-items-baseline gap-3 mb-2');
     const beforeBlock = dmpEl('div', 'small');
-    beforeBlock.appendChild(dmpEl('span', 'text-muted', 'Before (Raw Input): '));
+    beforeBlock.appendChild(dmpEl('span', 'text-muted', 'Before (Raw Full-15): '));
     beforeBlock.appendChild(dmpEl('strong', 'text-secondary fs-5', `${beforePct.toFixed(1)}%`));
 
     const arrow = dmpEl('span', 'text-muted fw-bold', '→');
 
     const afterBlock = dmpEl('div', 'small');
-    afterBlock.appendChild(dmpEl('span', 'text-muted', 'After (Converted ARC): '));
+    afterBlock.appendChild(dmpEl('span', 'text-muted', 'After (ARC Full-15): '));
     afterBlock.appendChild(dmpEl('strong', 'text-success fs-4', `${afterPct.toFixed(1)}%`));
+
+    const intrinsicBlock = dmpEl('div', 'small');
+    intrinsicBlock.appendChild(dmpEl('span', 'text-muted', 'Intrinsic Content (9 ind.): '));
+    intrinsicBlock.appendChild(dmpEl('strong', 'text-primary', `${beforeInt.toFixed(1)}% → ${afterInt.toFixed(1)}%`));
 
     const indSummary = dmpEl('div', 'small text-muted ms-auto',
       `${report.improvement.improvedIndicators}/${report.improvement.totalIndicators} indicators improved · ${report.improvement.passingIndicators} full pass · ${report.improvement.partialIndicators} partial`);
-    scoreRow.append(beforeBlock, arrow, afterBlock, indSummary);
+    scoreRow.append(beforeBlock, arrow, afterBlock, intrinsicBlock, indSummary);
     heroBody.appendChild(scoreRow);
 
     heroBody.appendChild(buildStackedFairProgress(beforePct, afterPct));
     const legend = dmpEl('div', 'd-flex flex-wrap gap-3 mt-1 small text-muted');
     legend.appendChild(dmpEl('span', '', `■ Gray: Raw baseline (${beforePct.toFixed(1)}%)`));
-    legend.appendChild(dmpEl('span', 'text-success', `■ Green: elab2ARC FAIR gain (+${Math.max(0, deltaPct).toFixed(1)}%)`));
+    if (deltaPct >= 0) {
+      legend.appendChild(dmpEl('span', 'text-success', `■ Green: elab2ARC FAIR gain (+${deltaPct.toFixed(1)}%)`));
+    } else {
+      legend.appendChild(dmpEl('span', 'text-primary',
+        `■ Content +${Math.max(0, deltaInt).toFixed(1)}% (Full-15 ${deltaPct.toFixed(1)}% locally until pushed to DataHUB)`));
+    }
     heroBody.appendChild(legend);
 
     hero.appendChild(heroBody);
@@ -339,15 +360,18 @@
     container.appendChild(buildFairPillarsGrid(report.pillars));
     container.appendChild(buildFairLayersGrid(report));
     container.appendChild(dmpEl('h6', 'small fw-semibold mt-1 mb-2',
-      'Layer 3 — 15-Indicator RDA FAIR Data Maturity Breakdown (0.0 = Fail, 0.5 = Partial, 1.0 = Pass)'));
+      'Layer 3 — 15-Indicator RDA FAIR Data Maturity Breakdown (0.00 = None, 0.25 = Basic, 0.50 = Partial, 0.75 = Substantial, 1.00 = Full)'));
     container.appendChild(buildFairIndicatorsTable(report.indicators));
 
     const bm = report.benchmark20Arc;
     if (bm) {
       const note = dmpEl('div', 'alert alert-light border small text-muted py-2 mb-0');
-      note.appendChild(dmpEl('strong', 'text-dark', `${bm.distinctArcs}-ARC (${bm.uniqueAssays}-assay) Benchmark Reference: `));
+      note.appendChild(dmpEl('strong', 'text-dark', `${bm.distinctArcs}-ARC (${bm.uniqueAssays}-assay) Symmetric 5-Level Reference: `));
+      const rawInt = Number(bm.rawIntrinsicPct ?? bm.rawPct);
+      const detInt = Number(bm.deterministicIntrinsicPct ?? bm.deterministicPct);
+      const llmInt = Number(bm.llmAssistedIntrinsicPct ?? bm.llmAssistedPct);
       note.appendChild(document.createTextNode(
-        `Raw input ${bm.rawPct}% → Deterministic ARC ${bm.deterministicPct}% → LLM-assisted ARC ${bm.llmAssistedPct}% (corpus mean ${bm.corpusMeanPct}%). Honest boundaries: F1 reaches 1.0 when a DOI is minted on PLANTdataHUB/Invenio release; R1.1 reaches 1.0 when you add a root LICENSE file.`
+        `Intrinsic (9 content ind.): Raw ${rawInt}% → Det ARC ${detInt}% → LLM ARC ${llmInt}% (Curated v8: ${bm.curatedV8LiveIntrinsicPct ?? llmInt}%). Full 15-ind. (Live DataHUB): Raw ${bm.rawPct}% → Det ${bm.deterministicPct}% → LLM ${bm.llmAssistedPct}% (corpus mean ${bm.corpusMeanPct}%). Honest boundaries: F1 reaches 1.00 on DataHUB DOI release; R1.1 reaches 1.00 with a root LICENSE file.`
       ));
       container.appendChild(note);
     }
@@ -407,6 +431,7 @@
       fsImpl: getFs(),
       repoRoot: `./${lastFairEvalInput.arcName}`,
       isaJson: lastFairEvalInput.isaJson,
+      isLive: Boolean(lastFairEvalInput.isLive),
       baselineId: selected === 'auto' ? undefined : selected
     });
     const isOk = Boolean(report && report.ok);
@@ -605,7 +630,8 @@
         isaJson = null;
       }
 
-      lastFairEvalInput = { arcName: gitRoot, isaJson };
+      const isLive = Boolean(gitlabURL && /^https?:\/\//i.test(gitlabURL.trim()));
+      lastFairEvalInput = { arcName: gitRoot, isaJson, isLive };
       const report = reevaluateFairWithCurrentBaseline();
       await emitAgentFeedback('fair_evaluation', report, null);
       return report;

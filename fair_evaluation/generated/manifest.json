@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-01T15:08:44.168Z",
+  "generatedAt": "2026-12-15T15:46:28.980Z",
   "arcs": [
     {
       "buildId": "domain_Bacterial_Cultivation_det",
@@ -9,7 +9,9 @@
       "sourceSystem": "eLabFTW / protocols.io corpus",
       "entryCount": 10,
       "isaJsonPath": "fair_evaluation/generated/domain_Bacterial_Cultivation_det_isa.json",
+      "rawBaselineId": "protocols_text",
       "rawBaseline": {
+        "baselineId": "protocols_text",
         "hasStructuredIds": false,
         "hasStructuredMetadataFile": false,
         "hasMachineReadableLinks": false,
@@ -24,6 +26,8 @@
         "hasInvestigation": true,
         "hasLicenseFile": false,
         "metadataLicense": "",
+        "hasSourceUrl": false,
+        "llmUsedAny": false,
         "investigationTitle": "Bacterial Cultivation Protocol Benchmark ARC",
         "investigationDescription": "Ten microbiology protocols in category Bacterial Cultivation converted by elab2ARC.",
         "contacts": [
@@ -58,7 +62,9 @@
       "sourceSystem": "eLabFTW / protocols.io corpus",
       "entryCount": 10,
       "isaJsonPath": "fair_evaluation/generated/domain_Bacterial_Cultivation_llm_isa.json",
+      "rawBaselineId": "protocols_text",
       "rawBaseline": {
+        "baselineId": "protocols_text",
         "hasStructuredIds": false,
         "hasStructuredMetadataFile": false,
         "hasMachineReadableLinks": false,
@@ -73,6 +79,8 @@
         "hasInvestigation": true,
         "hasLicenseFile": false,
         "metadataLicense": "",
+        "hasSourceUrl": false,
+        "llmUsedAny": true,
         "investigationTitle": "Bacterial Cultivation Protocol Benchmark ARC",
         "investigationDescription": "Ten microbiology protocols in category Bacterial Cultivation converted by elab2ARC.",
         "contacts": [
@@ -94,9 +102,9 @@
         "protocolCount": 10,
         "sampleCount": 258,
         "parameterValCount": 235,
-        "unitRefCount": 0,
+        "unitRefCount": 9,
         "termAnnotationCount": 0,
-        "ontologyRefCount": 2
+        "ontologyRefCount": 5
       }
     },
     {
@@ -107,7 +115,9 @@
       "sourceSystem": "eLabFTW / protocols.io corpus",
       "entryCount": 10,
       "isaJsonPath": "fair_evaluation/generated/domain_Bioinformatics_det_isa.json",
+      "rawBaselineId": "protocols_text",
       "rawBaseline": {
+        "baselineId": "protocols_text",
         "hasStructuredIds": false,
         "hasStructuredMetadataFile": false,
         "hasMachineReadableLinks": false,
@@ -122,6 +132,8 @@
         "hasInvestigation": true,
         "hasLicenseFile": false,
         "metadataLicense": "",
+        "hasSourceUrl": false,
+        "llmUsedAny": false,
         "investigationTitle": "Bioinformatics Protocol Benchmark ARC",
         "investigationDescription": "Ten microbiology protocols in category Bioinformatics converted by elab2ARC.",
         "contacts": [
@@ -156,7 +168,9 @@
       "sourceSystem": "eLabFTW / protocols.io corpus",
       "entryCount": 10,
       "isaJsonPath": "fair_evaluation/generated/domain_Bioinformatics_llm_isa.json",
+      "rawBaselineId": "protocols_text",
       "rawBaseline": {
+        "baselineId": "protocols_text",
         "hasStructuredIds": false,
         "hasStructuredMetadataFile": false,
         "hasMachineReadableLinks": false,
@@ -171,6 +185,8 @@
         "hasInvestigation": true,
         "hasLicenseFile": false,
         "metadataLicense": "",
+        "hasSourceUrl": false,
+        "llmUsedAny": true,
         "investigationTitle": "Bioinformatics Protocol Benchmark ARC",
         "investigationDescription": "Ten microbiology protocols in category Bioinformatics converted by elab2ARC.",
         "contacts": [
@@ -192,9 +208,9 @@
         "protocolCount": 10,
         "sampleCount": 275,
         "parameterValCount": 252,
-        "unitRefCount": 0,
+        "unitRefCount": 4,
         "termAnnotationCount": 0,
-        "ontologyRefCount": 2
+        "ontologyRefCount": 4
       }
     },
     {
@@ -205,7 +221,9 @@
       "sourceSystem": "eLabFTW / protocols.io corpus",
       "entryCount": 10,
       "isaJsonPath": "fair_evaluation/generated/domain_DNA_Extraction_det_isa.json",
+      "rawBaselineId": "protocols_text",
       "rawBaseline": {
+        "baselineId": "protocols_text",
         "hasStructuredIds": false,
         "hasStructuredMetadataFile": false,
         "hasMachineReadableLinks": false,
@@ -220,6 +238,8 @@
         "hasInvestigation": true,
         "hasLicenseFile": false,
         "metadataLicense": "",
+        "hasSourceUrl": false,
+        "llmUsedAny": false,
         "investigationTitle": "DNA Extraction Protocol Benchmark ARC",
         "investigationDescription": "Ten microbiology protocols in category DNA Extraction converted by elab2ARC.",
         "contacts": [
@@ -254,7 +274,9 @@
       "sourceSystem": "eLabFTW / protocols.io corpus",
       "entryCount": 10,
       "isaJsonPath": "fair_evaluation/generated/domain_DNA_Extraction_llm_isa.json",
+      "rawBaselineId": "protocols_text",
       "rawBaseline": {
+        "baselineId": "protocols_text",
         "hasStructuredIds": false,
         "hasStructuredMetadataFile": false,
         "hasMachineReadableLinks": false,
@@ -269,6 +291,8 @@
         "hasInvestigation": true,
         "hasLicenseFile": false,
         "metadataLicense": "",
+        "hasSourceUrl": false,
+        "llmUsedAny": true,
         "investigationTitle": "DNA Extraction Protocol Benchmark ARC",
         "investigationDescription": "Ten microbiology protocols in category DNA Extraction converted by elab2ARC.",
         "contacts": [
@@ -290,9 +314,9 @@
         "protocolCount": 10,
         "sampleCount": 203,
         "parameterValCount": 213,
-        "unitRefCount": 0,
+        "unitRefCount": 7,
         "termAnnotationCount": 0,
-        "ontologyRefCount": 2
+        "ontologyRefCount": 4
       }
     },
     {
@@ -303,7 +327,9 @@
       "sourceSystem": "eLabFTW / protocols.io corpus",
       "entryCount": 10,
       "isaJsonPath": "fair_evaluation/generated/domain_PCR_det_isa.json",
+      "rawBaselineId": "protocols_text",
       "rawBaseline": {
+        "baselineId": "protocols_text",
         "hasStructuredIds": false,
         "hasStructuredMetadataFile": false,
         "hasMachineReadableLinks": false,
@@ -318,6 +344,8 @@
         "hasInvestigation": true,
         "hasLicenseFile": false,
         "metadataLicense": "",
+        "hasSourceUrl": false,
+        "llmUsedAny": false,
         "investigationTitle": "PCR Protocol Benchmark ARC",
         "investigationDescription": "Ten microbiology protocols in category PCR converted by elab2ARC.",
         "contacts": [
@@ -352,7 +380,9 @@
       "sourceSystem": "eLabFTW / protocols.io corpus",
       "entryCount": 10,
       "isaJsonPath": "fair_evaluation/generated/domain_PCR_llm_isa.json",
+      "rawBaselineId": "protocols_text",
       "rawBaseline": {
+        "baselineId": "protocols_text",
         "hasStructuredIds": false,
         "hasStructuredMetadataFile": false,
         "hasMachineReadableLinks": false,
@@ -367,6 +397,8 @@
         "hasInvestigation": true,
         "hasLicenseFile": false,
         "metadataLicense": "",
+        "hasSourceUrl": false,
+        "llmUsedAny": true,
         "investigationTitle": "PCR Protocol Benchmark ARC",
         "investigationDescription": "Ten microbiology protocols in category PCR converted by elab2ARC.",
         "contacts": [
@@ -388,9 +420,9 @@
         "protocolCount": 10,
         "sampleCount": 372,
         "parameterValCount": 276,
-        "unitRefCount": 0,
+        "unitRefCount": 9,
         "termAnnotationCount": 0,
-        "ontologyRefCount": 2
+        "ontologyRefCount": 5
       }
     },
     {
@@ -401,7 +433,9 @@
       "sourceSystem": "eLabFTW / protocols.io corpus",
       "entryCount": 10,
       "isaJsonPath": "fair_evaluation/generated/domain_RNA_Extraction_det_isa.json",
+      "rawBaselineId": "protocols_text",
       "rawBaseline": {
+        "baselineId": "protocols_text",
         "hasStructuredIds": false,
         "hasStructuredMetadataFile": false,
         "hasMachineReadableLinks": false,
@@ -416,6 +450,8 @@
         "hasInvestigation": true,
         "hasLicenseFile": false,
         "metadataLicense": "",
+        "hasSourceUrl": false,
+        "llmUsedAny": false,
         "investigationTitle": "RNA Extraction Protocol Benchmark ARC",
         "investigationDescription": "Ten microbiology protocols in category RNA Extraction converted by elab2ARC.",
         "contacts": [
@@ -450,7 +486,9 @@
       "sourceSystem": "eLabFTW / protocols.io corpus",
       "entryCount": 10,
       "isaJsonPath": "fair_evaluation/generated/domain_RNA_Extraction_llm_isa.json",
+      "rawBaselineId": "protocols_text",
       "rawBaseline": {
+        "baselineId": "protocols_text",
         "hasStructuredIds": false,
         "hasStructuredMetadataFile": false,
         "hasMachineReadableLinks": false,
@@ -465,6 +503,8 @@
         "hasInvestigation": true,
         "hasLicenseFile": false,
         "metadataLicense": "",
+        "hasSourceUrl": false,
+        "llmUsedAny": true,
         "investigationTitle": "RNA Extraction Protocol Benchmark ARC",
         "investigationDescription": "Ten microbiology protocols in category RNA Extraction converted by elab2ARC.",
         "contacts": [
@@ -486,9 +526,9 @@
         "protocolCount": 10,
         "sampleCount": 724,
         "parameterValCount": 234,
-        "unitRefCount": 0,
+        "unitRefCount": 11,
         "termAnnotationCount": 0,
-        "ontologyRefCount": 2
+        "ontologyRefCount": 4
       }
     },
     {
@@ -499,7 +539,9 @@
       "sourceSystem": "eLabFTW / protocols.io corpus",
       "entryCount": 10,
       "isaJsonPath": "fair_evaluation/generated/domain_Sequencing_det_isa.json",
+      "rawBaselineId": "protocols_text",
       "rawBaseline": {
+        "baselineId": "protocols_text",
         "hasStructuredIds": false,
         "hasStructuredMetadataFile": false,
         "hasMachineReadableLinks": false,
@@ -514,6 +556,8 @@
         "hasInvestigation": true,
         "hasLicenseFile": false,
         "metadataLicense": "",
+        "hasSourceUrl": false,
+        "llmUsedAny": false,
         "investigationTitle": "Sequencing Protocol Benchmark ARC",
         "investigationDescription": "Ten microbiology protocols in category Sequencing converted by elab2ARC.",
         "contacts": [
@@ -548,7 +592,9 @@
       "sourceSystem": "eLabFTW / protocols.io corpus",
       "entryCount": 10,
       "isaJsonPath": "fair_evaluation/generated/domain_Sequencing_llm_isa.json",
+      "rawBaselineId": "protocols_text",
       "rawBaseline": {
+        "baselineId": "protocols_text",
         "hasStructuredIds": false,
         "hasStructuredMetadataFile": false,
         "hasMachineReadableLinks": false,
@@ -563,6 +609,8 @@
         "hasInvestigation": true,
         "hasLicenseFile": false,
         "metadataLicense": "",
+        "hasSourceUrl": false,
+        "llmUsedAny": true,
         "investigationTitle": "Sequencing Protocol Benchmark ARC",
         "investigationDescription": "Ten microbiology protocols in category Sequencing converted by elab2ARC.",
         "contacts": [
@@ -584,9 +632,9 @@
         "protocolCount": 10,
         "sampleCount": 308,
         "parameterValCount": 288,
-        "unitRefCount": 0,
+        "unitRefCount": 5,
         "termAnnotationCount": 0,
-        "ontologyRefCount": 2
+        "ontologyRefCount": 5
       }
     },
     {
@@ -597,7 +645,9 @@
       "sourceSystem": "eLabFTW / protocols.io corpus",
       "entryCount": 10,
       "isaJsonPath": "fair_evaluation/generated/domain_Transformation_det_isa.json",
+      "rawBaselineId": "protocols_text",
       "rawBaseline": {
+        "baselineId": "protocols_text",
         "hasStructuredIds": false,
         "hasStructuredMetadataFile": false,
         "hasMachineReadableLinks": false,
@@ -612,6 +662,8 @@
         "hasInvestigation": true,
         "hasLicenseFile": false,
         "metadataLicense": "",
+        "hasSourceUrl": false,
+        "llmUsedAny": false,
         "investigationTitle": "Transformation Protocol Benchmark ARC",
         "investigationDescription": "Ten microbiology protocols in category Transformation converted by elab2ARC.",
         "contacts": [
@@ -646,7 +698,9 @@
       "sourceSystem": "eLabFTW / protocols.io corpus",
       "entryCount": 10,
       "isaJsonPath": "fair_evaluation/generated/domain_Transformation_llm_isa.json",
+      "rawBaselineId": "protocols_text",
       "rawBaseline": {
+        "baselineId": "protocols_text",
         "hasStructuredIds": false,
         "hasStructuredMetadataFile": false,
         "hasMachineReadableLinks": false,
@@ -661,6 +715,8 @@
         "hasInvestigation": true,
         "hasLicenseFile": false,
         "metadataLicense": "",
+        "hasSourceUrl": false,
+        "llmUsedAny": true,
         "investigationTitle": "Transformation Protocol Benchmark ARC",
         "investigationDescription": "Ten microbiology protocols in category Transformation converted by elab2ARC.",
         "contacts": [
@@ -682,9 +738,9 @@
         "protocolCount": 10,
         "sampleCount": 163,
         "parameterValCount": 277,
-        "unitRefCount": 0,
+        "unitRefCount": 9,
         "termAnnotationCount": 0,
-        "ontologyRefCount": 2
+        "ontologyRefCount": 5
       }
     },
     {
@@ -695,7 +751,9 @@
       "sourceSystem": "eLabFTW (curated benchmark)",
       "entryCount": 1,
       "isaJsonPath": "fair_evaluation/generated/curated_phage_det_isa.json",
+      "rawBaselineId": "elabftw_freetext",
       "rawBaseline": {
+        "baselineId": "elabftw_freetext",
         "hasStructuredIds": true,
         "hasStructuredMetadataFile": false,
         "hasMachineReadableLinks": false,
@@ -710,6 +768,8 @@
         "hasInvestigation": true,
         "hasLicenseFile": false,
         "metadataLicense": "",
+        "hasSourceUrl": true,
+        "llmUsedAny": false,
         "investigationTitle": "Curated eLabFTW ARC: EXP001_BAS33 Bacteriophage Sequencing",
         "investigationDescription": "Single-entry eLabFTW ARC for EXP001_BAS33 Bacteriophage Sequencing (S11/S13 benchmark entry).",
         "contacts": [
@@ -744,7 +804,9 @@
       "sourceSystem": "eLabFTW (curated benchmark)",
       "entryCount": 1,
       "isaJsonPath": "fair_evaluation/generated/curated_phage_llm_isa.json",
+      "rawBaselineId": "elabftw_freetext",
       "rawBaseline": {
+        "baselineId": "elabftw_freetext",
         "hasStructuredIds": true,
         "hasStructuredMetadataFile": false,
         "hasMachineReadableLinks": false,
@@ -759,6 +821,8 @@
         "hasInvestigation": true,
         "hasLicenseFile": false,
         "metadataLicense": "",
+        "hasSourceUrl": true,
+        "llmUsedAny": true,
         "investigationTitle": "Curated eLabFTW ARC: EXP001_BAS33 Bacteriophage Sequencing",
         "investigationDescription": "Single-entry eLabFTW ARC for EXP001_BAS33 Bacteriophage Sequencing (S11/S13 benchmark entry).",
         "contacts": [
@@ -776,13 +840,13 @@
         "metadataRecordCount": 1,
         "syncRecordCount": 1,
         "trailerSampleCount": 3,
-        "processCount": 44,
+        "processCount": 41,
         "protocolCount": 1,
-        "sampleCount": 82,
-        "parameterValCount": 148,
+        "sampleCount": 148,
+        "parameterValCount": 288,
         "unitRefCount": 0,
         "termAnnotationCount": 0,
-        "ontologyRefCount": 2
+        "ontologyRefCount": 7
       }
     },
     {
@@ -793,7 +857,9 @@
       "sourceSystem": "eLabFTW (curated benchmark)",
       "entryCount": 1,
       "isaJsonPath": "fair_evaluation/generated/curated_sdy1_det_isa.json",
+      "rawBaselineId": "elabftw_freetext",
       "rawBaseline": {
+        "baselineId": "elabftw_freetext",
         "hasStructuredIds": true,
         "hasStructuredMetadataFile": false,
         "hasMachineReadableLinks": false,
@@ -808,6 +874,8 @@
         "hasInvestigation": true,
         "hasLicenseFile": false,
         "metadataLicense": "",
+        "hasSourceUrl": true,
+        "llmUsedAny": false,
         "investigationTitle": "Curated eLabFTW ARC: SDY1 Phenotyping SSD1",
         "investigationDescription": "Single-entry eLabFTW ARC for SDY1 Phenotyping SSD1 (S11/S13 benchmark entry).",
         "contacts": [
@@ -842,7 +910,9 @@
       "sourceSystem": "eLabFTW (curated benchmark)",
       "entryCount": 1,
       "isaJsonPath": "fair_evaluation/generated/curated_sdy1_llm_isa.json",
+      "rawBaselineId": "elabftw_freetext",
       "rawBaseline": {
+        "baselineId": "elabftw_freetext",
         "hasStructuredIds": true,
         "hasStructuredMetadataFile": false,
         "hasMachineReadableLinks": false,
@@ -857,6 +927,8 @@
         "hasInvestigation": true,
         "hasLicenseFile": false,
         "metadataLicense": "",
+        "hasSourceUrl": true,
+        "llmUsedAny": true,
         "investigationTitle": "Curated eLabFTW ARC: SDY1 Phenotyping SSD1",
         "investigationDescription": "Single-entry eLabFTW ARC for SDY1 Phenotyping SSD1 (S11/S13 benchmark entry).",
         "contacts": [
@@ -874,13 +946,13 @@
         "metadataRecordCount": 1,
         "syncRecordCount": 1,
         "trailerSampleCount": 3,
-        "processCount": 10,
+        "processCount": 26,
         "protocolCount": 1,
-        "sampleCount": 120,
-        "parameterValCount": 47,
+        "sampleCount": 518,
+        "parameterValCount": 157,
         "unitRefCount": 0,
-        "termAnnotationCount": 0,
-        "ontologyRefCount": 2
+        "termAnnotationCount": 2,
+        "ontologyRefCount": 9
       }
     },
     {
@@ -891,7 +963,9 @@
       "sourceSystem": "eLabFTW (curated benchmark)",
       "entryCount": 1,
       "isaJsonPath": "fair_evaluation/generated/curated_ux511_det_isa.json",
+      "rawBaselineId": "elabftw_freetext",
       "rawBaseline": {
+        "baselineId": "elabftw_freetext",
         "hasStructuredIds": true,
         "hasStructuredMetadataFile": false,
         "hasMachineReadableLinks": false,
@@ -906,6 +980,8 @@
         "hasInvestigation": true,
         "hasLicenseFile": false,
         "metadataLicense": "",
+        "hasSourceUrl": true,
+        "llmUsedAny": false,
         "investigationTitle": "Curated eLabFTW ARC: Generation of UX511-523",
         "investigationDescription": "Single-entry eLabFTW ARC for Generation of UX511-523 (S11/S13 benchmark entry).",
         "contacts": [
@@ -940,7 +1016,9 @@
       "sourceSystem": "eLabFTW (curated benchmark)",
       "entryCount": 1,
       "isaJsonPath": "fair_evaluation/generated/curated_ux511_llm_isa.json",
+      "rawBaselineId": "elabftw_freetext",
       "rawBaseline": {
+        "baselineId": "elabftw_freetext",
         "hasStructuredIds": true,
         "hasStructuredMetadataFile": false,
         "hasMachineReadableLinks": false,
@@ -955,6 +1033,8 @@
         "hasInvestigation": true,
         "hasLicenseFile": false,
         "metadataLicense": "",
+        "hasSourceUrl": true,
+        "llmUsedAny": true,
         "investigationTitle": "Curated eLabFTW ARC: Generation of UX511-523",
         "investigationDescription": "Single-entry eLabFTW ARC for Generation of UX511-523 (S11/S13 benchmark entry).",
         "contacts": [
@@ -972,13 +1052,13 @@
         "metadataRecordCount": 1,
         "syncRecordCount": 1,
         "trailerSampleCount": 3,
-        "processCount": 14,
+        "processCount": 90,
         "protocolCount": 1,
-        "sampleCount": 196,
-        "parameterValCount": 38,
+        "sampleCount": 432,
+        "parameterValCount": 668,
         "unitRefCount": 0,
-        "termAnnotationCount": 0,
-        "ontologyRefCount": 3
+        "termAnnotationCount": 1,
+        "ontologyRefCount": 7
       }
     },
     {
@@ -989,7 +1069,9 @@
       "sourceSystem": "eLabFTW (curated benchmark)",
       "entryCount": 1,
       "isaJsonPath": "fair_evaluation/generated/curated_biolector034_det_isa.json",
+      "rawBaselineId": "elabftw_freetext",
       "rawBaseline": {
+        "baselineId": "elabftw_freetext",
         "hasStructuredIds": true,
         "hasStructuredMetadataFile": false,
         "hasMachineReadableLinks": false,
@@ -1004,6 +1086,8 @@
         "hasInvestigation": true,
         "hasLicenseFile": false,
         "metadataLicense": "",
+        "hasSourceUrl": true,
+        "llmUsedAny": false,
         "investigationTitle": "Curated eLabFTW ARC: Pima1 Malt Glc BioLector-034",
         "investigationDescription": "Single-entry eLabFTW ARC for Pima1 Malt Glc BioLector-034 (S11/S13 benchmark entry).",
         "contacts": [
@@ -1038,7 +1122,9 @@
       "sourceSystem": "eLabFTW (curated benchmark)",
       "entryCount": 1,
       "isaJsonPath": "fair_evaluation/generated/curated_biolector034_llm_isa.json",
+      "rawBaselineId": "elabftw_freetext",
       "rawBaseline": {
+        "baselineId": "elabftw_freetext",
         "hasStructuredIds": true,
         "hasStructuredMetadataFile": false,
         "hasMachineReadableLinks": false,
@@ -1053,6 +1139,8 @@
         "hasInvestigation": true,
         "hasLicenseFile": false,
         "metadataLicense": "",
+        "hasSourceUrl": true,
+        "llmUsedAny": true,
         "investigationTitle": "Curated eLabFTW ARC: Pima1 Malt Glc BioLector-034",
         "investigationDescription": "Single-entry eLabFTW ARC for Pima1 Malt Glc BioLector-034 (S11/S13 benchmark entry).",
         "contacts": [
@@ -1070,13 +1158,13 @@
         "metadataRecordCount": 1,
         "syncRecordCount": 1,
         "trailerSampleCount": 3,
-        "processCount": 49,
+        "processCount": 34,
         "protocolCount": 1,
-        "sampleCount": 362,
-        "parameterValCount": 278,
+        "sampleCount": 206,
+        "parameterValCount": 394,
         "unitRefCount": 0,
-        "termAnnotationCount": 0,
-        "ontologyRefCount": 2
+        "termAnnotationCount": 2,
+        "ontologyRefCount": 9
       }
     },
     {
@@ -1087,7 +1175,9 @@
       "sourceSystem": "eLabFTW (curated benchmark)",
       "entryCount": 1,
       "isaJsonPath": "fair_evaluation/generated/curated_pux782_det_isa.json",
+      "rawBaselineId": "elabftw_freetext",
       "rawBaseline": {
+        "baselineId": "elabftw_freetext",
         "hasStructuredIds": true,
         "hasStructuredMetadataFile": false,
         "hasMachineReadableLinks": false,
@@ -1102,6 +1192,8 @@
         "hasInvestigation": true,
         "hasLicenseFile": false,
         "metadataLicense": "",
+        "hasSourceUrl": true,
+        "llmUsedAny": false,
         "investigationTitle": "Curated eLabFTW ARC: Generation of pUX782-787",
         "investigationDescription": "Single-entry eLabFTW ARC for Generation of pUX782-787 (S11/S13 benchmark entry).",
         "contacts": [
@@ -1136,7 +1228,9 @@
       "sourceSystem": "eLabFTW (curated benchmark)",
       "entryCount": 1,
       "isaJsonPath": "fair_evaluation/generated/curated_pux782_llm_isa.json",
+      "rawBaselineId": "elabftw_freetext",
       "rawBaseline": {
+        "baselineId": "elabftw_freetext",
         "hasStructuredIds": true,
         "hasStructuredMetadataFile": false,
         "hasMachineReadableLinks": false,
@@ -1151,6 +1245,8 @@
         "hasInvestigation": true,
         "hasLicenseFile": false,
         "metadataLicense": "",
+        "hasSourceUrl": true,
+        "llmUsedAny": true,
         "investigationTitle": "Curated eLabFTW ARC: Generation of pUX782-787",
         "investigationDescription": "Single-entry eLabFTW ARC for Generation of pUX782-787 (S11/S13 benchmark entry).",
         "contacts": [
@@ -1168,13 +1264,13 @@
         "metadataRecordCount": 1,
         "syncRecordCount": 1,
         "trailerSampleCount": 3,
-        "processCount": 22,
+        "processCount": 27,
         "protocolCount": 1,
-        "sampleCount": 94,
-        "parameterValCount": 147,
+        "sampleCount": 172,
+        "parameterValCount": 374,
         "unitRefCount": 0,
         "termAnnotationCount": 0,
-        "ontologyRefCount": 2
+        "ontologyRefCount": 5
       }
     },
     {
@@ -1185,7 +1281,9 @@
       "sourceSystem": "eLabFTW (golden standard)",
       "entryCount": 1,
       "isaJsonPath": "fair_evaluation/generated/curated_glucose_det_isa.json",
+      "rawBaselineId": "elabftw_freetext",
       "rawBaseline": {
+        "baselineId": "elabftw_freetext",
         "hasStructuredIds": true,
         "hasStructuredMetadataFile": false,
         "hasMachineReadableLinks": false,
@@ -1200,6 +1298,8 @@
         "hasInvestigation": true,
         "hasLicenseFile": false,
         "metadataLicense": "",
+        "hasSourceUrl": true,
+        "llmUsedAny": false,
         "investigationTitle": "Curated eLabFTW ARC: Glucose and CCCP Treatment",
         "investigationDescription": "27-page E. coli Glucose and CCCP multi-run treatment workflow converted into ISA-Tab ARC.",
         "contacts": [
@@ -1234,7 +1334,9 @@
       "sourceSystem": "eLabFTW (golden standard)",
       "entryCount": 1,
       "isaJsonPath": "fair_evaluation/generated/curated_glucose_llm_isa.json",
+      "rawBaselineId": "elabftw_freetext",
       "rawBaseline": {
+        "baselineId": "elabftw_freetext",
         "hasStructuredIds": true,
         "hasStructuredMetadataFile": false,
         "hasMachineReadableLinks": false,
@@ -1249,6 +1351,8 @@
         "hasInvestigation": true,
         "hasLicenseFile": false,
         "metadataLicense": "",
+        "hasSourceUrl": true,
+        "llmUsedAny": true,
         "investigationTitle": "Curated eLabFTW ARC: Glucose and CCCP Treatment",
         "investigationDescription": "27-page E. coli Glucose and CCCP multi-run treatment workflow converted into ISA-Tab ARC.",
         "contacts": [
@@ -1270,9 +1374,9 @@
         "protocolCount": 1,
         "sampleCount": 688,
         "parameterValCount": 1956,
-        "unitRefCount": 0,
+        "unitRefCount": 118,
         "termAnnotationCount": 0,
-        "ontologyRefCount": 5
+        "ontologyRefCount": 8
       }
     },
     {
@@ -1283,13 +1387,15 @@
       "sourceSystem": "eLabFTW (.eln RO-Crate)",
       "entryCount": 2,
       "isaJsonPath": "fair_evaluation/generated/multieln_elabftw_eln_isa.json",
+      "rawBaselineId": "eln_rocrate",
       "rawBaseline": {
+        "baselineId": "eln_rocrate",
         "hasStructuredIds": true,
         "hasStructuredMetadataFile": true,
         "hasMachineReadableLinks": true,
         "hasStandardVocabularies": false,
-        "hasProvenanceRecord": false,
-        "hasLicense": false
+        "hasProvenanceRecord": true,
+        "hasLicense": true
       },
       "artifacts": {
         "skeletonPresent": true,
@@ -1297,7 +1403,9 @@
         "hasArcSummary": true,
         "hasInvestigation": true,
         "hasLicenseFile": false,
-        "metadataLicense": "",
+        "metadataLicense": "https://creativecommons.org/licenses/by-nc-sa/4.0/",
+        "hasSourceUrl": false,
+        "llmUsedAny": false,
         "investigationTitle": "eLabFTW .eln RO-Crate ARC",
         "investigationDescription": "ARC converted from an eLabFTW RO-Crate (.eln) archive via Elab2ArcAltInputParser.",
         "contacts": [
@@ -1332,12 +1440,14 @@
       "sourceSystem": "RSpace (.eln RO-Crate)",
       "entryCount": 2,
       "isaJsonPath": "fair_evaluation/generated/multieln_rspace_eln_isa.json",
+      "rawBaselineId": "eln_rocrate",
       "rawBaseline": {
+        "baselineId": "eln_rocrate",
         "hasStructuredIds": true,
         "hasStructuredMetadataFile": true,
         "hasMachineReadableLinks": true,
         "hasStandardVocabularies": false,
-        "hasProvenanceRecord": false,
+        "hasProvenanceRecord": true,
         "hasLicense": false
       },
       "artifacts": {
@@ -1347,6 +1457,8 @@
         "hasInvestigation": true,
         "hasLicenseFile": false,
         "metadataLicense": "",
+        "hasSourceUrl": true,
+        "llmUsedAny": false,
         "investigationTitle": "RSpace .eln RO-Crate ARC",
         "investigationDescription": "ARC converted from an RSpace-dialect ELN Consortium .eln archive.",
         "contacts": [
@@ -1381,12 +1493,14 @@
       "sourceSystem": "Kadi4Mat (REST API v1)",
       "entryCount": 3,
       "isaJsonPath": "fair_evaluation/generated/multieln_kadi4mat_api_isa.json",
+      "rawBaselineId": "kadi4mat_api",
       "rawBaseline": {
+        "baselineId": "kadi4mat_api",
         "hasStructuredIds": true,
         "hasStructuredMetadataFile": true,
         "hasMachineReadableLinks": true,
         "hasStandardVocabularies": false,
-        "hasProvenanceRecord": false,
+        "hasProvenanceRecord": true,
         "hasLicense": true
       },
       "artifacts": {
@@ -1396,6 +1510,8 @@
         "hasInvestigation": true,
         "hasLicenseFile": false,
         "metadataLicense": "CC-BY-4.0",
+        "hasSourceUrl": true,
+        "llmUsedAny": false,
         "investigationTitle": "Kadi4Mat REST API ARC",
         "investigationDescription": "ARC built from three Kadi4Mat records fetched via Elab2ArcElnAdapter.",
         "contacts": [
@@ -1430,7 +1546,9 @@
       "sourceSystem": "Markdown/HTML Note Vault",
       "entryCount": 3,
       "isaJsonPath": "fair_evaluation/generated/multieln_markdown_vault_isa.json",
+      "rawBaselineId": "protocols_text",
       "rawBaseline": {
+        "baselineId": "protocols_text",
         "hasStructuredIds": false,
         "hasStructuredMetadataFile": false,
         "hasMachineReadableLinks": false,
@@ -1445,6 +1563,8 @@
         "hasInvestigation": true,
         "hasLicenseFile": false,
         "metadataLicense": "",
+        "hasSourceUrl": false,
+        "llmUsedAny": false,
         "investigationTitle": "Generic Markdown/HTML Vault ARC",
         "investigationDescription": "ARC built from a three-note Markdown/HTML experimental vault.",
         "contacts": [

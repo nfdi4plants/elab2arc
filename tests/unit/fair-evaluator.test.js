@@ -19,29 +19,49 @@ const test = (name, fn) => tests.push([name, fn]);
 test('Exact 33/33 package parity with fair_evaluation/fair_evaluation_results.json', () => {
   const resultsPath = path.join(ROOT, 'fair_evaluation', 'fair_evaluation_results.json');
   const results = JSON.parse(fs.readFileSync(resultsPath, 'utf8'));
+  const pctIntrinsic = (scores) => Math.round(
+    (FairEval.INTRINSIC_INDICATORS.reduce((acc, k) => acc + Number(scores[k] || 0), 0) /
+      FairEval.INTRINSIC_INDICATORS.length) * 1000
+  ) / 10;
 
-  // 1. All 3 live DataHUB ARCs
+  // 1. All 3 live DataHUB ARCs (both live and local views)
   for (const entry of results.live_arcs) {
     const isaJson = JSON.parse(fs.readFileSync(path.join(ROOT, entry.jsonPath), 'utf8'));
-    const report = FairEval.evaluateArcFair({
+    const reportLive = FairEval.evaluateArcFair({
       arcName: entry.arcIdentifier,
       isaJson,
       isLive: true,
       baselineId: 'elabftw_freetext'
     });
-    assert.strictEqual(report.isa.assays, entry.isa.assays, `${entry.buildId} assays`);
-    assert.strictEqual(report.isa.processes, entry.isa.processes, `${entry.buildId} processes`);
-    assert.strictEqual(report.isa.parameter_values, entry.isa.parameter_values, `${entry.buildId} params`);
-    assert.strictEqual(report.isa.unit_annotations, entry.isa.unit_annotations, `${entry.buildId} units`);
-    assert.strictEqual(report.isa.term_annotations, entry.isa.term_annotations, `${entry.buildId} terms`);
+    const reportLocal = FairEval.evaluateArcFair({
+      arcName: entry.arcIdentifier,
+      isaJson,
+      isLive: false,
+      baselineId: 'elabftw_freetext'
+    });
+    assert.strictEqual(reportLive.isa.assays, entry.isa.assays, `${entry.buildId} assays`);
+    assert.strictEqual(reportLive.isa.processes, entry.isa.processes, `${entry.buildId} processes`);
+    assert.strictEqual(reportLive.isa.parameter_values, entry.isa.parameter_values, `${entry.buildId} params`);
+    assert.strictEqual(reportLive.isa.unit_annotations, entry.isa.unit_annotations, `${entry.buildId} units`);
+    assert.strictEqual(reportLive.isa.grounded_unit_annotations, entry.isa.grounded_unit_annotations, `${entry.buildId} grounded units`);
+    assert.strictEqual(reportLive.isa.term_annotations, entry.isa.term_annotations, `${entry.buildId} terms`);
+    assert.strictEqual(reportLive.isa.total_semantic_slots, entry.isa.total_semantic_slots, `${entry.buildId} total semantic slots`);
+    assert.strictEqual(reportLive.isa.grounded_semantic_slots, entry.isa.grounded_semantic_slots, `${entry.buildId} grounded semantic slots`);
+    assert.strictEqual(reportLive.isa.units_complete, entry.isa.units_complete, `${entry.buildId} units_complete`);
     for (const ind of FairEval.INDICATORS) {
       assert.strictEqual(
-        report.after.scores[ind.code],
+        reportLive.after.scores[ind.code],
         entry.fair[ind.code],
-        `${entry.buildId} indicator ${ind.code}`
+        `${entry.buildId} live indicator ${ind.code}`
+      );
+      assert.strictEqual(
+        reportLocal.after.scores[ind.code],
+        entry.fairLocal[ind.code],
+        `${entry.buildId} local indicator ${ind.code}`
       );
     }
-    assert.ok(report.improvement.overallDeltaPct > 70, `${entry.buildId} should show >70% FAIR gain`);
+    assert.strictEqual(reportLive.after.intrinsicPct, pctIntrinsic(entry.fair));
+    assert.ok(reportLive.after.intrinsicPct > reportLive.before.intrinsicPct, `${entry.buildId} should raise intrinsic FAIR score`);
   }
 
   // 2. All 30 built ARC packages (17 distinct built ARCs + 13 deterministic baselines)
@@ -52,14 +72,20 @@ test('Exact 33/33 package parity with fair_evaluation/fair_evaluation_results.js
       isaJson,
       artifacts: entry.artifacts,
       rawBaseline: entry.rawBaseline,
+      baselineId: entry.rawBaselineId,
       isLive: false
     });
     assert.strictEqual(report.isa.assays, entry.isa.assays, `${entry.buildId} assays`);
     assert.strictEqual(report.isa.processes, entry.isa.processes, `${entry.buildId} processes`);
     assert.strictEqual(report.isa.parameter_values, entry.isa.parameter_values, `${entry.buildId} params`);
     assert.strictEqual(report.isa.unit_annotations, entry.isa.unit_annotations, `${entry.buildId} units`);
+    assert.strictEqual(report.isa.grounded_unit_annotations, entry.isa.grounded_unit_annotations, `${entry.buildId} grounded units`);
     assert.strictEqual(report.isa.term_annotations, entry.isa.term_annotations, `${entry.buildId} terms`);
+    assert.strictEqual(report.isa.total_semantic_slots, entry.isa.total_semantic_slots, `${entry.buildId} total semantic slots`);
+    assert.strictEqual(report.isa.grounded_semantic_slots, entry.isa.grounded_semantic_slots, `${entry.buildId} grounded semantic slots`);
+    assert.strictEqual(report.isa.units_complete, entry.isa.units_complete, `${entry.buildId} units_complete`);
     assert.deepStrictEqual(report.invenio.checks, entry.invenio.checks, `${entry.buildId} invenio checks`);
+    assert.strictEqual(report.after.intrinsicPct, pctIntrinsic(entry.fair));
     for (const ind of FairEval.INDICATORS) {
       assert.strictEqual(
         report.before.scores[ind.code],
@@ -69,7 +95,12 @@ test('Exact 33/33 package parity with fair_evaluation/fair_evaluation_results.js
       assert.strictEqual(
         report.after.scores[ind.code],
         entry.fair[ind.code],
-        `${entry.buildId} fair ${ind.code}`
+        `${entry.buildId} fairLocal ${ind.code}`
+      );
+      assert.strictEqual(
+        report.afterLive.scores[ind.code],
+        entry.fairLive[ind.code],
+        `${entry.buildId} fairLive ${ind.code}`
       );
     }
   }
@@ -82,6 +113,7 @@ test('Memfs artifact inspection detects ARC 2.0 skeleton, Invenio metadata, LICE
     './demo_arc/assays',
     './demo_arc/assays/Assay_1',
     './demo_arc/assays/Assay_1/protocols',
+    './demo_arc/assays/Assay_1/dataset',
     './demo_arc/studies',
     './demo_arc/workflows',
     './demo_arc/runs'
@@ -92,6 +124,8 @@ test('Memfs artifact inspection detects ARC 2.0 skeleton, Invenio metadata, LICE
     ['./demo_arc/isa.investigation.xlsx', 'xlsx-bytes'],
     ['./demo_arc/assays/Assay_1/isa.assay.xlsx', 'xlsx-bytes'],
     ['./demo_arc/assays/Assay_1/protocols/protocol.md', '# Protocol'],
+    ['./demo_arc/assays/Assay_1/dataset/README.elab2arc.md', '# Dataset'],
+    ['./demo_arc/assays/Assay_1/dataset/raw_plate.csv', 'a,b\n1,2\n'],
     ['./demo_arc/assays/Assay_1/conversion_metadata.json', JSON.stringify({
       elabftw: { instance: 'https://elab.dataplan.top/api/v2/' },
       llm: { enabled: true }
@@ -125,14 +159,19 @@ test('Memfs artifact inspection detects ARC 2.0 skeleton, Invenio metadata, LICE
     isaJson: sampleIsa
   });
   assert.strictEqual(reportNoLic.baseline.id, 'elabftw_freetext');
+  assert.strictEqual(reportNoLic.deployment, 'local');
   assert.strictEqual(reportNoLic.conversionMode, 'llm_assisted');
-  assert.strictEqual(reportNoLic.before.overallPct, 6.7);
-  assert.strictEqual(reportNoLic.after.overallPct, 90.0);
-  assert.strictEqual(reportNoLic.improvement.overallDeltaPct, 83.3);
+  assert.strictEqual(reportNoLic.before.overallPct, 50.0);
+  assert.strictEqual(reportNoLic.before.intrinsicPct, 36.1);
+  assert.strictEqual(reportNoLic.after.overallPct, 55.0);
+  assert.strictEqual(reportNoLic.after.intrinsicPct, 80.6);
+  assert.strictEqual(reportNoLic.afterLive.overallPct, 83.3);
+  assert.strictEqual(reportNoLic.afterLive.intrinsicPct, 83.3);
+  assert.strictEqual(reportNoLic.improvement.intrinsicDeltaPct, 44.5);
   assert.strictEqual(reportNoLic.invenio.automated_passed, 7);
   assert.strictEqual(reportNoLic.invenio.checks.license_file_present, false);
 
-  // Adding a root LICENSE file moves R1.1 from 0.0 -> 1.0 and overall from 90.0% -> 96.7%
+  // Adding a root LICENSE file moves R1.1 from 0.00 -> 1.00
   files.set('./demo_arc/LICENSE', 'CC-BY-4.0');
   const reportWithLic = FairEval.evaluateArcFair({
     arcName: 'demo_arc',
@@ -141,7 +180,9 @@ test('Memfs artifact inspection detects ARC 2.0 skeleton, Invenio metadata, LICE
     isaJson: sampleIsa
   });
   assert.strictEqual(reportWithLic.after.scores['R1.1'], 1.0);
-  assert.strictEqual(reportWithLic.after.overallPct, 96.7);
+  assert.strictEqual(reportWithLic.after.overallPct, 61.7);
+  assert.strictEqual(reportWithLic.after.intrinsicPct, 91.7);
+  assert.strictEqual(reportWithLic.afterLive.overallPct, 90.0);
   assert.strictEqual(reportWithLic.invenio.all_invenio_ready_incl_license, true);
 });
 
@@ -224,7 +265,7 @@ test('Pre-clone / empty memfs / null isaJson / missing fsImpl returns clear guid
   assert.strictEqual(emptyArt.skeletonPresent, false);
 });
 
-test('Real ARCtrl Investigation.toISAJsonString() + enrichment evaluates cleanly across all 4 raw baselines', () => {
+test('Real ARCtrl Investigation.toISAJsonString() + enrichment evaluates cleanly across all 5 raw baselines', () => {
   const arctrl = require('../../js/node_modules/@nfdi4plants/arctrl');
   const prevWin = globalThis.window;
   globalThis.window = globalThis;
@@ -262,16 +303,20 @@ test('Real ARCtrl Investigation.toISAJsonString() + enrichment evaluates cleanly
     assert.strictEqual(rawStats.processes, 1);
     assert.strictEqual(rawStats.parameter_values, 1);
     assert.strictEqual(rawStats.unit_annotations, 1);
+    assert.strictEqual(rawStats.grounded_unit_annotations, 1);
+    assert.strictEqual(rawStats.units_complete, true);
     assert.strictEqual(rawStats.contacts.length, 1);
     assert.strictEqual(rawStats.contacts[0].orcid, '0000-0001-2345-6789');
     assert.strictEqual(rawStats.ontology_hygiene.clean, true);
 
     const enriched = globalThis.Elab2ArcEnrich.enrichIsaJson(JSON.parse(rawIsaStr));
+    // Expected 5-level baseline full-15 / intrinsic-9 percentages from buildRawEvidence
     const expectedBaselines = {
-      elabftw_freetext: 6.7,
-      protocols_text: 3.3,
-      eln_rocrate: 43.3,
-      kadi4mat_api: 50.0
+      elabftw_freetext: { overall: 50.0, intrinsic: 36.1 },
+      protocols_text: { overall: 10.0, intrinsic: 11.1 },
+      protocols_io_public: { overall: 65.0, intrinsic: 47.2 },
+      eln_rocrate: { overall: 35.0, intrinsic: 47.2 },
+      kadi4mat_api: { overall: 58.3, intrinsic: 50.0 }
     };
     const artifacts = {
       skeletonPresent: true,
@@ -287,13 +332,14 @@ test('Real ARCtrl Investigation.toISAJsonString() + enrichment evaluates cleanly
       assayCount: 1,
       assayXlsxCount: 1,
       protocolFileCount: 1,
+      datasetFileCount: 0,
       metadataRecordCount: 1,
       syncRecordCount: 0,
       detectedSource: '',
       llmUsedAny: true
     };
 
-    for (const [baselineId, expectedBefore] of Object.entries(expectedBaselines)) {
+    for (const [baselineId, exp] of Object.entries(expectedBaselines)) {
       const report = FairEval.evaluateArcFair({
         arcName: 'RealARCtrlDemo',
         isaJson: enriched,
@@ -302,8 +348,11 @@ test('Real ARCtrl Investigation.toISAJsonString() + enrichment evaluates cleanly
       });
       assert.strictEqual(report.ok, true);
       assert.strictEqual(report.baseline.id, baselineId);
-      assert.strictEqual(report.before.overallPct, expectedBefore, `baseline ${baselineId} beforePct`);
-      assert.strictEqual(report.after.overallPct, 90.0, `baseline ${baselineId} afterPct`);
+      assert.strictEqual(report.before.overallPct, exp.overall, `baseline ${baselineId} before overallPct`);
+      assert.strictEqual(report.before.intrinsicPct, exp.intrinsic, `baseline ${baselineId} before intrinsicPct`);
+      assert.strictEqual(report.after.scores.I2, 0.75, '2/2 grounded slots capped at 0.75 when grounded < 4');
+      assert.strictEqual(report.after.intrinsicPct, 75.0);
+      assert.strictEqual(report.afterLive.overallPct, 80.0);
       assert.strictEqual(report.invenio.automated_passed, 7);
       assert.strictEqual(report.isa.ontology_hygiene.clean, true);
       assert.strictEqual(report.indicators.length, 15);
@@ -318,9 +367,100 @@ test('Real ARCtrl Investigation.toISAJsonString() + enrichment evaluates cleanly
         assert.ok(Number.isFinite(p.deltaPct));
       }
     }
+
+    // Verify 4-level R1.1 license progression: 0.00 -> 0.50 (field) -> 0.75 (SPDX) -> 1.00 (LICENSE file)
+    const rField = FairEval.scoreConvertedArc(FairEval.inspectIsaJson(enriched), { ...artifacts, metadataLicense: 'Internal Lab License' }, false);
+    const rSpdx = FairEval.scoreConvertedArc(FairEval.inspectIsaJson(enriched), { ...artifacts, metadataLicense: 'CC-BY-4.0' }, false);
+    const rFile = FairEval.scoreConvertedArc(FairEval.inspectIsaJson(enriched), { ...artifacts, hasLicenseFile: true }, false);
+    assert.strictEqual(rField['R1.1'], 0.5);
+    assert.strictEqual(rSpdx['R1.1'], 0.75);
+    assert.strictEqual(rFile['R1.1'], 1.0);
   } finally {
     globalThis.window = prevWin;
   }
+});
+
+test('Symmetric 5-level rubric invariants: Symmetry, Monotonicity, No-Vacuity & Honest Ceilings', () => {
+  // 1. Symmetry: identical evidence vectors yield identical scores regardless of origin
+  const evA = FairEval.buildRawEvidence('kadi4mat_api', { hasLicense: true }, true, 'CC-BY-4.0');
+  const evB = Object.assign({}, evA);
+  assert.deepStrictEqual(FairEval.scoreFair(evA), FairEval.scoreFair(evB));
+
+  // 2. No-Vacuity & Honest Ceilings
+  const emptyVocabScores = FairEval.scoreFair({ n_semantic_slots: 0, n_grounded_slots: 0, has_documented_local_vocab: false });
+  assert.strictEqual(emptyVocabScores.I2, 0, '0 semantic slots without local vocab must yield I2=0');
+
+  const ungroundedScores = FairEval.scoreFair({
+    n_semantic_slots: 10,
+    n_grounded_slots: 9,
+    n_real_onto_sources: 3,
+    n_ungrounded_userterm_units: 1
+  });
+  assert.strictEqual(ungroundedScores.I2, 0.75, '#UserTerm units must prevent I2 === 1.00 (capped at 0.75)');
+
+  const emptyGraphScores = FairEval.scoreFair({
+    format: 'community_valid',
+    has_populated_graph: false,
+    n_attr_classes_structured: 8,
+    units_complete: true,
+    package_standard_valid: true,
+    domain_checklist_satisfied: true,
+    core_count: 10,
+    meta_structured: true
+  });
+  assert.ok(emptyGraphScores.I1 <= 0.75, 'empty graph caps I1 at 0.75');
+  assert.ok(emptyGraphScores.R1 <= 0.5, 'empty graph caps R1 at 0.50');
+  assert.ok(emptyGraphScores['R1.3'] <= 0.5, 'empty graph caps R1.3 at 0.50');
+  assert.ok(emptyGraphScores.F2 <= 0.75, 'empty graph caps F2 at 0.75');
+
+  const localArcScores = FairEval.scoreConvertedArc(
+    { errors: 0, protocols: 1, samples: 2, processes: 1, parameter_values: 2, total_semantic_slots: 4, grounded_semantic_slots: 4, real_ontology_sources: ['NCIT', 'UO'], units_complete: true, has_populated_graph: true, has_study_assay_links: true, has_executes_protocol: true },
+    { skeletonPresent: true, hasValidationPkg: true, hasInvestigation: true },
+    false
+  );
+  assert.strictEqual(localArcScores.F4, 0, 'local ARC must score F4=0');
+  assert.ok(localArcScores.A1 <= 0.25, 'local ARC must score A1<=0.25');
+  assert.strictEqual(localArcScores['A1.1'], 0, 'local ARC must score A1.1=0');
+  assert.strictEqual(localArcScores['A1.2'], 0, 'local ARC must score A1.2=0');
+  assert.ok(localArcScores.A2 <= 0.25, 'local ARC must score A2<=0.25');
+  assert.ok(localArcScores.F1 <= 0.5, 'local ARC must score F1<=0.50');
+
+  // 3. Monotonicity across every boolean flag, integer count, and ordinal scale
+  let base = {
+    id_local: false, id_global_unique: false, id_resolvable: false, id_pid: false,
+    meta_structured: false, core_count: 0, has_populated_graph: false, has_domain_descriptor: false,
+    meta_embeds_id: false, explicit_artifact_links: false, n_linked_files: 0, has_checksums: false, data_ids_resolvable_and_reciprocal: false,
+    in_searchable_system: false, publicly_searchable: false, harvestable_metadata: false, external_registry: false,
+    transferable: false, standard_protocol: false, id_dereferences: false, machine_readable_response: false,
+    network_access: false, open_protocol_partial: false, open_protocol_both: false, documented_api: false,
+    auth: 'none', versioned_or_separable: false, hosted_offdevice: false, preservation_policy: false, pid_metadata_deposited: false,
+    format: 'unstructured', has_documented_local_vocab: false, n_semantic_slots: 10, n_grounded_slots: 0, n_real_onto_sources: 0,
+    n_ungrounded_userterm_units: 0, n_obsolete_accessions: 0, n_orphan_term_sources: 0,
+    unqualified_refs: false, internal_id_links: false, typed_relation_graph: false, external_pid_refs: false,
+    has_any_experimental_content: false, n_attr_classes_structured: 0, units_complete: false,
+    license: 'none', who_when: false, history_or_conversion_meta: false, process_provenance: false, full_chain_and_conversion_prov: false,
+    platform_native_documented: false, package_standard_valid: false, domain_checklist_satisfied: false
+  };
+  const assertNoDrop = (nextEv, label) => {
+    const prevS = FairEval.scoreFair(base);
+    const nextS = FairEval.scoreFair(nextEv);
+    for (const ind of FairEval.INDICATORS) {
+      assert.ok(nextS[ind.code] >= prevS[ind.code], `monotonicity violated on ${ind.code} at step ${label}`);
+    }
+    base = nextEv;
+  };
+  for (const [k, v] of Object.entries(base)) {
+    if (typeof v === 'boolean' && v === false) {
+      assertNoDrop({ ...base, [k]: true }, k);
+    }
+  }
+  for (const val of [4, 7, 10]) assertNoDrop({ ...base, core_count: val }, `core_count=${val}`);
+  for (const val of [1, 3, 5, 8]) assertNoDrop({ ...base, n_grounded_slots: val }, `n_grounded_slots=${val}`);
+  for (const val of [1, 2]) assertNoDrop({ ...base, n_real_onto_sources: val }, `n_real_onto_sources=${val}`);
+  for (const val of [2, 5, 7]) assertNoDrop({ ...base, n_attr_classes_structured: val }, `n_attr=${val}`);
+  for (const val of ['manual', 'adhoc', 'token_rbac', 'open_or_federated']) assertNoDrop({ ...base, auth: val }, `auth=${val}`);
+  for (const val of ['semi', 'structured', 'community_valid', 'populated_semantic_graph']) assertNoDrop({ ...base, format: val }, `format=${val}`);
+  for (const val of ['free_text', 'field', 'spdx', 'open_spdx_consistent']) assertNoDrop({ ...base, license: val }, `license=${val}`);
 });
 
 (async () => {
