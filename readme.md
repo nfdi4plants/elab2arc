@@ -32,9 +32,9 @@ Everyday lab notebooks compress real physical experiments into free text. Even w
 
 ---
 
-## 🎯 Aligning AI Extraction to Sabrina's Target ISA-Tab Metadata Standard
+## 🎯 Aligning AI Extraction to DataSteward's Target ISA-Tab Metadata Standard
 
-To ensure AI-generated ISA workbooks match human-curated DataPLANT data stewardship rather than superficial summaries, elab2arc's agentic pipeline and ARCtrl serializer were aligned against **six hand-curated Golden Standard ISA assays** created by **Sabrina Zander (DataPLANT)**:
+To ensure AI-generated ISA workbooks match human-curated DataPLANT data stewardship rather than superficial summaries, elab2arc's agentic pipeline and ARCtrl serializer were aligned against **six hand-curated Golden Standard ISA assays** created by a DataSteward:
 
 | Accession | Experiment | Golden Sheets | Golden Rows | ISA Columns | Key Structural Challenges |
 |---|---|---:|---:|---:|---|
@@ -45,7 +45,7 @@ To ensure AI-generated ISA workbooks match human-curated DataPLANT data stewards
 | **`#71968`** | Generation of `pUX782–787` | 10 | 113 | 74 | 10-step molecular cloning chain (Golden Gate, transformation, colony PCR, gel, miniprep, sequencing) |
 | **`#72729`** | Generation of `UX511–523` | 10 | 468 | 67 | 13-strain yeast engineering workflow (`156` streak-outs, Southern blot lanes, glycerol stocks) |
 
-### How elab2arc Aligns AI Output to Sabrina's Standard
+### How elab2arc Aligns AI Output to DataSteward Standard
 
 1. **Per-Row Parameter Arrays (No Lossy Summarization):** Uniform settings (`37 °C`, `200 rpm`) broadcast across all rows, while measurements that vary per sample/run (each culture's `OD600`, Qubit concentration, dilution volume, cold-phase duration) are preserved as exact **per-row arrays** (`reconcileProtocolIO` + `normalizeDraftParameterValues`).
 2. **Chained `Input [Sample Name]` & Protocol Sheet Names:** `resolveProtocolInputs()` and `materializeSequentialIO()` chain `Output [Sample Name]` → `Input [Sample Name]` across linear steps, name sheets after each protocol (`Overnight_culture`, `Washing_in_M9`, `CCCP_treatment`, Excel-safe `≤ 31` chars), and synthesize outputs when omitted so downstream per-row arrays never collapse into comma-joined strings.
