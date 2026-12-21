@@ -260,7 +260,7 @@
       : (includeObsolete ? rows : Math.min(rows + 5, 25));
 
     // Strip Lucene query metacharacters that trigger HTTP 500 on SwateDB's Neo4j fulltext backend
-    const safeSwateQuery = query.replace(/[\\/:\[\]{}^"~*?!+&|]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const safeSwateQuery = query.replace(/[\\/:[\]{}^"~*?!+&|]+/g, ' ').replace(/\s+/g, ' ').trim();
     if (!safeSwateQuery) {
       return { ok: false, source: 'swatedb', error: 'query contains no searchable tokens', terms: [] };
     }
@@ -579,6 +579,57 @@
    * "Escherichia coli K-12" <-> "Escherichia coli", while rejecting "glucose-6-phosphate" vs "glucose",
    * "sodium phosphate" vs "sodium chloride", "glucose" vs "glucose oxidase", "L-glucose" vs "D-glucose").
    */
+  function isStrainTokenCode(tok) {
+    return /\d/.test(tok) || /^(?:wt|k12|bl21|dh5a|jm109|hb101|mg1655|bw25113|col0|ler|ws)$/i.test(tok);
+  }
+
+  function isTokenSubset(subSet, supSet) {
+    for (const t of subSet) {
+      if (!supSet.has(t)) return false;
+    }
+    return true;
+  }
+
+  function doesBioVariantPairMatch(normCell, cWords, cellTokens, cellStereo, normCand, candStereo, candHasStrainMarker) {
+    if (!normCand) return false;
+    if (normCell === normCand) return true;
+    // Allow unqualified cell (e.g. "glucose") to match exact stereoisomer label ("D-glucose"),
+    // while explicit conflicting stereoisomers ("L-glucose" vs "D-glucose") were already rejected above.
+    if (!cellStereo && candStereo && normCand.replace(/^[dl] /, '') === normCell) return true;
+
+    // Genus abbreviation exact binomial: "e coli" <-> "escherichia coli"
+    const tWords = normCand.split(' ');
+    if (cWords.length === 2 && tWords.length === 2 && cWords[0].length === 1 && tWords[0].startsWith(cWords[0]) && cWords[1] === tWords[1]) {
+      return true;
+    }
+
+    const candTokens = tokenizeBioPhrase(normCand);
+    if (candTokens.size === 0) return false;
+
+    // Exact token-set equality (order-insensitive, ignoring stop words)
+    if (cellTokens.size === candTokens.size && isTokenSubset(cellTokens, candTokens)) return true;
+
+    // Single-token strain code inside a taxonomic strain label (e.g. "MG1655" in "Escherichia coli str. K-12 substr. MG1655")
+    if (cellTokens.size === 1 && candTokens.size > 1) {
+      const [onlyTok] = cellTokens;
+      return Boolean(isStrainTokenCode(onlyTok) && candHasStrainMarker && candTokens.has(onlyTok));
+    }
+
+    // Multi-token cell whose tokens are all in a taxonomic strain candidate (no chemical modifiers added)
+    if (cellTokens.size >= 2 && candTokens.size > cellTokens.size && candHasStrainMarker && isTokenSubset(cellTokens, candTokens)) {
+      const extras = [...candTokens].filter(t => !cellTokens.has(t));
+      if (extras.every(t => !CHEMICAL_MODIFIER_TOKENS.has(t))) return true;
+    }
+
+    // Multi-token taxonomic cell with strain suffix matching binomial species label
+    // (e.g. "Escherichia coli K-12" matching "Escherichia coli", NEVER "glucose-6-phosphate" matching "glucose")
+    if (candTokens.size >= 2 && cellTokens.size > candTokens.size && isTokenSubset(candTokens, cellTokens)) {
+      const extras = [...cellTokens].filter(t => !candTokens.has(t));
+      return extras.length > 0 && extras.every(t => isStrainTokenCode(t) && !CHEMICAL_MODIFIER_TOKENS.has(t));
+    }
+    return false;
+  }
+
   function doesTermMatchText(cellText, label, synonyms = []) {
     const cellRaw = String(cellText || '').trim();
     const cellVariants = expandBioPhraseVariants(cellRaw);
@@ -591,8 +642,6 @@
     const labelStereo = extractStereoPrefix(label);
     if (cellStereo && labelStereo && cellStereo !== labelStereo) return false;
 
-    const isStrainCode = (tok) => /\d/.test(tok) || /^(?:wt|k12|bl21|dh5a|jm109|hb101|mg1655|bw25113|col0|ler|ws)$/i.test(tok);
-
     for (const cand of candidates) {
       const candRaw = String(cand || '').trim();
       const candStereo = extractStereoPrefix(candRaw);
@@ -604,66 +653,9 @@
         const cWords = normCell.split(' ');
         const cellTokens = tokenizeBioPhrase(normCell);
         if (cellTokens.size === 0) continue;
-
         for (const normCand of candVariants) {
-          if (!normCand) continue;
-          if (normCell === normCand) return true;
-          // Allow unqualified cell (e.g. "glucose") to match exact stereoisomer label ("D-glucose"),
-          // while explicit conflicting stereoisomers ("L-glucose" vs "D-glucose") were already rejected above.
-          if (!cellStereo && candStereo && normCand.replace(/^[dl] /, '') === normCell) return true;
-
-          // Genus abbreviation exact binomial: "e coli" <-> "escherichia coli"
-          const tWords = normCand.split(' ');
-          if (cWords.length === 2 && tWords.length === 2 && cWords[0].length === 1 && tWords[0].startsWith(cWords[0]) && cWords[1] === tWords[1]) {
+          if (doesBioVariantPairMatch(normCell, cWords, cellTokens, cellStereo, normCand, candStereo, candHasStrainMarker)) {
             return true;
-          }
-
-          const candTokens = tokenizeBioPhrase(normCand);
-          if (candTokens.size === 0) continue;
-
-          // Exact token-set equality (order-insensitive, ignoring stop words)
-          if (cellTokens.size === candTokens.size) {
-            let allMatch = true;
-            for (const t of cellTokens) {
-              if (!candTokens.has(t)) { allMatch = false; break; }
-            }
-            if (allMatch) return true;
-          }
-
-          // Single-token strain code inside a taxonomic strain label (e.g. "MG1655" in "Escherichia coli str. K-12 substr. MG1655")
-          if (cellTokens.size === 1 && candTokens.size > 1) {
-            const [onlyTok] = cellTokens;
-            if (isStrainCode(onlyTok) && candHasStrainMarker && candTokens.has(onlyTok)) {
-              return true;
-            }
-            continue;
-          }
-
-          // Multi-token cell whose tokens are all in a taxonomic strain candidate (no chemical modifiers added)
-          if (cellTokens.size >= 2 && candTokens.size > cellTokens.size && candHasStrainMarker) {
-            let allInCand = true;
-            for (const t of cellTokens) {
-              if (!candTokens.has(t)) { allInCand = false; break; }
-            }
-            if (allInCand) {
-              const extras = [...candTokens].filter(t => !cellTokens.has(t));
-              if (extras.every(t => !CHEMICAL_MODIFIER_TOKENS.has(t))) return true;
-            }
-          }
-
-          // Multi-token taxonomic cell with strain suffix matching binomial species label
-          // (e.g. "Escherichia coli K-12" matching "Escherichia coli", NEVER "glucose-6-phosphate" matching "glucose")
-          if (candTokens.size >= 2 && cellTokens.size > candTokens.size) {
-            let allCandInCell = true;
-            for (const t of candTokens) {
-              if (!cellTokens.has(t)) { allCandInCell = false; break; }
-            }
-            if (allCandInCell) {
-              const extras = [...cellTokens].filter(t => !candTokens.has(t));
-              if (extras.length > 0 && extras.every(t => isStrainCode(t) && !CHEMICAL_MODIFIER_TOKENS.has(t))) {
-                return true;
-              }
-            }
           }
         }
       }
@@ -672,7 +664,7 @@
   }
 
   async function mapWithConcurrency(items, limit, worker) {
-    const results = new Array(items.length);
+    const results = Array.from({ length: items.length });
     let nextIdx = 0;
     const runners = Array.from({ length: Math.min(Math.max(1, limit), items.length) }, async () => {
       while (nextIdx < items.length) {
@@ -892,150 +884,118 @@
   /**
    * Validate an extracted llmData object ({ samples, protocols }) before ISA generation.
    */
-  function validateLlmDataDraft(llmData, protocolText = '', sourceTables = null) {
-    const errors = [];
-    const warnings = [];
-    if (!llmData || typeof llmData !== 'object') {
-      return { ok: false, errors: [{ code: 'DRAFT_INVALID', path: '$', message: 'Extraction must be an object with samples and protocols arrays' }], warnings };
+  function validateSingleProtocolStructure(p, idx, errors, warnings) {
+    const pp = `$.protocols[${idx}]`;
+    if (!p || typeof p !== 'object') {
+      errors.push({ code: 'PROTOCOL_INVALID', path: pp, message: 'Protocol must be an object' });
+      return;
     }
-    if (!Array.isArray(llmData.samples)) {
-      errors.push({ code: 'MISSING_SAMPLES', path: '$.samples', message: 'samples must be an array' });
+    if (!p.name || !String(p.name).trim()) {
+      errors.push({ code: 'PROTOCOL_MISSING_NAME', path: `${pp}.name`, message: 'Protocol name is required' });
     }
-    if (!Array.isArray(llmData.protocols)) {
-      errors.push({ code: 'MISSING_PROTOCOLS', path: '$.protocols', message: 'protocols must be an array' });
-    } else if (llmData.protocols.length === 0) {
-      errors.push({ code: 'EMPTY_PROTOCOLS', path: '$.protocols', message: 'protocols must contain at least one extracted experimental protocol step (cannot submit empty [])' });
+    const inLen = Array.isArray(p.inputs) ? p.inputs.length : 0;
+    const outLen = Array.isArray(p.outputs) ? p.outputs.length : 0;
+    if (inLen > 0 && outLen > 0 && inLen !== outLen) {
+      errors.push({
+        code: 'IO_LENGTH_MISMATCH',
+        path: pp,
+        message: `inputs (${inLen}) and outputs (${outLen}) must have the same length (repeat entries for 1-to-N or N-to-1 splits/pools)`
+      });
     }
-    const protocols = Array.isArray(llmData.protocols) ? llmData.protocols : [];
-    protocols.forEach((p, idx) => {
-      const pp = `$.protocols[${idx}]`;
-      if (!p || typeof p !== 'object') {
-        errors.push({ code: 'PROTOCOL_INVALID', path: pp, message: 'Protocol must be an object' });
-        return;
-      }
-      if (!p.name || !String(p.name).trim()) {
-        errors.push({ code: 'PROTOCOL_MISSING_NAME', path: `${pp}.name`, message: 'Protocol name is required' });
-      }
-      const inLen = Array.isArray(p.inputs) ? p.inputs.length : 0;
-      const outLen = Array.isArray(p.outputs) ? p.outputs.length : 0;
-      if (inLen > 0 && outLen > 0 && inLen !== outLen) {
+    const hasRealDataFiles = Array.isArray(p.dataFiles) && p.dataFiles.some(f => String(f || '').trim() !== '');
+    if (hasRealDataFiles && inLen > 0 && p.dataFiles.length !== inLen) {
+      errors.push({
+        code: 'DATAFILES_LENGTH_MISMATCH',
+        path: `${pp}.dataFiles`,
+        message: `dataFiles (${p.dataFiles.length}) must match inputs length (${inLen})`
+      });
+    }
+    for (const df of (p.dataFiles || [])) {
+      if (typeof df === 'string' && (/[*?]/.test(df) || /^(?:https?|ftp|smb):\/\//i.test(df))) {
         errors.push({
-          code: 'IO_LENGTH_MISMATCH',
-          path: pp,
-          message: `inputs (${inLen}) and outputs (${outLen}) must have the same length (repeat entries for 1-to-N or N-to-1 splits/pools)`
-        });
-      }
-      const hasRealDataFiles = Array.isArray(p.dataFiles) && p.dataFiles.some(f => String(f || '').trim() !== '');
-      if (hasRealDataFiles && inLen > 0 && p.dataFiles.length !== inLen) {
-        errors.push({
-          code: 'DATAFILES_LENGTH_MISMATCH',
+          code: 'INVALID_DATAFILE_REF',
           path: `${pp}.dataFiles`,
-          message: `dataFiles (${p.dataFiles.length}) must match inputs length (${inLen})`
+          message: `Invalid dataFile "${df}": use only concrete local filenames or empty string ""`
         });
       }
-      for (const df of (p.dataFiles || [])) {
-        if (typeof df === 'string' && (/[*?]/.test(df) || /^(?:https?|ftp|smb):\/\//i.test(df))) {
-          errors.push({
-            code: 'INVALID_DATAFILE_REF',
-            path: `${pp}.dataFiles`,
-            message: `Invalid dataFile "${df}": use only concrete local filenames or empty string ""`
-          });
+    }
+    const checkArrayLengths = (items, key, label, code, collapsedMsg) => {
+      for (const item of (items || [])) {
+        if (!Array.isArray(item?.value) || inLen <= 0 || item.value.length === inLen) continue;
+        if (inLen === 1 && item.value.length >= 2) {
+          warnings.push({ code: 'COLLAPSED_FACTOR_ARRAY', path: `${pp}.${key}`, message: collapsedMsg(item) });
         }
+        errors.push({
+          code,
+          path: `${pp}.${key}`,
+          message: `Per-row ${label} "${item.name}" array length (${item.value.length}) must match row count (${inLen})`
+        });
       }
-      for (const param of (p.parameters || [])) {
-        if (Array.isArray(param?.value) && inLen > 0 && param.value.length !== inLen) {
-          if (inLen === 1 && param.value.length >= 2) {
-            warnings.push({
-              code: 'COLLAPSED_FACTOR_ARRAY',
-              path: `${pp}.parameters`,
-              message: `Protocol "${p.name}" has 1 row but parameter "${param.name}" lists ${param.value.length} values. In ARCtrl/ISA-Tab each sample/run/level should be its own row — use rowDesign to expand inputs × levels instead of collapsing into 1 row.`
-            });
-          }
-          errors.push({
-            code: 'PARAM_ARRAY_LENGTH_MISMATCH',
-            path: `${pp}.parameters`,
-            message: `Per-row parameter "${param.name}" array length (${param.value.length}) must match row count (${inLen})`
-          });
-        }
-      }
-      for (const factor of (p.factors || [])) {
-        if (Array.isArray(factor?.value) && inLen > 0 && factor.value.length !== inLen) {
-          if (inLen === 1 && factor.value.length >= 2) {
-            warnings.push({
-              code: 'COLLAPSED_FACTOR_ARRAY',
-              path: `${pp}.factors`,
-              message: `Protocol "${p.name}" has 1 row but factor "${factor.name}" lists ${factor.value.length} values. In ARCtrl/ISA-Tab each sample × treatment level should be its own row — use rowDesign to expand inputs × factors instead of collapsing into 1 row.`
-            });
-          }
-          errors.push({
-            code: 'FACTOR_ARRAY_LENGTH_MISMATCH',
-            path: `${pp}.factors`,
-            message: `Per-row factor "${factor.name}" array length (${factor.value.length}) must match row count (${inLen})`
-          });
-        }
-      }
-    });
+    };
+    checkArrayLengths(
+      p.parameters, 'parameters', 'parameter', 'PARAM_ARRAY_LENGTH_MISMATCH',
+      (param) => `Protocol "${p.name}" has 1 row but parameter "${param.name}" lists ${param.value.length} values. In ARCtrl/ISA-Tab each sample/run/level should be its own row — use rowDesign to expand inputs × levels instead of collapsing into 1 row.`
+    );
+    checkArrayLengths(
+      p.factors, 'factors', 'factor', 'FACTOR_ARRAY_LENGTH_MISMATCH',
+      (factor) => `Protocol "${p.name}" has 1 row but factor "${factor.name}" lists ${factor.value.length} values. In ARCtrl/ISA-Tab each sample × treatment level should be its own row — use rowDesign to expand inputs × factors instead of collapsing into 1 row.`
+    );
+  }
 
-    const plainProtocolText = (typeof protocolText === 'string' && protocolText.length > 0)
-      ? cleanProtocolTextForExtraction(protocolText)
-      : '';
+  function checkNonTableSettingCoverage(plainProtocolText, llmData, protocols, warnings) {
+    if (plainProtocolText.length <= 200) return;
+    const nonTableText = plainProtocolText
+      .split(/\r?\n/)
+      .filter(l => !/^\s*\|.*\|\s*$/.test(l))
+      .join('\n');
 
-    // Generalized coverage advisory (no protocol-specific overfitting):
-    // extract distinct <number><unit> experimental settings outside Markdown tables
-    // (longest-unit-first, skipping versions/dates/genomic bp) and compare against
-    // numeric values already captured in parameters, factors, and sample characteristics.
-    if (plainProtocolText.length > 200) {
-      const nonTableText = plainProtocolText
-        .split(/\r?\n/)
-        .filter(l => !/^\s*\|.*\|\s*$/.test(l))
-        .join('\n');
+    const capturedNums = new Set();
+    const collectNum = (val) => {
+      if (Array.isArray(val)) { val.forEach(collectNum); return; }
+      const s = String(val == null ? '' : val);
+      const ms = s.match(/\d+(?:\.\d+)?/g);
+      if (ms) ms.forEach(n => capturedNums.add(String(Number(n))));
+    };
+    for (const s of (llmData.samples || [])) {
+      for (const c of (s?.characteristics || [])) collectNum(c?.value);
+    }
+    for (const p of protocols) {
+      for (const param of (p?.parameters || [])) collectNum(param?.value);
+      for (const fac of (p?.factors || [])) collectNum(fac?.value);
+    }
 
-      const capturedNums = new Set();
-      const collectNum = (val) => {
-        if (Array.isArray(val)) { val.forEach(collectNum); return; }
-        const s = String(val == null ? '' : val);
-        const ms = s.match(/\d+(?:\.\d+)?/g);
-        if (ms) ms.forEach(n => capturedNums.add(String(Number(n))));
-      };
-      for (const s of (llmData.samples || [])) {
-        for (const c of (s?.characteristics || [])) collectNum(c?.value);
-      }
-      for (const p of protocols) {
-        for (const param of (p?.parameters || [])) collectNum(param?.value);
-        for (const fac of (p?.factors || [])) collectNum(fac?.value);
-      }
-
-      // Longest-unit-first regex; handles %, °C, × g, OD600=0.6, pH 7.5
-      const settingRe = /(?:(?<![a-zA-Z0-9:#vV.])(\d+(?:\.\d+)?)\s*(mg\/mL|µg\/mL|μg\/mL|ng\/µL|ng\/μL|g\/L|°C|℃|×\s*g|x\s*g|mM|µM|μM|uM|nM|pM|mL|µL|μL|uL|mg|µg|μg|ng|min|hr|h|rpm|nm|%)(?![a-zA-Z])|\b(OD\s*600|pH)\s*[=:]?\s*(\d+(?:\.\d+)?)\b)/gi;
-      const seenSettings = new Map();
-      let sm;
-      while ((sm = settingRe.exec(nonTableText)) !== null) {
-        const numRaw = sm[1] || sm[4];
-        const unitRaw = sm[2] || sm[3];
-        if (!numRaw || !unitRaw) continue;
-        const normNum = String(Number(numRaw));
-        const normUnit = unitRaw.replace(/\s+/g, '').replace(/μ/g, 'µ').toLowerCase();
-        const key = `${normNum}|${normUnit}`;
-        if (!seenSettings.has(key)) {
-          seenSettings.set(key, {
-            num: normNum,
-            label: sm[3] ? `${unitRaw} ${numRaw}` : `${numRaw} ${unitRaw.replace(/\s+/g, '')}`
-          });
-        }
-      }
-
-      const distinctSettings = Array.from(seenSettings.values());
-      const missingSettings = distinctSettings.filter(item => !capturedNums.has(item.num));
-      if (distinctSettings.length >= 6 && (missingSettings.length / distinctSettings.length) > 0.35) {
-        const sampleMissing = missingSettings.slice(0, 12).map(m => m.label).join(', ');
-        warnings.push({
-          code: 'LOW_PARAMETER_COVERAGE',
-          path: 'protocols',
-          message: `Protocol text has ${distinctSettings.length} distinct numeric settings, but ${missingSettings.length} are not yet in any protocol parameter/factor (e.g. ${sampleMissing}). Add parameters with exact values and units for each experimental setting instead of summarizing them in description.`
+    // Longest-unit-first regex; handles %, °C, × g, OD600=0.6, pH 7.5
+    const settingRe = /(?:(?<![a-zA-Z0-9:#vV.])(\d+(?:\.\d+)?)\s*(mg\/mL|µg\/mL|μg\/mL|ng\/µL|ng\/μL|g\/L|°C|℃|×\s*g|x\s*g|mM|µM|μM|uM|nM|pM|mL|µL|μL|uL|mg|µg|μg|ng|min|hr|h|rpm|nm|%)(?![a-zA-Z])|\b(OD\s*600|pH)\s*[=:]?\s*(\d+(?:\.\d+)?)\b)/gi;
+    const seenSettings = new Map();
+    let sm;
+    while ((sm = settingRe.exec(nonTableText)) !== null) {
+      const numRaw = sm[1] || sm[4];
+      const unitRaw = sm[2] || sm[3];
+      if (!numRaw || !unitRaw) continue;
+      const normNum = String(Number(numRaw));
+      const normUnit = unitRaw.replace(/\s+/g, '').replace(/μ/g, 'µ').toLowerCase();
+      const key = `${normNum}|${normUnit}`;
+      if (!seenSettings.has(key)) {
+        seenSettings.set(key, {
+          num: normNum,
+          label: sm[3] ? `${unitRaw} ${numRaw}` : `${numRaw} ${unitRaw.replace(/\s+/g, '')}`
         });
       }
     }
 
+    const distinctSettings = Array.from(seenSettings.values());
+    const missingSettings = distinctSettings.filter(item => !capturedNums.has(item.num));
+    if (distinctSettings.length >= 6 && (missingSettings.length / distinctSettings.length) > 0.35) {
+      const sampleMissing = missingSettings.slice(0, 12).map(m => m.label).join(', ');
+      warnings.push({
+        code: 'LOW_PARAMETER_COVERAGE',
+        path: 'protocols',
+        message: `Protocol text has ${distinctSettings.length} distinct numeric settings, but ${missingSettings.length} are not yet in any protocol parameter/factor (e.g. ${sampleMissing}). Add parameters with exact values and units for each experimental setting instead of summarizing them in description.`
+      });
+    }
+  }
+
+  function checkExperimentalFactorAndMultiRun(plainProtocolText, llmData, protocols, sourceTables, warnings) {
     // Check for experimental treatment variable mistakenly marked asParameter: true when draft has 0 factors
     const totalFactors = protocols.reduce((acc, p) => acc + (Array.isArray(p?.factors) ? p.factors.length : 0), 0);
     if (totalFactors === 0) {
@@ -1069,7 +1029,7 @@
       }
     }
 
-    // Check for row explosion (silent 500-row cap) or unexpanded multi-run workflow (gated on >=3 run dates)
+    // Check for row explosion (silent 500-row cap) or collapsed range values
     for (const p of protocols) {
       if (p && p._rowCapped) {
         const capVal = p._rowCapLimit || 500;
@@ -1092,6 +1052,7 @@
         }
       }
     }
+
     if (plainProtocolText.length > 500) {
       const detectedDates = detectRunDates(plainProtocolText);
       const maxRows = protocols.reduce((m, p) => Math.max(m, Array.isArray(p?.inputs) ? p.inputs.length : 0), 0);
@@ -1106,7 +1067,32 @@
         });
       }
     }
+  }
 
+  function checkMissingPhysicalUnits(protocols, warnings) {
+    const PHYSICAL_QTY_RE = /\b(concentration|volume|temperature|duration|time|incubation|mass|weight|amount|speed|centrifug|wavelength|voltage|pressure|molarity)\b/i;
+    const DIMENSIONLESS_HDR_RE = /\b(od\s*_?\d*|ph|ratio|a260|a280|fold|count|number|index|cycle)\b/i;
+    for (const p of protocols) {
+      for (const listKey of ['parameters', 'factors']) {
+        for (const item of (Array.isArray(p?.[listKey]) ? p[listKey] : [])) {
+          const nm = String(item?.name || '');
+          const u = String(item?.unit || '').trim();
+          if (u || !PHYSICAL_QTY_RE.test(nm) || DIMENSIONLESS_HDR_RE.test(nm)) continue;
+          const vals = Array.isArray(item?.value) ? item.value : [item?.value];
+          const hasBareNumber = vals.some(v => /^\s*[+-]?\d+(?:[.,]\d+)?\s*$/.test(String(v ?? '')));
+          if (hasBareNumber) {
+            warnings.push({
+              code: 'MISSING_PHYSICAL_UNIT',
+              path: `protocols.${p?.name || ''}.${nm}`,
+              message: `${listKey === 'factors' ? 'Factor' : 'Parameter'} "${nm}" has bare numeric value(s) with an empty unit. Include the explicit SI/lab unit (e.g., °C, µL, mL, ng/µL, min, h, rpm).`
+            });
+          }
+        }
+      }
+    }
+  }
+
+  function checkSourceNumericCoverageAndUnits(plainProtocolText, llmData, protocols, errors, warnings) {
     // Deterministic source-derived numeric-value coverage check (general scientific regex)
     // Uses plainProtocolText (HTML-stripped) so inline CSS like style="width:65.2134%;" never triggers false % detections.
     let numericCoverage = null;
@@ -1145,17 +1131,11 @@
           }
         };
         for (const p of protocols) {
-          for (const param of (Array.isArray(p?.parameters) ? p.parameters : [])) {
-            collectNums(param?.value);
-          }
-          for (const fac of (Array.isArray(p?.factors) ? p.factors : [])) {
-            collectNums(fac?.value);
-          }
+          for (const param of (Array.isArray(p?.parameters) ? p.parameters : [])) collectNums(param?.value);
+          for (const fac of (Array.isArray(p?.factors) ? p.factors : [])) collectNums(fac?.value);
         }
         for (const s of (Array.isArray(llmData.samples) ? llmData.samples : [])) {
-          for (const ch of (Array.isArray(s?.characteristics) ? s.characteristics : [])) {
-            collectNums(ch?.value);
-          }
+          for (const ch of (Array.isArray(s?.characteristics) ? s.characteristics : [])) collectNums(ch?.value);
         }
         let matched = 0;
         const missingExamples = [];
@@ -1190,53 +1170,34 @@
     }
 
     // P2 Guard 2: Warn when physical-quantity numeric columns drop their unit string
-    const PHYSICAL_QTY_RE = /\b(concentration|volume|temperature|duration|time|incubation|mass|weight|amount|speed|centrifug|wavelength|voltage|pressure|molarity)\b/i;
-    const DIMENSIONLESS_HDR_RE = /\b(od\s*_?\d*|ph|ratio|a260|a280|fold|count|number|index|cycle)\b/i;
-    for (const p of protocols) {
-      for (const listKey of ['parameters', 'factors']) {
-        for (const item of (Array.isArray(p?.[listKey]) ? p[listKey] : [])) {
-          const nm = String(item?.name || '');
-          const u = String(item?.unit || '').trim();
-          if (u || !PHYSICAL_QTY_RE.test(nm) || DIMENSIONLESS_HDR_RE.test(nm)) continue;
-          const vals = Array.isArray(item?.value) ? item.value : [item?.value];
-          const hasBareNumber = vals.some(v => /^\s*[+-]?\d+(?:[.,]\d+)?\s*$/.test(String(v ?? '')));
-          if (hasBareNumber) {
-            warnings.push({
-              code: 'MISSING_PHYSICAL_UNIT',
-              path: `protocols.${p?.name || ''}.${nm}`,
-              message: `${listKey === 'factors' ? 'Factor' : 'Parameter'} "${nm}" has bare numeric value(s) with an empty unit. Include the explicit SI/lab unit (e.g., °C, µL, mL, ng/µL, min, h, rpm).`
-            });
-          }
-        }
-      }
-    }
+    checkMissingPhysicalUnits(protocols, warnings);
+    return numericCoverage;
+  }
 
-    // Cross-datasheet alignment checks (Sample sheet -> Step 1 -> Step i+1)
-    {
-      const nSamples = Array.isArray(llmData.samples) ? llmData.samples.length : 0;
-      const maxProtoRows = protocols.reduce((m, p) => Math.max(m, Array.isArray(p?.inputs) ? p.inputs.length : 0), 0);
-      if (nSamples >= 3 && protocols.length > 0 && maxProtoRows < nSamples) {
+  function checkCrossSheetAndTableAlignment(llmData, protocols, protocolText, sourceTables, warnings) {
+    const nSamples = Array.isArray(llmData.samples) ? llmData.samples.length : 0;
+    const maxProtoRows = protocols.reduce((m, p) => Math.max(m, Array.isArray(p?.inputs) ? p.inputs.length : 0), 0);
+    if (nSamples >= 3 && protocols.length > 0 && maxProtoRows < nSamples) {
+      warnings.push({
+        code: 'UNEXPANDED_SAMPLES',
+        path: 'protocols[0].inputs',
+        message: `Cross-sheet alignment: Sample sheet defines ${nSamples} samples, but max protocol row count is only ${maxProtoRows}. List all ${nSamples} sample names in Step 1 inputs (or rowDesign.inputs) with ${nSamples} matching outputs so every sample aligns across datasheets.`
+      });
+    }
+    const POOLING_RE = /pool|sequenc|combin|merg|analy|bioinform/i;
+    let prevRowCount = 0;
+    for (let i = 0; i < protocols.length; i++) {
+      const p = protocols[i];
+      const inLen = Array.isArray(p?.inputs) ? p.inputs.length : 0;
+      const outLen = Array.isArray(p?.outputs) ? p.outputs.length : 0;
+      if (i > 0 && prevRowCount >= 3 && inLen === 1 && !POOLING_RE.test(String(p?.name || ''))) {
         warnings.push({
-          code: 'UNEXPANDED_SAMPLES',
-          path: 'protocols[0].inputs',
-          message: `Cross-sheet alignment: Sample sheet defines ${nSamples} samples, but max protocol row count is only ${maxProtoRows}. List all ${nSamples} sample names in Step 1 inputs (or rowDesign.inputs) with ${nSamples} matching outputs so every sample aligns across datasheets.`
+          code: 'BROKEN_SHEET_ALIGNMENT',
+          path: `protocols[${i}].inputs`,
+          message: `Cross-sheet alignment: "${protocols[i - 1]?.name || 'previous step'}" outputs ${prevRowCount} rows, but "${p?.name || `step ${i + 1}`}" collapses to 1 input. Omit inputs ([]) to inherit all ${prevRowCount} upstream rows, or list all ${prevRowCount} matching inputs.`
         });
       }
-      const POOLING_RE = /pool|sequenc|combin|merg|analy|bioinform/i;
-      let prevRowCount = 0;
-      for (let i = 0; i < protocols.length; i++) {
-        const p = protocols[i];
-        const inLen = Array.isArray(p?.inputs) ? p.inputs.length : 0;
-        const outLen = Array.isArray(p?.outputs) ? p.outputs.length : 0;
-        if (i > 0 && prevRowCount >= 3 && inLen === 1 && !POOLING_RE.test(String(p?.name || ''))) {
-          warnings.push({
-            code: 'BROKEN_SHEET_ALIGNMENT',
-            path: `protocols[${i}].inputs`,
-            message: `Cross-sheet alignment: "${protocols[i - 1]?.name || 'previous step'}" outputs ${prevRowCount} rows, but "${p?.name || `step ${i + 1}`}" collapses to 1 input. Omit inputs ([]) to inherit all ${prevRowCount} upstream rows, or list all ${prevRowCount} matching inputs.`
-          });
-        }
-        prevRowCount = outLen > 0 ? outLen : (inLen > 0 ? inLen : prevRowCount);
-      }
+      prevRowCount = outLen > 0 ? outLen : (inLen > 0 ? inLen : prevRowCount);
     }
 
     const tables = Array.isArray(sourceTables)
@@ -1257,6 +1218,34 @@
         });
       }
     }
+  }
+
+  function validateLlmDataDraft(llmData, protocolText = '', sourceTables = null) {
+    const errors = [];
+    const warnings = [];
+    if (!llmData || typeof llmData !== 'object') {
+      return { ok: false, errors: [{ code: 'DRAFT_INVALID', path: '$', message: 'Extraction must be an object with samples and protocols arrays' }], warnings };
+    }
+    if (!Array.isArray(llmData.samples)) {
+      errors.push({ code: 'MISSING_SAMPLES', path: '$.samples', message: 'samples must be an array' });
+    }
+    if (!Array.isArray(llmData.protocols)) {
+      errors.push({ code: 'MISSING_PROTOCOLS', path: '$.protocols', message: 'protocols must be an array' });
+    } else if (llmData.protocols.length === 0) {
+      errors.push({ code: 'EMPTY_PROTOCOLS', path: '$.protocols', message: 'protocols must contain at least one extracted experimental protocol step (cannot submit empty [])' });
+    }
+    const protocols = Array.isArray(llmData.protocols) ? llmData.protocols : [];
+    protocols.forEach((p, idx) => validateSingleProtocolStructure(p, idx, errors, warnings));
+
+    const plainProtocolText = (typeof protocolText === 'string' && protocolText.length > 0)
+      ? cleanProtocolTextForExtraction(protocolText)
+      : '';
+
+    checkNonTableSettingCoverage(plainProtocolText, llmData, protocols, warnings);
+    checkExperimentalFactorAndMultiRun(plainProtocolText, llmData, protocols, sourceTables, warnings);
+    const numericCoverage = checkSourceNumericCoverageAndUnits(plainProtocolText, llmData, protocols, errors, warnings);
+    checkCrossSheetAndTableAlignment(llmData, protocols, protocolText, sourceTables, warnings);
+
     return { ok: errors.length === 0, errors, warnings, ...(numericCoverage ? { numericCoverage } : {}) };
   }
 
@@ -1563,12 +1552,12 @@
     }
     // 2. Bracketed/parenthetical unit at end — ONLY when inside matches a real physical unit
     // (prevents prose like "OD 600 (Tecan measurement)" from turning "Tecan measurement" into a unit!)
-    const m = raw.match(/^(.+?)\s*[\(\[]\s*([^()\[\]]{1,24}?)\s*[\)\]]\s*$/);
+    const m = raw.match(/^(.+?)\s*[([]\s*([^()[\]]{1,24}?)\s*[)\]]\s*$/);
     if (m && KNOWN_HEADER_UNIT_RE.test(m[2].trim())) {
       return { raw, name: m[1].trim(), unit: m[2].trim() };
     }
     // 3. Trailing "in <unit>" (e.g. "volume in µl", "conc. in ng/µl")
-    const mIn = raw.match(/^(.+?)\s+in\s+([^\s()\[\]]{1,16})$/i);
+    const mIn = raw.match(/^(.+?)\s+in\s+([^\s()[\]]{1,16})$/i);
     if (mIn && KNOWN_HEADER_UNIT_RE.test(mIn[2].trim())) {
       return { raw, name: mIn[1].trim(), unit: mIn[2].trim() };
     }
@@ -1639,12 +1628,12 @@
           const cellRe = /<(th|td)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
           let cm;
           while ((cm = cellRe.exec(trm[1])) !== null) {
-            const text = strip(cm[3]);
+            const cellText = strip(cm[3]);
             const csMatch = String(cm[2] || '').match(/\bcolspan\s*=\s*["']?(\d+)/i);
             const colspan = Math.max(1, Math.min(20, csMatch ? parseInt(csMatch[1], 10) : 1));
             if (colspan > 1) hasColspan = true;
-            cells.push(text);
-            for (let k = 0; k < colspan; k++) expanded.push(text);
+            cells.push(cellText);
+            for (let k = 0; k < colspan; k++) expanded.push(cellText);
           }
           if (cells.length) allRows.push({ cells, expanded, hasColspan });
         }
@@ -1861,6 +1850,106 @@
     return series.slice(0, 4);
   }
 
+  function collapseOverflowDesignDimensions(proto, dims) {
+    if (!Array.isArray(proto.parameters)) proto.parameters = [];
+    if (!Array.isArray(proto.factors)) proto.factors = [];
+    for (const dim of dims) {
+      const dimName = String(dim.name).trim();
+      const joinedVal = dim.values.map(v => String(v ?? '').trim()).filter(Boolean).join(', ');
+      const targetArr = dim.asParameter ? proto.parameters : proto.factors;
+      const idx = targetArr.findIndex(x => x && String(x.name || '').trim().toLowerCase() === dimName.toLowerCase());
+      const entry = { name: dimName, value: joinedVal, unit: String(dim.unit || '').trim() };
+      if (idx >= 0) targetArr[idx] = entry;
+      else targetArr.push(entry);
+    }
+    proto.inputs = [];
+    proto.outputs = [];
+    proto._designMaterialized = true;
+  }
+
+  function buildDesignCartesianCombos(baseInputs, dims, reps, maxRowsPerProtocol) {
+    let combos = baseInputs.map((inp, baseInputIdx) => ({ input: inp, baseInputIdx, vals: [] }));
+    let capped = false;
+    for (const dim of dims) {
+      const next = [];
+      for (const row of combos) {
+        for (const val of dim.values) {
+          if (next.length >= maxRowsPerProtocol) { capped = true; break; }
+          next.push({ input: row.input, baseInputIdx: row.baseInputIdx, vals: [...row.vals, String(val ?? '').trim()] });
+        }
+        if (capped) break;
+      }
+      combos = next;
+    }
+    if (reps > 1) {
+      const next = [];
+      for (const row of combos) {
+        for (let r = 1; r <= reps; r++) {
+          if (next.length >= maxRowsPerProtocol) { capped = true; break; }
+          next.push({ ...row, rep: r });
+        }
+        if (capped) break;
+      }
+      combos = next;
+    }
+    return { combos, capped };
+  }
+
+  function applyMaterializedDesignColumns(proto, baseInputs, dims, reps, combos, outputSuffix, sanitizeTag) {
+    const suffix = sanitizeTag(outputSuffix || proto.name || 'step') || 'step';
+    const seenOut = new Set();
+    proto.inputs = combos.map(c => c.input);
+    proto.outputs = combos.map((c, idx) => {
+      const tagParts = [c.input, suffix, ...c.vals.map(sanitizeTag), c.rep ? `rep${c.rep}` : ''].filter(Boolean);
+      let outName = tagParts.join('_');
+      if (seenOut.has(outName)) outName = `${outName}_${idx + 1}`;
+      seenOut.add(outName);
+      return outName;
+    });
+
+    const extraParams = [];
+    const extraFactors = [];
+    dims.forEach((dim, dIdx) => {
+      const entry = {
+        name: String(dim.name).trim(),
+        value: combos.map(c => c.vals[dIdx]),
+        unit: String(dim.unit || '').trim()
+      };
+      if (dim.asParameter) extraParams.push(entry);
+      else extraFactors.push(entry);
+    });
+    if (reps > 1) {
+      extraParams.push({ name: 'Replicate', value: combos.map(c => String(c.rep)), unit: '' });
+    }
+
+    const normDesignKey = s => String(s || '').toLowerCase().replace(/[_\s-]+/g, ' ').trim();
+    const seqSig = arr => (Array.isArray(arr) ? arr.map(v => String(v ?? '').trim().toLowerCase()).join('\x1f') : '');
+    const dimSeqSigs = new Set(dims.map(d => seqSig(d.values)).filter(Boolean));
+    const alignKeptDesignItems = (existing, dropNames) => (Array.isArray(existing) ? existing : [])
+      .filter(item => {
+        if (!item) return false;
+        if (dropNames.has(normDesignKey(item.name))) return false;
+        if (Array.isArray(item.value) && item.value.length !== combos.length && dimSeqSigs.has(seqSig(item.value))) {
+          return false;
+        }
+        return true;
+      })
+      .map(item => {
+        if (Array.isArray(item.value) && item.value.length === baseInputs.length && combos.length !== baseInputs.length) {
+          return { ...item, value: combos.map(c => item.value[c.baseInputIdx]) };
+        }
+        return item;
+      });
+    if (extraParams.length || (Array.isArray(proto.parameters) && proto.parameters.length)) {
+      const names = new Set(extraParams.map(e => normDesignKey(e.name)));
+      proto.parameters = [...alignKeptDesignItems(proto.parameters, names), ...extraParams];
+    }
+    if (extraFactors.length || (Array.isArray(proto.factors) && proto.factors.length)) {
+      const names = new Set(extraFactors.map(e => normDesignKey(e.name)));
+      proto.factors = [...alignKeptDesignItems(proto.factors, names), ...extraFactors];
+    }
+  }
+
   function materializeDesignRows(llmData, maxRowsPerProtocol = 500) {
     if (!llmData || !Array.isArray(llmData.protocols)) return llmData;
     const sanitizeTag = s => String(s || '').trim().replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 24);
@@ -1906,7 +1995,6 @@
       const rawDims = Array.isArray(rd.factors)
         ? rd.factors.filter(d => d && d.name && Array.isArray(d.values) && d.values.length > 0).slice(0, 8)
         : [];
-      // Skip re-crossing dimensions already expanded upstream (matched by name OR normalized value set)
       const dims = inheritedFromPrev
         ? rawDims.filter(d => {
             const dn = String(d.name).trim().toLowerCase();
@@ -1940,108 +2028,16 @@
       // (silently dropping the tail of the experiment), avoid truncated row explosion:
       // preserve clean upstream linkage (inputs: []) and retain all factor values & units.
       if (inheritedFromPrev && projectedRows > maxRowsPerProtocol) {
-        if (!Array.isArray(proto.parameters)) proto.parameters = [];
-        if (!Array.isArray(proto.factors)) proto.factors = [];
-        for (const dim of dims) {
-          const dimName = String(dim.name).trim();
-          const joinedVal = dim.values.map(v => String(v ?? '').trim()).filter(Boolean).join(', ');
-          const targetArr = dim.asParameter ? proto.parameters : proto.factors;
-          const idx = targetArr.findIndex(x => x && String(x.name || '').trim().toLowerCase() === dimName.toLowerCase());
-          const entry = { name: dimName, value: joinedVal, unit: String(dim.unit || '').trim() };
-          if (idx >= 0) targetArr[idx] = entry;
-          else targetArr.push(entry);
-        }
-        proto.inputs = [];
-        proto.outputs = [];
-        proto._designMaterialized = true;
+        collapseOverflowDesignDimensions(proto, dims);
         continue;
       }
 
-      // Compute Cartesian product capped at maxRowsPerProtocol (only set capped when a row is actually dropped)
-      let combos = baseInputs.map((inp, baseInputIdx) => ({ input: inp, baseInputIdx, vals: [] }));
-      let capped = false;
-      for (const dim of dims) {
-        const next = [];
-        for (const row of combos) {
-          for (const val of dim.values) {
-            if (next.length >= maxRowsPerProtocol) { capped = true; break; }
-            next.push({ input: row.input, baseInputIdx: row.baseInputIdx, vals: [...row.vals, String(val ?? '').trim()] });
-          }
-          if (capped) break;
-        }
-        combos = next;
-      }
-      if (reps > 1) {
-        const next = [];
-        for (const row of combos) {
-          for (let r = 1; r <= reps; r++) {
-            if (next.length >= maxRowsPerProtocol) { capped = true; break; }
-            next.push({ ...row, rep: r });
-          }
-          if (capped) break;
-        }
-        combos = next;
-      }
+      const { combos, capped } = buildDesignCartesianCombos(baseInputs, dims, reps, maxRowsPerProtocol);
       if (capped) {
         proto._rowCapped = true;
         proto._rowCapLimit = maxRowsPerProtocol;
       }
-
-      const suffix = sanitizeTag(rd.outputSuffix || proto.name || 'step') || 'step';
-      const seenOut = new Set();
-      proto.inputs = combos.map(c => c.input);
-      proto.outputs = combos.map((c, idx) => {
-        const tagParts = [c.input, suffix, ...c.vals.map(sanitizeTag), c.rep ? `rep${c.rep}` : ''].filter(Boolean);
-        let outName = tagParts.join('_');
-        if (seenOut.has(outName)) outName = `${outName}_${idx + 1}`;
-        seenOut.add(outName);
-        return outName;
-      });
-
-      const extraParams = [];
-      const extraFactors = [];
-      dims.forEach((dim, dIdx) => {
-        const entry = {
-          name: String(dim.name).trim(),
-          value: combos.map(c => c.vals[dIdx]),
-          unit: String(dim.unit || '').trim()
-        };
-        if (dim.asParameter) extraParams.push(entry);
-        else extraFactors.push(entry);
-      });
-      if (reps > 1) {
-        extraParams.push({ name: 'Replicate', value: combos.map(c => String(c.rep)), unit: '' });
-      }
-
-      const normDesignKey = s => String(s || '').toLowerCase().replace(/[_\s-]+/g, ' ').trim();
-      const seqSig = arr => (Array.isArray(arr) ? arr.map(v => String(v ?? '').trim().toLowerCase()).join('\x1f') : '');
-      const dimSeqSigs = new Set(dims.map(d => seqSig(d.values)).filter(Boolean));
-      const alignKeptDesignItems = (existing, dropNames) => (Array.isArray(existing) ? existing : [])
-        .filter(item => {
-          if (!item) return false;
-          if (dropNames.has(normDesignKey(item.name))) return false;
-          // Drop duplicate pre-design unexpanded array carrying the exact same values as a materialized dimension
-          // (e.g. factor "Sugar treatment": ["Glucose","Maltose","Arabinose"] alongside rowDesign "Added sugar")
-          if (Array.isArray(item.value) && item.value.length !== combos.length && dimSeqSigs.has(seqSig(item.value))) {
-            return false;
-          }
-          return true;
-        })
-        .map(item => {
-          // Expand per-base-input arrays (e.g. 12 cultures -> 36 treatment rows) to stay aligned with combos
-          if (Array.isArray(item.value) && item.value.length === baseInputs.length && combos.length !== baseInputs.length) {
-            return { ...item, value: combos.map(c => item.value[c.baseInputIdx]) };
-          }
-          return item;
-        });
-      if (extraParams.length || (Array.isArray(proto.parameters) && proto.parameters.length)) {
-        const names = new Set(extraParams.map(e => normDesignKey(e.name)));
-        proto.parameters = [...alignKeptDesignItems(proto.parameters, names), ...extraParams];
-      }
-      if (extraFactors.length || (Array.isArray(proto.factors) && proto.factors.length)) {
-        const names = new Set(extraFactors.map(e => normDesignKey(e.name)));
-        proto.factors = [...alignKeptDesignItems(proto.factors, names), ...extraFactors];
-      }
+      applyMaterializedDesignColumns(proto, baseInputs, dims, reps, combos, rd.outputSuffix, sanitizeTag);
 
       proto._designMaterialized = true;
       dims.forEach(d => {
@@ -2615,12 +2611,8 @@
    * - On network failure, keeps the accession and sets `obj._ontologyUnverified = true` (zero data loss).
    * - Replaces obsolete/mismatched/missing terms with verified live SwateDB->OLS4 exact matches.
    */
-  async function verifyAndGroundDraftOntologies(draft, fetchImpl, sessionVerifiedMap) {
-    const stats = { grounded: 0, verified: 0, stripped: 0, replaced: 0, unverifiedNetwork: 0 };
-    if (!draft || typeof draft !== 'object') return stats;
-    const fetchFn = fetchImpl || (typeof fetch === 'function' ? fetch : null);
-
-    const fields = []; // { obj, text, srcKey, accKey, isHeader }
+  function collectDraftOntologyFields(draft) {
+    const fields = [];
     const addField = (obj, rawText, srcKey, accKey, isHeader) => {
       if (!obj || typeof obj !== 'object') return;
       const text = String(rawText || '').trim();
@@ -2656,8 +2648,10 @@
         addField(draft.assayMetadata.technologyType, draft.assayMetadata.technologyType.name, 'termSource', 'termAccession', true);
       }
     }
+    return fields;
+  }
 
-    // Pass 1: Value-side deterministic sanitization + prefix normalization + collect accessions needing OLS4 ID verification
+  function classifyDraftOntologyFields(fields, sessionVerifiedMap, stats) {
     const toVerifyIds = new Set();
     const needsGround = [];
     const existingFields = [];
@@ -2675,183 +2669,174 @@
         continue;
       }
 
-      // Clear orphan termSource when termAccession is empty (e.g. termSource: "NCBI", termAccession: "")
       if (!rawAcc && rawSrc) {
         f.obj[f.srcKey] = '';
         stats.stripped++;
       }
 
-      if (rawAcc) {
-        const normAcc = normalizeAccession(rawAcc, rawSrc);
-        const normSrc = normAcc.includes(':') ? normalizeOntologyPrefix(normAcc.split(':')[0]) : normalizeOntologyPrefix(rawSrc);
-        // Strip category-only accessions leaked onto cell values (never on headers!)
-        if (!f.isHeader && VALUE_BLOCKED_CATEGORY_ACCESSIONS.has(normAcc)) {
-          f.obj[f.srcKey] = '';
-          f.obj[f.accKey] = '';
-          stats.stripped++;
-          if (f.text.length >= 3 && f.text.length <= 60) needsGround.push(f);
-          continue;
-        }
-        // Normalize prefix casing in place (e.g. ChEBI:41977 -> CHEBI:41977)
-        if (normAcc !== rawAcc) f.obj[f.accKey] = normAcc;
-        if (normSrc && normSrc !== rawSrc) f.obj[f.srcKey] = normSrc;
-
-        // Check session-verified map first (populated by ontology_search / ontology_batch_search)
-        if (sessionVerifiedMap && sessionVerifiedMap.has(normAcc)) {
-          const sInfo = sessionVerifiedMap.get(normAcc);
-          if (sInfo && doesTermMatchText(f.text, sInfo.label, sInfo.synonyms || [])) {
-            stats.verified++;
-            continue;
-          }
-          // Mismatched paste from another session search (e.g. glucose ID pasted onto sucrose)
-          f.obj[f.srcKey] = '';
-          f.obj[f.accKey] = '';
-          stats.stripped++;
-          if (f.text.length >= 3 && f.text.length <= 60) needsGround.push(f);
-          continue;
-        }
-
-        // Queue for live OLS4 ID verification (skip UO units which are handled by STANDARD_UO_UNITS)
-        if (normAcc.includes(':') && !normAcc.startsWith('UO:')) {
-          toVerifyIds.add(normAcc);
-          existingFields.push({ ...f, normAcc });
-        }
-      } else if (f.text.length >= 3 && f.text.length <= 60) {
-        needsGround.push(f);
+      if (!rawAcc) {
+        if (f.text.length >= 3 && f.text.length <= 60) needsGround.push(f);
+        continue;
       }
-    }
 
-    // Pass 2: Verify unique LLM-supplied accessions against OLS4 `/api/terms?obo_id=` (concurrency 6, 12s budget)
-    const groundDeadline = Date.now() + 12000;
-    const SWATEDB_ONLY_PREFIXES = new Set(['DPBO', 'NFDI4P']);
-    if (fetchFn && toVerifyIds.size > 0) {
-      const idList = Array.from(toVerifyIds).slice(0, 32);
-      const idResults = new Map();
-      await mapWithConcurrency(idList, 6, async (curie) => {
-        const remaining = groundDeadline - Date.now();
-        if (remaining <= 200) {
-          idResults.set(curie, { ok: false, networkError: true, found: false, is_obsolete: false, obo_id: curie, ontology: '', label: '', synonyms: [] });
-          return;
-        }
-        const prefix = curie.split(':')[0];
-        if (SWATEDB_ONLY_PREFIXES.has(prefix)) {
-          // Verify SwateDB-only ontologies via SwateDB accession/label lookup instead of OLS4
-          idResults.set(curie, { ok: true, swateOnly: true, found: false });
-          return;
-        }
-        const res = await ols4VerifyAccession(curie, fetchFn, Math.min(3500, remaining));
-        idResults.set(curie, res);
-      });
-      for (const ef of existingFields) {
-        const res = idResults.get(ef.normAcc);
-        if (!res) {
-          // Beyond the 32-ID verification cap: preserve accession, explicitly mark unverified
-          ef.obj._ontologyUnverified = true;
-          stats.unverifiedNetwork++;
-          continue;
-        }
-        if (res.swateOnly) {
-          const remaining = groundDeadline - Date.now();
-          if (remaining <= 200) {
-            ef.obj._ontologyUnverified = true;
-            stats.unverifiedNetwork++;
-            continue;
-          }
-          const prefix = ef.normAcc.split(':')[0].toLowerCase();
-          const sw = await swateSearch({ query: ef.text, ontology: prefix, rows: 5, fetchImpl: fetchFn, timeoutMs: Math.min(3500, remaining) });
-          if (!sw.ok) {
-            ef.obj._ontologyUnverified = true;
-            stats.unverifiedNetwork++;
-            continue;
-          }
-          const matched = (sw.terms || []).find(t =>
-            t && !t.is_obsolete && normalizeAccession(t.obo_id, t.ontology) === ef.normAcc &&
-            doesTermMatchText(ef.text, t.label, [])
-          );
-          if (matched) {
-            stats.verified++;
-          } else {
-            ef.obj[ef.srcKey] = '';
-            ef.obj[ef.accKey] = '';
-            stats.stripped++;
-            if (ef.text.length >= 3 && ef.text.length <= 60) needsGround.push({ ...ef, wasReplaced: true });
-          }
-          continue;
-        }
-        if (res.networkError) {
-          // Network outage / timeout: preserve accession, mark unverified (zero data loss)
-          ef.obj._ontologyUnverified = true;
-          stats.unverifiedNetwork++;
-          continue;
-        }
-        const labelMatches = res.found && !res.is_obsolete && doesTermMatchText(ef.text, res.label, res.synonyms);
-        if (labelMatches) {
-          ef.obj[ef.srcKey] = res.ontology || ef.obj[ef.srcKey];
-          ef.obj[ef.accKey] = res.obo_id || ef.normAcc;
+      const normAcc = normalizeAccession(rawAcc, rawSrc);
+      const normSrc = normAcc.includes(':') ? normalizeOntologyPrefix(normAcc.split(':')[0]) : normalizeOntologyPrefix(rawSrc);
+      if (!f.isHeader && VALUE_BLOCKED_CATEGORY_ACCESSIONS.has(normAcc)) {
+        f.obj[f.srcKey] = '';
+        f.obj[f.accKey] = '';
+        stats.stripped++;
+        if (f.text.length >= 3 && f.text.length <= 60) needsGround.push(f);
+        continue;
+      }
+      if (normAcc !== rawAcc) f.obj[f.accKey] = normAcc;
+      if (normSrc && normSrc !== rawSrc) f.obj[f.srcKey] = normSrc;
+
+      if (sessionVerifiedMap && sessionVerifiedMap.has(normAcc)) {
+        const sInfo = sessionVerifiedMap.get(normAcc);
+        if (sInfo && doesTermMatchText(f.text, sInfo.label, sInfo.synonyms || [])) {
           stats.verified++;
-        } else {
-          // Hallucinated, obsolete, missing, or mismatched ID -> strip & try live exact lookup
-          ef.obj[ef.srcKey] = '';
-          ef.obj[ef.accKey] = '';
-          stats.stripped++;
-          if (ef.text.length >= 3 && ef.text.length <= 60) {
-            needsGround.push({ ...ef, wasReplaced: true });
-          }
+          continue;
         }
+        f.obj[f.srcKey] = '';
+        f.obj[f.accKey] = '';
+        stats.stripped++;
+        if (f.text.length >= 3 && f.text.length <= 60) needsGround.push(f);
+        continue;
+      }
+
+      if (normAcc.includes(':') && !normAcc.startsWith('UO:')) {
+        toVerifyIds.add(normAcc);
+        existingFields.push({ ...f, normAcc });
       }
     }
+    return { toVerifyIds, needsGround, existingFields };
+  }
 
-    // Pass 3: Ground ungrounded (or stripped) terms via SwateDB -> OLS4 exact non-obsolete match (concurrency 6, capped by groundDeadline)
-    if (fetchFn && needsGround.length > 0 && Date.now() < groundDeadline) {
-      const queryToCanonical = new Map();
-      for (const t of needsGround) {
-        const k = t.text.toLowerCase();
-        if (!queryToCanonical.has(k)) queryToCanonical.set(k, t.text);
+  async function verifySwateOnlyOntologyField(ef, fetchFn, groundDeadline, needsGround, stats) {
+    const remaining = groundDeadline - Date.now();
+    if (remaining <= 200) {
+      ef.obj._ontologyUnverified = true;
+      stats.unverifiedNetwork++;
+      return;
+    }
+    const prefix = ef.normAcc.split(':')[0].toLowerCase();
+    const sw = await swateSearch({ query: ef.text, ontology: prefix, rows: 5, fetchImpl: fetchFn, timeoutMs: Math.min(3500, remaining) });
+    if (!sw.ok) {
+      ef.obj._ontologyUnverified = true;
+      stats.unverifiedNetwork++;
+      return;
+    }
+    const matched = (sw.terms || []).find(t =>
+      t && !t.is_obsolete && normalizeAccession(t.obo_id, t.ontology) === ef.normAcc &&
+      doesTermMatchText(ef.text, t.label, [])
+    );
+    if (matched) {
+      stats.verified++;
+    } else {
+      ef.obj[ef.srcKey] = '';
+      ef.obj[ef.accKey] = '';
+      stats.stripped++;
+      if (ef.text.length >= 3 && ef.text.length <= 60) needsGround.push({ ...ef, wasReplaced: true });
+    }
+  }
+
+  async function verifyExistingAccessionsAgainstOls(existingFields, toVerifyIds, fetchFn, groundDeadline, needsGround, stats) {
+    if (!fetchFn || toVerifyIds.size === 0) return;
+    const SWATEDB_ONLY_PREFIXES = new Set(['DPBO', 'NFDI4P']);
+    const idList = Array.from(toVerifyIds).slice(0, 32);
+    const idResults = new Map();
+    await mapWithConcurrency(idList, 6, async (curie) => {
+      const remaining = groundDeadline - Date.now();
+      if (remaining <= 200) {
+        idResults.set(curie, { ok: false, networkError: true, found: false, is_obsolete: false, obo_id: curie, ontology: '', label: '', synonyms: [] });
+        return;
       }
-      const uniqueQueries = Array.from(queryToCanonical.keys()).slice(0, 24);
-      const resolved = new Map();
-      const findStrictExactHit = (terms, canonicalQuery, qLower) => {
-        const qVariants = new Set(expandBioPhraseVariants(canonicalQuery));
-        return (Array.isArray(terms) ? terms : []).find(t => {
-          if (!t || !t.label || t.is_obsolete || !t.ontology || t.ontology.length <= 1 || !t.obo_id) return false;
-          if (t.label.toLowerCase() === qLower) return true;
-          const lblNorm = normalizeBioPhrase(t.label);
-          return Boolean(lblNorm && qVariants.has(lblNorm));
-        });
-      };
-      await mapWithConcurrency(uniqueQueries, 6, async (qLower) => {
-        try {
-          const remaining = groundDeadline - Date.now();
-          if (remaining <= 200) return;
-          const reqTimeout = Math.min(3500, remaining);
-          const canonicalQ = queryToCanonical.get(qLower);
-          const res = await ontologySearch({ query: canonicalQ, rows: 5, fetchImpl: fetchFn, timeoutMs: reqTimeout });
-          let exact = res?.ok ? findStrictExactHit(res.terms, canonicalQ, qLower) : null;
-          // If SwateDB only returned fuzzy hits with no exact match, fall back explicitly to OLS4
-          const remaining2 = groundDeadline - Date.now();
-          if (!exact && res?.source === 'swatedb' && remaining2 > 400) {
-            const olsRes = await ontologySearch({ query: canonicalQ, rows: 5, source: 'ols4', fetchImpl: fetchFn, timeoutMs: Math.min(3500, remaining2) });
-            if (olsRes?.ok) exact = findStrictExactHit(olsRes.terms, canonicalQ, qLower);
-          }
-          if (exact) {
-            resolved.set(qLower, { termSource: exact.ontology, termAccession: exact.obo_id });
-          }
-        } catch (_) {}
+      if (SWATEDB_ONLY_PREFIXES.has(curie.split(':')[0])) {
+        idResults.set(curie, { ok: true, swateOnly: true, found: false });
+        return;
+      }
+      idResults.set(curie, await ols4VerifyAccession(curie, fetchFn, Math.min(3500, remaining)));
+    });
+
+    for (const ef of existingFields) {
+      const res = idResults.get(ef.normAcc);
+      if (!res || res.networkError) {
+        ef.obj._ontologyUnverified = true;
+        stats.unverifiedNetwork++;
+        continue;
+      }
+      if (res.swateOnly) {
+        await verifySwateOnlyOntologyField(ef, fetchFn, groundDeadline, needsGround, stats);
+        continue;
+      }
+      if (res.found && !res.is_obsolete && doesTermMatchText(ef.text, res.label, res.synonyms)) {
+        ef.obj[ef.srcKey] = res.ontology || ef.obj[ef.srcKey];
+        ef.obj[ef.accKey] = res.obo_id || ef.normAcc;
+        stats.verified++;
+      } else {
+        ef.obj[ef.srcKey] = '';
+        ef.obj[ef.accKey] = '';
+        stats.stripped++;
+        if (ef.text.length >= 3 && ef.text.length <= 60) needsGround.push({ ...ef, wasReplaced: true });
+      }
+    }
+  }
+
+  async function groundPendingTermsWithOntologies(needsGround, fetchFn, groundDeadline, stats) {
+    if (!fetchFn || needsGround.length === 0 || Date.now() >= groundDeadline) return;
+    const queryToCanonical = new Map();
+    for (const t of needsGround) {
+      const k = t.text.toLowerCase();
+      if (!queryToCanonical.has(k)) queryToCanonical.set(k, t.text);
+    }
+    const uniqueQueries = Array.from(queryToCanonical.keys()).slice(0, 24);
+    const resolved = new Map();
+    const findStrictExactHit = (terms, canonicalQuery, qLower) => {
+      const qVariants = new Set(expandBioPhraseVariants(canonicalQuery));
+      return (Array.isArray(terms) ? terms : []).find(t => {
+        if (!t || !t.label || t.is_obsolete || !t.ontology || t.ontology.length <= 1 || !t.obo_id) return false;
+        if (t.label.toLowerCase() === qLower) return true;
+        const lblNorm = normalizeBioPhrase(t.label);
+        return Boolean(lblNorm && qVariants.has(lblNorm));
       });
-
-      for (const t of needsGround) {
-        const hit = resolved.get(t.text.toLowerCase());
-        if (hit && !t.obj[t.accKey]) {
-          // Never auto-stamp a blocked category ID onto a cell value
-          if (!t.isHeader && VALUE_BLOCKED_CATEGORY_ACCESSIONS.has(hit.termAccession)) continue;
-          t.obj[t.srcKey] = hit.termSource;
-          t.obj[t.accKey] = hit.termAccession;
-          stats.grounded++;
-          if (t.wasReplaced) stats.replaced++;
+    };
+    await mapWithConcurrency(uniqueQueries, 6, async (qLower) => {
+      try {
+        const remaining = groundDeadline - Date.now();
+        if (remaining <= 200) return;
+        const canonicalQ = queryToCanonical.get(qLower);
+        const res = await ontologySearch({ query: canonicalQ, rows: 5, fetchImpl: fetchFn, timeoutMs: Math.min(3500, remaining) });
+        let exact = res?.ok ? findStrictExactHit(res.terms, canonicalQ, qLower) : null;
+        const remaining2 = groundDeadline - Date.now();
+        if (!exact && res?.source === 'swatedb' && remaining2 > 400) {
+          const olsRes = await ontologySearch({ query: canonicalQ, rows: 5, source: 'ols4', fetchImpl: fetchFn, timeoutMs: Math.min(3500, remaining2) });
+          if (olsRes?.ok) exact = findStrictExactHit(olsRes.terms, canonicalQ, qLower);
         }
+        if (exact) resolved.set(qLower, { termSource: exact.ontology, termAccession: exact.obo_id });
+      } catch (_) {}
+    });
+
+    for (const t of needsGround) {
+      const hit = resolved.get(t.text.toLowerCase());
+      if (hit && !t.obj[t.accKey]) {
+        if (!t.isHeader && VALUE_BLOCKED_CATEGORY_ACCESSIONS.has(hit.termAccession)) continue;
+        t.obj[t.srcKey] = hit.termSource;
+        t.obj[t.accKey] = hit.termAccession;
+        stats.grounded++;
+        if (t.wasReplaced) stats.replaced++;
       }
     }
+  }
 
+  async function verifyAndGroundDraftOntologies(draft, fetchImpl, sessionVerifiedMap) {
+    const stats = { grounded: 0, verified: 0, stripped: 0, replaced: 0, unverifiedNetwork: 0 };
+    if (!draft || typeof draft !== 'object') return stats;
+    const fetchFn = fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    const fields = collectDraftOntologyFields(draft);
+    const { toVerifyIds, needsGround, existingFields } = classifyDraftOntologyFields(fields, sessionVerifiedMap, stats);
+    const groundDeadline = Date.now() + 12000;
+    await verifyExistingAccessionsAgainstOls(existingFields, toVerifyIds, fetchFn, groundDeadline, needsGround, stats);
+    await groundPendingTermsWithOntologies(needsGround, fetchFn, groundDeadline, stats);
     return stats;
   }
 
@@ -2867,6 +2852,124 @@
   // Deterministic sequential I/O materializer with strict side-branch & overflow guards:
   // Prevents multi-step protocols that omit outputs[] / inputs[] while carrying per-row measurement
   // arrays from collapsing to 1 row and comma-joining all measurements into a single cell.
+  function capProtocolRowArrays(p, maxRows) {
+    const origRowCount = Math.max(
+      Array.isArray(p.inputs) ? p.inputs.length : 0,
+      Array.isArray(p.outputs) ? p.outputs.length : 0,
+      Array.isArray(p.dataFiles) ? p.dataFiles.length : 0
+    );
+    let wasCapped = false;
+    for (const key of ['inputs', 'outputs', 'dataFiles']) {
+      if (Array.isArray(p[key]) && p[key].length > maxRows) {
+        p[key] = p[key].slice(0, maxRows);
+        wasCapped = true;
+      }
+    }
+    if (!wasCapped) return;
+    p._rowCapped = true;
+    p._rowCapLimit = maxRows;
+    for (const list of [p.parameters, p.factors]) {
+      if (!Array.isArray(list)) continue;
+      for (const item of list) {
+        if (item && Array.isArray(item.value) && (item.value.length > maxRows || (origRowCount > maxRows && item.value.length === origRowCount))) {
+          item.value = item.value.slice(0, maxRows);
+        }
+      }
+    }
+  }
+
+  function findUniquePerRowArrayLength(p) {
+    const arrLens = new Set();
+    for (const list of [p.parameters, p.factors]) {
+      if (!Array.isArray(list)) continue;
+      for (const item of list) {
+        if (Array.isArray(item?.value) && item.value.length >= 2) {
+          arrLens.add(item.value.length);
+        }
+      }
+    }
+    return arrLens.size === 1 ? [...arrLens][0] : 0;
+  }
+
+  function inheritSequentialInputs(p, mainPrevOutputs, sampleNames, dfLen, outputs) {
+    const uniqueArrLen = findUniquePerRowArrayLength(p);
+    if (uniqueArrLen >= 2) {
+      const compatDf = dfLen === 0 || dfLen === uniqueArrLen;
+      const compatOut = outputs.length === 0 || outputs.length === uniqueArrLen;
+      if (compatDf && compatOut) {
+        if (mainPrevOutputs.length === uniqueArrLen) {
+          p.inputs = mainPrevOutputs.slice();
+          p._synthesizedInputs = true;
+          return true;
+        }
+        if (sampleNames.length === uniqueArrLen) {
+          p.inputs = sampleNames.slice();
+          p._synthesizedInputs = true;
+          return true;
+        }
+      }
+      return false;
+    }
+    if (mainPrevOutputs.length > 0 && mainPrevOutputs.length <= 100 && !SIDE_BRANCH_OR_POOL_RE.test(String(p.name || ''))) {
+      const compatDf = dfLen === 0 || dfLen === mainPrevOutputs.length;
+      if (compatDf && outputs.length === 0) {
+        p.inputs = mainPrevOutputs.slice();
+        p._synthesizedInputs = true;
+        return true;
+      }
+      if (compatDf && outputs.length > 0 && outputs.length % mainPrevOutputs.length === 0) {
+        const mult = outputs.length / mainPrevOutputs.length;
+        p.inputs = mainPrevOutputs.flatMap(name => Array(mult).fill(name));
+        p._synthesizedInputs = true;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function alignSplitOrPoolIO(p, hasDataFiles, dfLen) {
+    const alignedIn = Array.isArray(p.inputs) ? p.inputs : [];
+    const alignedOut = Array.isArray(p.outputs) ? p.outputs : [];
+    if (alignedIn.length === 0 || alignedOut.length === 0 || alignedIn.length === alignedOut.length) return;
+
+    if (alignedOut.length > alignedIn.length && alignedOut.length % alignedIn.length === 0 && (!hasDataFiles || dfLen === alignedOut.length)) {
+      const mult = alignedOut.length / alignedIn.length;
+      const oldInLen = alignedIn.length;
+      p.inputs = alignedIn.flatMap(name => Array(mult).fill(name));
+      for (const list of [p.parameters, p.factors]) {
+        if (!Array.isArray(list)) continue;
+        for (const item of list) {
+          if (item && Array.isArray(item.value) && item.value.length === oldInLen) {
+            item.value = item.value.flatMap(v => Array(mult).fill(v));
+          }
+        }
+      }
+      return;
+    }
+    if (alignedIn.length > alignedOut.length && alignedIn.length % alignedOut.length === 0 && (!hasDataFiles || dfLen === alignedIn.length)) {
+      const firstInLower = String(alignedIn[0] || '').trim().toLowerCase();
+      const firstOutLower = String(alignedOut[0] || '').trim().toLowerCase();
+      const looksLikeDroppedSecondOutput = alignedOut.length === 1 && firstInLower &&
+        (firstOutLower.startsWith(`${firstInLower}_`) || firstOutLower.startsWith(`${firstInLower}-`) || firstOutLower.startsWith(`${firstInLower} `)) &&
+        !alignedIn.slice(1).some(inp => firstOutLower.includes(String(inp || '').trim().toLowerCase()));
+      if (!looksLikeDroppedSecondOutput) {
+        const mult = alignedIn.length / alignedOut.length;
+        p.outputs = alignedOut.flatMap(name => Array(mult).fill(name));
+      }
+    }
+  }
+
+  function expandSingleRowParallelArrays(p, hasDataFiles) {
+    const postIn = Array.isArray(p.inputs) ? p.inputs : [];
+    const postOut = Array.isArray(p.outputs) ? p.outputs : [];
+    if (postIn.length !== 1 || postOut.length !== 1 || hasDataFiles) return;
+    const uniqueN = findUniquePerRowArrayLength(p);
+    if (uniqueN >= 2 && uniqueN <= 50) {
+      p.inputs = Array(uniqueN).fill(postIn[0]);
+      p.outputs = Array.from({ length: uniqueN }, (_, k) => `${postOut[0]}_${k + 1}`);
+    }
+  }
+
   function materializeSequentialIO(draft) {
     if (!draft || !Array.isArray(draft.protocols) || draft.protocols.length === 0) return draft;
     const sampleNames = (Array.isArray(draft.samples) ? draft.samples : [])
@@ -2879,7 +2982,6 @@
       const s = String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 12);
       return s || `s${idx + 1}`;
     };
-
     const synthesizeOutputs = (inputs, protoName, stepIdx) => {
       const slug = makeSlug(protoName, stepIdx);
       const seen = new Set();
@@ -2896,40 +2998,7 @@
     for (let i = 0; i < draft.protocols.length; i++) {
       const p = draft.protocols[i];
       if (!p || typeof p !== 'object') continue;
-      // Defensive ceiling against runaway hallucinated arrays (e.g. 50,000 repeated entries).
-      // Keep per-row parameters/factors aligned with the capped row count so ISA never joins
-      // un-sliced arrays into every cell!
-      const MAX_PROTOCOL_ROWS = 1000;
-      const origRowCount = Math.max(
-        Array.isArray(p.inputs) ? p.inputs.length : 0,
-        Array.isArray(p.outputs) ? p.outputs.length : 0,
-        Array.isArray(p.dataFiles) ? p.dataFiles.length : 0
-      );
-      let wasCapped = false;
-      if (Array.isArray(p.inputs) && p.inputs.length > MAX_PROTOCOL_ROWS) {
-        p.inputs = p.inputs.slice(0, MAX_PROTOCOL_ROWS);
-        wasCapped = true;
-      }
-      if (Array.isArray(p.outputs) && p.outputs.length > MAX_PROTOCOL_ROWS) {
-        p.outputs = p.outputs.slice(0, MAX_PROTOCOL_ROWS);
-        wasCapped = true;
-      }
-      if (Array.isArray(p.dataFiles) && p.dataFiles.length > MAX_PROTOCOL_ROWS) {
-        p.dataFiles = p.dataFiles.slice(0, MAX_PROTOCOL_ROWS);
-        wasCapped = true;
-      }
-      if (wasCapped) {
-        p._rowCapped = true;
-        p._rowCapLimit = MAX_PROTOCOL_ROWS;
-        for (const list of [p.parameters, p.factors]) {
-          if (!Array.isArray(list)) continue;
-          for (const item of list) {
-            if (item && Array.isArray(item.value) && (item.value.length > MAX_PROTOCOL_ROWS || (origRowCount > MAX_PROTOCOL_ROWS && item.value.length === origRowCount))) {
-              item.value = item.value.slice(0, MAX_PROTOCOL_ROWS);
-            }
-          }
-        }
-      }
+      capProtocolRowArrays(p, 1000);
       const hasDataFiles = Array.isArray(p.dataFiles) && p.dataFiles.some(f => String(f || '').trim() !== '');
       const dfLen = hasDataFiles ? p.dataFiles.length : 0;
 
@@ -2947,49 +3016,9 @@
 
       const inputs = Array.isArray(p.inputs) ? p.inputs : [];
       const outputs = Array.isArray(p.outputs) ? p.outputs : [];
-      let inheritedFromMain = false;
-
-      if (inputs.length === 0) {
-        // Check per-row array lengths (>=2) across parameters and factors
-        const arrLens = new Set();
-        for (const list of [p.parameters, p.factors]) {
-          if (!Array.isArray(list)) continue;
-          for (const item of list) {
-            if (Array.isArray(item?.value) && item.value.length >= 2) {
-              arrLens.add(item.value.length);
-            }
-          }
-        }
-        const uniqueArrLen = arrLens.size === 1 ? [...arrLens][0] : 0;
-
-        if (uniqueArrLen >= 2) {
-          const compatDf = dfLen === 0 || dfLen === uniqueArrLen;
-          const compatOut = outputs.length === 0 || outputs.length === uniqueArrLen;
-          if (compatDf && compatOut) {
-            if (mainPrevOutputs.length === uniqueArrLen) {
-              p.inputs = mainPrevOutputs.slice();
-              p._synthesizedInputs = true;
-              inheritedFromMain = true;
-            } else if (sampleNames.length === uniqueArrLen) {
-              p.inputs = sampleNames.slice();
-              p._synthesizedInputs = true;
-              inheritedFromMain = true;
-            }
-          }
-        } else if (mainPrevOutputs.length > 0 && mainPrevOutputs.length <= 100 && !SIDE_BRANCH_OR_POOL_RE.test(String(p.name || ''))) {
-          const compatDf = dfLen === 0 || dfLen === mainPrevOutputs.length;
-          if (compatDf && outputs.length === 0) {
-            p.inputs = mainPrevOutputs.slice();
-            p._synthesizedInputs = true;
-            inheritedFromMain = true;
-          } else if (compatDf && outputs.length > 0 && outputs.length % mainPrevOutputs.length === 0) {
-            const mult = outputs.length / mainPrevOutputs.length;
-            p.inputs = mainPrevOutputs.flatMap(name => Array(mult).fill(name));
-            p._synthesizedInputs = true;
-            inheritedFromMain = true;
-          }
-        }
-      }
+      const inheritedFromMain = inputs.length === 0
+        ? inheritSequentialInputs(p, mainPrevOutputs, sampleNames, dfLen, outputs)
+        : false;
 
       const curInputs = Array.isArray(p.inputs) ? p.inputs : [];
       const curOutputs = Array.isArray(p.outputs) ? p.outputs : [];
@@ -2998,59 +3027,9 @@
         p._synthesizedOutputs = true;
       }
 
-      // Deterministic 1-to-N split & N-to-1 pool alignment (standard ISA-Tab semantics):
-      // - 1-to-N split (e.g. 6 DNA inputs -> 12 libraries): repeat each input mult times (and matching param arrays)
-      // - N-to-1 pool (e.g. 4 inputs -> 1 pool, or 14 inputs -> 2 pools): repeat each output mult times
-      const alignedIn = Array.isArray(p.inputs) ? p.inputs : [];
-      const alignedOut = Array.isArray(p.outputs) ? p.outputs : [];
-      if (alignedIn.length > 0 && alignedOut.length > 0 && alignedIn.length !== alignedOut.length) {
-        if (alignedOut.length > alignedIn.length && alignedOut.length % alignedIn.length === 0 && (!hasDataFiles || dfLen === alignedOut.length)) {
-          const mult = alignedOut.length / alignedIn.length;
-          const oldInLen = alignedIn.length;
-          p.inputs = alignedIn.flatMap(name => Array(mult).fill(name));
-          for (const list of [p.parameters, p.factors]) {
-            if (!Array.isArray(list)) continue;
-            for (const item of list) {
-              if (item && Array.isArray(item.value) && item.value.length === oldInLen) {
-                item.value = item.value.flatMap(v => Array(mult).fill(v));
-              }
-            }
-          }
-        } else if (alignedIn.length > alignedOut.length && alignedIn.length % alignedOut.length === 0 && (!hasDataFiles || dfLen === alignedIn.length)) {
-          // Guard against accidentally pooling a dropped output (e.g. inputs: ["S1","S2"], outputs: ["S1_inc"])
-          const firstInLower = String(alignedIn[0] || '').trim().toLowerCase();
-          const firstOutLower = String(alignedOut[0] || '').trim().toLowerCase();
-          const looksLikeDroppedSecondOutput = alignedOut.length === 1 && firstInLower &&
-            (firstOutLower.startsWith(`${firstInLower}_`) || firstOutLower.startsWith(`${firstInLower}-`) || firstOutLower.startsWith(`${firstInLower} `)) &&
-            !alignedIn.slice(1).some(inp => firstOutLower.includes(String(inp || '').trim().toLowerCase()));
-          if (!looksLikeDroppedSecondOutput) {
-            const mult = alignedIn.length / alignedOut.length;
-            p.outputs = alignedOut.flatMap(name => Array(mult).fill(name));
-          }
-        }
-      }
+      alignSplitOrPoolIO(p, hasDataFiles, dfLen);
+      expandSingleRowParallelArrays(p, hasDataFiles);
 
-      // Expand 1-row step carrying uniform-length parallel per-row parameter/factor arrays (2 <= N <= 50)
-      const postIn = Array.isArray(p.inputs) ? p.inputs : [];
-      const postOut = Array.isArray(p.outputs) ? p.outputs : [];
-      if (postIn.length === 1 && postOut.length === 1 && !hasDataFiles) {
-        const arrLens = new Set();
-        for (const list of [p.parameters, p.factors]) {
-          if (!Array.isArray(list)) continue;
-          for (const item of list) {
-            if (Array.isArray(item?.value) && item.value.length >= 2) {
-              arrLens.add(item.value.length);
-            }
-          }
-        }
-        const uniqueN = arrLens.size === 1 ? [...arrLens][0] : 0;
-        if (uniqueN >= 2 && uniqueN <= 50) {
-          p.inputs = Array(uniqueN).fill(postIn[0]);
-          p.outputs = Array.from({ length: uniqueN }, (_, k) => `${postOut[0]}_${k + 1}`);
-        }
-      }
-
-      // Advance mainPrevOutputs ONLY if this step belongs to the main chain (never on independent side-branches)
       const finalInputs = Array.isArray(p.inputs) ? p.inputs : [];
       const finalOutputs = Array.isArray(p.outputs) ? p.outputs : [];
       if (finalOutputs.length > 0 && finalInputs.length > 0) {
@@ -3161,16 +3140,7 @@
    * - Cascades sample renames (`newName`) into all protocol `inputs`.
    * - Applies `removeProtocols` LAST so earlier indices never shift mid-patch.
    */
-  function applyDraftPatch(baseDraft, args = {}) {
-    const patched = JSON.parse(JSON.stringify(baseDraft || {}));
-    if (!Array.isArray(patched.samples)) patched.samples = [];
-    if (!Array.isArray(patched.protocols)) patched.protocols = [];
-    const origSampleCount = patched.samples.length;
-    const origProtoCount = patched.protocols.length;
-    let appliedPatches = 0;
-    let hasExplicitRemoval = false;
-    const rejectedPatches = [];
-
+  function resolvePatchDraftIndices(patched, origSampleCount, origProtoCount) {
     const resolveProtoIdx = (rawIdx, rawName) => {
       let idx = Number.isInteger(rawIdx) ? rawIdx : -1;
       if (idx >= origProtoCount) idx = -1;
@@ -3197,6 +3167,135 @@
       }
       return (idx >= 0 && idx < origSampleCount) ? idx : -1;
     };
+    return { resolveProtoIdx, resolveSampleIdx };
+  }
+
+  function upsertNamedEntries(list, updates, keyField) {
+    for (const item of updates) {
+      if (!item || !item[keyField]) continue;
+      const targetLower = String(item[keyField]).trim().toLowerCase();
+      const idx = list.findIndex(x => String(x?.[keyField] || '').trim().toLowerCase() === targetLower);
+      if (idx >= 0) list[idx] = { ...list[idx], ...item };
+      else list.push(item);
+    }
+  }
+
+  function applySamplePatchItem(sample, ps, patchedProtocols) {
+    if (!Array.isArray(sample.characteristics)) sample.characteristics = [];
+    let mutated = false;
+    if (typeof ps.newName === 'string' && ps.newName.trim() && ps.newName.trim() !== sample.name) {
+      const oldName = sample.name;
+      const nextName = ps.newName.trim();
+      sample.name = nextName;
+      for (const p of patchedProtocols) {
+        if (Array.isArray(p?.inputs)) {
+          p.inputs = p.inputs.map(inp => (inp === oldName ? nextName : inp));
+        }
+      }
+      mutated = true;
+    }
+    if (typeof ps.organism === 'string' && ps.organism.trim()) {
+      sample.organism = ps.organism.trim();
+      mutated = true;
+    }
+    if (Array.isArray(ps.addCharacteristics) && ps.addCharacteristics.length) {
+      sample.characteristics.push(...ps.addCharacteristics);
+      mutated = true;
+    }
+    if (Array.isArray(ps.updateCharacteristics) && ps.updateCharacteristics.length) {
+      upsertNamedEntries(sample.characteristics, ps.updateCharacteristics, 'category');
+      mutated = true;
+    }
+    return mutated;
+  }
+
+  function applyProtocolPatchItem(proto, pp) {
+    if (!Array.isArray(proto.parameters)) proto.parameters = [];
+    if (!Array.isArray(proto.factors)) proto.factors = [];
+    let mutated = false;
+    let hasExplicitRemoval = false;
+    if (Array.isArray(pp.inputs)) {
+      proto.inputs = pp.inputs;
+      delete proto._synthesizedInputs;
+      if (!Array.isArray(pp.outputs) && proto._synthesizedOutputs) {
+        proto.outputs = [];
+        delete proto._synthesizedOutputs;
+      }
+      mutated = true;
+    }
+    if (Array.isArray(pp.outputs)) {
+      proto.outputs = pp.outputs;
+      delete proto._synthesizedOutputs;
+      mutated = true;
+    }
+    if (Array.isArray(pp.dataFiles)) { proto.dataFiles = pp.dataFiles; mutated = true; }
+    if (pp.rowSource && typeof pp.rowSource === 'object') {
+      proto.rowSource = pp.rowSource;
+      delete proto._materializedFrom;
+      mutated = true;
+    }
+    if (pp.rowDesign && typeof pp.rowDesign === 'object') {
+      proto.rowDesign = pp.rowDesign;
+      delete proto._designMaterialized;
+      mutated = true;
+    }
+    if (Array.isArray(pp.addParameters)) {
+      proto.parameters.push(...pp.addParameters);
+      mutated = true;
+    }
+    const updList = Array.isArray(pp.updateParameters)
+      ? pp.updateParameters
+      : (Array.isArray(pp.parameters) ? pp.parameters : null);
+    if (updList) {
+      upsertNamedEntries(proto.parameters, updList, 'name');
+      mutated = true;
+    }
+    if (Array.isArray(pp.removeParameters) && pp.removeParameters.length) {
+      const remSet = new Set(pp.removeParameters.map(n => String(n || '').trim().toLowerCase()).filter(Boolean));
+      const beforeLen = proto.parameters.length;
+      proto.parameters = proto.parameters.filter(pm => !remSet.has(String(pm?.name || '').trim().toLowerCase()));
+      if (proto.parameters.length < beforeLen) {
+        hasExplicitRemoval = true;
+        mutated = true;
+      }
+    }
+    const facAdd = Array.isArray(pp.addFactors)
+      ? pp.addFactors
+      : (Array.isArray(pp.factors) ? pp.factors : (Array.isArray(pp.updateFactors) ? pp.updateFactors : null));
+    if (facAdd) {
+      upsertNamedEntries(proto.factors, facAdd, 'name');
+      mutated = true;
+    }
+    if (Array.isArray(pp.setFactorNames)) {
+      const fSet = new Set(pp.setFactorNames.map(n => String(n || '').trim().toLowerCase()));
+      const remaining = [];
+      for (const param of proto.parameters) {
+        const pLower = String(param?.name || '').trim().toLowerCase();
+        if (fSet.has(pLower)) {
+          param.isFactor = true;
+          if (!proto.factors.some(f => String(f?.name || '').trim().toLowerCase() === pLower)) {
+            proto.factors.push({ ...param });
+          }
+        } else {
+          remaining.push(param);
+        }
+      }
+      proto.parameters = remaining;
+      mutated = true;
+    }
+    return { mutated, hasExplicitRemoval };
+  }
+
+  function applyDraftPatch(baseDraft, args = {}) {
+    const patched = JSON.parse(JSON.stringify(baseDraft || {}));
+    if (!Array.isArray(patched.samples)) patched.samples = [];
+    if (!Array.isArray(patched.protocols)) patched.protocols = [];
+    const origSampleCount = patched.samples.length;
+    const origProtoCount = patched.protocols.length;
+    let appliedPatches = 0;
+    let hasExplicitRemoval = false;
+    const rejectedPatches = [];
+    const { resolveProtoIdx, resolveSampleIdx } = resolvePatchDraftIndices(patched, origSampleCount, origProtoCount);
 
     // Resolve protocol removals against the pre-patch snapshot BEFORE mutations/additions
     const removeProtoIndices = new Set();
@@ -3216,11 +3315,10 @@
     }
 
     if (args.assayMetadata && typeof args.assayMetadata === 'object') {
-      patched.assayMetadata = { ...(patched.assayMetadata || {}), ...args.assayMetadata };
+      patched.assayMetadata = { ...patched.assayMetadata, ...args.assayMetadata };
       appliedPatches++;
     }
 
-    // Patch existing samples (indices resolved against pre-patch snapshot)
     if (Array.isArray(args.patchSamples)) {
       for (let si = 0; si < args.patchSamples.length; si++) {
         const ps = args.patchSamples[si];
@@ -3233,40 +3331,7 @@
           rejectedPatches.push(`patchSamples[${si}]: sample not found (index=${ps.index}, name=${ps.name || 'none'})`);
           continue;
         }
-        const sample = patched.samples[sIdx];
-        if (!Array.isArray(sample.characteristics)) sample.characteristics = [];
-        let mutated = false;
-        if (typeof ps.newName === 'string' && ps.newName.trim() && ps.newName.trim() !== sample.name) {
-          const oldName = sample.name;
-          const nextName = ps.newName.trim();
-          sample.name = nextName;
-          // Cascade rename into protocol inputs
-          for (const p of patched.protocols) {
-            if (Array.isArray(p?.inputs)) {
-              p.inputs = p.inputs.map(inp => (inp === oldName ? nextName : inp));
-            }
-          }
-          mutated = true;
-        }
-        if (typeof ps.organism === 'string' && ps.organism.trim()) {
-          sample.organism = ps.organism.trim();
-          mutated = true;
-        }
-        if (Array.isArray(ps.addCharacteristics) && ps.addCharacteristics.length) {
-          sample.characteristics.push(...ps.addCharacteristics);
-          mutated = true;
-        }
-        if (Array.isArray(ps.updateCharacteristics) && ps.updateCharacteristics.length) {
-          for (const uc of ps.updateCharacteristics) {
-            if (!uc || !uc.category) continue;
-            const cLower = String(uc.category).trim().toLowerCase();
-            const cIdx = sample.characteristics.findIndex(x => String(x?.category || '').trim().toLowerCase() === cLower);
-            if (cIdx >= 0) sample.characteristics[cIdx] = { ...sample.characteristics[cIdx], ...uc };
-            else sample.characteristics.push(uc);
-          }
-          mutated = true;
-        }
-        if (!mutated) {
+        if (!applySamplePatchItem(patched.samples[sIdx], ps, patched.protocols)) {
           rejectedPatches.push(`patchSamples[${si}]: no recognized edit keys`);
           continue;
         }
@@ -3279,7 +3344,6 @@
       appliedPatches++;
     }
 
-    // Patch existing protocols (indices resolved against pre-patch snapshot)
     if (Array.isArray(args.patchProtocols)) {
       for (let pi = 0; pi < args.patchProtocols.length; pi++) {
         const pp = args.patchProtocols[pi];
@@ -3295,90 +3359,9 @@
           rejectedPatches.push(`patchProtocols[${pi}]: protocol not found (index=${rawIdx}, name=${rawName || 'none'}; valid: ${validSummary})`);
           continue;
         }
-        const proto = patched.protocols[idx];
-        if (!Array.isArray(proto.parameters)) proto.parameters = [];
-        if (!Array.isArray(proto.factors)) proto.factors = [];
-        let mutated = false;
-        if (Array.isArray(pp.inputs)) {
-          proto.inputs = pp.inputs;
-          delete proto._synthesizedInputs;
-          if (!Array.isArray(pp.outputs) && proto._synthesizedOutputs) {
-            proto.outputs = [];
-            delete proto._synthesizedOutputs;
-          }
-          mutated = true;
-        }
-        if (Array.isArray(pp.outputs)) {
-          proto.outputs = pp.outputs;
-          delete proto._synthesizedOutputs;
-          mutated = true;
-        }
-        if (Array.isArray(pp.dataFiles)) { proto.dataFiles = pp.dataFiles; mutated = true; }
-        if (pp.rowSource && typeof pp.rowSource === 'object') {
-          proto.rowSource = pp.rowSource;
-          delete proto._materializedFrom;
-          mutated = true;
-        }
-        if (pp.rowDesign && typeof pp.rowDesign === 'object') {
-          proto.rowDesign = pp.rowDesign;
-          delete proto._designMaterialized;
-          mutated = true;
-        }
-        if (Array.isArray(pp.addParameters)) {
-          proto.parameters.push(...pp.addParameters);
-          mutated = true;
-        }
-        const updList = Array.isArray(pp.updateParameters)
-          ? pp.updateParameters
-          : (Array.isArray(pp.parameters) ? pp.parameters : null);
-        if (updList) {
-          for (const up of updList) {
-            if (!up || !up.name) continue;
-            const uLower = String(up.name).trim().toLowerCase();
-            const pIdx = proto.parameters.findIndex(x => String(x?.name || '').trim().toLowerCase() === uLower);
-            if (pIdx >= 0) proto.parameters[pIdx] = { ...proto.parameters[pIdx], ...up };
-            else proto.parameters.push(up);
-          }
-          mutated = true;
-        }
-        if (Array.isArray(pp.removeParameters) && pp.removeParameters.length) {
-          const remSet = new Set(pp.removeParameters.map(n => String(n || '').trim().toLowerCase()).filter(Boolean));
-          const beforeLen = proto.parameters.length;
-          proto.parameters = proto.parameters.filter(pm => !remSet.has(String(pm?.name || '').trim().toLowerCase()));
-          if (proto.parameters.length < beforeLen) {
-            hasExplicitRemoval = true;
-            mutated = true;
-          }
-        }
-        const facAdd = Array.isArray(pp.addFactors)
-          ? pp.addFactors
-          : (Array.isArray(pp.factors) ? pp.factors : (Array.isArray(pp.updateFactors) ? pp.updateFactors : null));
-        if (facAdd) {
-          for (const uf of facAdd) {
-            if (!uf || !uf.name) continue;
-            const fLower = String(uf.name).trim().toLowerCase();
-            const fIdx = proto.factors.findIndex(x => String(x?.name || '').trim().toLowerCase() === fLower);
-            if (fIdx >= 0) proto.factors[fIdx] = { ...proto.factors[fIdx], ...uf };
-            else proto.factors.push(uf);
-          }
-          mutated = true;
-        }
-        if (Array.isArray(pp.setFactorNames)) {
-          const fSet = new Set(pp.setFactorNames.map(n => String(n || '').trim().toLowerCase()));
-          const remaining = [];
-          for (const param of proto.parameters) {
-            if (fSet.has(String(param?.name || '').trim().toLowerCase())) {
-              param.isFactor = true;
-              const exists = proto.factors.some(f => String(f?.name || '').trim().toLowerCase() === String(param?.name || '').trim().toLowerCase());
-              if (!exists) proto.factors.push({ ...param });
-            } else {
-              remaining.push(param);
-            }
-          }
-          proto.parameters = remaining;
-          mutated = true;
-        }
-        if (!mutated) {
+        const res = applyProtocolPatchItem(patched.protocols[idx], pp);
+        if (res.hasExplicitRemoval) hasExplicitRemoval = true;
+        if (!res.mutated) {
           rejectedPatches.push(`patchProtocols[${pi}] (proto #${idx}): no recognized edit keys (got: ${Object.keys(pp).join(', ')}; expected: inputs, outputs, dataFiles, rowSource, rowDesign, addParameters, updateParameters, removeParameters, addFactors, setFactorNames)`);
           continue;
         }
@@ -5340,6 +5323,108 @@
     };
   }
 
+  function computeCandidateMedianRows(valid) {
+    const cleanRows = valid
+      .filter(d => !_hasRowExplosion(d) && !_hasMidChainCollapse(d))
+      .map(d => _estimateEffectiveRows(d));
+    const allRows = valid.map(d => _estimateEffectiveRows(d));
+    const nonStubClean = cleanRows.filter(r => r >= 20);
+    const nonStubAll = allRows.filter(r => r >= 20);
+    const pool = (nonStubClean.length >= 1 ? nonStubClean : (nonStubAll.length >= 2 ? nonStubAll : allRows))
+      .slice().sort((a, b) => a - b);
+    return pool[Math.floor(pool.length / 2)];
+  }
+
+  function mergeCandidateSampleCharacteristics(baseSamples, otherDraft) {
+    const otherSamples = Array.isArray(otherDraft.samples) ? otherDraft.samples : [];
+    for (const bs of baseSamples) {
+      if (!Array.isArray(bs.characteristics)) bs.characteristics = [];
+      const bName = String(bs.name || '').trim().toLowerCase();
+      const matchSample = otherSamples.find(os => String(os?.name || '').trim().toLowerCase() === bName) || otherSamples[0];
+      if (!matchSample || !Array.isArray(matchSample.characteristics)) continue;
+      for (const oc of matchSample.characteristics) {
+        if (!oc?.category || !oc?.value) continue;
+        const oCat = String(oc.category).trim().toLowerCase();
+        const existing = bs.characteristics.find(bc => String(bc?.category || '').trim().toLowerCase() === oCat);
+        if (!existing) {
+          bs.characteristics.push({ ...oc });
+        } else if (!existing.termAccession && oc.termAccession) {
+          existing.termSource = oc.termSource || existing.termSource;
+          existing.termAccession = oc.termAccession;
+        }
+      }
+    }
+  }
+
+  function mergeCandidateProtocolFactors(bp, op, srcNums) {
+    if (!Array.isArray(op.factors) || op.factors.length === 0) return 0;
+    if (!Array.isArray(bp.factors)) bp.factors = [];
+    let added = 0;
+    for (const fac of op.factors) {
+      if (!fac || !fac.name) continue;
+      const fToks = _tokenizeName(fac.name);
+      if (bp.factors.some(ef => _tokenJaccard(fToks, _tokenizeName(ef?.name)) >= 0.55)) continue;
+      const rawVals = Array.isArray(fac.value)
+        ? [...new Set(fac.value.map(v => String(v ?? '').trim()).filter(Boolean))]
+        : [String(fac.value ?? '').trim()].filter(Boolean);
+      if (rawVals.length === 0) continue;
+      const allNumTokens = rawVals.flatMap(v => v.match(/\d+(?:[.,]\d+)?/g) || []);
+      const groundedHits = allNumTokens.filter(n => srcNums.has(String(Number(n.replace(',', '.'))))).length;
+      if (allNumTokens.length > 0 && groundedHits / allNumTokens.length < 0.5) continue;
+      bp.factors.push({
+        name: String(fac.name).trim(),
+        value: rawVals.length === 1 ? rawVals[0] : rawVals.join(', '),
+        unit: String(fac.unit || '').trim()
+      });
+      added++;
+    }
+    return added;
+  }
+
+  function mergeCandidateProtocolFields(baseProtos, baseProtoToks, otherDraft, srcNums) {
+    let added = 0;
+    for (const op of (otherDraft.protocols || [])) {
+      if (!op || !Array.isArray(op.parameters)) continue;
+      const oToks = _tokenizeName(op.name);
+      let bestPIdx = -1;
+      let bestScore = 0;
+      for (let bi = 0; bi < baseProtoToks.length; bi++) {
+        const sim = Math.max(_tokenJaccard(oToks, baseProtoToks[bi]), _tokenOverlap(oToks, baseProtoToks[bi]) * 0.85);
+        if (sim > bestScore) { bestScore = sim; bestPIdx = bi; }
+      }
+      if (bestPIdx < 0 || bestScore < 0.34) continue;
+      const bp = baseProtos[bestPIdx];
+      if (!Array.isArray(bp.parameters)) bp.parameters = [];
+
+      for (const param of op.parameters) {
+        if (!param || !param.name || Array.isArray(param.value)) continue;
+        const valStr = String(param.value ?? '').trim();
+        if (!valStr) continue;
+        const numMatches = valStr.match(/\d+(?:\.\d+)?/g);
+        if (!numMatches || !numMatches.every(n => srcNums.has(String(Number(n))))) continue;
+
+        const pToks = _tokenizeName(param.name);
+        const alreadyHas = bp.parameters.some(ep => {
+          if (_tokenJaccard(pToks, _tokenizeName(ep?.name)) >= 0.55) return true;
+          const eVal = Array.isArray(ep?.value) ? '' : String(ep?.value ?? '').trim();
+          const eUnit = String(ep?.unit || '').trim().toLowerCase();
+          const pUnit = String(param.unit || '').trim().toLowerCase();
+          return eVal === valStr && eUnit === pUnit && pUnit !== '';
+        });
+        if (!alreadyHas) {
+          bp.parameters.push({
+            name: String(param.name).trim(),
+            value: valStr,
+            unit: String(param.unit || '').trim()
+          });
+          added++;
+        }
+      }
+      added += mergeCandidateProtocolFactors(bp, op, srcNums);
+    }
+    return added;
+  }
+
   function mergeExtractionCandidates(candidates, protocolText, sourceTables) {
     const valid = (candidates || []).filter(c => c && Array.isArray(c.protocols) && c.protocols.length > 0);
     if (valid.length === 0) return { llmData: null, scores: [], selectedIndex: -1, mergedParamsAdded: 0 };
@@ -5352,123 +5437,23 @@
       };
     }
 
-    // Compute medoid target row count preferring clean (non-exploded, non-collapsed) multi-row candidates
-    const cleanRows = valid
-      .filter(d => !_hasRowExplosion(d) && !_hasMidChainCollapse(d))
-      .map(d => _estimateEffectiveRows(d));
-    const allRows = valid.map(d => _estimateEffectiveRows(d));
-    const nonStubClean = cleanRows.filter(r => r >= 20);
-    const nonStubAll = allRows.filter(r => r >= 20);
-    const pool = (nonStubClean.length >= 1 ? nonStubClean : (nonStubAll.length >= 2 ? nonStubAll : allRows))
-      .slice().sort((a, b) => a - b);
-    const medianRows = pool[Math.floor(pool.length / 2)];
-
+    const medianRows = computeCandidateMedianRows(valid);
     const scored = valid.map((d, idx) => ({ idx, draft: d, ...scoreExtractionCandidate(d, protocolText, sourceTables, medianRows) }));
     scored.sort((a, b) => b.score - a.score);
 
     const best = scored[0];
     const merged = JSON.parse(JSON.stringify(best.draft));
     const srcNums = _extractGroundedNumbers(protocolText);
-    let mergedParamsAdded = 0;
-
-    // 1. Merge verified sample characteristics from other candidates
     const baseSamples = Array.isArray(merged.samples) ? merged.samples : [];
-    for (const otherItem of scored.slice(1)) {
-      const otherSamples = Array.isArray(otherItem.draft.samples) ? otherItem.draft.samples : [];
-      for (const bs of baseSamples) {
-        if (!Array.isArray(bs.characteristics)) bs.characteristics = [];
-        const bName = String(bs.name || '').trim().toLowerCase();
-        const matchSample = otherSamples.find(os => String(os?.name || '').trim().toLowerCase() === bName) || otherSamples[0];
-        if (!matchSample || !Array.isArray(matchSample.characteristics)) continue;
-        for (const oc of matchSample.characteristics) {
-          if (!oc?.category || !oc?.value) continue;
-          const oCat = String(oc.category).trim().toLowerCase();
-          const existing = bs.characteristics.find(bc => String(bc?.category || '').trim().toLowerCase() === oCat);
-          if (!existing) {
-            bs.characteristics.push({ ...oc });
-          } else if (!existing.termAccession && oc.termAccession) {
-            existing.termSource = oc.termSource || existing.termSource;
-            existing.termAccession = oc.termAccession;
-          }
-        }
-      }
-    }
-
-    // 2. Merge source-grounded scalar parameters from other candidates into matching backbone protocols
     const baseProtos = merged.protocols;
     const baseProtoToks = baseProtos.map(p => _tokenizeName(p.name));
+    let mergedParamsAdded = 0;
 
     for (const otherItem of scored.slice(1)) {
-      for (const op of (otherItem.draft.protocols || [])) {
-        if (!op || !Array.isArray(op.parameters)) continue;
-        const oToks = _tokenizeName(op.name);
-        let bestPIdx = -1, bestScore = 0;
-        for (let bi = 0; bi < baseProtoToks.length; bi++) {
-          const j = _tokenJaccard(oToks, baseProtoToks[bi]);
-          const ov = _tokenOverlap(oToks, baseProtoToks[bi]);
-          const sim = Math.max(j, ov * 0.85);
-          if (sim > bestScore) { bestScore = sim; bestPIdx = bi; }
-        }
-        if (bestPIdx < 0 || bestScore < 0.34) continue;
-        const bp = baseProtos[bestPIdx];
-        if (!Array.isArray(bp.parameters)) bp.parameters = [];
-
-        for (const param of op.parameters) {
-          if (!param || !param.name || Array.isArray(param.value)) continue;
-          const valStr = String(param.value ?? '').trim();
-          if (!valStr) continue;
-          // Require numeric values to be literally grounded in protocolText (prevents hallucination)
-          const numMatches = valStr.match(/\d+(?:\.\d+)?/g);
-          if (!numMatches || !numMatches.every(n => srcNums.has(String(Number(n))))) continue;
-
-          const pToks = _tokenizeName(param.name);
-          const alreadyHas = bp.parameters.some(ep => {
-            const eToks = _tokenizeName(ep?.name);
-            if (_tokenJaccard(pToks, eToks) >= 0.55) return true;
-            // Also avoid adding duplicate identical (value, unit) pair on the same protocol
-            const eVal = Array.isArray(ep?.value) ? '' : String(ep?.value ?? '').trim();
-            const eUnit = String(ep?.unit || '').trim().toLowerCase();
-            const pUnit = String(param.unit || '').trim().toLowerCase();
-            return eVal === valStr && eUnit === pUnit && pUnit !== '';
-          });
-          if (!alreadyHas) {
-            bp.parameters.push({
-              name: String(param.name).trim(),
-              value: valStr,
-              unit: String(param.unit || '').trim()
-            });
-            mergedParamsAdded++;
-          }
-        }
-        // 2b. Merge missing experimental factors from aligned sibling protocols
-        if (Array.isArray(op.factors) && op.factors.length > 0) {
-          if (!Array.isArray(bp.factors)) bp.factors = [];
-          for (const fac of op.factors) {
-            if (!fac || !fac.name) continue;
-            const fToks = _tokenizeName(fac.name);
-            const hasFac = bp.factors.some(ef => _tokenJaccard(fToks, _tokenizeName(ef?.name)) >= 0.55);
-            if (hasFac) continue;
-            // Collect unique grounded values from scalar or array factor value
-            const rawVals = Array.isArray(fac.value)
-              ? [...new Set(fac.value.map(v => String(v ?? '').trim()).filter(Boolean))]
-              : [String(fac.value ?? '').trim()].filter(Boolean);
-            if (rawVals.length === 0) continue;
-            // Require at least half of numeric tokens (or non-numeric labels) to be source-grounded
-            const allNumTokens = rawVals.flatMap(v => v.match(/\d+(?:[.,]\d+)?/g) || []);
-            const groundedHits = allNumTokens.filter(n => srcNums.has(String(Number(n.replace(',', '.'))))).length;
-            if (allNumTokens.length > 0 && groundedHits / allNumTokens.length < 0.5) continue;
-            bp.factors.push({
-              name: String(fac.name).trim(),
-              value: rawVals.length === 1 ? rawVals[0] : rawVals.join(', '),
-              unit: String(fac.unit || '').trim()
-            });
-            mergedParamsAdded++;
-          }
-        }
-      }
+      mergeCandidateSampleCharacteristics(baseSamples, otherItem.draft);
+      mergedParamsAdded += mergeCandidateProtocolFields(baseProtos, baseProtoToks, otherItem.draft, srcNums);
     }
 
-    // 3. Preserve verified assayMetadata if backbone missed it
     if (!merged.assayMetadata) {
       for (const otherItem of scored.slice(1)) {
         if (otherItem.draft.assayMetadata) {

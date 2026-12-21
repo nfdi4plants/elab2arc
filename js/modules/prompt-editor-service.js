@@ -12,6 +12,13 @@
   const showWarningToast = (msg, dur) => (typeof root.showWarningToast === 'function' ? root.showWarningToast(msg, dur) : console.warn(msg));
   const showInfoToast = (msg, dur) => (typeof root.showInfoToast === 'function' ? root.showInfoToast(msg, dur) : console.info(msg));
 
+  function escapeHtml(s) {
+    if (root && root.Elab2ArcTables && typeof root.Elab2ArcTables.escapeHtml === 'function') {
+      return root.Elab2ArcTables.escapeHtml(s);
+    }
+    return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
   function initPromptEditorModule() {
     // =============================================================================
     // PROMPT EDITOR FUNCTIONALITY
@@ -2416,9 +2423,7 @@ Return ONLY valid JSON, no additional text.`
         // information.
         const rawDesc = version.description || '';
         const hasCustomLabel = rawDesc && !rawDesc.startsWith('Saved on ');
-        const escapedDesc = hasCustomLabel ? rawDesc.replace(/[&<>"']/g, c => ({
-          '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-        }[c])) : '';
+        const escapedDesc = hasCustomLabel ? escapeHtml(rawDesc) : '';
 
         return `
           <div class="list-group-item" data-version-id="${version.promptId}" data-version-number="${versionNumber}" data-version-date="${dateStr}" data-version-desc="${escapedDesc}">

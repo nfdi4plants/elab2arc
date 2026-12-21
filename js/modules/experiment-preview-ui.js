@@ -14,10 +14,10 @@
   let deps = {};
 
   function escapeHtml(s) {
-    if (root.Elab2ArcTables && typeof root.Elab2ArcTables.escapeHtml === 'function') {
+    if (root && root.Elab2ArcTables && typeof root.Elab2ArcTables.escapeHtml === 'function') {
       return root.Elab2ArcTables.escapeHtml(s);
     }
-    return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
 
   async function fetchElabExperimentData(elabid, elabtoken, instance, type) {

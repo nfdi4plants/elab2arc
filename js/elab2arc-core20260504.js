@@ -1591,13 +1591,13 @@ CC BY 4.0
         }
         return;
       }
-      let typeConfig = [];
-      typeConfig[str] = window.typeConfig[str];
-      let check = document.getElementById("check" + typeConfig[str].short + e);
+      let localTypeConfig = [];
+      localTypeConfig[str] = window.typeConfig[str];
+      let check = document.getElementById("check" + localTypeConfig[str].short + e);
       if (checkbox.checked) {
         if (!check) {
-          await fillElabTable("?q=" + e + "&order=id&sort=des&limit=99&", "elabTable", "append", typeConfig, e);
-          check = document.getElementById("check" + typeConfig[str].short + e);
+          await fillElabTable("?q=" + e + "&order=id&sort=des&limit=99&", "elabTable", "append", localTypeConfig, e);
+          check = document.getElementById("check" + localTypeConfig[str].short + e);
         }
         if (check) {
           check.checked = true;
@@ -1635,28 +1635,28 @@ CC BY 4.0
     let _lastElabTableFetchAt = 0;
     let _elabTableRefreshing = false;
 
-    window.fillElabTable = async (query = "?order=id&sort=des&scope=1&limit=99", tableid = "elabTable", action = "update", typeConfig = window.typeConfig, targetId, fetchOpts = {}) => {
+    window.fillElabTable = async (query = "?order=id&sort=des&scope=1&limit=99", tableid = "elabTable", action = "update", tableTypeConfig = window.typeConfig, targetId, fetchOpts = {}) => {
       try {
         // Define the API endpoint for fetching user-related projects
         const params = await getParameters();
-        async function fetchAndBuildTable(params, typeConfig) {
+        async function fetchAndBuildTable(fetchParams, activeTypeConfig) {
           // Helper function to fetch data based on type
           async function fetchData(typeKey) {
-            const config = typeConfig[typeKey];
+            const config = activeTypeConfig[typeKey];
             if (!config || !config.idendpoint) {
               console.warn(`No endpoint defined for type: ${typeKey}`);
               return [];
             }
             if (targetId == undefined) {
-              return fetchElabJSON(params.elabtoken, `${config.endpoint}/${query}`, params.instance);
+              return fetchElabJSON(fetchParams.elabtoken, `${config.endpoint}/${query}`, fetchParams.instance);
             } else {
-              return fetchElabJSON(params.elabtoken, `${config.idendpoint}${targetId}`, params.instance);
+              return fetchElabJSON(fetchParams.elabtoken, `${config.idendpoint}${targetId}`, fetchParams.instance);
             }
 
           }
 
           // Fetch all configured types in parallel
-          const promises = Object.keys(typeConfig).map(key => fetchData(key));
+          const promises = Object.keys(activeTypeConfig).map(key => fetchData(key));
           const results = await Promise.all(promises);
           console.log("here is result")
           console.log(results)
@@ -1664,8 +1664,8 @@ CC BY 4.0
           const liveEntriesForStore = [];
 
           // Process each entry for each type
-          Object.keys(typeConfig).forEach((typeKey, index) => {
-            const config = typeConfig[typeKey];
+          Object.keys(activeTypeConfig).forEach((typeKey, index) => {
+            const config = activeTypeConfig[typeKey];
             let data;
             if (targetId == undefined) {
               data = results[index];
@@ -1687,7 +1687,7 @@ CC BY 4.0
 
             tableHTML += renderElabWorkbenchRows(data, typeKey, config, {
               previewCache: window._previewLLMCache,
-              instance: params.instance,
+              instance: fetchParams.instance,
               syncStatusMap: window._elabSyncStatusMap || null
             });
           });
@@ -1695,7 +1695,7 @@ CC BY 4.0
         };
 
         // Insert the generated table HTML into the DOM (deduplicated & preserving checked state)
-        const { tableHTML: builtTableHTML, liveEntriesForStore } = await fetchAndBuildTable(params, typeConfig);
+        const { tableHTML: builtTableHTML, liveEntriesForStore } = await fetchAndBuildTable(params, tableTypeConfig);
         tableHTML = builtTableHTML;
         _lastElabTableFetchAt = Date.now();
         const tbody = document.getElementById(tableid);
@@ -1821,7 +1821,7 @@ CC BY 4.0
     }
 
     function gitUrlCheck(url) {
-      if (/(?:git|ssh|https?|git@[-\w.]+):(\/\/)?(.*?)(\.git)(\/?|\#[-\d\w._]+?)$/.test(url)) {
+      if (/(?:git|ssh|https?|git@[-\w.]+):(\/\/)?(.*?)(\.git)(\/?|#[-\d\w._]+?)$/.test(url)) {
         console.log("DataHub URL was collected successfully");
         return url;
       }
@@ -2558,8 +2558,11 @@ CC BY 4.0
       'error': ['bg-danger', 'Could not be checked']
     };
 
-    function escapeSyncHtml(text) {
-      return String(text ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    function escapeSyncHtml(s) {
+      if (typeof window !== 'undefined' && window.Elab2ArcTables && typeof window.Elab2ArcTables.escapeHtml === 'function') {
+        return window.Elab2ArcTables.escapeHtml(s);
+      }
+      return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     }
 
     // The protocol body of an eLabFTW entry is HTML written by a user in the notebook.
@@ -2569,7 +2572,7 @@ CC BY 4.0
     // tables (USE_PROFILES.html) are kept, because a protocol uses them.
     // This is DOMPurify's own URI check plus 'blob:', which the attachment previews
     // need (their object URLs).
-    const PROTOCOL_ALLOWED_URI_REGEXP = /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix|blob):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i;
+    const PROTOCOL_ALLOWED_URI_REGEXP = /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix|blob):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i;
 
     // 'target' is not in DOMPurify's default allow-list, but the app itself writes
     // target="_blank" into the protocol links of an eLabFTW body (see
@@ -3259,7 +3262,7 @@ CC BY 4.0
 
       //showError("sorry there is currently a connection problem between this tool and DataHUB, please try again later.")
       const tooltipTriggerList = document.querySelectorAll('[data-bs-toggle="tooltip"]');
-      const tooltipList = [...tooltipTriggerList].map(tooltipTriggerEl => new bootstrap.Tooltip(tooltipTriggerEl));
+      [...tooltipTriggerList].forEach(tooltipTriggerEl => new bootstrap.Tooltip(tooltipTriggerEl));
       // A token of an older version is still in a cookie: move it into the token
       // store and delete the cookie before softRoute() reads the tokens.
       migrateTokensFromCookies();

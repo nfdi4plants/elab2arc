@@ -72,8 +72,6 @@
     };
   }
 
-  const GRAPH_OPTIONS = getGraphOptions(0, 0);
-
   function destroyNetworkForContainer(containerId) {
     if (!containerId) return;
     const prev = activeNetworks.get(containerId);
@@ -85,11 +83,11 @@
     }
   }
 
-  function escapeHtml(value) {
-    if (root.Elab2ArcTables && typeof root.Elab2ArcTables.escapeHtml === 'function') {
-      return root.Elab2ArcTables.escapeHtml(value);
+  function escapeHtml(s) {
+    if (root && root.Elab2ArcTables && typeof root.Elab2ArcTables.escapeHtml === 'function') {
+      return root.Elab2ArcTables.escapeHtml(s);
     }
-    return String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
 
   function formatParamValue(param) {
@@ -691,7 +689,7 @@
         const markdown = typeof root.turndownService !== 'undefined'
           ? root.turndownService.turndown(cleanedBody)
           : String(cleanedBody);
-        const assayId = (data.title || 'untitled').replace(/\//g, '|').replace(/[^a-zA-Z0-9_\-]/g, '_');
+        const assayId = (data.title || 'untitled').replace(/\//g, '|').replace(/[^a-zA-Z0-9_-]/g, '_');
         const metadata = { assayId, protocolPath: `protocols/${assayId}.md` };
         const entryId = data._previewElabId || data.id || data.elabid;
         const entryType = data._previewEntryType || 'experiment';

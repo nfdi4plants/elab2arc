@@ -22,12 +22,10 @@
    */
   function escapeHTML(str) {
     if (!str) return '';
-    return String(str)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#039;');
+    if (window && window.Elab2ArcTables && typeof window.Elab2ArcTables.escapeHtml === 'function') {
+      return window.Elab2ArcTables.escapeHtml(str);
+    }
+    return String(str).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
 
   /**

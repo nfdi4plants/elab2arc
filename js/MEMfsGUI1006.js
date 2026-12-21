@@ -7,13 +7,11 @@ let explorerShowHidden = false;
 let explorerActiveImageBlobUrl = null;
 let explorerLastParsedAgenticJson = null;
 
-function escapeExplorerHtml(value) {
-    return String(value ?? '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
+function escapeExplorerHtml(s) {
+    if (typeof window !== 'undefined' && window.Elab2ArcTables && typeof window.Elab2ArcTables.escapeHtml === 'function') {
+        return window.Elab2ArcTables.escapeHtml(s);
+    }
+    return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
 function normalizeExplorerPath(rawPath) {

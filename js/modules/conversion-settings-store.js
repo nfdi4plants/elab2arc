@@ -660,6 +660,135 @@
     };
   }
 
+  function classifySelectedElabEntries(state, selectedEntries, cache, cacheStatus, editedBodies) {
+    const checkedKeySet = cache && Array.isArray(cache.checkedEntryKeys) ? new Set(cache.checkedEntryKeys) : null;
+    const staleKeySet = cache && Array.isArray(cache.staleEntryKeys) ? new Set(cache.staleEntryKeys) : null;
+    const arcRecordsByKey = (cache && cache.arcRecordsByKey && typeof cache.arcRecordsByKey === 'object') ? cache.arcRecordsByKey : null;
+    const hasFullInventory = Boolean(cache && cache.hasFullArcInventory);
+
+    let unchangedCount = 0;
+    let modelChangedCount = 0;
+    let llmRequestedCount = 0;
+    let changedCount = 0;
+    let newCount = 0;
+    let uncheckedCount = 0;
+    let terminalCount = 0;
+    let alreadyInArcCount = 0;
+    const previousModelsSet = new Set();
+    const entryResults = {};
+
+    for (const entry of selectedEntries) {
+      const rawRow = cache && cache.rowsByEntryKey ? cache.rowsByEntryKey[entry.key] : null;
+      const arcRec = arcRecordsByKey ? arcRecordsByKey[entry.key] : null;
+      const isStale = Boolean(staleKeySet && staleKeySet.has(entry.key));
+      const isLiveChecked = Boolean(checkedKeySet && checkedKeySet.has(entry.key));
+
+      if (isStale) {
+        if (arcRec || (rawRow && rawRow.record)) alreadyInArcCount++;
+        uncheckedCount++;
+        entryResults[entry.key] = {
+          type: entry.type, id: entry.id,
+          status: cacheStatus === 'checking' ? 'checking' : 'unchecked',
+          needsConversion: true, record: arcRec || (rawRow && rawRow.record) || null
+        };
+        continue;
+      }
+
+      if (cache && cache.status === 'checked' && hasFullInventory && !rawRow) {
+        if (!arcRec) {
+          newCount++;
+          entryResults[entry.key] = { type: entry.type, id: entry.id, status: 'new', needsConversion: true };
+          continue;
+        }
+        alreadyInArcCount++;
+        uncheckedCount++;
+        entryResults[entry.key] = { type: entry.type, id: entry.id, status: 'unchecked', needsConversion: true, record: arcRec };
+        continue;
+      }
+
+      const isVerifiedInCache = Boolean(cache && cache.status === 'checked' && (rawRow || cache.coversFullArc || isLiveChecked));
+      if (!isVerifiedInCache) {
+        if (arcRec || (rawRow && rawRow.record)) alreadyInArcCount++;
+        uncheckedCount++;
+        entryResults[entry.key] = {
+          type: entry.type, id: entry.id,
+          status: cacheStatus === 'checking' ? 'checking' : (cacheStatus === 'error' ? 'error' : 'unchecked'),
+          needsConversion: true
+        };
+        continue;
+      }
+
+      if (!rawRow) {
+        newCount++;
+        entryResults[entry.key] = { type: entry.type, id: entry.id, status: 'new', needsConversion: true };
+        continue;
+      }
+
+      if (rawRow.record) alreadyInArcCount++;
+      const evaluated = evaluateEntryPolicyFromState(state, rawRow, entry.id, { editedBodies });
+      entryResults[entry.key] = evaluated;
+
+      if (evaluated.status === 'unchanged') unchangedCount++;
+      else if (evaluated.status === 'llm-model-changed') {
+        modelChangedCount++;
+        if (evaluated.previousModel) previousModelsSet.add(evaluated.previousModel);
+      } else if (evaluated.status === 'llm-requested') llmRequestedCount++;
+      else if (evaluated.status === 'new') newCount++;
+      else if (evaluated.needsConversion) changedCount++;
+      else terminalCount++;
+    }
+
+    return {
+      unchangedCount, modelChangedCount, llmRequestedCount, changedCount,
+      newCount, uncheckedCount, terminalCount, alreadyInArcCount,
+      previousModelsSet, entryResults
+    };
+  }
+
+  function buildSelectedSyncStatusMessage({
+    hasArc, totalSelected, cacheStatus, cacheError, arcName, uncheckedCount,
+    provenNoneInArc, modelChangedCount, unchangedCount, previousModels, activeModel,
+    llmRequestedCount, changedCount, newCount, alreadyInArcCount
+  }) {
+    if (!hasArc) return { statusTone: 'muted', statusMessage: 'Select an ARC to check whether entries were already converted.' };
+    if (totalSelected === 0) return { statusTone: 'muted', statusMessage: 'Select one or more entries to compare with this ARC.' };
+    const label = arcName || 'this ARC';
+    if (cacheStatus === 'checking') {
+      return { statusTone: 'info', statusMessage: `Checking ${totalSelected} selected ${totalSelected === 1 ? 'entry' : 'entries'} against ${label}…` };
+    }
+    if (cacheStatus === 'error') {
+      return { statusTone: 'warning', statusMessage: `Could not verify ${label} yet (${cacheError || 'check failed'}). Choose how to handle entries that may already exist.` };
+    }
+    if (cacheStatus === 'unchecked' || uncheckedCount > 0) {
+      return {
+        statusTone: 'info',
+        statusMessage: uncheckedCount === totalSelected
+          ? `Not checked against ${label} yet — choose whether to skip unchanged entries or re-convert all ${totalSelected}.`
+          : `${uncheckedCount} of ${totalSelected} selected ${totalSelected === 1 ? 'entry has' : 'entries have'} not been checked against ${label} yet.`
+      };
+    }
+    if (provenNoneInArc) {
+      return { statusTone: 'success', statusMessage: `None of the ${totalSelected} selected ${totalSelected === 1 ? 'entry is' : 'entries are'} in ${label} yet — all ${totalSelected} will be converted.` };
+    }
+    if (modelChangedCount > 0 && unchangedCount === 0) {
+      const prevLabel = previousModels.length > 0 ? previousModels.join(', ') : 'an earlier model';
+      return { statusTone: 'warning', statusMessage: `${modelChangedCount} of ${totalSelected} selected ${modelChangedCount === 1 ? 'entry was' : 'entries were'} converted with ${prevLabel} and will be re-converted with ${activeModel}.` };
+    }
+    if (llmRequestedCount > 0 && unchangedCount === 0) {
+      return { statusTone: 'warning', statusMessage: `${llmRequestedCount} of ${totalSelected} selected ${llmRequestedCount === 1 ? 'entry was' : 'entries were'} converted without AI annotation and will be re-converted with ${activeModel}.` };
+    }
+    if (unchangedCount > 0) {
+      const extras = [];
+      if (modelChangedCount > 0) extras.push(`${modelChangedCount} model-changed`);
+      if (llmRequestedCount > 0) extras.push(`${llmRequestedCount} newly needing AI`);
+      if (changedCount > 0) extras.push(`${changedCount} modified`);
+      if (newCount > 0) extras.push(`${newCount} new`);
+      const extraSuffix = extras.length > 0 ? ` (${extras.join(', ')} will still convert)` : '';
+      return { statusTone: 'warning', statusMessage: `${unchangedCount} of ${totalSelected} selected ${unchangedCount === 1 ? 'entry is' : 'entries are'} already up to date in ${label}${extraSuffix}.` };
+    }
+    return { statusTone: 'info', statusMessage: `${alreadyInArcCount} of ${totalSelected} selected ${alreadyInArcCount === 1 ? 'entry exists' : 'entries exist'} in ${label} and will be updated.` };
+  }
+
   function computeSelectedSyncSummary(state, opts) {
     const editedBodies = opts && opts.editedBodies ? opts.editedBodies : null;
     const arcKey = state.arc.key;
@@ -687,132 +816,19 @@
 
     const rawCache = hasArc ? (state.syncCacheByArc[arcKey] || null) : null;
     const targetMismatch = Boolean(
-      rawCache &&
-      rawCache.targetPath &&
-      state.arc.targetPath &&
+      rawCache && rawCache.targetPath && state.arc.targetPath &&
       normalizeTargetPath(rawCache.targetPath) !== normalizeTargetPath(state.arc.targetPath)
     );
     const cache = targetMismatch ? null : rawCache;
     const cacheStatus = cache ? cache.status : 'unchecked';
     const cacheError = cache ? cache.error : null;
-    const checkedKeySet = cache && Array.isArray(cache.checkedEntryKeys)
-      ? new Set(cache.checkedEntryKeys)
-      : null;
-    const staleKeySet = cache && Array.isArray(cache.staleEntryKeys)
-      ? new Set(cache.staleEntryKeys)
-      : null;
-    const arcRecordsByKey = (cache && cache.arcRecordsByKey && typeof cache.arcRecordsByKey === 'object')
-      ? cache.arcRecordsByKey
-      : null;
-    const hasFullInventory = Boolean(cache && cache.hasFullArcInventory);
 
-    let unchangedCount = 0;
-    let modelChangedCount = 0;
-    let llmRequestedCount = 0;
-    let changedCount = 0;
-    let newCount = 0;
-    let uncheckedCount = 0;
-    let terminalCount = 0;
-    let alreadyInArcCount = 0;
-    const previousModelsSet = new Set();
-    const entryResults = {};
-
-    for (const entry of selectedEntries) {
-      const rawRow = cache && cache.rowsByEntryKey ? cache.rowsByEntryKey[entry.key] : null;
-      const arcRec = arcRecordsByKey ? arcRecordsByKey[entry.key] : null;
-      const isStale = Boolean(staleKeySet && staleKeySet.has(entry.key));
-      const isLiveChecked = Boolean(checkedKeySet && checkedKeySet.has(entry.key));
-
-      if (isStale) {
-        if (arcRec || (rawRow && rawRow.record)) alreadyInArcCount++;
-        uncheckedCount++;
-        entryResults[entry.key] = {
-          type: entry.type,
-          id: entry.id,
-          status: cacheStatus === 'checking' ? 'checking' : 'unchecked',
-          needsConversion: true,
-          record: arcRec || (rawRow && rawRow.record) || null
-        };
-        continue;
-      }
-
-      // Fast exact path when full ARC sync.json inventory was scanned:
-      //  - absent from arcRecordsByKey (and no live row) -> proven 'new' (no live fetch needed!)
-      //  - present in arcRecordsByKey but not live-diffed yet -> alreadyInArcCount++, needs 1-entry live diff
-      if (cache && cache.status === 'checked' && hasFullInventory && !rawRow) {
-        if (!arcRec) {
-          newCount++;
-          entryResults[entry.key] = {
-            type: entry.type,
-            id: entry.id,
-            status: 'new',
-            needsConversion: true
-          };
-          continue;
-        }
-        alreadyInArcCount++;
-        uncheckedCount++;
-        entryResults[entry.key] = {
-          type: entry.type,
-          id: entry.id,
-          status: 'unchecked',
-          needsConversion: true,
-          record: arcRec
-        };
-        continue;
-      }
-
-      const isVerifiedInCache = Boolean(
-        cache &&
-        cache.status === 'checked' &&
-        (rawRow || cache.coversFullArc || isLiveChecked)
-      );
-
-      if (!isVerifiedInCache) {
-        if (arcRec || (rawRow && rawRow.record)) alreadyInArcCount++;
-        uncheckedCount++;
-        entryResults[entry.key] = {
-          type: entry.type,
-          id: entry.id,
-          status: cacheStatus === 'checking' ? 'checking' : (cacheStatus === 'error' ? 'error' : 'unchecked'),
-          needsConversion: true
-        };
-        continue;
-      }
-
-      if (!rawRow) {
-        newCount++;
-        entryResults[entry.key] = {
-          type: entry.type,
-          id: entry.id,
-          status: 'new',
-          needsConversion: true
-        };
-        continue;
-      }
-
-      if (rawRow.record) {
-        alreadyInArcCount++;
-      }
-
-      const evaluated = evaluateEntryPolicyFromState(state, rawRow, entry.id, { editedBodies });
-      entryResults[entry.key] = evaluated;
-
-      if (evaluated.status === 'unchanged') {
-        unchangedCount++;
-      } else if (evaluated.status === 'llm-model-changed') {
-        modelChangedCount++;
-        if (evaluated.previousModel) previousModelsSet.add(evaluated.previousModel);
-      } else if (evaluated.status === 'llm-requested') {
-        llmRequestedCount++;
-      } else if (evaluated.status === 'new') {
-        newCount++;
-      } else if (evaluated.needsConversion) {
-        changedCount++;
-      } else {
-        terminalCount++;
-      }
-    }
+    const classified = classifySelectedElabEntries(state, selectedEntries, cache, cacheStatus, editedBodies);
+    const {
+      unchangedCount, modelChangedCount, llmRequestedCount, changedCount,
+      newCount, uncheckedCount, terminalCount, alreadyInArcCount,
+      previousModelsSet, entryResults
+    } = classified;
 
     const handling = normalizeUnchangedHandling(state.unchangedHandling);
     const willSkipCount = handling === 'skip' ? unchangedCount : 0;
@@ -820,97 +836,27 @@
     const willConvertCount = (handling === 'all' || handling === 'improve')
       ? convertibleCount
       : Math.max(0, convertibleCount - unchangedCount);
-
-    // Core UI/execution safety invariant:
-    // ONLY hide the Skip/Re-convert radio when we have PROVEN that zero selected
-    // entries exist in the currently selected ARC. Otherwise, ALWAYS show the radio.
-    const provenNoneInArc = hasArc &&
-      totalSelected > 0 &&
-      cacheStatus === 'checked' &&
-      uncheckedCount === 0 &&
-      alreadyInArcCount === 0;
-
+    const provenNoneInArc = hasArc && totalSelected > 0 && cacheStatus === 'checked' && uncheckedCount === 0 && alreadyInArcCount === 0;
     const willImproveCount = handling === 'improve'
       ? (alreadyInArcCount > 0 ? Math.min(alreadyInArcCount, convertibleCount) : (provenNoneInArc ? 0 : convertibleCount))
       : 0;
-
     const showRadio = hasArc && totalSelected > 0 && !provenNoneInArc;
-
     const previousModels = Array.from(previousModelsSet);
-    let statusTone = 'muted';
-    let statusMessage = '';
 
-    if (!hasArc) {
-      statusMessage = 'Select an ARC to check whether entries were already converted.';
-    } else if (totalSelected === 0) {
-      statusMessage = 'Select one or more entries to compare with this ARC.';
-    } else if (cacheStatus === 'checking') {
-      statusTone = 'info';
-      statusMessage = `Checking ${totalSelected} selected ${totalSelected === 1 ? 'entry' : 'entries'} against ${arcName || 'this ARC'}…`;
-    } else if (cacheStatus === 'error') {
-      statusTone = 'warning';
-      statusMessage = `Could not verify ${arcName || 'this ARC'} yet (${cacheError || 'check failed'}). Choose how to handle entries that may already exist.`;
-    } else if (cacheStatus === 'unchecked' || uncheckedCount > 0) {
-      statusTone = 'info';
-      statusMessage = uncheckedCount === totalSelected
-        ? `Not checked against ${arcName || 'this ARC'} yet — choose whether to skip unchanged entries or re-convert all ${totalSelected}.`
-        : `${uncheckedCount} of ${totalSelected} selected ${totalSelected === 1 ? 'entry has' : 'entries have'} not been checked against ${arcName || 'this ARC'} yet.`;
-    } else if (provenNoneInArc) {
-      statusTone = 'success';
-      statusMessage = `None of the ${totalSelected} selected ${totalSelected === 1 ? 'entry is' : 'entries are'} in ${arcName || 'this ARC'} yet — all ${totalSelected} will be converted.`;
-    } else if (modelChangedCount > 0 && unchangedCount === 0) {
-      statusTone = 'warning';
-      const prevLabel = previousModels.length > 0 ? previousModels.join(', ') : 'an earlier model';
-      statusMessage = `${modelChangedCount} of ${totalSelected} selected ${modelChangedCount === 1 ? 'entry was' : 'entries were'} converted with ${prevLabel} and will be re-converted with ${activeModel}.`;
-    } else if (llmRequestedCount > 0 && unchangedCount === 0) {
-      statusTone = 'warning';
-      statusMessage = `${llmRequestedCount} of ${totalSelected} selected ${llmRequestedCount === 1 ? 'entry was' : 'entries were'} converted without AI annotation and will be re-converted with ${activeModel}.`;
-    } else if (unchangedCount > 0) {
-      statusTone = 'warning';
-      const extras = [];
-      if (modelChangedCount > 0) extras.push(`${modelChangedCount} model-changed`);
-      if (llmRequestedCount > 0) extras.push(`${llmRequestedCount} newly needing AI`);
-      if (changedCount > 0) extras.push(`${changedCount} modified`);
-      if (newCount > 0) extras.push(`${newCount} new`);
-      const extraSuffix = extras.length > 0 ? ` (${extras.join(', ')} will still convert)` : '';
-      statusMessage = `${unchangedCount} of ${totalSelected} selected ${unchangedCount === 1 ? 'entry is' : 'entries are'} already up to date in ${arcName || 'this ARC'}${extraSuffix}.`;
-    } else {
-      statusTone = 'info';
-      statusMessage = `${alreadyInArcCount} of ${totalSelected} selected ${alreadyInArcCount === 1 ? 'entry exists' : 'entries exist'} in ${arcName || 'this ARC'} and will be updated.`;
-    }
+    const { statusTone, statusMessage } = buildSelectedSyncStatusMessage({
+      hasArc, totalSelected, cacheStatus, cacheError, arcName, uncheckedCount,
+      provenNoneInArc, modelChangedCount, unchangedCount, previousModels, activeModel,
+      llmRequestedCount, changedCount, newCount, alreadyInArcCount
+    });
 
     return {
-      hasArc,
-      arcKey,
-      arcName,
-      totalSelected,
-      effectiveSource: 'elabftw',
-      effectiveTotalSelected: totalSelected,
-      effectiveSelection,
-      cacheStatus,
-      cacheError,
-      alreadyInArcCount,
-      unchangedCount,
-      modelChangedCount,
-      llmRequestedCount,
-      changedCount,
-      newCount,
-      uncheckedCount,
-      terminalCount,
-      previousModels,
-      activeProvider,
-      activeModel,
-      llmEnabled: llmActive,
-      llmActive,
-      unchangedHandling: handling,
-      willConvertCount,
-      willSkipCount,
-      willImproveCount,
-      provenNoneInArc,
-      showRadio,
-      statusTone,
-      statusMessage,
-      entryResults
+      hasArc, arcKey, arcName, totalSelected,
+      effectiveSource: 'elabftw', effectiveTotalSelected: totalSelected, effectiveSelection,
+      cacheStatus, cacheError, alreadyInArcCount, unchangedCount, modelChangedCount,
+      llmRequestedCount, changedCount, newCount, uncheckedCount, terminalCount,
+      previousModels, activeProvider, activeModel, llmEnabled: llmActive, llmActive,
+      unchangedHandling: handling, willConvertCount, willSkipCount, willImproveCount,
+      provenNoneInArc, showRadio, statusTone, statusMessage, entryResults
     };
   }
 

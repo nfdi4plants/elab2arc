@@ -1433,7 +1433,7 @@ Rules:
           try {
             const repaired = window.Elab2ArcLLM.repairJSON(braceMatch[0]);
             if (repaired) return JSON.parse(repaired);
-          } catch (_) {}
+          } catch (_repairErr) {}
         }
       }
     }

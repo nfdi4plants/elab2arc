@@ -30,10 +30,17 @@ const TARGET_FILES = [
 
 // Structural ceilings locked in after refactoring (prevent regressions)
 const COMPLEXITY_BUDGETS = {
-  // Refactored agent extraction pipeline (was Cog=629 -> now all <= 80):
+  // Refactored agent extraction pipeline (all <= 80):
   'js/modules/arc-agent-20261202.js#runExtractionAgent': 80,
   'js/modules/arc-agent-20261202.js#runAgentToolLoop': 80,
   'js/modules/arc-agent-20261202.js#runHybridFastExtraction': 80,
+  'js/modules/arc-agent-20261202.js#doesTermMatchText': 80,
+  'js/modules/arc-agent-20261202.js#validateLlmDataDraft': 80,
+  'js/modules/arc-agent-20261202.js#materializeDesignRows': 80,
+  'js/modules/arc-agent-20261202.js#verifyAndGroundDraftOntologies': 80,
+  'js/modules/arc-agent-20261202.js#materializeSequentialIO': 80,
+  'js/modules/arc-agent-20261202.js#applyDraftPatch': 80,
+  'js/modules/arc-agent-20261202.js#mergeExtractionCandidates': 80,
   // Refactored conversion pipeline & core orchestrators (all <= 80):
   'js/modules/conversion-pipeline.js#processExperiment': 80,
   'js/modules/conversion-pipeline.js#prepareExperimentProtocolAndFiles': 80,
@@ -44,11 +51,18 @@ const COMPLEXITY_BUDGETS = {
   'js/modules/conversion-pipeline.js#processUploadsAndReplaceUrls': 80,
   'js/modules/conversion-pipeline.js#multiConvertUnlocked': 80,
   'js/elab2arc-core20260504.js#checkArcForChanges': 80,
-  // Refactored LLM transport layer (was Cog=293 / 221):
-  'js/modules/llm-service20260504.js#callTogetherAI': 160,
+  // Refactored LLM transport layer & remaining hotspots (all <= 80):
+  'js/modules/llm-service20260504.js#callTogetherAI': 80,
   'js/modules/llm-service20260504.js#chatCompletion': 80,
-  // Global fallback ceiling for any single function across the repo (was 629):
-  __defaultMaxCog: 240
+  'js/modules/llm-service20260504.js#consumeOpenAISseStream': 80,
+  'js/modules/dataplan-dmp-bridge.js#parseIsaTableSheets': 80,
+  'js/modules/entry-extraction-runner.js#runEntryExtraction': 80,
+  'js/modules/alt-input-parsers-20260730.js#parseEln': 80,
+  'js/modules/arc-sync-runner.js#runSyncCheck': 80,
+  'js/modules/conversion-settings-store.js#computeSelectedSyncSummary': 80,
+  'js/modules/alt-input-convert-20260730.js#saveAltInputConversionMetadata': 80,
+  // Global fallback ceiling for any single function across the repo (was 629 -> 240 -> 125):
+  __defaultMaxCog: 125
 };
 
 let failures = 0;
@@ -58,10 +72,11 @@ function runOxlint() {
   const args = [
     '--deny', 'correctness',
     '-A', 'no-unused-vars',
-    '-A', 'no-useless-escape',
     '-A', 'no-control-regex',
-    '-A', 'unicorn/no-new-array',
-    '-A', 'unicorn/no-useless-fallback-in-spread',
+    '-D', 'no-shadow',
+    '-D', 'no-extra-boolean-cast',
+    '-D', 'no-unneeded-ternary',
+    '-D', 'no-unmodified-loop-condition',
     'js/elab2arc-core20260504.js',
     'js/modules',
     'js/MEMfsGUI1006.js',

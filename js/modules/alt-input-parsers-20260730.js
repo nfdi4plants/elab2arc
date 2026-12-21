@@ -183,6 +183,227 @@
     return '';
   }
 
+  function resolveKeywords(kw) {
+    if (Array.isArray(kw)) {
+      return kw.map(k => (typeof k === 'string' ? k : (k && k.name) || '')).map(s => s.trim()).filter(Boolean);
+    }
+    if (typeof kw === 'string') {
+      return kw.split(',').map(s => s.trim()).filter(Boolean);
+    }
+    return [];
+  }
+
+  function parseRspaceXmlToMarkdown(xmlText) {
+    const decode = s => String(s || '')
+      .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+      .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&nbsp;/g, ' ');
+    const stripTags = s => decode(s).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    const lines = [];
+    const docName = (xmlText.match(/<name>([\s\S]*?)<\/name>/i) || [])[1];
+    if (docName) lines.push(`# ${stripTags(docName)}`);
+    const fieldRe = /<field\b[^>]*>([\s\S]*?)<\/field>/gi;
+    let fm;
+    while ((fm = fieldRe.exec(xmlText)) !== null) {
+      const block = fm[1];
+      const fn = (block.match(/<name>([\s\S]*?)<\/name>/i) || [])[1];
+      const fc = (block.match(/<content>([\s\S]*?)<\/content>/i) || [])[1];
+      const cleanC = fc ? stripTags(fc) : '';
+      if (cleanC) {
+        lines.push(fn ? `### ${stripTags(fn)}\n${cleanC}` : cleanC);
+      }
+    }
+    if (lines.length === 0) {
+      const fallback = stripTags(xmlText);
+      if (fallback) lines.push(fallback);
+    }
+    return lines.join('\n\n').trim();
+  }
+
+  function parseDatalabMetadataJsonToMarkdown(jsonText) {
+    try {
+      const obj = JSON.parse(jsonText);
+      if (!obj || typeof obj !== 'object') return '';
+      const lines = [];
+      if (obj.name || obj.item_id) lines.push(`# ${obj.name || obj.item_id}`);
+      const scalarKeys = ['type', 'item_id', 'refcode', 'chemform', 'date', 'status', 'location', 'description'];
+      for (const k of scalarKeys) {
+        if (obj[k] !== undefined && obj[k] !== null && String(obj[k]).trim() !== '') {
+          const val = typeof obj[k] === 'object' ? JSON.stringify(obj[k]) : String(obj[k]).trim();
+          lines.push(`- **${k}**: ${val}`);
+        }
+      }
+      if (Array.isArray(obj.synthesis_constituents) && obj.synthesis_constituents.length) {
+        lines.push('\n## Synthesis Constituents');
+        for (const c of obj.synthesis_constituents) {
+          const cname = (c.item && (c.item.name || c.item.item_id)) || c.name || 'Constituent';
+          const qty = c.quantity !== undefined && c.quantity !== null ? `${c.quantity}${c.unit ? ' ' + c.unit : ''}` : '';
+          lines.push(`- **${cname}**${qty ? `: ${qty}` : ''}`);
+        }
+      }
+      return lines.join('\n').trim();
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function formatStructuredMarkdown(collected) {
+    const sections = [];
+    if (collected.steps.length) {
+      sections.push('## Protocol Steps\n' + collected.steps.map((s, i) => `${i + 1}. ${s}`).join('\n'));
+    }
+    if (collected.properties.length) {
+      sections.push('## Structured Metadata\n' + collected.properties.map(p => `- **${p.name}**: ${p.value}${p.unit ? ' ' + p.unit : ''}`).join('\n'));
+    }
+    if (collected.comments.length) {
+      sections.push('## Comments\n' + collected.comments.map(c => `- ${c}`).join('\n'));
+    }
+    if (collected.links.length) {
+      sections.push('## Linked Entities\n' + collected.links.map(l => `- ${l}`).join('\n'));
+    }
+    if (collected.externalLinks.length) {
+      sections.push('## External References\n' + collected.externalLinks.map(u => `- ${u}`).join('\n'));
+    }
+    return sections.join('\n\n');
+  }
+
+  function detectElnSourceSoftware(graph, descriptor, rootEntity, lookupNode) {
+    const softwareCandidates = [
+      ...asArray(descriptor && descriptor.sdPublisher),
+      ...asArray(rootEntity.sdPublisher),
+      ...asArray(rootEntity.generator),
+      ...asArray(rootEntity.publisher),
+      ...asArray(descriptor && descriptor.publisher)
+    ];
+    for (const ref of softwareCandidates) {
+      const candNode = lookupNode(ref);
+      if (candNode && hasType(candNode, 'Person')) continue;
+      if (candNode && candNode.name) return String(candNode.name).trim();
+      const rawSoft = typeof ref === 'string' ? ref : (ref && ref['@id'] ? String(ref['@id']) : '');
+      if (rawSoft && !/orcid\.org/i.test(rawSoft)) {
+        return rawSoft.replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+      }
+    }
+    const appNode = graph.find(n => hasType(n, 'SoftwareApplication'));
+    return (appNode && appNode.name) || 'ELN (.eln)';
+  }
+
+  function selectElnEntryDatasets(graph, rootId, rootEntity, resolveText) {
+    const rootPartIds = new Set(asArray(rootEntity.hasPart).map(p => normCrateId(p['@id'] || p)));
+    let entryNodes = graph.filter(n => {
+      if (!hasType(n, 'Dataset')) return false;
+      if (n['@id'] === rootId || n['@id'] === './' || n['@id'] === '.') return false;
+      // Skip RSpace shared technical "./resources" folder
+      const nid = normCrateId(n['@id']).toLowerCase();
+      if (nid === 'resources' && /common resources shared|shared among exported/i.test(resolveText(n.text || n.description))) {
+        return false;
+      }
+      const genre = String(n.genre || '').trim().toLowerCase();
+      return ELN_GENRES.has(genre) || rootPartIds.has(normCrateId(n['@id']));
+    });
+
+    // Preserve Dataset containment (e.g. PASTA-ELN project -> task -> subtask/sample/device):
+    // if a childDataset is already referenced inside another childDataset's hasPart, fold it into
+    // its parent via recursive collection instead of emitting flat duplicate assays.
+    if (entryNodes.length > 1) {
+      const containedByParentDataset = new Set();
+      for (const ds of entryNodes) {
+        const dsNorm = normCrateId(ds['@id']);
+        for (const p of asArray(ds.hasPart)) {
+          const pNorm = normCrateId(p && (p['@id'] || p));
+          if (pNorm && pNorm !== dsNorm) containedByParentDataset.add(pNorm);
+        }
+      }
+      const topLevelEntries = entryNodes.filter(ds => !containedByParentDataset.has(normCrateId(ds['@id'])));
+      if (topLevelEntries.length > 0) entryNodes = topLevelEntries;
+    }
+    if (entryNodes.length === 0 && hasType(rootEntity, 'Dataset')) {
+      const hasContent = Boolean(rootEntity.name || rootEntity.text || rootEntity.description || asArray(rootEntity.hasPart).length);
+      if (hasContent) entryNodes = [rootEntity];
+    }
+    return entryNodes;
+  }
+
+  function resolveElnEntryAuthors(node, rootEntity, rootId, nodeIdNorm, createActions, graph, entryNodesCount, resolvePersons) {
+    let authors = resolvePersons([
+      ...asArray(node.author),
+      ...asArray(node.authors),
+      ...asArray(node.creator),
+      ...asArray(rootEntity.author),
+      ...asArray(rootEntity.authors),
+      ...asArray(rootEntity.creator)
+    ]);
+    if (authors.length === 0) {
+      const matchingActions = createActions.filter(ca => {
+        const targets = [...asArray(ca.result), ...asArray(ca.object)].map(x => normCrateId(x && (x['@id'] || x)));
+        return targets.includes(nodeIdNorm) || targets.includes(normCrateId(rootId));
+      });
+      for (const ca of matchingActions) {
+        authors = resolvePersons(ca.agent);
+        if (authors.length > 0) break;
+      }
+    }
+    if (authors.length === 0) {
+      const allGraphPersons = resolvePersons(graph.filter(n => hasType(n, 'Person')));
+      if (allGraphPersons.length > 0 && entryNodesCount === 1) authors = allGraphPersons;
+    }
+    return authors;
+  }
+
+  async function resolveElnEntryBodyAndAttachments(node, nodeRelDir, resolvedParts, zip, detection, cratePrefix, resolveText) {
+    let bodyText = resolveText(node.text).trim();
+    let isHtml = bodyText ? looksLikeHtml(bodyText) : false;
+    let attachments = resolvedParts.map(p => p.attachment);
+    if (bodyText) return { bodyText, isHtml, attachments };
+
+    const noteIdx = resolvedParts.findIndex(p => {
+      const base = p.name.toLowerCase();
+      if (base === 'ro-crate-preview.html' || base === 'ro-crate-metadata.json') return false;
+      return NOTE_EXTENSIONS.includes(extOf(p.name)) || NOTE_EXTENSIONS.includes(extOf(p.path));
+    });
+    if (noteIdx !== -1) {
+      const notePart = resolvedParts[noteIdx];
+      const noteExt = extOf(notePart.name) || extOf(notePart.path);
+      const rawBytes = await notePart.attachment.getData();
+      let noteText = new TextDecoder('utf-8').decode(rawBytes);
+      if (noteExt === '.md' || noteExt === '.markdown') {
+        noteText = parseYamlFrontMatter(noteText).body;
+        isHtml = false;
+      } else {
+        isHtml = true;
+      }
+      bodyText = noteText;
+      attachments = resolvedParts.filter((_, idx) => idx !== noteIdx).map(p => p.attachment);
+      return { bodyText, isHtml, attachments };
+    }
+
+    const rspaceXmlPart = resolvedParts.find(p => /(?:^|\/)(?:doc_.*|.*_form)\.xml$/i.test(p.path) || /\.xml$/i.test(p.name));
+    const datalabMetaPart = resolvedParts.find(p => /(?:^|\/)metadata\.json$/i.test(p.path) || p.name.toLowerCase() === 'metadata.json');
+    const descTxtPath = nodeRelDir
+      ? detection.allPaths.find(p => p.toLowerCase() === `${cratePrefix}${nodeRelDir}/dataset_description.txt`.toLowerCase())
+      : null;
+
+    if (rspaceXmlPart) {
+      const xmlText = new TextDecoder('utf-8').decode(await rspaceXmlPart.attachment.getData());
+      bodyText = parseRspaceXmlToMarkdown(xmlText);
+      isHtml = false;
+    } else if (datalabMetaPart) {
+      const jsonText = new TextDecoder('utf-8').decode(await datalabMetaPart.attachment.getData());
+      bodyText = parseDatalabMetadataJsonToMarkdown(jsonText);
+      isHtml = false;
+    } else if (descTxtPath) {
+      const txtEntry = zip.file(descTxtPath);
+      if (txtEntry) {
+        bodyText = (await txtEntry.async('string')).trim();
+        isHtml = false;
+      }
+    }
+    if (!bodyText && node.description) {
+      bodyText = resolveText(node.description).trim();
+      isHtml = looksLikeHtml(bodyText);
+    }
+    return { bodyText, isHtml, attachments };
+  }
+
   async function parseEln(zip, detection, warnings) {
     const metaEntry = zip.file(detection.roCratePath);
     const meta = JSON.parse(await metaEntry.async('string'));
@@ -279,16 +500,6 @@
       return '';
     }
 
-    function resolveKeywords(kw) {
-      if (Array.isArray(kw)) {
-        return kw.map(k => (typeof k === 'string' ? k : (k && k.name) || '')).map(s => s.trim()).filter(Boolean);
-      }
-      if (typeof kw === 'string') {
-        return kw.split(',').map(s => s.trim()).filter(Boolean);
-      }
-      return [];
-    }
-
     function resolveMeasurementType(mtRef) {
       for (const item of asArray(mtRef)) {
         const node = lookupNode(item);
@@ -319,13 +530,11 @@
 
     function extractStructuredFromNode(node, collected) {
       if (!node || typeof node !== 'object') return;
-      // 1. variableMeasured (PropertyValue)
       for (const pvRef of asArray(node.variableMeasured)) {
         const pv = lookupNode(pvRef);
         if (!pv || typeof pv !== 'object') continue;
         const name = String(pv.name || pv.propertyID || '').trim();
-        let val = pv.value !== undefined ? pv.value : (pv.description || '');
-        // Unpack eLabFTW JSON-encoded extra_fields metadata if present
+        const val = pv.value !== undefined ? pv.value : (pv.description || '');
         if (name === 'elabftw_metadata' && typeof val === 'string' && val.trim().startsWith('{')) {
           try {
             const parsed = JSON.parse(val);
@@ -351,7 +560,6 @@
           });
         }
       }
-      // 2. HowToStep / HowToDirection (eLabFTW steps)
       for (const stepRef of asArray(node.step)) {
         const step = lookupNode(stepRef);
         if (!step) continue;
@@ -368,14 +576,12 @@
         const line = parts.filter(Boolean).join(': ');
         if (line) collected.steps.push(line);
       }
-      // 3. Comments attached to node
       for (const cRef of asArray(node.comment)) {
         const c = lookupNode(cRef);
         if (!c) continue;
         const ct = resolveText(c.text || c.description || c.name).trim();
         if (ct) collected.comments.push(ct);
       }
-      // 4. Mentions / linked entities (e.g. MolecularEntity, ChemicalSubstance, compounds)
       for (const mRef of [...asArray(node.mentions), ...asArray(node.compounds_links)]) {
         const m = lookupNode(mRef);
         if (!m) continue;
@@ -395,181 +601,24 @@
       }
     }
 
-    function parseRspaceXmlToMarkdown(xmlText) {
-      const decode = s => String(s || '')
-        .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
-        .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&nbsp;/g, ' ');
-      const stripTags = s => decode(s).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-      const lines = [];
-      const docName = (xmlText.match(/<name>([\s\S]*?)<\/name>/i) || [])[1];
-      if (docName) lines.push(`# ${stripTags(docName)}`);
-      const fieldRe = /<field\b[^>]*>([\s\S]*?)<\/field>/gi;
-      let fm;
-      while ((fm = fieldRe.exec(xmlText)) !== null) {
-        const block = fm[1];
-        const fn = (block.match(/<name>([\s\S]*?)<\/name>/i) || [])[1];
-        const fc = (block.match(/<content>([\s\S]*?)<\/content>/i) || [])[1];
-        const cleanC = fc ? stripTags(fc) : '';
-        if (cleanC) {
-          lines.push(fn ? `### ${stripTags(fn)}\n${cleanC}` : cleanC);
-        }
-      }
-      if (lines.length === 0) {
-        const fallback = stripTags(xmlText);
-        if (fallback) lines.push(fallback);
-      }
-      return lines.join('\n\n').trim();
-    }
-
-    function parseDatalabMetadataJsonToMarkdown(jsonText) {
-      try {
-        const obj = JSON.parse(jsonText);
-        if (!obj || typeof obj !== 'object') return '';
-        const lines = [];
-        if (obj.name || obj.item_id) lines.push(`# ${obj.name || obj.item_id}`);
-        const scalarKeys = ['type', 'item_id', 'refcode', 'chemform', 'date', 'status', 'location', 'description'];
-        for (const k of scalarKeys) {
-          if (obj[k] !== undefined && obj[k] !== null && String(obj[k]).trim() !== '') {
-            const val = typeof obj[k] === 'object' ? JSON.stringify(obj[k]) : String(obj[k]).trim();
-            lines.push(`- **${k}**: ${val}`);
-          }
-        }
-        if (Array.isArray(obj.synthesis_constituents) && obj.synthesis_constituents.length) {
-          lines.push('\n## Synthesis Constituents');
-          for (const c of obj.synthesis_constituents) {
-            const cname = (c.item && (c.item.name || c.item.item_id)) || c.name || 'Constituent';
-            const qty = c.quantity !== undefined && c.quantity !== null ? `${c.quantity}${c.unit ? ' ' + c.unit : ''}` : '';
-            lines.push(`- **${cname}**${qty ? `: ${qty}` : ''}`);
-          }
-        }
-        return lines.join('\n').trim();
-      } catch (_) {
-        return '';
-      }
-    }
-
-    function formatStructuredMarkdown(collected) {
-      const sections = [];
-      if (collected.steps.length) {
-        sections.push('## Protocol Steps\n' + collected.steps.map((s, i) => `${i + 1}. ${s}`).join('\n'));
-      }
-      if (collected.properties.length) {
-        sections.push('## Structured Metadata\n' + collected.properties.map(p => `- **${p.name}**: ${p.value}${p.unit ? ' ' + p.unit : ''}`).join('\n'));
-      }
-      if (collected.comments.length) {
-        sections.push('## Comments\n' + collected.comments.map(c => `- ${c}`).join('\n'));
-      }
-      if (collected.links.length) {
-        sections.push('## Linked Entities\n' + collected.links.map(l => `- ${l}`).join('\n'));
-      }
-      if (collected.externalLinks.length) {
-        sections.push('## External References\n' + collected.externalLinks.map(u => `- ${u}`).join('\n'));
-      }
-      return sections.join('\n\n');
-    }
-
-    // Identify root entity from ro-crate-metadata.json descriptor
     const descriptor = graph.find(n => n['@id'] === 'ro-crate-metadata.json' || n['@id'] === './ro-crate-metadata.json')
       || graph.find(n => hasType(n, 'CreativeWork') && n.about);
     const rootId = (descriptor && descriptor.about && (descriptor.about['@id'] || descriptor.about)) || './';
     const rootEntity = byId[rootId] || graph.find(n => n['@id'] === './' || n['@id'] === '.') || {};
-
-    // Identify source ELN software (ELN spec 1.2: prefer non-Person sdPublisher/generator/publisher)
-    const softwareCandidates = [
-      ...asArray(descriptor && descriptor.sdPublisher),
-      ...asArray(rootEntity.sdPublisher),
-      ...asArray(rootEntity.generator),
-      ...asArray(rootEntity.publisher),
-      ...asArray(descriptor && descriptor.publisher)
-    ];
-    let sourceEln = '';
-    for (const ref of softwareCandidates) {
-      const candNode = lookupNode(ref);
-      if (candNode && hasType(candNode, 'Person')) continue;
-      if (candNode && candNode.name) { sourceEln = String(candNode.name).trim(); break; }
-      const rawSoft = typeof ref === 'string' ? ref : (ref && ref['@id'] ? String(ref['@id']) : '');
-      if (rawSoft && !/orcid\.org/i.test(rawSoft)) {
-        sourceEln = rawSoft.replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
-        break;
-      }
-    }
-    if (!sourceEln) {
-      const appNode = graph.find(n => hasType(n, 'SoftwareApplication'));
-      sourceEln = (appNode && appNode.name) || 'ELN (.eln)';
-    }
-
-    // Collect entry Dataset nodes (priority: explicit ELN genre -> root hasPart Dataset -> root fallback)
-    const rootPartIds = new Set(asArray(rootEntity.hasPart).map(p => normCrateId(p['@id'] || p)));
-    const childDatasets = graph.filter(n => {
-      if (!hasType(n, 'Dataset')) return false;
-      if (n['@id'] === rootId || n['@id'] === './' || n['@id'] === '.') return false;
-      // Skip RSpace shared technical "./resources" folder
-      const nid = normCrateId(n['@id']).toLowerCase();
-      if (nid === 'resources' && /common resources shared|shared among exported/i.test(resolveText(n.text || n.description))) {
-        return false;
-      }
-      const genre = String(n.genre || '').trim().toLowerCase();
-      return ELN_GENRES.has(genre) || rootPartIds.has(normCrateId(n['@id']));
-    });
-
-    let entryNodes = childDatasets;
-    // Preserve Dataset containment (e.g. PASTA-ELN project -> task -> subtask/sample/device):
-    // if a childDataset is already referenced inside another childDataset's hasPart, fold it into
-    // its parent via recursive collection instead of emitting flat duplicate assays.
-    if (entryNodes.length > 1) {
-      const containedByParentDataset = new Set();
-      for (const ds of entryNodes) {
-        const dsNorm = normCrateId(ds['@id']);
-        for (const p of asArray(ds.hasPart)) {
-          const pNorm = normCrateId(p && (p['@id'] || p));
-          if (pNorm && pNorm !== dsNorm) containedByParentDataset.add(pNorm);
-        }
-      }
-      const topLevelEntries = entryNodes.filter(ds => !containedByParentDataset.has(normCrateId(ds['@id'])));
-      if (topLevelEntries.length > 0) entryNodes = topLevelEntries;
-    }
-    if (entryNodes.length === 0 && hasType(rootEntity, 'Dataset')) {
-      const hasContent = Boolean(rootEntity.name || rootEntity.text || rootEntity.description || asArray(rootEntity.hasPart).length);
-      if (hasContent) entryNodes = [rootEntity];
-    }
+    const sourceEln = detectElnSourceSoftware(graph, descriptor, rootEntity, lookupNode);
+    const entryNodes = selectElnEntryDatasets(graph, rootId, rootEntity, resolveText);
 
     const entryIdSet = new Set(entryNodes.map(n => normCrateId(n['@id'])));
     const createActions = graph.filter(n => hasType(n, 'CreateAction'));
     const allComments = graph.filter(n => hasType(n, 'Comment'));
     const allCreativeWorks = graph.filter(n => hasType(n, 'CreativeWork') && n !== descriptor);
-
     const experiments = [];
 
     for (const node of entryNodes) {
       const nodeIdNorm = normCrateId(node['@id']);
-      // Resolve authors (support author, authors plural, creator, and CreateAction.agent fallback for datalab)
-      let authors = resolvePersons([
-        ...asArray(node.author),
-        ...asArray(node.authors),
-        ...asArray(node.creator),
-        ...asArray(rootEntity.author),
-        ...asArray(rootEntity.authors),
-        ...asArray(rootEntity.creator)
-      ]);
-      if (authors.length === 0) {
-        const matchingActions = createActions.filter(ca => {
-          const targets = [...asArray(ca.result), ...asArray(ca.object)].map(x => normCrateId(x && (x['@id'] || x)));
-          return targets.includes(nodeIdNorm) || targets.includes(normCrateId(rootId));
-        });
-        for (const ca of matchingActions) {
-          authors = resolvePersons(ca.agent);
-          if (authors.length > 0) break;
-        }
-      }
-      if (authors.length === 0) {
-        // Last resort: any CreateAction agent or graph Person if single-author crate
-        const allGraphPersons = resolvePersons(graph.filter(n => hasType(n, 'Person')));
-        if (allGraphPersons.length > 0 && entryNodes.length === 1) authors = allGraphPersons;
-      }
+      const authors = resolveElnEntryAuthors(node, rootEntity, rootId, nodeIdNorm, createActions, graph, entryNodes.length, resolvePersons);
       const person = authors[0] || {};
-      const nodeRelDir = node['@id'] === rootId || node['@id'] === './' || node['@id'] === '.'
-        ? ''
-        : nodeIdNorm;
+      const nodeRelDir = node['@id'] === rootId || node['@id'] === './' || node['@id'] === '.' ? '' : nodeIdNorm;
 
       const resolvedParts = [];
       const seenPartPaths = new Set();
@@ -579,7 +628,6 @@
 
       extractStructuredFromNode(node, collected);
       if (node !== rootEntity) {
-        // Also collect root-level comments referencing this node
         for (const cm of allComments) {
           const aboutId = normCrateId(cm.about && (cm.about['@id'] || cm.about));
           const partOfId = normCrateId(cm.isPartOf && (cm.isPartOf['@id'] || cm.isPartOf));
@@ -590,7 +638,6 @@
         }
       }
 
-      // Collect parts recursively from nested non-entry Datasets (e.g. SciLog Message/Comment, SampleDB versions/0/)
       const visitedDatasets = new Set([nodeIdNorm]);
       function collectPartsFromDataset(dsNode, relDir) {
         for (const part of asArray(dsNode.hasPart)) {
@@ -618,10 +665,7 @@
           let decodedRel = rawRel;
           try { decodedRel = decodeURIComponent(rawRel); } catch (_) { /* keep raw */ }
 
-          const candidates = [
-            cratePrefix + rawRel,
-            cratePrefix + decodedRel
-          ];
+          const candidates = [cratePrefix + rawRel, cratePrefix + decodedRel];
           if (relDir && !rawRel.startsWith(relDir + '/')) {
             candidates.push(`${cratePrefix}${relDir}/${rawRel}`);
             candidates.push(`${cratePrefix}${relDir}/${decodedRel}`);
@@ -645,75 +689,22 @@
       }
       collectPartsFromDataset(node, nodeRelDir);
 
-      // Include BenchLineage-style CreativeWork nodes linked via isPartOf or #study-/#calibration-
       for (const cw of allCreativeWorks) {
         const partOfIds = asArray(cw.isPartOf).map(x => normCrateId(x && (x['@id'] || x)));
         const isLinked = partOfIds.includes(nodeIdNorm) ||
           (entryNodes.length === 1 && /^#(study|calibration)-/i.test(String(cw['@id'] || '')));
         if (isLinked) {
           const cwText = resolveText(cw.text || cw.description).trim();
-          if (cwText) {
-            nestedTexts.push(cw.name ? `### ${cw.name}\n${cwText}` : cwText);
-          }
+          if (cwText) nestedTexts.push(cw.name ? `### ${cw.name}\n${cwText}` : cwText);
           nestedTags.push(...resolveKeywords(cw.keywords));
         }
       }
 
-      // Extract body text: node.text -> note file inside hasPart -> dialect files (RSpace XML / datalab metadata.json / dataset_description.txt) -> node.description
-      let bodyText = resolveText(node.text).trim();
-      let isHtml = bodyText ? looksLikeHtml(bodyText) : false;
-      let attachments = resolvedParts.map(p => p.attachment);
+      const resolvedBody = await resolveElnEntryBodyAndAttachments(node, nodeRelDir, resolvedParts, zip, detection, cratePrefix, resolveText);
+      let bodyText = resolvedBody.bodyText;
+      const isHtml = resolvedBody.isHtml;
+      const attachments = resolvedBody.attachments;
 
-      if (!bodyText) {
-        const noteIdx = resolvedParts.findIndex(p => {
-          const base = p.name.toLowerCase();
-          if (base === 'ro-crate-preview.html' || base === 'ro-crate-metadata.json') return false;
-          return NOTE_EXTENSIONS.includes(extOf(p.name)) || NOTE_EXTENSIONS.includes(extOf(p.path));
-        });
-        if (noteIdx !== -1) {
-          const notePart = resolvedParts[noteIdx];
-          const noteExt = extOf(notePart.name) || extOf(notePart.path);
-          const rawBytes = await notePart.attachment.getData();
-          let noteText = new TextDecoder('utf-8').decode(rawBytes);
-          if (noteExt === '.md' || noteExt === '.markdown') {
-            noteText = parseYamlFrontMatter(noteText).body;
-            isHtml = false;
-          } else {
-            isHtml = true;
-          }
-          bodyText = noteText;
-          attachments = resolvedParts.filter((_, idx) => idx !== noteIdx).map(p => p.attachment);
-        } else {
-          // Dialect-specific external content files: RSpace doc_*.xml, datalab metadata.json, PASTA dataset_description.txt
-          const rspaceXmlPart = resolvedParts.find(p => /(?:^|\/)(?:doc_.*|.*_form)\.xml$/i.test(p.path) || /\.xml$/i.test(p.name));
-          const datalabMetaPart = resolvedParts.find(p => /(?:^|\/)metadata\.json$/i.test(p.path) || p.name.toLowerCase() === 'metadata.json');
-          const descTxtPath = nodeRelDir
-            ? detection.allPaths.find(p => p.toLowerCase() === `${cratePrefix}${nodeRelDir}/dataset_description.txt`.toLowerCase())
-            : null;
-
-          if (rspaceXmlPart) {
-            const xmlText = new TextDecoder('utf-8').decode(await rspaceXmlPart.attachment.getData());
-            bodyText = parseRspaceXmlToMarkdown(xmlText);
-            isHtml = false;
-          } else if (datalabMetaPart) {
-            const jsonText = new TextDecoder('utf-8').decode(await datalabMetaPart.attachment.getData());
-            bodyText = parseDatalabMetadataJsonToMarkdown(jsonText);
-            isHtml = false;
-          } else if (descTxtPath) {
-            const txtEntry = zip.file(descTxtPath);
-            if (txtEntry) {
-              bodyText = (await txtEntry.async('string')).trim();
-              isHtml = false;
-            }
-          }
-          if (!bodyText && node.description) {
-            bodyText = resolveText(node.description).trim();
-            isHtml = looksLikeHtml(bodyText);
-          }
-        }
-      }
-
-      // Append nested Dataset texts (e.g. SciLog Messages/Comments, BenchLineage studies) & structured metadata
       const extraBlocks = [...nestedTexts];
       const structMd = formatStructuredMarkdown(collected);
       if (structMd) extraBlocks.push(structMd);
@@ -745,12 +736,7 @@
         dateModified: node.dateModified || rootEntity.dateModified || null,
         measurementType,
         structuredMetadata: collected,
-        protocolEntries: [{
-          title: entryTitle,
-          markdownOrHtml: bodyText,
-          isHtml,
-          attachments
-        }],
+        protocolEntries: [{ title: entryTitle, markdownOrHtml: bodyText, isHtml, attachments }],
         datasetFiles: []
       });
     }
@@ -758,7 +744,6 @@
     if (experiments.length === 0) {
       warnings.push('[eln] ro-crate-metadata.json found but no entry Dataset nodes were present.');
     }
-
     return experiments;
   }
 

@@ -72,10 +72,11 @@
     throw new Error('daff library is not loaded');
   }
 
-  function escapeHtml(text) {
-    return String(text ?? '').replace(/[&<>"']/g, c => ({
-      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-    }[c]));
+  function escapeHtml(s) {
+    if (root && root.Elab2ArcTables && typeof root.Elab2ArcTables.escapeHtml === 'function') {
+      return root.Elab2ArcTables.escapeHtml(s);
+    }
+    return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
 
   // ---------------------------------------------------------------------------
@@ -224,7 +225,7 @@
         for (const c of cells) {
           if (c && c.ColumnNumber > maxCol) maxCol = c.ColumnNumber;
         }
-        const rowArr = new Array(maxCol).fill('');
+        const rowArr = Array.from({ length: maxCol }, () => '');
         for (const c of cells) {
           if (c && c.ColumnNumber >= 1 && c.Value !== null && c.Value !== undefined) {
             rowArr[c.ColumnNumber - 1] = String(c.Value);
@@ -791,7 +792,7 @@
 
   async function mapWithConcurrency(items, concurrency, worker) {
     const limit = Math.max(1, Math.min(Number(concurrency) || 4, items.length || 1));
-    const results = new Array(items.length);
+    const results = Array.from({ length: items.length });
     let nextIndex = 0;
     const runners = Array.from({ length: limit }, async () => {
       while (nextIndex < items.length) {

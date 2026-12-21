@@ -28,11 +28,11 @@
     selectedKadiIds: new Set()
   };
 
-  function escapeHtml(text) {
-    if (window.Elab2ArcTables && typeof window.Elab2ArcTables.escapeHtml === 'function') {
-      return window.Elab2ArcTables.escapeHtml(text);
+  function escapeHtml(s) {
+    if (window && window.Elab2ArcTables && typeof window.Elab2ArcTables.escapeHtml === 'function') {
+      return window.Elab2ArcTables.escapeHtml(s);
     }
-    return String(text ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
 
   function log(message) {
@@ -296,15 +296,6 @@
 
   function ensureDir(fs, dirPath) {
     if (!fs.existsSync(dirPath)) fs.mkdirSync(dirPath, { recursive: true });
-  }
-
-  function mergeLlmData(results) {
-    const merged = { samples: [], protocols: [] };
-    results.filter(Boolean).forEach(r => {
-      if (r.samples) merged.samples.push(...r.samples);
-      if (r.protocols) merged.protocols.push(...r.protocols);
-    });
-    return (merged.samples.length || merged.protocols.length) ? merged : null;
   }
 
   // ---------------------------------------------------------------------
@@ -635,6 +626,98 @@
     return record;
   }
 
+  function buildAltConversionMetadataPayload(exp, assayName, entryIdStr, ctx, llmData, llmStatus, extractionRes) {
+    const llmEnabled = Boolean(ctx.llmEnabled);
+    const llm = window.Elab2ArcLLM;
+    const telemetry = extractionRes?.llmTelemetry
+      || ((llmEnabled && llm && typeof llm.getLastCallTelemetry === 'function') ? llm.getLastCallTelemetry() : null);
+    const llmModel = llmEnabled ? (telemetry?.modelRequested || llm?.getSelectedModel?.() || 'unknown') : null;
+    const llmModelUsed = llmEnabled ? (telemetry?.modelUsed || extractionRes?.agentReport?.model || llm?.lastUsedModel || llmModel) : null;
+    const llmMode = llmEnabled ? (extractionRes?.agentReport?.mode || telemetry?.mode || extractionRes?.mode || null) : null;
+    const defaultMax = (llm && typeof llm.getDefaultMaxTokens === 'function') ? llm.getDefaultMaxTokens(llmModelUsed || '') : 65536;
+    const apiParams = telemetry?.apiParams
+      ? { ...telemetry.apiParams }
+      : {
+        temperature: /deepseek|kimi|minimax/i.test(String(llmModelUsed || '')) ? 1.0 : 0.1,
+        max_tokens: defaultMax,
+        stream: true
+      };
+    const usage = telemetry?.usage || null;
+    const promptTokens = Number(usage?.prompt_tokens) || 0;
+    const completionTokens = Number(usage?.completion_tokens) || 0;
+    const actualTokens = Number(usage?.total_tokens) || (promptTokens + completionTokens);
+    const customPromptSections = llmEnabled && window.getCustomPromptSections ? window.getCustomPromptSections() : null;
+    const resolvedPrompt = llmEnabled && typeof window.Elab2ArcMetadata.resolvePromptMetadata === 'function'
+      ? window.Elab2ArcMetadata.resolvePromptMetadata({
+          llmEnabled, llmMode, agentReport: extractionRes?.agentReport || null, telemetry, customPromptSections
+        })
+      : (extractionRes?.agentReport?.prompt || telemetry?.prompt || null);
+    const rawWarnings = extractionRes?.agentReport?.validation?.warnings;
+    return {
+      elabftw: {
+        experimentId: entryIdStr,
+        title: exp.title || assayName,
+        author: exp.fullname || '',
+        team: exp.team_name || exp.teamName || '',
+        instance: exp.sourceInstance || ctx.sourceLabel || exp.sourceFormat || 'alt-input',
+        type: exp.sourceFormat || 'eln'
+      },
+      llmEnabled,
+      llmProvider: llmEnabled ? (telemetry?.provider || llm?.getSelectedProvider?.() || null) : null,
+      llmMode,
+      llmModel,
+      llmModelUsed,
+      prompt: resolvedPrompt,
+      promptSections: resolvedPrompt,
+      fullPrompt: resolvedPrompt?.full || '',
+      apiParams,
+      chunkInfo: telemetry?.chunking ? { ...telemetry.chunking } : { required: false, chunkCount: 1, chunkSizes: [] },
+      tokenInfo: {
+        estimated: Number(telemetry?.estimatedInputTokens) || 0,
+        actual: actualTokens,
+        ...(promptTokens > 0 ? { prompt: promptTokens } : {}),
+        ...(completionTokens > 0 ? { completion: completionTokens } : {})
+      },
+      results: {
+        status: llmStatus || (llmData ? 'success' : (llmEnabled ? 'failed' : 'llm_disabled')),
+        samplesExtracted: llmData && Array.isArray(llmData.samples) ? llmData.samples.length : 0,
+        protocolsExtracted: llmData && Array.isArray(llmData.protocols) ? llmData.protocols.length : 0,
+        errors: extractionRes?.failReason ? [String(extractionRes.failReason)] : [],
+        warnings: Array.isArray(rawWarnings)
+          ? rawWarnings.map(w => typeof w === 'string' ? w : (w?.message || JSON.stringify(w)))
+          : []
+      },
+      files: {
+        protocolPath: exp.protocolFilename ? `protocols/${exp.protocolFilename}` : '',
+        isaPath: 'isa.assay.xlsx',
+        dataFiles: Array.isArray(exp.uploads) ? exp.uploads.map(u => u.real_name || u.name || '').filter(Boolean) : []
+      },
+      agentTrace: extractionRes?.agentTrace || null
+    };
+  }
+
+  function attachAltConversionSourceAndStream(meta, isKadi, entryIdStr, exp, assayName, ctx) {
+    if (meta && meta.source) {
+      if (isKadi) {
+        meta.source.kadi4mat = { recordId: entryIdStr, title: exp.title || assayName, instance: exp.sourceInstance || ctx.sourceLabel || '' };
+      } else {
+        meta.source.file = { id: entryIdStr, title: exp.title || assayName, format: exp.sourceFormat || 'eln' };
+      }
+    }
+    const sessStore = window.Elab2ArcAgentSessionStore;
+    if (meta && meta.llm && sessStore && typeof sessStore.getSession === 'function') {
+      const sk = sessStore.makeSessionKey
+        ? sessStore.makeSessionKey({ sourceType: isKadi ? 'kadi4mat' : 'file', entryId: entryIdStr })
+        : `${isKadi ? 'kadi4mat' : 'file'}:${entryIdStr}`;
+      const sess = sessStore.getSession(sk);
+      const rawStream = String(sess?.streamText || '').trim();
+      if (rawStream) {
+        const cleanStream = typeof sessStore.scrubSensitiveText === 'function' ? sessStore.scrubSensitiveText(rawStream) : rawStream;
+        meta.llm.streamExcerpt = cleanStream.slice(-4000);
+      }
+    }
+  }
+
   async function saveAltInputConversionMetadata(fs, baseAssayPath, exp, assayName, ctx, llmData, llmStatus, extractionRes = null) {
     const metaDir = memfsJoin(baseAssayPath, 'elab2arc-metadata');
     ensureDir(fs, metaDir);
@@ -642,103 +725,9 @@
     const entryIdStr = String(exp.elabid || exp.numericId || assayName);
     if (window.Elab2ArcMetadata && typeof window.Elab2ArcMetadata.createConversionMetadata === 'function' &&
         typeof window.Elab2ArcMetadata.saveMetadataToARC === 'function') {
-      const llmEnabled = Boolean(ctx.llmEnabled);
-      const llm = window.Elab2ArcLLM;
-      const telemetry = extractionRes?.llmTelemetry
-        || ((llmEnabled && llm && typeof llm.getLastCallTelemetry === 'function') ? llm.getLastCallTelemetry() : null);
-      const llmModel = llmEnabled
-        ? (telemetry?.modelRequested || llm?.getSelectedModel?.() || 'unknown')
-        : null;
-      const llmModelUsed = llmEnabled
-        ? (telemetry?.modelUsed || extractionRes?.agentReport?.model || llm?.lastUsedModel || llmModel)
-        : null;
-      const llmMode = llmEnabled
-        ? (extractionRes?.agentReport?.mode || telemetry?.mode || extractionRes?.mode || null)
-        : null;
-      const defaultMax = (llm && typeof llm.getDefaultMaxTokens === 'function')
-        ? llm.getDefaultMaxTokens(llmModelUsed || '')
-        : 65536;
-      const apiParams = telemetry?.apiParams
-        ? { ...telemetry.apiParams }
-        : {
-          temperature: /deepseek|kimi|minimax/i.test(String(llmModelUsed || '')) ? 1.0 : 0.1,
-          max_tokens: defaultMax,
-          stream: true
-        };
-      const usage = telemetry?.usage || null;
-      const promptTokens = Number(usage?.prompt_tokens) || 0;
-      const completionTokens = Number(usage?.completion_tokens) || 0;
-      const actualTokens = Number(usage?.total_tokens) || (promptTokens + completionTokens);
-      const customPromptSections = llmEnabled && window.getCustomPromptSections ? window.getCustomPromptSections() : null;
-      const resolvedPrompt = llmEnabled && typeof window.Elab2ArcMetadata.resolvePromptMetadata === 'function'
-        ? window.Elab2ArcMetadata.resolvePromptMetadata({
-            llmEnabled,
-            llmMode,
-            agentReport: extractionRes?.agentReport || null,
-            telemetry,
-            customPromptSections
-          })
-        : (extractionRes?.agentReport?.prompt || telemetry?.prompt || null);
-      const meta = window.Elab2ArcMetadata.createConversionMetadata({
-        elabftw: {
-          experimentId: entryIdStr,
-          title: exp.title || assayName,
-          author: exp.fullname || '',
-          team: exp.team_name || exp.teamName || '',
-          instance: exp.sourceInstance || ctx.sourceLabel || exp.sourceFormat || 'alt-input',
-          type: exp.sourceFormat || 'eln'
-        },
-        llmEnabled,
-        llmProvider: llmEnabled ? (telemetry?.provider || llm?.getSelectedProvider?.() || null) : null,
-        llmMode,
-        llmModel,
-        llmModelUsed,
-        prompt: resolvedPrompt,
-        promptSections: resolvedPrompt,
-        fullPrompt: resolvedPrompt?.full || '',
-        apiParams,
-        chunkInfo: telemetry?.chunking ? { ...telemetry.chunking } : { required: false, chunkCount: 1, chunkSizes: [] },
-        tokenInfo: {
-          estimated: Number(telemetry?.estimatedInputTokens) || 0,
-          actual: actualTokens,
-          ...(promptTokens > 0 ? { prompt: promptTokens } : {}),
-          ...(completionTokens > 0 ? { completion: completionTokens } : {})
-        },
-        results: {
-          status: llmStatus || (llmData ? 'success' : (llmEnabled ? 'failed' : 'llm_disabled')),
-          samplesExtracted: llmData && Array.isArray(llmData.samples) ? llmData.samples.length : 0,
-          protocolsExtracted: llmData && Array.isArray(llmData.protocols) ? llmData.protocols.length : 0,
-          errors: extractionRes?.failReason ? [String(extractionRes.failReason)] : [],
-          warnings: Array.isArray(extractionRes?.agentReport?.validation?.warnings)
-            ? extractionRes.agentReport.validation.warnings.map(w => typeof w === 'string' ? w : (w?.message || JSON.stringify(w)))
-            : []
-        },
-        files: {
-          protocolPath: exp.protocolFilename ? `protocols/${exp.protocolFilename}` : '',
-          isaPath: 'isa.assay.xlsx',
-          dataFiles: Array.isArray(exp.uploads) ? exp.uploads.map(u => u.real_name || u.name || '').filter(Boolean) : []
-        },
-        agentTrace: extractionRes?.agentTrace || null
-      });
-      if (meta && meta.source) {
-        if (isKadi) {
-          meta.source.kadi4mat = { recordId: entryIdStr, title: exp.title || assayName, instance: exp.sourceInstance || ctx.sourceLabel || '' };
-        } else {
-          meta.source.file = { id: entryIdStr, title: exp.title || assayName, format: exp.sourceFormat || 'eln' };
-        }
-      }
-      const sessStore = window.Elab2ArcAgentSessionStore;
-      if (meta && meta.llm && sessStore && typeof sessStore.getSession === 'function') {
-        const sk = sessStore.makeSessionKey
-          ? sessStore.makeSessionKey({ sourceType: isKadi ? 'kadi4mat' : 'file', entryId: entryIdStr })
-          : `${isKadi ? 'kadi4mat' : 'file'}:${entryIdStr}`;
-        const sess = sessStore.getSession(sk);
-        const rawStream = String(sess?.streamText || '').trim();
-        if (rawStream) {
-          const cleanStream = typeof sessStore.scrubSensitiveText === 'function' ? sessStore.scrubSensitiveText(rawStream) : rawStream;
-          meta.llm.streamExcerpt = cleanStream.slice(-4000);
-        }
-      }
+      const payload = buildAltConversionMetadataPayload(exp, assayName, entryIdStr, ctx, llmData, llmStatus, extractionRes);
+      const meta = window.Elab2ArcMetadata.createConversionMetadata(payload);
+      attachAltConversionSourceAndStream(meta, isKadi, entryIdStr, exp, assayName, ctx);
       await window.Elab2ArcMetadata.saveMetadataToARC(meta, baseAssayPath);
       if (typeof window.displayConversionMetadata === 'function') {
         try { window.displayConversionMetadata(meta); } catch (_) {}

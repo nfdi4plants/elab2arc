@@ -110,6 +110,174 @@
   }
 
   /**
+   * @param {any} ctx
+   * @returns {Promise<any>}
+   */
+  async function trySilentGlobalOrCloneSource(ctx) {
+    const {
+      force, probe, cachedRepo, canonicalArcKey, clonedArcKey, globalFs, workspaceManager,
+      arcName, existingStoreCache, missingSelectedBefore, datahubToken, cloneRepo, gitUrl,
+      syncEngine, gitRoot, setPhase, settleEmptyRepo, store, checkSeq, extraEntries
+    } = ctx;
+
+    if (
+      !force &&
+      probe.ok &&
+      !probe.empty &&
+      existingStoreCache &&
+      existingStoreCache.status === 'checked' &&
+      existingStoreCache.headOid &&
+      probe.headOid === existingStoreCache.headOid &&
+      missingSelectedBefore.length === 0
+    ) {
+      let settled = false;
+      if (store && canonicalArcKey) {
+        store.getState().touchArcHeadFresh(canonicalArcKey, probe.headOid);
+        store.getState().abortArcSyncCheck(canonicalArcKey, checkSeq);
+        settled = true;
+      }
+      return { earlyReturn: { skipped: true, result: null, resolvedHeadOid: probe.headOid, checkSeq }, cacheSettled: settled };
+    }
+
+    const hasGlobalRepo = Boolean(
+      !force &&
+      (!probe.ok || !cachedRepo) &&
+      canonicalArcKey &&
+      clonedArcKey === canonicalArcKey &&
+      globalFs &&
+      workspaceManager &&
+      workspaceManager.hasGitRepo(globalFs, arcName)
+    );
+    const localGlobalHead = (hasGlobalRepo && workspaceManager)
+      ? await workspaceManager.readHeadOid(globalFs, arcName)
+      : '';
+
+    if (hasGlobalRepo && (!probe.ok || (localGlobalHead && localGlobalHead === probe.headOid))) {
+      const resolvedHeadOid = localGlobalHead || (probe.ok && probe.headOid) || '';
+      const preloadedRecords = await syncEngine.readAllRecords(globalFs, gitRoot);
+      const useSubset = Boolean(
+        probe.ok &&
+        existingStoreCache &&
+        existingStoreCache.status === 'checked' &&
+        existingStoreCache.headOid === resolvedHeadOid &&
+        existingStoreCache.hasFullArcInventory &&
+        missingSelectedBefore.length > 0
+      );
+      return {
+        checkFs: globalFs,
+        preloadedRecords,
+        resolvedHeadOid,
+        entriesToCheck: useSubset ? missingSelectedBefore.map((/** @type {EntryRef} */ m) => ({ type: m.type, id: m.id })) : extraEntries,
+        incrementalSubsetOnly: useSubset
+      };
+    }
+
+    if (!datahubToken || !workspaceManager) {
+      return { earlyReturn: { skipped: true, result: null, resolvedHeadOid: '', checkSeq }, cacheSettled: false };
+    }
+    setPhase('cloning');
+    const checkFs = workspaceManager.createIsolatedVolume();
+    const cloneOutcome = await cloneRepo({
+      fs: checkFs, gitUrl, dir: arcName, token: datahubToken, silent: true, allowEmptyRepo: true
+    });
+    if (cloneOutcome && cloneOutcome.empty) {
+      return { earlyReturn: settleEmptyRepo(), cacheSettled: Boolean(store && canonicalArcKey) };
+    }
+    const resolvedHeadOid = (probe.ok && probe.headOid) || (await workspaceManager.readHeadOid(checkFs, arcName)) || '';
+    const preloadedRecords = await syncEngine.readAllRecords(checkFs, gitRoot);
+    workspaceManager.setCached(canonicalArcKey, {
+      arcKey: canonicalArcKey, arcName, gitUrl, vol: checkFs, headOid: resolvedHeadOid,
+      records: preloadedRecords.records, invalid: preloadedRecords.invalid, clonedAt: Date.now()
+    });
+    return { checkFs, preloadedRecords, resolvedHeadOid, entriesToCheck: extraEntries, incrementalSubsetOnly: false };
+  }
+
+  /**
+   * @param {any} ctx
+   * @returns {Promise<any>}
+   */
+  async function resolveSilentSyncSource(ctx) {
+    const {
+      workspaceManager, canonicalArcKey, existingStoreCache, force, freshnessTtlMs,
+      datahubToken, probeRemoteHead, gitUrl, setPhase, settleEmptyRepo, store,
+      missingSelectedBefore, checkSeq, extraEntries
+    } = ctx;
+
+    const cachedRepo = (workspaceManager && canonicalArcKey) ? workspaceManager.getCached(canonicalArcKey) : null;
+    const headAgeMs = existingStoreCache && existingStoreCache.headCheckedAt
+      ? (Date.now() - existingStoreCache.headCheckedAt)
+      : Infinity;
+    const needHeadProbe = force || !cachedRepo || !existingStoreCache || headAgeMs >= freshnessTtlMs;
+    /** @type {{ ok: boolean, empty?: boolean, headOid?: string }} */
+    let probe = { ok: false };
+
+    if (needHeadProbe && datahubToken && typeof probeRemoteHead === 'function') {
+      setPhase('probing');
+      probe = await probeRemoteHead(gitUrl, datahubToken);
+    }
+
+    if (probe.ok && probe.empty) {
+      return { earlyReturn: settleEmptyRepo(), cacheSettled: Boolean(store && canonicalArcKey) };
+    }
+
+    const headMatchesCachedRepo = Boolean(
+      !force &&
+      cachedRepo &&
+      ((!needHeadProbe) || (probe.ok && !probe.empty && cachedRepo.headOid && probe.headOid === cachedRepo.headOid))
+    );
+
+    if (headMatchesCachedRepo && cachedRepo) {
+      const resolvedHeadOid = (probe.ok && probe.headOid) || cachedRepo.headOid || '';
+      if (store && canonicalArcKey && probe.ok) {
+        store.getState().touchArcHeadFresh(canonicalArcKey, resolvedHeadOid);
+      }
+      if (cachedRepo.headOid === 'EMPTY_REPO') {
+        return { earlyReturn: settleEmptyRepo(), cacheSettled: Boolean(store && canonicalArcKey) };
+      }
+      if (existingStoreCache && existingStoreCache.status === 'checked' && missingSelectedBefore.length === 0) {
+        let settled = false;
+        if (store && canonicalArcKey) {
+          store.getState().abortArcSyncCheck(canonicalArcKey, checkSeq);
+          settled = true;
+        }
+        return { earlyReturn: { skipped: true, result: null, resolvedHeadOid, checkSeq }, cacheSettled: settled };
+      }
+      const useSubset = Boolean(missingSelectedBefore.length > 0 && existingStoreCache && existingStoreCache.hasFullArcInventory);
+      return {
+        checkFs: cachedRepo.vol,
+        preloadedRecords: { records: cachedRepo.records, invalid: cachedRepo.invalid },
+        resolvedHeadOid,
+        entriesToCheck: useSubset ? missingSelectedBefore.map((/** @type {EntryRef} */ m) => ({ type: m.type, id: m.id })) : extraEntries,
+        incrementalSubsetOnly: useSubset
+      };
+    }
+
+    return trySilentGlobalOrCloneSource({ ...ctx, probe, cachedRepo });
+  }
+
+  /**
+   * @param {any} ctx
+   * @returns {Promise<any>}
+   */
+  async function resolveExplicitSyncSource(ctx) {
+    const { workspaceManager, canonicalArcKey, globalFs, arcName, cloneRepo, gitUrl, datahubToken, onGlobalCloned, setPhase } = ctx;
+    setPhase('cloning');
+    if (workspaceManager) {
+      workspaceManager.evict(canonicalArcKey);
+      workspaceManager.cleanDirectory(globalFs, arcName);
+    }
+    const explicitClone = await cloneRepo({
+      fs: globalFs, gitUrl, dir: arcName, token: datahubToken, silent: false, allowEmptyRepo: true
+    });
+    if (explicitClone && explicitClone.empty) {
+      return { checkFs: globalFs, preloadedRecords: { records: /** @type {any[]} */ ([]), invalid: /** @type {any[]} */ ([]) }, resolvedHeadOid: 'EMPTY_REPO' };
+    }
+    const resolvedHeadOid = workspaceManager ? await workspaceManager.readHeadOid(globalFs, arcName) : '';
+    if (typeof onGlobalCloned === 'function') onGlobalCloned();
+    return { checkFs: globalFs, preloadedRecords: null, resolvedHeadOid };
+  }
+
+  /**
    * Execute a full or silent ARC sync check against remote HEAD + isolated workspace cache.
    * @param {Object} opts
    * @param {boolean} [opts.silent=false]
@@ -178,10 +346,7 @@
 
     const checkSeq = (store && canonicalArcKey)
       ? store.getState().beginArcSyncCheck(canonicalArcKey, {
-          arcName,
-          gitUrl,
-          targetPath,
-          syncPhase: silent ? 'probing' : 'cloning'
+          arcName, gitUrl, targetPath, syncPhase: silent ? 'probing' : 'cloning'
         })
       : 0;
 
@@ -197,43 +362,26 @@
     const settleEmptyRepo = () => {
       if (workspaceManager && canonicalArcKey) {
         workspaceManager.setCached(canonicalArcKey, {
-          arcKey: canonicalArcKey,
-          arcName,
-          gitUrl,
-          vol: null,
-          headOid: 'EMPTY_REPO',
-          records: [],
-          invalid: [],
-          clonedAt: Date.now()
+          arcKey: canonicalArcKey, arcName, gitUrl, vol: null,
+          headOid: 'EMPTY_REPO', records: [], invalid: [], clonedAt: Date.now()
         });
       }
       const emptyRows = buildEmptyRows(extraEntries, storeFactory);
       const checkedEntryKeys = extraEntries.map((e) => makeEntryKey(e.type, e.id, storeFactory));
       if (store && canonicalArcKey) {
         store.getState().setArcSyncCache(canonicalArcKey, {
-          checkSeq,
-          arcName,
-          gitUrl,
-          instance,
-          targetPath,
-          headOid: 'EMPTY_REPO',
-          rawRows: emptyRows,
-          arcRecords: [],
-          hasFullArcInventory: true,
-          coversFullArc: true,
-          checkedEntryKeys,
-          invalid: []
+          checkSeq, arcName, gitUrl, instance, targetPath, headOid: 'EMPTY_REPO',
+          rawRows: emptyRows, arcRecords: [], hasFullArcInventory: true,
+          coversFullArc: true, checkedEntryKeys, invalid: []
         });
         cacheSettled = true;
       }
       return {
         result: {
-          rows: emptyRows,
-          rawRows: emptyRows,
+          rows: emptyRows, rawRows: emptyRows,
           invalid: /** @type {Array<any>} */ ([]),
           arcRecords: /** @type {Array<any>} */ ([]),
-          coversFullArc: true,
-          checkedEntryKeys
+          coversFullArc: true, checkedEntryKeys
         },
         resolvedHeadOid: 'EMPTY_REPO',
         checkSeq
@@ -241,166 +389,28 @@
     };
 
     try {
-      let checkFs = globalFs;
-      /** @type {{ records: any[], invalid: any[] } | null} */
-      let preloadedRecords = null;
-      let resolvedHeadOid = '';
-      let entriesToCheck = extraEntries;
-      let incrementalSubsetOnly = false;
+      const source = silent
+        ? await resolveSilentSyncSource({
+            workspaceManager, canonicalArcKey, existingStoreCache, force, freshnessTtlMs,
+            datahubToken, probeRemoteHead, gitUrl, setPhase, settleEmptyRepo, store,
+            missingSelectedBefore, checkSeq, extraEntries, clonedArcKey, globalFs,
+            arcName, cloneRepo, syncEngine, gitRoot
+          })
+        : await resolveExplicitSyncSource({
+            workspaceManager, canonicalArcKey, globalFs, arcName, cloneRepo,
+            gitUrl, datahubToken, onGlobalCloned, setPhase
+          });
 
-      if (silent) {
-        const cachedRepo = (workspaceManager && canonicalArcKey) ? workspaceManager.getCached(canonicalArcKey) : null;
-        const headAgeMs = existingStoreCache && existingStoreCache.headCheckedAt
-          ? (Date.now() - existingStoreCache.headCheckedAt)
-          : Infinity;
-        const needHeadProbe = force || !cachedRepo || !existingStoreCache || headAgeMs >= freshnessTtlMs;
-        /** @type {{ ok: boolean, empty?: boolean, headOid?: string }} */
-        let probe = { ok: false };
-
-        if (needHeadProbe && datahubToken && typeof probeRemoteHead === 'function') {
-          setPhase('probing');
-          probe = await probeRemoteHead(gitUrl, datahubToken);
-        }
-
-        // Fast path 1: Brand-new 0-commit empty ARC detected via API -> 0 clones, 0 eLab fetches
-        if (probe.ok && probe.empty) {
-          return settleEmptyRepo();
-        }
-
-        const headMatchesCachedRepo = Boolean(
-          !force &&
-          cachedRepo &&
-          (
-            (!needHeadProbe) ||
-            (probe.ok && !probe.empty && cachedRepo.headOid && probe.headOid === cachedRepo.headOid)
-          )
-        );
-
-        // Fast path 2: Remote HEAD matches cached private Volume -> 0 clones
-        if (headMatchesCachedRepo && cachedRepo) {
-          resolvedHeadOid = (probe.ok && probe.headOid) || cachedRepo.headOid || '';
-          if (store && canonicalArcKey && probe.ok) {
-            store.getState().touchArcHeadFresh(canonicalArcKey, resolvedHeadOid);
-          }
-          if (cachedRepo.headOid === 'EMPTY_REPO') {
-            return settleEmptyRepo();
-          }
-          if (existingStoreCache && existingStoreCache.status === 'checked' && missingSelectedBefore.length === 0) {
-            if (store && canonicalArcKey) {
-              store.getState().abortArcSyncCheck(canonicalArcKey, checkSeq);
-              cacheSettled = true;
-            }
-            return { skipped: true, result: null, resolvedHeadOid, checkSeq };
-          }
-          checkFs = cachedRepo.vol;
-          preloadedRecords = { records: cachedRepo.records, invalid: cachedRepo.invalid };
-          if (missingSelectedBefore.length > 0 && existingStoreCache && existingStoreCache.hasFullArcInventory) {
-            entriesToCheck = missingSelectedBefore.map((/** @type {EntryRef} */ m) => ({ type: m.type, id: m.id }));
-            incrementalSubsetOnly = true;
-          }
-        } else {
-          // Fast path 2b: Remote HEAD matches store cache (e.g. after createNewArc/push) and no missing entries -> 0 work
-          if (
-            !force &&
-            probe.ok &&
-            !probe.empty &&
-            existingStoreCache &&
-            existingStoreCache.status === 'checked' &&
-            existingStoreCache.headOid &&
-            probe.headOid === existingStoreCache.headOid &&
-            missingSelectedBefore.length === 0
-          ) {
-            if (store && canonicalArcKey) {
-              store.getState().touchArcHeadFresh(canonicalArcKey, probe.headOid);
-              store.getState().abortArcSyncCheck(canonicalArcKey, checkSeq);
-              cacheSettled = true;
-            }
-            return { skipped: true, result: null, resolvedHeadOid: probe.headOid, checkSeq };
-          }
-
-          const hasGlobalRepo = Boolean(
-            !force &&
-            (!probe.ok || !cachedRepo) &&
-            canonicalArcKey &&
-            clonedArcKey === canonicalArcKey &&
-            globalFs &&
-            workspaceManager &&
-            workspaceManager.hasGitRepo(globalFs, arcName)
-          );
-          let localGlobalHead = '';
-          if (hasGlobalRepo && workspaceManager) {
-            localGlobalHead = await workspaceManager.readHeadOid(globalFs, arcName);
-          }
-
-          if (hasGlobalRepo && (!probe.ok || (localGlobalHead && localGlobalHead === probe.headOid))) {
-            checkFs = globalFs;
-            resolvedHeadOid = localGlobalHead || (probe.ok && probe.headOid) || '';
-            preloadedRecords = await syncEngine.readAllRecords(checkFs, gitRoot);
-            if (
-              probe.ok &&
-              existingStoreCache &&
-              existingStoreCache.status === 'checked' &&
-              existingStoreCache.headOid === resolvedHeadOid &&
-              existingStoreCache.hasFullArcInventory &&
-              missingSelectedBefore.length > 0
-            ) {
-              entriesToCheck = missingSelectedBefore.map((/** @type {EntryRef} */ m) => ({ type: m.type, id: m.id }));
-              incrementalSubsetOnly = true;
-            }
-          } else {
-            if (!datahubToken || !workspaceManager) {
-              return { skipped: true, result: null, resolvedHeadOid: '', checkSeq };
-            }
-            setPhase('cloning');
-            checkFs = workspaceManager.createIsolatedVolume();
-            const cloneOutcome = await cloneRepo({
-              fs: checkFs,
-              gitUrl,
-              dir: arcName,
-              token: datahubToken,
-              silent: true,
-              allowEmptyRepo: true
-            });
-            if (cloneOutcome && cloneOutcome.empty) {
-              return settleEmptyRepo();
-            }
-            resolvedHeadOid = (probe.ok && probe.headOid) || (await workspaceManager.readHeadOid(checkFs, arcName)) || '';
-            preloadedRecords = await syncEngine.readAllRecords(checkFs, gitRoot);
-            workspaceManager.setCached(canonicalArcKey, {
-              arcKey: canonicalArcKey,
-              arcName,
-              gitUrl,
-              vol: checkFs,
-              headOid: resolvedHeadOid,
-              records: preloadedRecords.records,
-              invalid: preloadedRecords.invalid,
-              clonedAt: Date.now()
-            });
-          }
-        }
-      } else {
-        // Explicit user-triggered check clones target ARC into globalFs cleanly without wiping sibling ARCs
-        setPhase('cloning');
-        if (workspaceManager) {
-          workspaceManager.evict(canonicalArcKey);
-          workspaceManager.cleanDirectory(globalFs, arcName);
-        }
-        const explicitClone = await cloneRepo({
-          fs: globalFs,
-          gitUrl,
-          dir: arcName,
-          token: datahubToken,
-          silent: false,
-          allowEmptyRepo: true
-        });
-        if (explicitClone && explicitClone.empty) {
-          resolvedHeadOid = 'EMPTY_REPO';
-          preloadedRecords = { records: [], invalid: [] };
-        } else {
-          resolvedHeadOid = workspaceManager ? await workspaceManager.readHeadOid(globalFs, arcName) : '';
-          if (typeof onGlobalCloned === 'function') onGlobalCloned();
-        }
+      if (source.earlyReturn) {
+        if (source.cacheSettled) cacheSettled = true;
+        return source.earlyReturn;
       }
+
+      const checkFs = source.checkFs;
+      const preloadedRecords = source.preloadedRecords;
+      const resolvedHeadOid = source.resolvedHeadOid || '';
+      const entriesToCheck = source.entriesToCheck || extraEntries;
+      const incrementalSubsetOnly = Boolean(source.incrementalSubsetOnly);
 
       setPhase('diffing');
       const useOnlySelected = typeof onlySelected === 'boolean'
@@ -412,39 +422,24 @@
             rows: [],
             invalid: preloadedRecords ? preloadedRecords.invalid : [],
             arcRecords: preloadedRecords
-              ? preloadedRecords.records.filter((r) => r && r.source && r.source.instance === syncEngine.instanceBaseUrl(instance))
+              ? preloadedRecords.records.filter((/** @type {any} */ r) => r && r.source && r.source.instance === syncEngine.instanceBaseUrl(instance))
               : []
           }
         : await syncEngine.collectStatuses({
-            fs: checkFs,
-            gitRoot,
-            instance,
-            fetchEntry,
-            extraEntries: entriesToCheck,
-            onlySelected: useOnlySelected,
-            preloadedRecords,
-            skipFetchForNew: silent,
-            concurrency,
-            expectedTargetFor
+            fs: checkFs, gitRoot, instance, fetchEntry, extraEntries: entriesToCheck,
+            onlySelected: useOnlySelected, preloadedRecords, skipFetchForNew: silent,
+            concurrency, expectedTargetFor
           });
 
       const rawRows = Array.isArray(result.rows) ? result.rows.slice() : [];
-      const checkedEntryKeys = entriesToCheck.map((e) => makeEntryKey(e.type, e.id, storeFactory));
+      const checkedEntryKeys = entriesToCheck.map((/** @type {EntryRef} */ e) => makeEntryKey(e.type, e.id, storeFactory));
       const coversFullArc = !useOnlySelected && !incrementalSubsetOnly;
 
       if (store && canonicalArcKey) {
         store.getState().setArcSyncCache(canonicalArcKey, {
-          checkSeq,
-          arcName,
-          gitUrl,
-          instance,
-          targetPath,
-          headOid: resolvedHeadOid,
-          rawRows,
-          arcRecords: Array.isArray(result.arcRecords) ? result.arcRecords : undefined,
-          hasFullArcInventory: true,
-          coversFullArc,
-          checkedEntryKeys,
+          checkSeq, arcName, gitUrl, instance, targetPath, headOid: resolvedHeadOid,
+          rawRows, arcRecords: Array.isArray(result.arcRecords) ? result.arcRecords : undefined,
+          hasFullArcInventory: true, coversFullArc, checkedEntryKeys,
           invalid: Array.isArray(result.invalid) ? result.invalid : []
         });
         cacheSettled = true;
@@ -464,12 +459,7 @@
     } catch (error) {
       const errMsg = error instanceof Error ? error.message : String(error);
       if (store && canonicalArcKey) {
-        store.getState().setArcSyncCache(canonicalArcKey, {
-          checkSeq,
-          arcName,
-          gitUrl,
-          error: errMsg
-        });
+        store.getState().setArcSyncCache(canonicalArcKey, { checkSeq, arcName, gitUrl, error: errMsg });
         cacheSettled = true;
       }
       throw error;

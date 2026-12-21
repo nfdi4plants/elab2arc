@@ -95,7 +95,7 @@
    * @returns {string}
    */
   function formatAssayId(title) {
-    return String(title || '').replace(/[^a-zA-Z0-9_\-]/g, '_');
+    return String(title || '').replace(/[^a-zA-Z0-9_-]/g, '_');
   }
 
   /**
@@ -473,7 +473,7 @@
     if (!fsImpl || !datasetPath || !fsImpl.existsSync(datasetPath)) return migrated;
     const prefix = datasetPath.startsWith('/') ? '/' : '';
     for (const [index, upload] of Object.entries(uploads || [])) {
-      const realname = String(upload.real_name || '').replace(/[^a-zA-Z0-9_,.\-+%$|(){}\[\]*=#?&$!^°<>;]/g, '_');
+      const realname = String(upload.real_name || '').replace(/[^a-zA-Z0-9_,.\-+%$|(){}[\]*=#?&$!^°<>;]/g, '_');
       const oldFileName = `${index}_${realname}`;
       const newFileName = generateUploadFileName(realname, upload.id);
       const oldPath = prefix + memfsPathJoin(datasetPath, oldFileName);

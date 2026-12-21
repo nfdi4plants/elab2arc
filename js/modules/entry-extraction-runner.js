@@ -371,6 +371,255 @@
     return baseText ? `${baseText}\n\n${sections.join('\n\n')}` : sections.join('\n\n');
   }
 
+  /** @param {any} ctx */
+  async function enrichMarkdownWithEdgeOcr(ctx) {
+    const { markdown, assayId, baseProgress, datasetPath, fs, edgeOcr, signal, emitInfo, checkAborted } = ctx;
+    let protocolTextForLlm = markdown;
+    let ocrCharsAdded = 0;
+    try {
+      if (
+        edgeOcr &&
+        typeof edgeOcr.extractContextFromAttachments === 'function' &&
+        typeof edgeOcr.isOcrCandidate === 'function' &&
+        fs &&
+        datasetPath &&
+        fs.existsSync(datasetPath)
+      ) {
+        const dsFiles = fs.readdirSync(datasetPath)
+          .filter((/** @type {string} */ fname) => edgeOcr.isOcrCandidate(fname))
+          .map((/** @type {string} */ fname) => ({
+            name: fname,
+            path: `${datasetPath}/${fname}`,
+            getData: async () => fs.readFileSync(`${datasetPath}/${fname}`)
+          }));
+        if (dsFiles.length > 0) {
+          emitInfo(`🔎 Running edge PDF/OCR on ${dsFiles.length} attachment(s) for: <b>${assayId}</b>`, baseProgress + 0.32);
+          const ocrRes = await edgeOcr.extractContextFromAttachments(dsFiles);
+          checkAborted();
+          if (ocrRes && ocrRes.text) {
+            protocolTextForLlm = `${markdown}\n\n${ocrRes.text}`;
+            ocrCharsAdded = ocrRes.text.length;
+            console.log(`[EdgeOCR] Added ${ocrRes.text.length} chars from ${ocrRes.items.length} attachment(s) to LLM context`);
+          }
+        }
+      }
+    } catch (ocrErr) {
+      if (/** @type {any} */ (ocrErr)?.isUserAbort || (signal && signal.aborted)) throw ocrErr;
+      const msg = ocrErr instanceof Error ? ocrErr.message : String(ocrErr);
+      console.warn('[EdgeOCR] Attachment OCR skipped:', msg);
+    }
+    return { protocolTextForLlm, ocrCharsAdded };
+  }
+
+  /** @param {any} ctx */
+  function resolveDmpGuidanceForAgent(ctx) {
+    const { dmpBridge, fs, gitRoot, pendingLaunchDmp } = ctx;
+    let dmpGuidance = null;
+    try {
+      if (dmpBridge && typeof dmpBridge.readArcDmpFromMemfs === 'function') {
+        const dmpInfo = dmpBridge.readArcDmpFromMemfs({ fsImpl: fs, repoRoot: gitRoot });
+        if (dmpInfo && dmpInfo.found && dmpInfo.guidance) {
+          dmpGuidance = dmpInfo.guidance;
+          console.log(`[DMP] Injecting DMP guidance from ${dmpInfo.path}:`, dmpGuidance.activeStandards);
+        } else if (pendingLaunchDmp && typeof dmpBridge.extractDmpGuidanceForAgent === 'function') {
+          dmpGuidance = dmpBridge.extractDmpGuidanceForAgent(pendingLaunchDmp);
+          if (dmpGuidance) {
+            console.log('[DMP] Injecting DMP guidance from launch #dmp fragment:', dmpGuidance.activeStandards);
+          }
+        }
+      }
+    } catch (dmpErr) {
+      const msg = dmpErr instanceof Error ? dmpErr.message : String(dmpErr);
+      console.warn('[DMP] Failed to read ARC DMP guidance:', msg);
+    }
+    return dmpGuidance;
+  }
+
+  /** @param {any} ctx */
+  async function executeAgenticExtractionPath(ctx) {
+    const {
+      agent, assayId, baseProgress, autoAgentInfo, dmpBridge, fs, gitRoot, pendingLaunchDmp,
+      protocolTextForLlm, protocolMetadata, existingDraft, refinementInstruction,
+      effectiveLearnedPreferences, signal, createAbortError, fetchLinkedEntry, extraSecrets,
+      emitInfo, emitToast, checkAborted, onAgentStart, onAgentEnd, onAgentEvent
+    } = ctx;
+
+    if (autoAgentInfo) {
+      const noticeText = `Auto-enabling Agentic Mode for ${assayId} (${autoAgentInfo.summary}) — using SwateDB/OLS4 grounding & live ISA workspace. Toggle Agentic Mode off to force One-Shot.`;
+      emitInfo(
+        `<b>Auto-enabling Agentic Mode</b> for <b>${assayId}</b> (${autoAgentInfo.summary}) — using SwateDB/OLS4 grounding &amp; live ISA workspace. <span class="text-muted">(Toggle Agentic Mode off to force One-Shot.)</span>`,
+        baseProgress + 0.34
+      );
+      emitToast(noticeText, 'info');
+    }
+    emitInfo(`🧠 Running agentic tool_use extraction (SwateDB/OLS4 + ISA check) for: <b>${assayId}</b>`, baseProgress + 0.35);
+
+    const dmpGuidance = resolveDmpGuidanceForAgent({ dmpBridge, fs, gitRoot, pendingLaunchDmp });
+    const steering = typeof agent.createSteeringController === 'function' ? agent.createSteeringController() : null;
+    if (typeof onAgentStart === 'function') onAgentStart({ steering });
+
+    checkAborted();
+    const onBatchAbortStopSteering = () => {
+      try { if (steering && typeof steering.stop === 'function') steering.stop(); } catch (_) {}
+    };
+    if (signal && steering) signal.addEventListener('abort', onBatchAbortStopSteering, { once: true });
+
+    let agentRes;
+    try {
+      agentRes = await agent.runExtractionAgent({
+        protocolText: protocolTextForLlm,
+        metadata: protocolMetadata,
+        dmpGuidance,
+        existingDraft,
+        refinementInstruction,
+        learnedPreferences: effectiveLearnedPreferences,
+        steering,
+        signal,
+        onEvent: (/** @type {any} */ ev) => {
+          if (typeof onAgentEvent === 'function') onAgentEvent(ev);
+          if (dmpBridge && typeof dmpBridge.recordLiveAgentEvent === 'function') {
+            dmpBridge.recordLiveAgentEvent(ev);
+          }
+        },
+        context: typeof fetchLinkedEntry === 'function' ? { fetchLinkedEntry } : undefined,
+        extraSecrets
+      });
+    } finally {
+      if (signal && steering) signal.removeEventListener('abort', onBatchAbortStopSteering);
+      if (typeof onAgentEnd === 'function') onAgentEnd();
+    }
+
+    if (signal && signal.aborted) throw createAbortError('Stopped by user');
+
+    const llmData = agentRes ? agentRes.llmData : null;
+    const agentReport = agentRes ? agentRes.report : null;
+    let llmStoppedByUser = false;
+
+    if (agentReport && agentReport.aborted) {
+      llmStoppedByUser = true;
+      emitInfo(
+        llmData
+          ? `⏹ LLM stopped by user — using latest extracted draft to update ARC &amp; DataHub for: <b>${assayId}</b>`
+          : `⏹ LLM stopped by user — skipping remaining LLM progress and updating ARC &amp; DataHub directly for: <b>${assayId}</b>`,
+        baseProgress + 0.39
+      );
+    } else if (agentReport && agentReport.completedFromCachedDraft && llmData) {
+      const savedNotice = `Saved last valid agent draft for ${assayId} (turn limit reached — nothing lost). You can re-run to continue refining it.`;
+      emitInfo(
+        `💾 <b>Saved last valid agent draft</b> for <b>${assayId}</b> (turn limit reached — nothing lost; re-run anytime to continue refining).`,
+        baseProgress + 0.39
+      );
+      emitToast(savedNotice, 'info');
+    }
+    const agentTrace = (agentReport && typeof agent.compactAgentTrace === 'function')
+      ? agent.compactAgentTrace(agentReport, extraSecrets)
+      : null;
+    return { llmData, agentReport, agentTrace, llmStoppedByUser };
+  }
+
+  /** @param {any} ctx */
+  async function executeOneShotExtractionPath(ctx) {
+    const {
+      llm, agent, llmConfig, assayId, baseProgress, protocolTextForLlm, protocolMetadata,
+      existingDraft, refinementInstruction, effectiveLearnedPreferences, signal,
+      emitInfo, checkAborted, onAgentStart, onAgentEnd, onAgentEvent
+    } = ctx;
+
+    checkAborted();
+    const oneShotAc = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    let oneShotStoppedByUser = false;
+    const onBatchAbortStopOneShot = () => {
+      try { if (oneShotAc && !oneShotAc.signal.aborted) oneShotAc.abort(); } catch (_) {}
+    };
+    if (signal && oneShotAc) {
+      if (signal.aborted) onBatchAbortStopOneShot();
+      else signal.addEventListener('abort', onBatchAbortStopOneShot, { once: true });
+    }
+    const onStopLlm = () => {
+      oneShotStoppedByUser = true;
+      try { if (oneShotAc && !oneShotAc.signal.aborted) oneShotAc.abort(); } catch (_) {}
+    };
+    if (typeof onAgentStart === 'function') onAgentStart({ steering: null, onStopLlm });
+
+    const emitOneShot = (/** @type {any} */ ev) => {
+      if (typeof onAgentEvent === 'function') onAgentEvent(ev);
+    };
+    const selectedModel = llmConfig.modelRequested || (llm && typeof llm.getSelectedModel === 'function' ? llm.getSelectedModel() : '');
+    emitOneShot({
+      type: 'run_start',
+      mode: 'oneshot',
+      provider: llmConfig.provider || '',
+      model: selectedModel,
+      maxTurns: 1,
+      assayId,
+      title: assayId || 'Protocol'
+    });
+    const oneShotSignal = oneShotAc ? oneShotAc.signal : signal;
+    const oneShotPromptText = appendRefinementAppendixForOneShot(protocolTextForLlm, {
+      existingDraft,
+      refinementInstruction,
+      learnedPreferences: effectiveLearnedPreferences
+    });
+
+    let llmData = null;
+    let llmStoppedByUser = false;
+    try {
+      if (llm && typeof llm.callTogetherAI === 'function') {
+        llmData = await llm.callTogetherAI(oneShotPromptText, false, protocolMetadata, {
+          signal: oneShotSignal,
+          onStreamDelta: (/** @type {any} */ d) => emitOneShot({ type: 'stream_delta', turn: 1, kind: d?.kind, delta: d?.delta })
+        });
+      }
+      checkAborted();
+      if (oneShotStoppedByUser || (oneShotAc && oneShotAc.signal.aborted)) {
+        llmStoppedByUser = true;
+        llmData = null;
+        emitOneShot({ type: 'run_end', ok: false, mode: 'oneshot', turns: 1, aborted: true, stoppedLlm: true });
+        emitInfo(`⏹ LLM stopped by user — skipping remaining LLM progress and updating ARC &amp; DataHub directly for: <b>${assayId}</b>`, baseProgress + 0.39);
+      } else {
+        if (llmData && agent && typeof agent.verifyAndGroundDraftOntologies === 'function') {
+          try {
+            await agent.verifyAndGroundDraftOntologies(llmData);
+          } catch (groundErr) {
+            if (/** @type {any} */ (groundErr)?.isUserAbort || (signal && signal.aborted)) throw groundErr;
+            const msg = groundErr instanceof Error ? groundErr.message : String(groundErr);
+            console.warn('[ISA Gen] Post-oneshot ontology grounding skipped:', msg);
+          }
+        }
+        checkAborted();
+        const oneShotErr = !llmData
+          ? ((llm && typeof llm.getLastLLMError === 'function' && llm.getLastLLMError()) || 'Model returned empty or unparseable JSON')
+          : '';
+        emitOneShot({
+          type: 'run_end',
+          ok: Boolean(llmData),
+          failed: !llmData,
+          mode: 'oneshot',
+          turns: 1,
+          draft: llmData || null,
+          ...(oneShotErr ? { error: oneShotErr } : {})
+        });
+      }
+    } catch (oneShotErr) {
+      if (signal && signal.aborted) {
+        emitOneShot({ type: 'run_end', ok: false, mode: 'oneshot', turns: 1, aborted: true, batchAborted: true });
+        throw oneShotErr;
+      }
+      if (oneShotStoppedByUser || (oneShotAc && oneShotAc.signal.aborted)) {
+        llmStoppedByUser = true;
+        llmData = null;
+        emitOneShot({ type: 'run_end', ok: false, mode: 'oneshot', turns: 1, aborted: true, stoppedLlm: true });
+        emitInfo(`⏹ LLM stopped by user — skipping remaining LLM progress and updating ARC &amp; DataHub directly for: <b>${assayId}</b>`, baseProgress + 0.39);
+      } else {
+        throw oneShotErr;
+      }
+    } finally {
+      if (signal && oneShotAc) signal.removeEventListener('abort', onBatchAbortStopOneShot);
+      if (typeof onAgentEnd === 'function') onAgentEnd();
+    }
+    return { llmData, llmStoppedByUser };
+  }
+
   /**
    * Run full entry AI extraction (preview cache check -> Edge OCR -> agentic/oneshot + grounding).
    * @param {Object} opts
@@ -465,15 +714,8 @@
 
     if (!llmConfig || !llmConfig.enabled) {
       return {
-        status: 'disabled',
-        mode: 'none',
-        llmData: null,
-        agentReport: null,
-        agentTrace: null,
-        llmTelemetry: null,
-        failReason: '',
-        ocrCharsAdded: 0,
-        autoAgentInfo: null
+        status: 'disabled', mode: 'none', llmData: null, agentReport: null,
+        agentTrace: null, llmTelemetry: null, failReason: '', ocrCharsAdded: 0, autoAgentInfo: null
       };
     }
 
@@ -488,44 +730,26 @@
       const clonedData = JSON.parse(JSON.stringify(cachedPreview.llmData));
       emitInfo(`♻️ Reusing cached LLM analysis for: <b>${assayId}</b>`, baseProgress + 0.3);
       return {
-        status: 'cached',
-        mode: 'cached',
-        llmData: clonedData,
-        agentReport: null,
-        agentTrace: null,
-        llmTelemetry: cachedPreview.llmTelemetry || null,
-        failReason: '',
-        ocrCharsAdded: 0,
-        autoAgentInfo: null
+        status: 'cached', mode: 'cached', llmData: clonedData, agentReport: null,
+        agentTrace: null, llmTelemetry: cachedPreview.llmTelemetry || null,
+        failReason: '', ocrCharsAdded: 0, autoAgentInfo: null
       };
     }
 
     if ((!markdown || !String(markdown).trim()) && !(existingDraft && typeof existingDraft === 'object')) {
       emitInfo(`ℹ️ Skipped AI extraction (empty protocol body) for: <b>${assayId}</b>`, baseProgress + 0.5);
       return {
-        status: 'empty',
-        mode: 'none',
-        llmData: null,
-        agentReport: null,
-        agentTrace: null,
-        llmTelemetry: null,
-        failReason: '',
-        ocrCharsAdded: 0,
-        autoAgentInfo: null
+        status: 'empty', mode: 'none', llmData: null, agentReport: null,
+        agentTrace: null, llmTelemetry: null, failReason: '', ocrCharsAdded: 0, autoAgentInfo: null
       };
     }
 
     const effectiveLearnedPreferences = resolveEffectiveLearnedPreferences(learnedPreferences, sessionStore);
-
     checkAborted();
     emitInfo(`Analyzing protocol with AI for: <b>${assayId}</b>`, baseProgress + 0.3);
 
-    if (llm && typeof llm.resetLastCallTelemetry === 'function') {
-      llm.resetLastCallTelemetry();
-    }
-    if (typeof onBeforeLlm === 'function') {
-      onBeforeLlm();
-    }
+    if (llm && typeof llm.resetLastCallTelemetry === 'function') llm.resetLastCallTelemetry();
+    if (typeof onBeforeLlm === 'function') onBeforeLlm();
 
     let llmData = null;
     let agentReport = null;
@@ -537,42 +761,12 @@
     let autoAgentInfo = null;
 
     try {
-      // 1. Edge PDF & image OCR context enrichment
-      let protocolTextForLlm = markdown;
-      try {
-        if (
-          edgeOcr &&
-          typeof edgeOcr.extractContextFromAttachments === 'function' &&
-          typeof edgeOcr.isOcrCandidate === 'function' &&
-          fs &&
-          datasetPath &&
-          fs.existsSync(datasetPath)
-        ) {
-          const dsFiles = fs.readdirSync(datasetPath)
-            .filter((/** @type {string} */ fname) => edgeOcr.isOcrCandidate(fname))
-            .map((/** @type {string} */ fname) => ({
-              name: fname,
-              path: `${datasetPath}/${fname}`,
-              getData: async () => fs.readFileSync(`${datasetPath}/${fname}`)
-            }));
-          if (dsFiles.length > 0) {
-            emitInfo(`🔎 Running edge PDF/OCR on ${dsFiles.length} attachment(s) for: <b>${assayId}</b>`, baseProgress + 0.32);
-            const ocrRes = await edgeOcr.extractContextFromAttachments(dsFiles);
-            checkAborted();
-            if (ocrRes && ocrRes.text) {
-              protocolTextForLlm = `${markdown}\n\n${ocrRes.text}`;
-              ocrCharsAdded = ocrRes.text.length;
-              console.log(`[EdgeOCR] Added ${ocrRes.text.length} chars from ${ocrRes.items.length} attachment(s) to LLM context`);
-            }
-          }
-        }
-      } catch (ocrErr) {
-        if (/** @type {any} */ (ocrErr)?.isUserAbort || (signal && signal.aborted)) throw ocrErr;
-        const msg = ocrErr instanceof Error ? ocrErr.message : String(ocrErr);
-        console.warn('[EdgeOCR] Attachment OCR skipped:', msg);
-      }
+      const ocrRes = await enrichMarkdownWithEdgeOcr({
+        markdown, assayId, baseProgress, datasetPath, fs, edgeOcr, signal, emitInfo, checkAborted
+      });
+      const protocolTextForLlm = ocrRes.protocolTextForLlm;
+      ocrCharsAdded = ocrRes.ocrCharsAdded;
 
-      // 2. Mode selection (agentic vs oneshot)
       const agentAvailable = Boolean(agent && typeof agent.runExtractionAgent === 'function');
       const selection = selectExtractionMode({
         agentAvailable,
@@ -587,209 +781,27 @@
       autoAgentInfo = selection.autoAgentInfo;
 
       if (mode === 'agentic' && agent) {
-        if (autoAgentInfo) {
-          const noticeText = `Auto-enabling Agentic Mode for ${assayId} (${autoAgentInfo.summary}) — using SwateDB/OLS4 grounding & live ISA workspace. Toggle Agentic Mode off to force One-Shot.`;
-          emitInfo(
-            `<b>Auto-enabling Agentic Mode</b> for <b>${assayId}</b> (${autoAgentInfo.summary}) — using SwateDB/OLS4 grounding &amp; live ISA workspace. <span class="text-muted">(Toggle Agentic Mode off to force One-Shot.)</span>`,
-            baseProgress + 0.34
-          );
-          emitToast(noticeText, 'info');
-        }
-        emitInfo(`🧠 Running agentic tool_use extraction (SwateDB/OLS4 + ISA check) for: <b>${assayId}</b>`, baseProgress + 0.35);
-
-        // Resolve optional DMP guidance (ARC memfs first, then pending launch fragment)
-        let dmpGuidance = null;
-        try {
-          if (dmpBridge && typeof dmpBridge.readArcDmpFromMemfs === 'function') {
-            const dmpInfo = dmpBridge.readArcDmpFromMemfs({ fsImpl: fs, repoRoot: gitRoot });
-            if (dmpInfo && dmpInfo.found && dmpInfo.guidance) {
-              dmpGuidance = dmpInfo.guidance;
-              console.log(`[DMP] Injecting DMP guidance from ${dmpInfo.path}:`, dmpGuidance.activeStandards);
-            } else if (pendingLaunchDmp && typeof dmpBridge.extractDmpGuidanceForAgent === 'function') {
-              dmpGuidance = dmpBridge.extractDmpGuidanceForAgent(pendingLaunchDmp);
-              if (dmpGuidance) {
-                console.log('[DMP] Injecting DMP guidance from launch #dmp fragment:', dmpGuidance.activeStandards);
-              }
-            }
-          }
-        } catch (dmpErr) {
-          const msg = dmpErr instanceof Error ? dmpErr.message : String(dmpErr);
-          console.warn('[DMP] Failed to read ARC DMP guidance:', msg);
-        }
-
-        const steering = typeof agent.createSteeringController === 'function'
-          ? agent.createSteeringController()
-          : null;
-
-        if (typeof onAgentStart === 'function') {
-          onAgentStart({ steering });
-        }
-
-        checkAborted();
-        const onBatchAbortStopSteering = () => {
-          try { if (steering && typeof steering.stop === 'function') steering.stop(); } catch (_) {}
-        };
-        if (signal && steering) {
-          signal.addEventListener('abort', onBatchAbortStopSteering, { once: true });
-        }
-
-        let agentRes;
-        try {
-          agentRes = await agent.runExtractionAgent({
-            protocolText: protocolTextForLlm,
-            metadata: protocolMetadata,
-            dmpGuidance,
-            existingDraft,
-            refinementInstruction,
-            learnedPreferences: effectiveLearnedPreferences,
-            steering,
-            signal,
-            onEvent: (/** @type {any} */ ev) => {
-              if (typeof onAgentEvent === 'function') onAgentEvent(ev);
-              if (dmpBridge && typeof dmpBridge.recordLiveAgentEvent === 'function') {
-                dmpBridge.recordLiveAgentEvent(ev);
-              }
-            },
-            context: typeof fetchLinkedEntry === 'function' ? { fetchLinkedEntry } : undefined,
-            extraSecrets
-          });
-        } finally {
-          if (signal && steering) {
-            signal.removeEventListener('abort', onBatchAbortStopSteering);
-          }
-          if (typeof onAgentEnd === 'function') {
-            onAgentEnd();
-          }
-        }
-
-        // Outer batch abort (Stop Conversion button) halts the entire batch;
-        // Agent Workspace "Stop LLM" stops only LLM progress and proceeds directly to ARC/DataHub update.
-        if (signal && signal.aborted) {
-          throw createAbortError('Stopped by user');
-        }
-
-        llmData = agentRes ? agentRes.llmData : null;
-        agentReport = agentRes ? agentRes.report : null;
-
-        if (agentReport && agentReport.aborted) {
-          llmStoppedByUser = true;
-          emitInfo(
-            llmData
-              ? `⏹ LLM stopped by user — using latest extracted draft to update ARC &amp; DataHub for: <b>${assayId}</b>`
-              : `⏹ LLM stopped by user — skipping remaining LLM progress and updating ARC &amp; DataHub directly for: <b>${assayId}</b>`,
-            baseProgress + 0.39
-          );
-        } else if (agentReport && agentReport.completedFromCachedDraft && llmData) {
-          const savedNotice = `Saved last valid agent draft for ${assayId} (turn limit reached — nothing lost). You can re-run to continue refining it.`;
-          emitInfo(
-            `💾 <b>Saved last valid agent draft</b> for <b>${assayId}</b> (turn limit reached — nothing lost; re-run anytime to continue refining).`,
-            baseProgress + 0.39
-          );
-          emitToast(savedNotice, 'info');
-        }
-        if (agentReport && typeof agent.compactAgentTrace === 'function') {
-          agentTrace = agent.compactAgentTrace(agentReport, extraSecrets);
-        }
+        const res = await executeAgenticExtractionPath({
+          agent, assayId, baseProgress, autoAgentInfo, dmpBridge, fs, gitRoot, pendingLaunchDmp,
+          protocolTextForLlm, protocolMetadata, existingDraft, refinementInstruction,
+          effectiveLearnedPreferences, signal, createAbortError, fetchLinkedEntry, extraSecrets,
+          emitInfo, emitToast, checkAborted, onAgentStart, onAgentEnd, onAgentEvent
+        });
+        llmData = res.llmData;
+        agentReport = res.agentReport;
+        agentTrace = res.agentTrace;
+        llmStoppedByUser = res.llmStoppedByUser;
       } else {
-        checkAborted();
-        const oneShotAc = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        let oneShotStoppedByUser = false;
-        const onBatchAbortStopOneShot = () => {
-          try { if (oneShotAc && !oneShotAc.signal.aborted) oneShotAc.abort(); } catch (_) {}
-        };
-        if (signal && oneShotAc) {
-          if (signal.aborted) onBatchAbortStopOneShot();
-          else signal.addEventListener('abort', onBatchAbortStopOneShot, { once: true });
-        }
-        const onStopLlm = () => {
-          oneShotStoppedByUser = true;
-          try { if (oneShotAc && !oneShotAc.signal.aborted) oneShotAc.abort(); } catch (_) {}
-        };
-        if (typeof onAgentStart === 'function') {
-          onAgentStart({ steering: null, onStopLlm });
-        }
-        const emitOneShot = (/** @type {any} */ ev) => {
-          if (typeof onAgentEvent === 'function') onAgentEvent(ev);
-        };
-        const selectedModel = llmConfig.modelRequested || (llm && typeof llm.getSelectedModel === 'function' ? llm.getSelectedModel() : '');
-        emitOneShot({
-          type: 'run_start',
-          mode: 'oneshot',
-          provider: llmConfig.provider || '',
-          model: selectedModel,
-          maxTurns: 1,
-          assayId,
-          title: assayId || 'Protocol'
+        const res = await executeOneShotExtractionPath({
+          llm, agent, llmConfig, assayId, baseProgress, protocolTextForLlm, protocolMetadata,
+          existingDraft, refinementInstruction, effectiveLearnedPreferences, signal,
+          emitInfo, checkAborted, onAgentStart, onAgentEnd, onAgentEvent
         });
-        const oneShotSignal = oneShotAc ? oneShotAc.signal : signal;
-        const oneShotPromptText = appendRefinementAppendixForOneShot(protocolTextForLlm, {
-          existingDraft,
-          refinementInstruction,
-          learnedPreferences: effectiveLearnedPreferences
-        });
-        try {
-          if (llm && typeof llm.callTogetherAI === 'function') {
-            llmData = await llm.callTogetherAI(oneShotPromptText, false, protocolMetadata, {
-              signal: oneShotSignal,
-              onStreamDelta: (/** @type {any} */ d) => emitOneShot({ type: 'stream_delta', turn: 1, kind: d?.kind, delta: d?.delta })
-            });
-          }
-          checkAborted();
-          if (oneShotStoppedByUser || (oneShotAc && oneShotAc.signal.aborted)) {
-            llmStoppedByUser = true;
-            llmData = null;
-            emitOneShot({ type: 'run_end', ok: false, mode: 'oneshot', turns: 1, aborted: true, stoppedLlm: true });
-            emitInfo(`⏹ LLM stopped by user — skipping remaining LLM progress and updating ARC &amp; DataHub directly for: <b>${assayId}</b>`, baseProgress + 0.39);
-          } else {
-            if (llmData && agent && typeof agent.verifyAndGroundDraftOntologies === 'function') {
-              try {
-                await agent.verifyAndGroundDraftOntologies(llmData);
-              } catch (groundErr) {
-                if (/** @type {any} */ (groundErr)?.isUserAbort || (signal && signal.aborted)) throw groundErr;
-                const msg = groundErr instanceof Error ? groundErr.message : String(groundErr);
-                console.warn('[ISA Gen] Post-oneshot ontology grounding skipped:', msg);
-              }
-            }
-            checkAborted();
-            const oneShotErr = !llmData
-              ? ((llm && typeof llm.getLastLLMError === 'function' && llm.getLastLLMError()) || 'Model returned empty or unparseable JSON')
-              : '';
-            emitOneShot({
-              type: 'run_end',
-              ok: Boolean(llmData),
-              failed: !llmData,
-              mode: 'oneshot',
-              turns: 1,
-              draft: llmData || null,
-              ...(oneShotErr ? { error: oneShotErr } : {})
-            });
-          }
-        } catch (oneShotErr) {
-          if (signal && signal.aborted) {
-            emitOneShot({ type: 'run_end', ok: false, mode: 'oneshot', turns: 1, aborted: true, batchAborted: true });
-            throw oneShotErr;
-          }
-          if (oneShotStoppedByUser || (oneShotAc && oneShotAc.signal.aborted)) {
-            llmStoppedByUser = true;
-            llmData = null;
-            emitOneShot({ type: 'run_end', ok: false, mode: 'oneshot', turns: 1, aborted: true, stoppedLlm: true });
-            emitInfo(`⏹ LLM stopped by user — skipping remaining LLM progress and updating ARC &amp; DataHub directly for: <b>${assayId}</b>`, baseProgress + 0.39);
-          } else {
-            throw oneShotErr;
-          }
-        } finally {
-          if (signal && oneShotAc) {
-            signal.removeEventListener('abort', onBatchAbortStopOneShot);
-          }
-          if (typeof onAgentEnd === 'function') {
-            onAgentEnd();
-          }
-        }
+        llmData = res.llmData;
+        llmStoppedByUser = res.llmStoppedByUser;
       }
     } finally {
-      if (typeof onAfterLlm === 'function') {
-        onAfterLlm();
-      }
+      if (typeof onAfterLlm === 'function') onAfterLlm();
     }
 
     const llmTelemetry = (llm && typeof llm.getLastCallTelemetry === 'function')
@@ -798,31 +810,14 @@
 
     if (llmData) {
       return {
-        status: 'extracted',
-        mode,
-        llmData,
-        agentReport,
-        agentTrace,
-        llmTelemetry,
-        llmStoppedByUser,
-        failReason: '',
-        ocrCharsAdded,
-        autoAgentInfo
+        status: 'extracted', mode, llmData, agentReport, agentTrace,
+        llmTelemetry, llmStoppedByUser, failReason: '', ocrCharsAdded, autoAgentInfo
       };
     }
-
     if (llmStoppedByUser) {
       return {
-        status: 'stopped',
-        mode,
-        llmData: null,
-        agentReport,
-        agentTrace,
-        llmTelemetry,
-        llmStoppedByUser: true,
-        failReason: 'LLM stopped by user',
-        ocrCharsAdded,
-        autoAgentInfo
+        status: 'stopped', mode, llmData: null, agentReport, agentTrace,
+        llmTelemetry, llmStoppedByUser: true, failReason: 'LLM stopped by user', ocrCharsAdded, autoAgentInfo
       };
     }
 
@@ -830,16 +825,8 @@
       || (agentReport && (agentReport.error || agentReport.fallbackReason))
       || 'Model returned empty or unparseable JSON';
     return {
-      status: 'failed',
-      mode,
-      llmData: null,
-      agentReport,
-      agentTrace,
-      llmTelemetry,
-      llmStoppedByUser: false,
-      failReason,
-      ocrCharsAdded,
-      autoAgentInfo
+      status: 'failed', mode, llmData: null, agentReport, agentTrace,
+      llmTelemetry, llmStoppedByUser: false, failReason, ocrCharsAdded, autoAgentInfo
     };
   }
 

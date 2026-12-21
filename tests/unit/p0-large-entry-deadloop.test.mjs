@@ -870,3 +870,104 @@ test('P0-18: materializeDesignRows deduplicates synonym factor arrays & expands 
   assert.equal(oneShotCalls, 0, 'model_not_allowed 403 must not trigger a duplicate one-shot request');
   assert.match(fastFailRes.report.fallbackReason || '', /model_not_allowed/);
 });
+
+test('P0-19: callTogetherAI salvages partial JSON via scoreDraftRichness on repetition_loop and retries cleanly', async () => {
+  const w = createSandbox(true);
+  w.localStorage.setItem('llmApiProvider', 'omlx');
+  w.localStorage.setItem('omlxModel', 'Test-Model');
+  const LLM = w.Elab2ArcLLM;
+
+  const streamContentInChunks = (text, chunkSize = 1024) => {
+    const chunks = [];
+    for (let i = 0; i < text.length; i += chunkSize) {
+      chunks.push(
+        'data: ' + JSON.stringify({
+          choices: [{ delta: { content: text.slice(i, i + chunkSize) }, finish_reason: null }]
+        }) + '\n\n'
+      );
+    }
+    chunks.push('data: ' + JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] }) + '\n\n');
+    chunks.push('data: [DONE]\n\n');
+    return makeSseResponse(chunks);
+  };
+
+  const loopBlock = '{"name":"LoopStep","description":"Repeating the exact same protocol step again and again."},'.repeat(260);
+
+  // Sub-case A: salvage + clean retry
+  const partialPrefixA = '{"samples":[{"name":"S1","organism":"Escherichia coli"}],"protocols":[{"name":"Incubation","inputs":["S1"],"outputs":["O1"],"parameters":[{"name":"Temp","value":"37","unit":"°C"}]},';
+  const cleanRetryA = JSON.stringify({
+    samples: [{ name: 'S1', organism: 'Escherichia coli' }],
+    protocols: [
+      { name: 'Incubation', inputs: ['S1'], outputs: ['O1'], parameters: [{ name: 'Temp', value: '37', unit: '°C' }] },
+      { name: 'Harvest', inputs: ['O1'], outputs: ['O2'], parameters: [{ name: 'Speed', value: '4000', unit: 'rpm' }] }
+    ]
+  });
+  let fetchCallsA = 0;
+  let retryPromptSeen = false;
+  w.fetch = async (_url, init) => {
+    fetchCallsA++;
+    if (fetchCallsA === 1) {
+      return streamContentInChunks(partialPrefixA + loopBlock);
+    }
+    const body = JSON.parse(init?.body || '{}');
+    const userMsg = String(body?.messages?.[0]?.content || '');
+    retryPromptSeen = userMsg.includes('IMPORTANT: Your previous response entered a repetition loop');
+    return streamContentInChunks(cleanRetryA);
+  };
+  const resA = await LLM.callTogetherAI('Cultivate E. coli at 37 C and harvest at 4000 rpm.', false, {}, { streamContainerId: 'llmGraphStream' });
+  assert.equal(fetchCallsA, 2, 'Sub-case A must retry once after repetition_loop');
+  assert.equal(retryPromptSeen, true, 'Sub-case A retry must include repetition-loop hint');
+  assert.equal(LLM.getLastLLMError(), null, 'Sub-case A must not record a ReferenceError or other LLM error');
+  assert.ok(resA && Array.isArray(resA.protocols) && resA.protocols.length === 2, 'Sub-case A must return clean retry draft with 2 protocols');
+  assert.ok(resA.protocols.some(p => p.name === 'Harvest'), 'Sub-case A must preserve Harvest protocol from retry');
+
+  // Sub-case B: salvage fallback beats broken retry via scoreDraftRichness
+  const partialPrefixB = '{"samples":[{"name":"S1","organism":"Escherichia coli"},{"name":"S2","organism":"Escherichia coli"}],"protocols":[{"name":"Incubation","inputs":["S1","S2"],"outputs":["O1","O2"],"parameters":[{"name":"Temp","value":"37","unit":"°C"},{"name":"Time","value":"30","unit":"min"}]},';
+  let fetchCallsB = 0;
+  w.fetch = async () => {
+    fetchCallsB++;
+    if (fetchCallsB === 1) {
+      return streamContentInChunks(partialPrefixB + loopBlock);
+    }
+    return streamContentInChunks('not valid json at all');
+  };
+  const resB = await LLM.callTogetherAI('Cultivate E. coli S1 and S2 at 37 C for 30 min.', false, {}, { streamContainerId: 'llmGraphStream' });
+  assert.equal(fetchCallsB, 2, 'Sub-case B must attempt retry once after repetition_loop');
+  assert.ok(resB, 'Sub-case B must fall back to salvaged partial draft instead of returning null');
+  assert.equal(resB.samples.length, 2, 'Sub-case B must keep both samples from salvaged draft');
+  assert.ok(resB.protocols.length >= 1 && resB.protocols.length < 260, `Sub-case B must salvage partial protocols cut short before 260 repeats (got ${resB.protocols.length})`);
+  assert.equal(resB.protocols[0].name, 'Incubation', 'Sub-case B must keep Incubation protocol name');
+  assert.equal(resB.protocols[0].parameters.length, 2, 'Sub-case B must keep both parameters from salvaged draft');
+
+  // Sub-case C: scoreDraftRichness chooses the richer of two non-null partial drafts
+  const streamTruncated = (text, chunkSize = 1024) => {
+    const chunks = [];
+    for (let i = 0; i < text.length; i += chunkSize) {
+      chunks.push(
+        'data: ' + JSON.stringify({
+          choices: [{ delta: { content: text.slice(i, i + chunkSize) }, finish_reason: null }]
+        }) + '\n\n'
+      );
+    }
+    chunks.push('data: ' + JSON.stringify({ choices: [{ delta: {}, finish_reason: 'length' }] }) + '\n\n');
+    chunks.push('data: [DONE]\n\n');
+    return makeSseResponse(chunks);
+  };
+  const partialPrefixC = '{"samples":[{"name":"S1","organism":"Escherichia coli"},{"name":"S2","organism":"Escherichia coli"}],"protocols":[{"name":"Incubation","inputs":["S1","S2"],"outputs":["O1","O2"],"parameters":[{"name":"Temp","value":"37","unit":"°C"},{"name":"Time","value":"30","unit":"min"}]},{"name":"Harvest","inputs":["O1","O2"],"outputs":["P1","P2"],"parameters":[{"name":"Speed","value":"4000","unit":"rpm"}]},';
+  const weakTruncatedC = '{"samples":[{"name":"S_weak"}],"protocols":[';
+  let fetchCallsC = 0;
+  w.fetch = async () => {
+    fetchCallsC++;
+    if (fetchCallsC === 1) {
+      return streamContentInChunks(partialPrefixC + loopBlock);
+    }
+    return streamTruncated(weakTruncatedC);
+  };
+  const resC = await LLM.callTogetherAI('Cultivate E. coli S1 and S2 at 37 C for 30 min, then harvest at 4000 rpm.', false, {}, { streamContainerId: 'llmGraphStream' });
+  assert.equal(fetchCallsC, 2, 'Sub-case C must retry once after repetition_loop');
+  assert.ok(resC, 'Sub-case C must return the richer salvaged draft');
+  assert.equal(resC.samples.length, 2, 'Sub-case C must prefer Attempt 1 (2 samples) over weaker Attempt 2 (S_weak)');
+  assert.equal(resC.samples[0].name, 'S1', 'Sub-case C must keep S1 from richer Attempt 1 draft');
+  assert.equal(resC.protocols[0].name, 'Incubation', 'Sub-case C must keep Incubation from richer Attempt 1 draft');
+  assert.equal(resC.protocols[1].name, 'Harvest', 'Sub-case C must keep Harvest from richer Attempt 1 draft');
+});

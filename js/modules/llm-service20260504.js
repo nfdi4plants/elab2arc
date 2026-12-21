@@ -1272,9 +1272,11 @@
           out.push(ch);
         }
       } else if (ch === '}') {
-        while (stack.length > 0 && stack[stack.length - 1] === '[' && openBraces > 0) {
-          stack.pop();
-          out.push(']');
+        if (openBraces > 0) {
+          while (stack.length > 0 && stack[stack.length - 1] === '[') {
+            stack.pop();
+            out.push(']');
+          }
         }
         if (stack[stack.length - 1] === '{') {
           stack.pop();
@@ -1997,243 +1999,266 @@ ${chunkCount > 1 ? 'NOTE: This is part of a larger protocol, extract what you ca
    * @param {string} protocolText - Protocol markdown text
    * @returns {Promise<Object>} - Extracted parameters, inputs, outputs
    */
+  function scoreDraftRichness(d) {
+    if (!d || typeof d !== 'object') return 0;
+    const pLen = Array.isArray(d.protocols) ? d.protocols.length : 0;
+    const sLen = Array.isArray(d.samples) ? d.samples.length : 0;
+    const paramLen = Array.isArray(d.protocols)
+      ? d.protocols.reduce((acc, p) => acc + (Array.isArray(p?.parameters) ? p.parameters.length : 0), 0)
+      : 0;
+    return pLen * 100 + paramLen * 10 + sLen;
+  }
+
+  function buildOneShotChatRequestBody({ model, provider, promptTemplate, parseRetryHint, options, useJsonResponseFormat }) {
+    const userPrompt = parseRetryHint ? `${promptTemplate}\n\n${parseRetryHint}` : promptTemplate;
+    const requestBody = {
+      model,
+      // Allocate half of the model's context window to output tokens by default
+      // so large multi-run protocols and reasoning preambles are never truncated.
+      max_tokens: options.maxTokens || getDefaultMaxTokens(model),
+      // Verified against the deepseek-ai/DeepSeek-V4-Flash-0731 model
+      // card (huggingface.co/deepseek-ai/DeepSeek-V4-Flash-0731,
+      // cross-checked against together.ai's model page) and carried over
+      // to DeepSeek-V4.1-Flash: "For local deployment, we recommend
+      // setting the sampling parameters to
+      // temperature = 1.0, with top_p = 0.95 for agentic scenarios and
+      // top_p = 1.0 otherwise." This structured-extraction task is
+      // closer to their own "agentic/tool-use" evaluation setup than
+      // free-form chat, so top_p 0.95 applies. (An earlier version of
+      // this comment cited temperature 0.6 - that's DeepSeek-R1's
+      // guidance, a different model, mistakenly applied here.) Scoped
+      // to DeepSeek specifically since this is model-family-specific,
+      // not a general LLM default.
+      temperature: options.temperature !== undefined ? options.temperature
+        : ((model.toLowerCase().includes('deepseek') || model.toLowerCase().includes('kimi')) ? 1.0 : 0.1),
+      stream: true,
+      stream_options: { include_usage: true },
+      messages: [{ role: 'user', content: userPrompt }]
+    };
+    if (options.temperature === undefined && model.toLowerCase().includes('deepseek')) {
+      requestBody.top_p = 0.95;
+      // Empirically confirmed the repetition-degeneracy loop is
+      // stochastic, not deterministic per-prompt - the exact same
+      // ambiguous prompt (dataFiles count matching row count, but one
+      // file clearly shared and two not attributable to any sample)
+      // looped in one real run and completed cleanly in 5/6 raw API
+      // trials with no penalty at all. repetition_penalty directly
+      // targets this failure mode (penalizes recently-generated tokens
+      // from reappearing, which is exactly what a repeated-paragraph
+      // loop does) rather than relying only on temperature/top_p or
+      // catching it after the fact via retry. 1.1 is a conservative
+      // value - confirmed via live testing not to break normal
+      // extraction (valid JSON, sensible content, no missing fields).
+      requestBody.repetition_penalty = 1.1;
+    }
+    applyModelThinkingParams(requestBody, model, provider, 'oneshot', {
+      reasoningEffort: options.reasoningEffort,
+      temperature: options.temperature
+    });
+    if (useJsonResponseFormat) {
+      requestBody.response_format = { type: 'json_object' };
+    }
+    return requestBody;
+  }
+
+  function evaluateOneShotChunkResponse({
+    content, reasoningChars, lastFinishReason, streamTimedOut, streamTimeoutError,
+    streamGuardTripped, attempt, maxAttempts, chunkIdx, chunkCount, chunkInfo, options, bestRecoveredDraft
+  }) {
+    const strippedContent = stripThinkingBlocks(content);
+    const wasContentSizeCapAbort = Boolean(
+      streamGuardTripped && streamGuardTripped.channel !== 'reasoning' && streamGuardTripped.reason === 'max_stream_chars'
+    );
+    const wasContentRepetitionAbort = Boolean(
+      streamGuardTripped && streamGuardTripped.channel !== 'reasoning' && streamGuardTripped.reason === 'repetition_loop'
+    );
+    if (wasContentSizeCapAbort) {
+      const capError = `${streamTimeoutError} (chunk ${chunkIdx + 1}/${chunkCount}).`;
+      console.warn(`[Datamap LLM] ${capError}`);
+      appendToLLMStream(`\n\n[warning] ${capError}\n`);
+      return { action: 'break', bestRecoveredDraft, lastLLMError: capError };
+    }
+
+    let nextBest = bestRecoveredDraft;
+    let nextHint;
+    if (wasContentRepetitionAbort && !options.rawPrompt) {
+      nextBest = salvageRepetitionDraft(strippedContent ? content : '', chunkInfo, nextBest);
+      nextHint = 'IMPORTANT: Your previous response entered a repetition loop (repeating the same array item or text block hundreds of times). Never repeat an identical value more than once per actual row — use a single string for constant values/files and keep arrays compact and strictly aligned with inputs/outputs.';
+    }
+
+    const isDegenerateFailure = (!strippedContent && (lastFinishReason === 'length' || streamTimedOut)) || wasContentRepetitionAbort;
+    if (isDegenerateFailure && attempt < maxAttempts) {
+      const retryMsg = streamTimedOut
+        ? `Stream halted (${streamTimeoutError}) - retrying (attempt ${attempt + 1}/${maxAttempts})...`
+        : `Model produced no content after ~${reasoningChars} reasoning chars (likely a repetition loop) - retrying (attempt ${attempt + 1}/${maxAttempts})...`;
+      console.warn(`[Datamap LLM] ${retryMsg}`);
+      appendToLLMStream(`\n\n[retry] ${retryMsg}\n`);
+      return { action: 'retry', bestRecoveredDraft: nextBest, parseRetryHint: nextHint };
+    }
+    if (isDegenerateFailure) {
+      const budgetError = streamTimedOut
+        ? `${streamTimeoutError} after ${maxAttempts} attempts (chunk ${chunkIdx + 1}/${chunkCount}).`
+        : `Model exhausted its token budget on reasoning without producing output after ${maxAttempts} attempts (chunk ${chunkIdx + 1}/${chunkCount}, ~${reasoningChars} reasoning chars on last attempt). Try a shorter protocol or increase max_tokens.`;
+      console.warn(`[Datamap LLM] ${budgetError}`);
+      appendToLLMStream(`\n\n[warning] ${budgetError}\n`);
+      return { action: 'break', bestRecoveredDraft: nextBest, parseRetryHint: nextHint, lastLLMError: budgetError };
+    }
+    if (options.rawPrompt) {
+      return { action: 'accept', value: content, bestRecoveredDraft: null, parseRetryHint: nextHint };
+    }
+
+    const { parsed, truncated, errorMessage } = tryParseJsonResponse(content, chunkInfo);
+    if (parsed) {
+      const isPartialRecovery = Boolean(streamTimedOut || lastFinishReason === 'length' || truncated);
+      if (!isPartialRecovery) {
+        return { action: 'accept', value: parsed, bestRecoveredDraft: null, parseRetryHint: '' };
+      }
+      if (scoreDraftRichness(parsed) >= scoreDraftRichness(nextBest)) {
+        nextBest = parsed;
+      }
+      if (Array.isArray(parsed.protocols) && parsed.protocols.length > 0) {
+        console.warn(`[Datamap LLM] Accepted recovered partial JSON (${parsed.protocols.length} protocol(s)) after ${streamTimedOut ? 'stream timeout' : 'truncation'}`);
+        return { action: 'accept', value: parsed, bestRecoveredDraft: null, parseRetryHint: nextHint };
+      }
+    }
+    if (attempt < maxAttempts) {
+      const errSummary = String(streamTimeoutError || errorMessage || 'invalid JSON').slice(0, 160);
+      const retryHint = `IMPORTANT: Your previous response could not be parsed as valid JSON (${errSummary}). Return ONLY one complete, strictly valid RFC 8259 JSON object. NEVER use ellipsis (...) to abbreviate arrays/objects, comments, or markdown code fences.`;
+      const retryMsg = `Response was not valid JSON (${errSummary}) - retrying with strict JSON reminder (attempt ${attempt + 1}/${maxAttempts})...`;
+      console.warn(`[Datamap LLM] ${retryMsg}`);
+      appendToLLMStream(`\n\n[retry] ${retryMsg}\n`);
+      return { action: 'retry', bestRecoveredDraft: nextBest, parseRetryHint: retryHint };
+    }
+    return { action: 'break', bestRecoveredDraft: nextBest, parseRetryHint: nextHint };
+  }
+
+  function prepareOneShotChunks(protocolText, estimatedTokens, maxInputTokens) {
+    console.log(`[Datamap LLM] Protocol estimated tokens: ${estimatedTokens}`);
+    if (estimatedTokens > maxInputTokens) {
+      console.log('[Datamap LLM] Protocol exceeds limit, chunking required');
+      const chunks = chunkProtocolText(protocolText, maxInputTokens);
+      console.log(`[Datamap LLM] Created ${chunks.length} chunk(s)`);
+      return chunks;
+    }
+    console.log('[Datamap LLM] Protocol fits in single request');
+    return [protocolText];
+  }
+
+  function logOneShotRawResponse(chunkInfo, content, reasoningChars, finishReason) {
+    const preview = content.length > 600 ? `${content.slice(0, 600)}…` : content;
+    console.log(`[Datamap LLM] Raw response${chunkInfo} (length: ${content.length}):`, preview);
+    console.log(`[Datamap LLM] Reasoning chars: ${reasoningChars}, finish_reason: ${finishReason}`);
+  }
+
   async function callTogetherAI(protocolText, useTestData = false, metadata = {}, options = {}) {
-    // Allow callers to redirect the streaming output to a specific container (e.g. llmGraphStream)
     currentStreamContainerId = options.streamContainerId || '';
     lastLLMError = null;
     try {
-      // Get provider and API configuration
       const provider = getSelectedProvider();
       const endpoint = getApiEndpoint();
       const apiKey = window.localStorage.getItem('togetherAPIKey');
 
-      // Debug: Log raw localStorage value
       console.log(`[Datamap LLM] Raw localStorage llmApiProvider: "${window.localStorage.getItem('llmApiProvider')}"`);
       console.log(`[Datamap LLM] Provider: ${provider}`);
       console.log(`[Datamap LLM] Endpoint: ${endpoint}`);
 
-      // Fail closed: nothing leaves the browser for a cloud provider without the user's
-      // recorded privacy consent, whichever code path called this (preview, conversion,
-      // README generation, alt-input). providerConsentGiven() lives in the core script.
       if (typeof window.providerConsentGiven === 'function' && !window.providerConsentGiven(provider)) {
         console.warn(`[Datamap LLM] No privacy consent for provider ${provider} - not sending protocol text`);
         lastLLMError = 'No privacy consent for the selected cloud LLM provider';
         return null;
       }
-
       if (!protocolText || !protocolText.trim()) {
         console.warn('[Datamap LLM] Protocol text is empty - skipping LLM extraction');
         lastLLMError = 'Protocol content is empty';
         return null;
       }
-
-      // Only require API key for Together.AI provider
       if (provider === 'together' && !apiKey) {
         console.warn('[Datamap LLM] Together.AI requires an API key');
         lastLLMError = 'Missing Together.AI API key';
         return null;
       }
 
-      // Get selected model and context window
       const selectedModel = getSelectedModel();
       const contextWindow = getModelContextWindow(selectedModel);
       const headers = getApiHeaders(apiKey);
+      console.log(`[Datamap LLM] Using model: ${selectedModel} (context: ${contextWindow} tokens)`);
 
-      console.log(`[Datamap LLM] Provider: ${provider}`);
-      console.log(`[Datamap LLM] Endpoint: ${endpoint}`);
-      console.log(`[Datamap LLM] Using model: ${selectedModel}`);
-      console.log(`[Datamap LLM] Context window: ${contextWindow} tokens`);
-
-      // Reserve tokens for prompt template and half of context window for output (never overflow small 8k contexts)
       const defaultMaxTokens = getDefaultMaxTokens(selectedModel);
-      const promptOverhead = Math.min(4500, Math.floor(contextWindow * 0.35)); // Tokens for instructions and schema
+      const promptOverhead = Math.min(4500, Math.floor(contextWindow * 0.35));
       const responseBuffer = Math.min(defaultMaxTokens, Math.floor(contextWindow * 0.5));
       const availableInput = contextWindow - promptOverhead - responseBuffer;
-      const maxInputTokens = contextWindow >= 16384
-        ? Math.max(4096, availableInput)
-        : Math.max(1024, availableInput);
+      const maxInputTokens = contextWindow >= 16384 ? Math.max(4096, availableInput) : Math.max(1024, availableInput);
 
-      // Clean raw HTML table/style bloat for LLM extraction (saves 55-75% tokens on eLabFTW HTML tables)
       if (!options.rawPrompt && typeof window !== 'undefined' && window.Elab2ArcAgent && typeof window.Elab2ArcAgent.cleanProtocolTextForExtraction === 'function') {
         const cleaned = window.Elab2ArcAgent.cleanProtocolTextForExtraction(protocolText);
         if (cleaned) protocolText = cleaned;
       }
 
-      // Check if chunking is needed
       const estimatedTokens = estimateTokens(protocolText);
-      console.log(`[Datamap LLM] Protocol estimated tokens: ${estimatedTokens}`);
+      const chunks = prepareOneShotChunks(protocolText, estimatedTokens, maxInputTokens);
 
-      let chunks = [];
-      if (estimatedTokens > maxInputTokens) {
-        console.log(`[Datamap LLM] Protocol exceeds limit, chunking required`);
-        chunks = chunkProtocolText(protocolText, maxInputTokens);
-        console.log(`[Datamap LLM] Created ${chunks.length} chunk(s)`);
-      } else {
-        console.log(`[Datamap LLM] Protocol fits in single request`);
-        chunks = [protocolText];
-      }
-
-      // Process each chunk
       const chunkResults = [];
       const oneShotTelemetryState = {
         chunkTokenSizes: chunks.map(c => estimateTokens(c)),
         usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
         hasReportedUsage: false
       };
+      // Reasoning models can occasionally fall into a degenerate repetition
+      // loop - the same reasoning paragraph repeated verbatim hundreds of
+      // times until max_tokens is exhausted with zero real content. This is
+      // a sampling-variance failure, not an insufficient-budget one (the
+      // same prompt has been observed to succeed cleanly on a plain retry),
+      // so retry once before giving up rather than just raising max_tokens
+      // further, which would only delay the same loop at higher cost.
+      const MAX_DEGENERATE_ATTEMPTS = 2;
+      const isLocalOrCustom = isLocalOrCustomProvider(provider);
+      const STREAM_IDLE_TIMEOUT_MS = options.streamIdleTimeoutMs || (isLocalOrCustom ? 300000 : 90000);
+      const MAX_STREAM_WALL_MS = options.maxStreamWallMs || (isLocalOrCustom ? 600000 : 240000);
+
       for (let i = 0; i < chunks.length; i++) {
         const chunk = chunks[i];
         const chunkInfo = chunks.length > 1 ? ` (chunk ${i + 1}/${chunks.length})` : '';
         console.log(`[Datamap LLM] Processing${chunkInfo}...`);
 
-        // Build context information if metadata provided
         let contextInfo = '';
-        if (metadata.protocolFilename) {
-          contextInfo += `\nProtocol File: ${metadata.protocolFilename}`;
-        }
-        if (metadata.protocolPath) {
-          contextInfo += `\nProtocol Path: ${metadata.protocolPath}`;
-        }
-        if (metadata.assayId) {
-          contextInfo += `\nAssay/Experiment ID: ${metadata.assayId}`;
-        }
+        if (metadata.protocolFilename) contextInfo += `\nProtocol File: ${metadata.protocolFilename}`;
+        if (metadata.protocolPath) contextInfo += `\nProtocol Path: ${metadata.protocolPath}`;
+        if (metadata.assayId) contextInfo += `\nAssay/Experiment ID: ${metadata.assayId}`;
 
-        // Build prompt template (custom from localStorage if available, otherwise default Prompt v8)
-        const { promptTemplate, recordedPrompt } = buildOneShotPromptPayload({
-          chunk,
-          chunks,
-          chunkInfo,
-          contextInfo,
-          metadata,
-          options
-        });
-        if (!oneShotTelemetryState.recordedPrompt) {
-          oneShotTelemetryState.recordedPrompt = recordedPrompt;
-        }
+        const { promptTemplate, recordedPrompt } = buildOneShotPromptPayload({ chunk, chunks, chunkInfo, contextInfo, metadata, options });
+        if (!oneShotTelemetryState.recordedPrompt) oneShotTelemetryState.recordedPrompt = recordedPrompt;
 
-        // Reasoning models can occasionally fall into a degenerate repetition
-        // loop - the same reasoning paragraph repeated verbatim hundreds of
-        // times until max_tokens is exhausted with zero real content. This is
-        // a sampling-variance failure, not an insufficient-budget one (the
-        // same prompt has been observed to succeed cleanly on a plain retry),
-        // so retry once before giving up rather than just raising max_tokens
-        // further, which would only delay the same loop at higher cost.
-        const MAX_DEGENERATE_ATTEMPTS = 2;
-        const isLocalOrCustom = isLocalOrCustomProvider(provider);
         // LM Studio rejects response_format.type === 'json_object' (accepts only 'json_schema' or 'text')
         let useJsonResponseFormat = isLocalOrCustom && provider !== 'lmstudio' && !options.rawPrompt;
         let parseRetryHint = '';
-        let content = '';
-        let reasoningChars = 0;
-        let lastFinishReason = null;
         let bestRecoveredDraft = null;
-        const scoreDraftRichness = (d) => {
-          if (!d || typeof d !== 'object') return 0;
-          const pLen = Array.isArray(d.protocols) ? d.protocols.length : 0;
-          const sLen = Array.isArray(d.samples) ? d.samples.length : 0;
-          const paramLen = Array.isArray(d.protocols)
-            ? d.protocols.reduce((acc, p) => acc + (Array.isArray(p?.parameters) ? p.parameters.length : 0), 0)
-            : 0;
-          return pLen * 100 + paramLen * 10 + sLen;
-        };
-        const STREAM_IDLE_TIMEOUT_MS = options.streamIdleTimeoutMs || (isLocalOrCustom ? 300000 : 90000);
-        const MAX_STREAM_WALL_MS = options.maxStreamWallMs || (isLocalOrCustom ? 600000 : 240000);
 
         for (let attempt = 1; attempt <= MAX_DEGENERATE_ATTEMPTS; attempt++) {
-          // Fail fast before sending further chunks/attempts if the shared daily pool is already known exhausted
           if (isCommunityProvider(provider)) {
             const curQuota = getCommunityQuota();
             if (curQuota && curQuota.status === 'exhausted') {
               const summary = formatCommunityQuotaSummary(curQuota);
-              lastLLMError = summary ? summary.noticeText : 'Today\'s shared community token pool is exhausted until 00:00 UTC.';
+              lastLLMError = summary ? summary.noticeText : "Today's shared community token pool is exhausted until 00:00 UTC.";
               throw new Error(lastLLMError);
             }
           }
 
-          content = '';
-          reasoningChars = 0;
-          lastFinishReason = null;
-          let streamTimedOut = false;
-          let streamTimeoutError = null;
-
-          // Use retry with exponential backoff and model fallback for resilience
           let lastSentRequestBody = null;
           const { response, model: usedModel } = await retryWithBackoff(async (model) => {
-            // Build request body with provider-specific parameters
-            const userPrompt = parseRetryHint ? `${promptTemplate}\n\n${parseRetryHint}` : promptTemplate;
-            const requestBody = {
-              model: model,
-              // Allocate half of the model's context window to output tokens by default
-              // so large multi-run protocols and reasoning preambles are never truncated.
-              max_tokens: options.maxTokens || getDefaultMaxTokens(model),
-              // Verified against the deepseek-ai/DeepSeek-V4-Flash-0731 model
-              // card (huggingface.co/deepseek-ai/DeepSeek-V4-Flash-0731,
-              // cross-checked against together.ai's model page) and carried over
-              // to DeepSeek-V4.1-Flash: "For local deployment, we recommend
-              // setting the sampling parameters to
-              // temperature = 1.0, with top_p = 0.95 for agentic scenarios and
-              // top_p = 1.0 otherwise." This structured-extraction task is
-              // closer to their own "agentic/tool-use" evaluation setup than
-              // free-form chat, so top_p 0.95 applies. (An earlier version of
-              // this comment cited temperature 0.6 - that's DeepSeek-R1's
-              // guidance, a different model, mistakenly applied here.) Scoped
-              // to DeepSeek specifically since this is model-family-specific,
-              // not a general LLM default.
-              temperature: options.temperature !== undefined ? options.temperature
-                : ((model.toLowerCase().includes('deepseek') || model.toLowerCase().includes('kimi')) ? 1.0 : 0.1),
-              stream: true, // Enable streaming mode
-              stream_options: { include_usage: true },
-              messages: [{
-                role: 'user',
-                content: userPrompt
-              }]
-            };
-
-            if (options.temperature === undefined && model.toLowerCase().includes('deepseek')) {
-              requestBody.top_p = 0.95;
-              // Empirically confirmed the repetition-degeneracy loop is
-              // stochastic, not deterministic per-prompt - the exact same
-              // ambiguous prompt (dataFiles count matching row count, but one
-              // file clearly shared and two not attributable to any sample)
-              // looped in one real run and completed cleanly in 5/6 raw API
-              // trials with no penalty at all. repetition_penalty directly
-              // targets this failure mode (penalizes recently-generated tokens
-              // from reappearing, which is exactly what a repeated-paragraph
-              // loop does) rather than relying only on temperature/top_p or
-              // catching it after the fact via retry. 1.1 is a conservative
-              // value - confirmed via live testing not to break normal
-              // extraction (valid JSON, sensible content, no missing fields).
-              requestBody.repetition_penalty = 1.1;
-            }
-
-            // Apply model-specific thinking/reasoning budget defaults across all providers
-            // (prevents unbounded reasoning loops on GLM-5/Kimi-K3 and analysis preambles before JSON).
-            applyModelThinkingParams(requestBody, model, provider, 'oneshot', {
-              reasoningEffort: options.reasoningEffort,
-              temperature: options.temperature
-            });
-
-            if (useJsonResponseFormat) {
-              requestBody.response_format = { type: 'json_object' };
-            }
-
+            const requestBody = buildOneShotChatRequestBody({ model, provider, promptTemplate, parseRetryHint, options, useJsonResponseFormat });
             console.log('[Datamap LLM] Request body keys:', Object.keys(requestBody).join(', '));
-
             const externalSignal = (options && options.signal)
               || (typeof window !== 'undefined' && window._activeBatchAbortController ? window._activeBatchAbortController.signal : null);
             lastSentRequestBody = requestBody;
             return await sendOpenAIChatWithFallback({
-              endpoint,
-              headers,
-              requestBody,
-              provider,
-              model,
+              endpoint, headers, requestBody, provider, model,
               requestTimeoutMs: isLocalOrCustom ? 900000 : 180000,
               signal: externalSignal,
               abortMessage: 'Conversion stopped by user',
               dropUnmatchedResponseFormat: useJsonResponseFormat,
               onDropResponseFormat: () => { useJsonResponseFormat = false; }
             });
-          }, selectedModel, 3, 2000); // Start with selected model, 3 retries, 2s delay
+          }, selectedModel, 3, 2000);
 
           lastUsedModel = usedModel;
           recordOneShotCallTelemetry(provider, selectedModel, usedModel, lastSentRequestBody, estimatedTokens, oneShotTelemetryState);
@@ -2245,10 +2270,7 @@ ${chunkCount > 1 ? 'NOTE: This is part of a larger protocol, extract what you ca
           }
 
           console.log(`[Datamap LLM] Successfully used model: ${usedModel} (streaming mode)`);
-
-          // Display stream header
           appendToLLMStream(`\n${'='.repeat(80)}\n[Chunk ${i + 1}/${chunks.length}] Model: ${usedModel} (Streaming)\n${'='.repeat(80)}\n`);
-
           const streamExternalSignal = (options && options.signal)
             || (typeof window !== 'undefined' && window._activeBatchAbortController ? window._activeBatchAbortController.signal : null);
           const streamRes = await consumeOpenAISseStream(response, {
@@ -2265,101 +2287,33 @@ ${chunkCount > 1 ? 'NOTE: This is part of a larger protocol, extract what you ca
             onStreamDelta: options.onStreamDelta,
             logPrefix: '[Datamap LLM]'
           });
-          content = streamRes.content;
-          reasoningChars = streamRes.reasoningChars;
-          lastFinishReason = streamRes.finishReason;
-          streamTimedOut = streamRes.timedOut;
-          streamTimeoutError = streamRes.timeoutError;
-          const streamGuardTripped = streamRes.streamGuardTripped;
           recordOneShotUsageTelemetry(oneShotTelemetryState, streamRes.usage);
+          logOneShotRawResponse(chunkInfo, streamRes.content, streamRes.reasoningChars, streamRes.finishReason);
 
-          console.log(`[Datamap LLM] Raw response${chunkInfo} (length: ${content.length}):`, content.length > 600 ? `${content.slice(0, 600)}…` : content);
-          console.log(`[Datamap LLM] Reasoning chars: ${reasoningChars}, finish_reason: ${lastFinishReason}`);
-
-          // Empty content + finish_reason "length" or timeout (including unclosed <think> only),
-          // or content/tools stream-guard abort (never silently accept truncated guard output).
-          const strippedContent = stripThinkingBlocks(content);
-          const wasContentSizeCapAbort = Boolean(
-            streamGuardTripped && streamGuardTripped.channel !== 'reasoning' && streamGuardTripped.reason === 'max_stream_chars'
-          );
-          const wasContentRepetitionAbort = Boolean(
-            streamGuardTripped && streamGuardTripped.channel !== 'reasoning' && streamGuardTripped.reason === 'repetition_loop'
-          );
-          if (wasContentSizeCapAbort) {
-            // Hitting the hard output size ceiling is deterministic for a huge protocol — do not burn
-            // MAX_DEGENERATE_ATTEMPTS retries streaming 600k chars again; surface the error visibly.
-            const capError = `${streamTimeoutError} (chunk ${i + 1}/${chunks.length}).`;
-            console.warn(`[Datamap LLM] ${capError}`);
-            appendToLLMStream(`\n\n[warning] ${capError}\n`);
-            lastLLMError = capError;
+          const evalRes = evaluateOneShotChunkResponse({
+            content: streamRes.content,
+            reasoningChars: streamRes.reasoningChars,
+            lastFinishReason: streamRes.finishReason,
+            streamTimedOut: streamRes.timedOut,
+            streamTimeoutError: streamRes.timeoutError,
+            streamGuardTripped: streamRes.streamGuardTripped,
+            attempt,
+            maxAttempts: MAX_DEGENERATE_ATTEMPTS,
+            chunkIdx: i,
+            chunkCount: chunks.length,
+            chunkInfo,
+            options,
+            bestRecoveredDraft
+          });
+          bestRecoveredDraft = evalRes.bestRecoveredDraft;
+          if (evalRes.parseRetryHint !== undefined) parseRetryHint = evalRes.parseRetryHint;
+          if (evalRes.lastLLMError !== undefined) lastLLMError = evalRes.lastLLMError;
+          if (evalRes.action === 'accept') {
+            chunkResults.push(evalRes.value);
             break;
           }
-          if (wasContentRepetitionAbort && !options.rawPrompt) {
-            bestRecoveredDraft = salvageRepetitionDraft(strippedContent ? content : '', chunkInfo, bestRecoveredDraft);
-            parseRetryHint = 'IMPORTANT: Your previous response entered a repetition loop (repeating the same array item or text block hundreds of times). Never repeat an identical value more than once per actual row — use a single string for constant values/files and keep arrays compact and strictly aligned with inputs/outputs.';
-          }
-          const isDegenerateFailure = (!strippedContent && (lastFinishReason === 'length' || streamTimedOut)) || wasContentRepetitionAbort;
-          if (isDegenerateFailure && attempt < MAX_DEGENERATE_ATTEMPTS) {
-            const retryMsg = streamTimedOut
-              ? `Stream halted (${streamTimeoutError}) - retrying (attempt ${attempt + 1}/${MAX_DEGENERATE_ATTEMPTS})...`
-              : `Model produced no content after ~${reasoningChars} reasoning chars (likely a repetition loop) - retrying (attempt ${attempt + 1}/${MAX_DEGENERATE_ATTEMPTS})...`;
-            console.warn(`[Datamap LLM] ${retryMsg}`);
-            appendToLLMStream(`\n\n[retry] ${retryMsg}\n`);
-            continue;
-          }
-
-          // The model can spend the entire max_tokens budget on reasoning and
-          // hit the length limit before emitting any real content - this is a
-          // token-budget problem, not a parse bug, so surface it as one instead
-          // of falling through to the generic "no parseable data" message.
-          if (isDegenerateFailure) {
-            const budgetError = streamTimedOut
-              ? `${streamTimeoutError} after ${MAX_DEGENERATE_ATTEMPTS} attempts (chunk ${i + 1}/${chunks.length}).`
-              : `Model exhausted its token budget on reasoning without producing output after ${MAX_DEGENERATE_ATTEMPTS} attempts (chunk ${i + 1}/${chunks.length}, ~${reasoningChars} reasoning chars on last attempt). Try a shorter protocol or increase max_tokens.`;
-            console.warn(`[Datamap LLM] ${budgetError}`);
-            appendToLLMStream(`\n\n[warning] ${budgetError}\n`);
-            lastLLMError = budgetError;
-            break;
-          }
-
-          // If raw prompt mode, return the full content without JSON extraction
-          if (options.rawPrompt) {
-            chunkResults.push(content);
-            break;
-          }
-
-          const { parsed, recovered, truncated, errorMessage } = tryParseJsonResponse(content, chunkInfo);
-          if (parsed) {
-            const isPartialRecovery = Boolean(streamTimedOut || lastFinishReason === 'length' || truncated);
-            if (!isPartialRecovery) {
-              parseRetryHint = '';
-              chunkResults.push(parsed);
-              bestRecoveredDraft = null;
-              break;
-            }
-            // Truncated or timed-out stream still yielded a recoverable JSON object!
-            // Preserve the richest recovered draft; if it already has protocols, accept it
-            // directly instead of burning another full max_tokens / wall-clock budget.
-            if (scoreDraftRichness(parsed) >= scoreDraftRichness(bestRecoveredDraft)) {
-              bestRecoveredDraft = parsed;
-            }
-            if (Array.isArray(parsed.protocols) && parsed.protocols.length > 0) {
-              console.warn(`[Datamap LLM] Accepted recovered partial JSON (${parsed.protocols.length} protocol(s)) after ${streamTimedOut ? 'stream timeout' : 'truncation'}`);
-              chunkResults.push(parsed);
-              bestRecoveredDraft = null;
-              break;
-            }
-          }
-
-          if (attempt < MAX_DEGENERATE_ATTEMPTS) {
-            const errSummary = String(streamTimeoutError || errorMessage || 'invalid JSON').slice(0, 160);
-            parseRetryHint = `IMPORTANT: Your previous response could not be parsed as valid JSON (${errSummary}). Return ONLY one complete, strictly valid RFC 8259 JSON object. NEVER use ellipsis (...) to abbreviate arrays/objects, comments, or markdown code fences.`;
-            const retryMsg = `Response was not valid JSON (${errSummary}) - retrying with strict JSON reminder (attempt ${attempt + 1}/${MAX_DEGENERATE_ATTEMPTS})...`;
-            console.warn(`[Datamap LLM] ${retryMsg}`);
-            appendToLLMStream(`\n\n[retry] ${retryMsg}\n`);
-            continue;
-          }
-        } // end for (attempt...)
+          if (evalRes.action === 'break') break;
+        }
 
         if (bestRecoveredDraft && chunkResults.length <= i) {
           console.warn('[Datamap LLM] Using best recovered partial draft after exhausting retries');
@@ -2367,20 +2321,13 @@ ${chunkCount > 1 ? 'NOTE: This is part of a larger protocol, extract what you ca
         }
       }
 
-      // Merge results if multiple chunks
       if (chunkResults.length === 0) {
         console.error('[Datamap LLM] No valid results from any chunk');
         lastLLMError = 'Model returned no parseable data for any protocol chunk';
         return null;
-      } else if (chunkResults.length === 1) {
-        return chunkResults[0];
-      } else {
-        if (options.rawPrompt) {
-          return chunkResults.join('\n\n');
-        }
-        return mergeChunkResults(chunkResults);
       }
-
+      if (chunkResults.length === 1) return chunkResults[0];
+      return options.rawPrompt ? chunkResults.join('\n\n') : mergeChunkResults(chunkResults);
     } catch (error) {
       if (error && error.isUserAbort) {
         lastLLMError = 'Stopped by user';
@@ -2616,7 +2563,7 @@ ${chunkCount > 1 ? 'NOTE: This is part of a larger protocol, extract what you ca
   function recordCallTelemetry(patch) {
     if (!patch || typeof patch !== 'object') return;
     lastCallTelemetry = {
-      ...(lastCallTelemetry || {}),
+      ...lastCallTelemetry,
       ...patch
     };
   }
@@ -2880,6 +2827,116 @@ ${chunkCount > 1 ? 'NOTE: This is part of a larger protocol, extract what you ca
    * Handles idle timeouts, wall-clock caps, AbortSignal racing, quota SSE comments, reasoning channels,
    * tool_call delta assembly, and the degenerate repetition / size-cap circuit breaker.
    */
+  async function readNextStreamChunkWithGuards(reader, stepTimeoutMs, signal, abortMessage) {
+    let idleTimer = null;
+    let onAbort = null;
+    try {
+      const racers = [
+        reader.read(),
+        new Promise((_, reject) => {
+          idleTimer = bgSetTimeout(() => {
+            safeCancelReader(reader);
+            reject(new Error(`Stream inactivity timeout after ${Math.round(stepTimeoutMs / 1000)}s`));
+          }, stepTimeoutMs);
+        })
+      ];
+      if (signal) {
+        racers.push(new Promise((_, reject) => {
+          onAbort = () => {
+            safeCancelReader(reader);
+            reject(makeStreamAbortError(abortMessage));
+          };
+          signal.addEventListener('abort', onAbort, { once: true });
+        }));
+      }
+      return await Promise.race(racers);
+    } finally {
+      if (idleTimer !== null) bgClearTimeout(idleTimer);
+      if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+    }
+  }
+
+  function accumulateStreamToolCallDeltas(toolCallMap, toolCalls, streamGuard) {
+    for (const tc of toolCalls) {
+      const key = tc.index !== undefined ? tc.index : toolCallMap.size;
+      if (!toolCallMap.has(key)) {
+        toolCallMap.set(key, { id: '', name: '', argumentsText: '' });
+        if (toolCallMap.size > 16) {
+          return {
+            reason: 'repetition_loop',
+            channel: 'tools',
+            message: `Detected runaway tool_calls burst (${toolCallMap.size} calls in one turn) — aborted stream early`
+          };
+        }
+        let emptyCompleted = 0;
+        for (const [k2, prev] of toolCallMap.entries()) {
+          if (k2 === key) continue;
+          const argT = (prev.argumentsText || '').trim();
+          if (!argT || argT === '{}') emptyCompleted++;
+        }
+        if (emptyCompleted >= 6) {
+          return {
+            reason: 'repetition_loop',
+            channel: 'tools',
+            message: `Detected degenerate empty-argument tool_calls loop (${emptyCompleted} empty calls in one turn) — aborted stream early`
+          };
+        }
+      }
+      const acc = toolCallMap.get(key);
+      if (tc.id && !acc.id) acc.id = tc.id;
+      if (tc.function?.name) acc.name += tc.function.name;
+      if (typeof tc.function?.arguments === 'string') {
+        acc.argumentsText += tc.function.arguments;
+        const tripped = streamGuard.feed('tools', tc.function.arguments);
+        if (tripped) return tripped;
+      }
+    }
+    return null;
+  }
+
+  function processOpenAISseLine(trimmed, state) {
+    if (!trimmed) return;
+    if (trimmed.startsWith(':')) {
+      parseCommunityQuotaSseComment(trimmed, state.provider);
+      return;
+    }
+    if (!trimmed.startsWith('data:')) return;
+    const dataPayload = trimmed.slice(5).trim();
+    if (!dataPayload || dataPayload === '[DONE]') return;
+
+    try {
+      const data = JSON.parse(dataPayload);
+      if (data.usage && typeof data.usage === 'object') state.usage = data.usage;
+      const choice = data.choices?.[0];
+      const delta = choice?.delta || (state.collectToolCalls ? choice?.message : null) || {};
+      if (choice?.finish_reason) state.finishReason = choice.finish_reason;
+
+      if (delta.reasoning_content) {
+        state.streamGuardTripped = state.handleReasoningText(delta.reasoning_content);
+      } else if (Array.isArray(delta.reasoning_details) && delta.reasoning_details.length) {
+        const rdTxt = delta.reasoning_details.map(d => String(d?.text || '')).join('');
+        state.streamGuardTripped = state.handleReasoningText(rdTxt);
+      }
+
+      if (delta.content && !state.streamGuardTripped) {
+        if (state.showReasoningHeaders && state.sawReasoningHeader && !state.sawContentHeader) {
+          appendToLLMStream('\n\n[response]\n');
+        }
+        state.sawContentHeader = true;
+        state.content += delta.content;
+        appendToLLMStream(delta.content);
+        state.emitDelta('content', delta.content);
+        state.streamGuardTripped = state.streamGuard.feed('content', delta.content);
+      }
+
+      if (state.collectToolCalls && Array.isArray(delta.tool_calls) && !state.streamGuardTripped) {
+        state.streamGuardTripped = accumulateStreamToolCallDeltas(state.toolCallMap, delta.tool_calls, state.streamGuard);
+      }
+    } catch (err) {
+      console.error(`${state.logPrefix} Streaming parse error:`, err);
+    }
+  }
+
   async function consumeOpenAISseStream(response, {
     provider,
     maxTokens,
@@ -2900,38 +2957,37 @@ ${chunkCount > 1 ? 'NOTE: This is part of a larger protocol, extract what you ca
     const streamGuard = createStreamLoopGuard({ maxTotalChars: maxStreamTotalChars, maxTokens });
     const toolCallMap = new Map();
 
-    let content = '';
-    let reasoningChars = 0;
-    let finishReason = null;
-    let usage = null;
+    const state = {
+      provider, collectToolCalls, showReasoningHeaders, logPrefix, streamGuard, toolCallMap,
+      content: '',
+      reasoningChars: 0,
+      finishReason: null,
+      usage: null,
+      sawReasoningHeader: false,
+      sawContentHeader: false,
+      streamGuardTripped: null,
+      emitDelta: (kind, delta) => {
+        if (typeof onStreamDelta === 'function') {
+          try { onStreamDelta({ kind, delta }); } catch (_) {}
+        }
+      },
+      handleReasoningText: (txt) => {
+        if (!txt) return null;
+        if (showReasoningHeaders && !state.sawReasoningHeader) {
+          appendToLLMStream('[thinking...]\n');
+          state.sawReasoningHeader = true;
+        }
+        state.reasoningChars += txt.length;
+        appendToLLMStream(txt);
+        state.emitDelta('reasoning', txt);
+        return streamGuard.feed('reasoning', txt);
+      }
+    };
+
     let buffer = '';
-    let sawReasoningHeader = false;
-    let sawContentHeader = false;
     let timedOut = false;
     let timeoutError = null;
     let aborted = false;
-    let streamGuardTripped = null;
-
-    const emitDelta = (kind, delta) => {
-      if (typeof onStreamDelta === 'function') {
-        try { onStreamDelta({ kind, delta }); } catch (_) {}
-      }
-    };
-    const orderedToolCalls = () => Array.from(toolCallMap.entries())
-      .sort((a, b) => a[0] - b[0])
-      .map(([, v]) => v);
-
-    const handleReasoningText = (txt) => {
-      if (!txt) return null;
-      if (showReasoningHeaders && !sawReasoningHeader) {
-        appendToLLMStream('[thinking...]\n');
-        sawReasoningHeader = true;
-      }
-      reasoningChars += txt.length;
-      appendToLLMStream(txt);
-      emitDelta('reasoning', txt);
-      return streamGuard.feed('reasoning', txt);
-    };
 
     try {
       while (true) {
@@ -2940,7 +2996,7 @@ ${chunkCount > 1 ? 'NOTE: This is part of a larger protocol, extract what you ca
           if (throwOnAbort) throw makeStreamAbortError(abortMessage);
           aborted = true;
           timeoutError = abortMessage;
-          finishReason = 'aborted';
+          state.finishReason = 'aborted';
           break;
         }
         const remainingWallMs = maxWallMs - (Date.now() - streamStartMs);
@@ -2948,56 +3004,30 @@ ${chunkCount > 1 ? 'NOTE: This is part of a larger protocol, extract what you ca
           safeCancelReader(reader);
           timedOut = true;
           timeoutError = `Stream wall-clock limit (${Math.round(maxWallMs / 1000)}s) exceeded`;
-          finishReason = finishReason || 'timeout';
+          state.finishReason = state.finishReason || 'timeout';
           console.warn(`${logPrefix} ${timeoutError}`);
           appendToLLMStream(`\n\n[warning] ${timeoutError}\n`);
           break;
         }
 
-        const stepTimeoutMs = Math.min(idleTimeoutMs, remainingWallMs);
-        let idleTimer = null;
-        let onAbort = null;
         let readResult;
         try {
-          const racers = [
-            reader.read(),
-            new Promise((_, reject) => {
-              idleTimer = bgSetTimeout(() => {
-                safeCancelReader(reader);
-                reject(new Error(`Stream inactivity timeout after ${Math.round(stepTimeoutMs / 1000)}s`));
-              }, stepTimeoutMs);
-            })
-          ];
-          if (signal) {
-            racers.push(new Promise((_, reject) => {
-              onAbort = () => {
-                safeCancelReader(reader);
-                reject(makeStreamAbortError(abortMessage));
-              };
-              signal.addEventListener('abort', onAbort, { once: true });
-            }));
-          }
-          readResult = await Promise.race(racers);
+          readResult = await readNextStreamChunkWithGuards(reader, Math.min(idleTimeoutMs, remainingWallMs), signal, abortMessage);
         } catch (streamErr) {
-          if (idleTimer !== null) bgClearTimeout(idleTimer);
-          if (signal && onAbort) signal.removeEventListener('abort', onAbort);
-          const isAbort = Boolean(streamErr?.isUserAbort || (signal && signal.aborted));
-          if (isAbort) {
+          if (streamErr?.isUserAbort || (signal && signal.aborted)) {
             if (throwOnAbort) throw makeStreamAbortError(abortMessage);
             aborted = true;
             timeoutError = String(streamErr?.message || abortMessage);
-            finishReason = 'aborted';
+            state.finishReason = 'aborted';
             break;
           }
           timedOut = true;
           timeoutError = String(streamErr?.message || streamErr);
-          finishReason = finishReason || 'timeout';
+          state.finishReason = state.finishReason || 'timeout';
           console.warn(`${logPrefix} ${timeoutError}`);
           appendToLLMStream(`\n\n[warning] ${timeoutError}\n`);
           break;
         }
-        if (idleTimer !== null) bgClearTimeout(idleTimer);
-        if (signal && onAbort) signal.removeEventListener('abort', onAbort);
 
         const { done, value } = readResult;
         if (done) break;
@@ -3007,94 +3037,18 @@ ${chunkCount > 1 ? 'NOTE: This is part of a larger protocol, extract what you ca
         buffer = lines.pop() || '';
 
         for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed) continue;
-          if (trimmed.startsWith(':')) {
-            parseCommunityQuotaSseComment(trimmed, provider);
-            continue;
-          }
-          if (!trimmed.startsWith('data:')) continue;
-          const dataPayload = trimmed.slice(5).trim();
-          if (!dataPayload || dataPayload === '[DONE]') continue;
-
-          try {
-            const data = JSON.parse(dataPayload);
-            if (data.usage && typeof data.usage === 'object') usage = data.usage;
-            const choice = data.choices?.[0];
-            const delta = choice?.delta || (collectToolCalls ? choice?.message : null) || {};
-            if (choice?.finish_reason) finishReason = choice.finish_reason;
-
-            if (delta.reasoning_content) {
-              streamGuardTripped = handleReasoningText(delta.reasoning_content);
-            } else if (Array.isArray(delta.reasoning_details) && delta.reasoning_details.length) {
-              const rdTxt = delta.reasoning_details.map(d => String(d?.text || '')).join('');
-              streamGuardTripped = handleReasoningText(rdTxt);
-            }
-
-            if (delta.content && !streamGuardTripped) {
-              if (showReasoningHeaders && sawReasoningHeader && !sawContentHeader) {
-                appendToLLMStream('\n\n[response]\n');
-              }
-              sawContentHeader = true;
-              content += delta.content;
-              appendToLLMStream(delta.content);
-              emitDelta('content', delta.content);
-              streamGuardTripped = streamGuard.feed('content', delta.content);
-            }
-
-            if (collectToolCalls && Array.isArray(delta.tool_calls) && !streamGuardTripped) {
-              for (const tc of delta.tool_calls) {
-                const key = tc.index !== undefined ? tc.index : toolCallMap.size;
-                if (!toolCallMap.has(key)) {
-                  toolCallMap.set(key, { id: '', name: '', argumentsText: '' });
-                  if (toolCallMap.size > 16) {
-                    streamGuardTripped = {
-                      reason: 'repetition_loop',
-                      channel: 'tools',
-                      message: `Detected runaway tool_calls burst (${toolCallMap.size} calls in one turn) — aborted stream early`
-                    };
-                    break;
-                  }
-                  let emptyCompleted = 0;
-                  for (const [k2, prev] of toolCallMap.entries()) {
-                    if (k2 === key) continue;
-                    const argT = (prev.argumentsText || '').trim();
-                    if (!argT || argT === '{}') emptyCompleted++;
-                  }
-                  if (emptyCompleted >= 6) {
-                    streamGuardTripped = {
-                      reason: 'repetition_loop',
-                      channel: 'tools',
-                      message: `Detected degenerate empty-argument tool_calls loop (${emptyCompleted} empty calls in one turn) — aborted stream early`
-                    };
-                    break;
-                  }
-                }
-                const acc = toolCallMap.get(key);
-                if (tc.id && !acc.id) acc.id = tc.id;
-                if (tc.function?.name) acc.name += tc.function.name;
-                if (typeof tc.function?.arguments === 'string') {
-                  acc.argumentsText += tc.function.arguments;
-                  streamGuardTripped = streamGuard.feed('tools', tc.function.arguments);
-                  if (streamGuardTripped) break;
-                }
-              }
-            }
-
-            if (streamGuardTripped) {
-              safeCancelReader(reader);
-              timedOut = true;
-              timeoutError = streamGuardTripped.message;
-              finishReason = finishReason || streamGuardTripped.reason;
-              console.warn(`${logPrefix} ${timeoutError}`);
-              appendToLLMStream(`\n\n[warning] ${timeoutError}\n`);
-              break;
-            }
-          } catch (err) {
-            console.error(`${logPrefix} Streaming parse error:`, err);
+          processOpenAISseLine(line.trim(), state);
+          if (state.streamGuardTripped) {
+            safeCancelReader(reader);
+            timedOut = true;
+            timeoutError = state.streamGuardTripped.message;
+            state.finishReason = state.finishReason || state.streamGuardTripped.reason;
+            console.warn(`${logPrefix} ${timeoutError}`);
+            appendToLLMStream(`\n\n[warning] ${timeoutError}\n`);
+            break;
           }
         }
-        if (streamGuardTripped) break;
+        if (state.streamGuardTripped) break;
       }
     } finally {
       flushLLMStream();
@@ -3103,16 +3057,19 @@ ${chunkCount > 1 ? 'NOTE: This is part of a larger protocol, extract what you ca
       parseCommunityQuotaSseComment(buffer.trim(), provider);
     }
 
+    const rawToolCalls = Array.from(toolCallMap.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([, v]) => v);
     return {
-      content,
-      reasoningChars,
-      finishReason,
-      usage,
-      rawToolCalls: orderedToolCalls(),
+      content: state.content,
+      reasoningChars: state.reasoningChars,
+      finishReason: state.finishReason,
+      usage: state.usage,
+      rawToolCalls,
       timedOut,
       timeoutError,
       aborted,
-      streamGuardTripped
+      streamGuardTripped: state.streamGuardTripped
     };
   }
 

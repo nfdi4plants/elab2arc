@@ -764,6 +764,142 @@
     return out;
   }
 
+  function parseIsaMetadataSheet(relPath, sheet, profile, seenProtocols, terms) {
+    const kv = {};
+    for (const cells of sheet.rows) {
+      const k = String(cells[0] || '').trim();
+      const vals = cells.slice(1).map(s => String(s || '').trim()).filter(Boolean);
+      if (!k || vals.length === 0) continue;
+      kv[k] = vals;
+      if ((k === 'Study Identifier' || k === 'Assay Identifier') && vals[0]) profile.identifier = vals[0];
+      if (k === 'Assay Measurement Type' && vals[0]) profile.measurement_type = vals[0];
+      if (k === 'Assay Technology Type' && vals[0]) profile.technology_type = vals[0];
+      if (k === 'Assay Technology Platform' && vals[0]) profile.technology_platform = vals[0];
+      if (k === 'Study Protocol Name' || k === 'Assay Protocol Name') {
+        for (const p of vals) {
+          if (!seenProtocols.has(p)) { seenProtocols.add(p); profile.protocols.push(p); }
+        }
+      }
+    }
+    for (const [lk, tsrK, tanK] of [
+      ['Assay Measurement Type', 'Assay Measurement Type Term Source REF', 'Assay Measurement Type Term Accession Number'],
+      ['Assay Technology Type', 'Assay Technology Type Term Source REF', 'Assay Technology Type Term Accession Number']
+    ]) {
+      if (kv[lk] && kv[lk][0]) {
+        terms.push({
+          slot_kind: 'metadata',
+          label: kv[lk][0],
+          tsr: (kv[tsrK] && kv[tsrK][0]) || '',
+          tan: (kv[tanK] && kv[tanK][0]) || '',
+          location: `${relPath}!${sheet.name}:${lk}`,
+          column_header: lk
+        });
+      }
+    }
+  }
+
+  function buildIsaSheetColumnPlan(relPath, sheet, headers, profile, seenHeaders, terms) {
+    const plans = [];
+    const protocolCols = [];
+    const performerCols = [];
+    const dataFileCols = [];
+
+    let c = 0;
+    while (c < headers.length) {
+      const hdr = String(headers[c] || '').trim();
+      if (!hdr) { c++; continue; }
+      const lc = hdr.toLowerCase();
+      if (lc.startsWith('term source ref') || lc.startsWith('term accession number')) { c++; continue; }
+      if (!seenHeaders.has(hdr)) { seenHeaders.add(hdr); profile.headers.push(hdr); }
+
+      if (lc.startsWith('protocol ref')) { protocolCols.push(c); c++; continue; }
+      if (lc === 'performer' || lc.startsWith('performer')) { performerCols.push(c); c++; continue; }
+      if (lc.includes('data file') || lc.includes('image file') || lc.startsWith('output [data')) {
+        dataFileCols.push(c); c++; continue;
+      }
+
+      const isUnit = lc === 'unit' || lc.startsWith('unit ');
+      const isCharOrFactor = lc.startsWith('characteristic') || lc.startsWith('factor');
+      const next1 = String(headers[c + 1] || '').trim();
+      const next2 = String(headers[c + 2] || '').trim();
+      const next1Tsr = next1.toLowerCase().startsWith('term source ref');
+      const next2Tan = next2.toLowerCase().startsWith('term accession number');
+      const next1Unit = next1.toLowerCase() === 'unit' || next1.toLowerCase().startsWith('unit ');
+
+      const headerForTerm = (isUnit && c > 0) ? String(headers[c - 1] || '').trim() : hdr;
+      const { label: hdrLabel, tan: hdrTan } = extractHeaderTermAndAccession(headerForTerm, next1Tsr ? next1 : null);
+      if (hdrTan) {
+        const tsr = hdrTan.includes(':') ? normalizePrefix(hdrTan.split(':')[0]) : '';
+        terms.push({
+          slot_kind: 'header',
+          label: hdrLabel,
+          tsr,
+          tan: hdrTan,
+          location: `${relPath}!${sheet.name}:${colLetter(isUnit && c > 0 ? c - 1 : c)}1`,
+          column_header: headerForTerm
+        });
+      }
+
+      if (next1Tsr && next2Tan) {
+        plans.push({ valCol: c, header: hdr, isUnit, tsrCol: c + 1, tanCol: c + 2, unpaired: false });
+        c += 3; continue;
+      }
+      if (next1Tsr) {
+        plans.push({ valCol: c, header: hdr, isUnit, tsrCol: c + 1, tanCol: null, unpaired: false });
+        c += 2; continue;
+      }
+      if (isCharOrFactor && !next1Unit) {
+        plans.push({ valCol: c, header: hdr, isUnit: false, tsrCol: null, tanCol: null, unpaired: true });
+      }
+      c++;
+    }
+    return { plans, protocolCols, performerCols, dataFileCols };
+  }
+
+  function collectIsaSheetDataRows(relPath, sheet, headerIdx, colPlan, profile, seenProtocols, seenDataFiles, terms) {
+    const { plans, protocolCols, performerCols, dataFileCols } = colPlan;
+    const unpairedCount = new Map();
+    const dataRows = sheet.rows.slice(headerIdx + 1, headerIdx + 1 + MAX_SHEET_ROWS);
+    for (let rOff = 0; rOff < dataRows.length; rOff++) {
+      const row = dataRows[rOff];
+      const excelRow = headerIdx + 2 + rOff;
+      for (const pc of protocolCols) {
+        const v = String(row[pc] || '').trim();
+        if (v && !seenProtocols.has(v)) { seenProtocols.add(v); profile.protocols.push(v); }
+      }
+      for (const pf of performerCols) {
+        if (String(row[pf] || '').trim()) profile.has_performer = true;
+      }
+      for (const df of dataFileCols) {
+        const v = String(row[df] || '').trim();
+        if (v && profile.data_files.length < 50 && !seenDataFiles.has(v)) {
+          seenDataFiles.add(v);
+          profile.data_files.push(v);
+        }
+      }
+      for (const plan of plans) {
+        const val = String(row[plan.valCol] || '').trim();
+        const tsr = plan.tsrCol !== null ? String(row[plan.tsrCol] || '').trim() : '';
+        const tan = plan.tanCol !== null ? String(row[plan.tanCol] || '').trim() : '';
+        if (!val && !tsr && !tan) continue;
+        if (!tsr && !tan && (isNumericLike(val) || looksLikeIdOrFile(val))) continue;
+        if (plan.unpaired) {
+          const cnt = unpairedCount.get(plan.valCol) || 0;
+          if (cnt >= 10) continue;
+          unpairedCount.set(plan.valCol, cnt + 1);
+        }
+        terms.push({
+          slot_kind: plan.isUnit ? 'unit' : 'cell',
+          label: val,
+          tsr,
+          tan,
+          location: `${relPath}!${sheet.name}:${colLetter(plan.valCol)}${excelRow}`,
+          column_header: plan.header
+        });
+      }
+    }
+  }
+
   function parseIsaTableSheets(relPath, sheets) {
     const parts = relPath.split('/');
     const defaultId = parts.length >= 2 ? parts[parts.length - 2] : relPath;
@@ -789,140 +925,17 @@
       if (lcName.includes('fsworkbook') || lcName === 'swate_metadata') continue;
 
       if (lcName === 'isa_study' || lcName === 'isa_assay') {
-        const kv = {};
-        for (const cells of sheet.rows) {
-          const k = String(cells[0] || '').trim();
-          const vals = cells.slice(1).map(s => String(s || '').trim()).filter(Boolean);
-          if (!k || vals.length === 0) continue;
-          kv[k] = vals;
-          if ((k === 'Study Identifier' || k === 'Assay Identifier') && vals[0]) profile.identifier = vals[0];
-          if (k === 'Assay Measurement Type' && vals[0]) profile.measurement_type = vals[0];
-          if (k === 'Assay Technology Type' && vals[0]) profile.technology_type = vals[0];
-          if (k === 'Assay Technology Platform' && vals[0]) profile.technology_platform = vals[0];
-          if (k === 'Study Protocol Name' || k === 'Assay Protocol Name') {
-            for (const p of vals) {
-              if (!seenProtocols.has(p)) { seenProtocols.add(p); profile.protocols.push(p); }
-            }
-          }
-        }
-        for (const [lk, tsrK, tanK] of [
-          ['Assay Measurement Type', 'Assay Measurement Type Term Source REF', 'Assay Measurement Type Term Accession Number'],
-          ['Assay Technology Type', 'Assay Technology Type Term Source REF', 'Assay Technology Type Term Accession Number']
-        ]) {
-          if (kv[lk] && kv[lk][0]) {
-            terms.push({
-              slot_kind: 'metadata',
-              label: kv[lk][0],
-              tsr: (kv[tsrK] && kv[tsrK][0]) || '',
-              tan: (kv[tanK] && kv[tanK][0]) || '',
-              location: `${relPath}!${sheet.name}:${lk}`,
-              column_header: lk
-            });
-          }
-        }
+        parseIsaMetadataSheet(relPath, sheet, profile, seenProtocols, terms);
         continue;
       }
 
-      if (!sheet.rows || sheet.rows.length === 0) continue;
+      if (sheet.rows.length === 0) continue;
       const headerIdx = Math.max(0, sheet.rows.slice(0, 5).findIndex(r =>
         r.some(c => /^(?:source name|sample name|characteristic|parameter|factor|protocol ref|input \[|output \[)/i.test(c) || /data file/i.test(c))
       ));
       const headers = sheet.rows[headerIdx] || [];
-      const plans = [];
-      const protocolCols = [];
-      const performerCols = [];
-      const dataFileCols = [];
-
-      let c = 0;
-      while (c < headers.length) {
-        const hdr = String(headers[c] || '').trim();
-        if (!hdr) { c++; continue; }
-        const lc = hdr.toLowerCase();
-        if (lc.startsWith('term source ref') || lc.startsWith('term accession number')) { c++; continue; }
-        if (!seenHeaders.has(hdr)) { seenHeaders.add(hdr); profile.headers.push(hdr); }
-
-        if (lc.startsWith('protocol ref')) { protocolCols.push(c); c++; continue; }
-        if (lc === 'performer' || lc.startsWith('performer')) { performerCols.push(c); c++; continue; }
-        if (lc.includes('data file') || lc.includes('image file') || lc.startsWith('output [data')) {
-          dataFileCols.push(c); c++; continue;
-        }
-
-        const isUnit = lc === 'unit' || lc.startsWith('unit ');
-        const isCharOrFactor = lc.startsWith('characteristic') || lc.startsWith('factor');
-        const next1 = String(headers[c + 1] || '').trim();
-        const next2 = String(headers[c + 2] || '').trim();
-        const next1Tsr = next1.toLowerCase().startsWith('term source ref');
-        const next2Tan = next2.toLowerCase().startsWith('term accession number');
-        const next1Unit = next1.toLowerCase() === 'unit' || next1.toLowerCase().startsWith('unit ');
-
-        const headerForTerm = (isUnit && c > 0) ? String(headers[c - 1] || '').trim() : hdr;
-        const { label: hdrLabel, tan: hdrTan } = extractHeaderTermAndAccession(headerForTerm, next1Tsr ? next1 : null);
-        if (hdrTan) {
-          const tsr = hdrTan.includes(':') ? normalizePrefix(hdrTan.split(':')[0]) : '';
-          terms.push({
-            slot_kind: 'header',
-            label: hdrLabel,
-            tsr,
-            tan: hdrTan,
-            location: `${relPath}!${sheet.name}:${colLetter(isUnit && c > 0 ? c - 1 : c)}1`,
-            column_header: headerForTerm
-          });
-        }
-
-        if (next1Tsr && next2Tan) {
-          plans.push({ valCol: c, header: hdr, isUnit, tsrCol: c + 1, tanCol: c + 2, unpaired: false });
-          c += 3; continue;
-        }
-        if (next1Tsr) {
-          plans.push({ valCol: c, header: hdr, isUnit, tsrCol: c + 1, tanCol: null, unpaired: false });
-          c += 2; continue;
-        }
-        if (isCharOrFactor && !next1Unit) {
-          plans.push({ valCol: c, header: hdr, isUnit: false, tsrCol: null, tanCol: null, unpaired: true });
-        }
-        c++;
-      }
-
-      const unpairedCount = new Map();
-      const dataRows = sheet.rows.slice(headerIdx + 1, headerIdx + 1 + MAX_SHEET_ROWS);
-      for (let rOff = 0; rOff < dataRows.length; rOff++) {
-        const row = dataRows[rOff];
-        const excelRow = headerIdx + 2 + rOff;
-        for (const pc of protocolCols) {
-          const v = String(row[pc] || '').trim();
-          if (v && !seenProtocols.has(v)) { seenProtocols.add(v); profile.protocols.push(v); }
-        }
-        for (const pf of performerCols) {
-          if (String(row[pf] || '').trim()) profile.has_performer = true;
-        }
-        for (const df of dataFileCols) {
-          const v = String(row[df] || '').trim();
-          if (v && profile.data_files.length < 50 && !seenDataFiles.has(v)) {
-            seenDataFiles.add(v);
-            profile.data_files.push(v);
-          }
-        }
-        for (const plan of plans) {
-          const val = String(row[plan.valCol] || '').trim();
-          const tsr = plan.tsrCol !== null ? String(row[plan.tsrCol] || '').trim() : '';
-          const tan = plan.tanCol !== null ? String(row[plan.tanCol] || '').trim() : '';
-          if (!val && !tsr && !tan) continue;
-          if (!tsr && !tan && (isNumericLike(val) || looksLikeIdOrFile(val))) continue;
-          if (plan.unpaired) {
-            const cnt = unpairedCount.get(plan.valCol) || 0;
-            if (cnt >= 10) continue;
-            unpairedCount.set(plan.valCol, cnt + 1);
-          }
-          terms.push({
-            slot_kind: plan.isUnit ? 'unit' : 'cell',
-            label: val,
-            tsr,
-            tan,
-            location: `${relPath}!${sheet.name}:${colLetter(plan.valCol)}${excelRow}`,
-            column_header: plan.header
-          });
-        }
-      }
+      const colPlan = buildIsaSheetColumnPlan(relPath, sheet, headers, profile, seenHeaders, terms);
+      collectIsaSheetDataRows(relPath, sheet, headerIdx, colPlan, profile, seenProtocols, seenDataFiles, terms);
     }
     return { profile, terms };
   }
@@ -1181,7 +1194,7 @@
       return { dataplan: inferred, merge_changes: null };
     }
 
-    const mergedReplace = { ...(existingDataplan.replace || {}) };
+    const mergedReplace = { ...existingDataplan.replace };
     const preservedUserFieldsCount = Object.values(mergedReplace).filter(v => !isPlaceholderDefault(v)).length;
     const addedReplaceFields = [];
 
@@ -2040,7 +2053,7 @@
         if (typeof root.cancelPendingArcSyncCheck === 'function') {
           root.cancelPendingArcSyncCheck();
         }
-        const effectiveOnlyChanged = onlyChanged === false ? false : true;
+        const effectiveOnlyChanged = onlyChanged !== false;
         const mappedAiMode = llmMode === 'oneshot' ? 'fast' : (llmMode === 'agentic' ? 'thorough' : 'auto');
         let effectiveLlm = Boolean(llm);
         if (effectiveLlm && root.Elab2ArcStore && typeof root.Elab2ArcStore.getState === 'function') {

@@ -40,11 +40,11 @@
   };
   root._sideBySideState = sideState;
 
-  function escapeHtml(value) {
-    if (root.Elab2ArcTables && typeof root.Elab2ArcTables.escapeHtml === 'function') {
-      return root.Elab2ArcTables.escapeHtml(value);
+  function escapeHtml(s) {
+    if (root && root.Elab2ArcTables && typeof root.Elab2ArcTables.escapeHtml === 'function') {
+      return root.Elab2ArcTables.escapeHtml(s);
     }
-    return String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
 
   function sanitizeExplorerPath(rawPath) {

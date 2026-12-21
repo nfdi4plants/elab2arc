@@ -36,15 +36,10 @@
   };
 
   function esc(s) {
-    if (typeof window !== 'undefined' && window.Elab2ArcTables && window.Elab2ArcTables.escapeHtml) {
+    if (typeof window !== 'undefined' && window.Elab2ArcTables && typeof window.Elab2ArcTables.escapeHtml === 'function') {
       return window.Elab2ArcTables.escapeHtml(s);
     }
-    return String(s == null ? '' : s)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
+    return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
 
   function getUnifiedStore() {

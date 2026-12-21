@@ -32,10 +32,10 @@
     return fn();
   }
   function escapeHtml(s) {
-    if (root.Elab2ArcTables && typeof root.Elab2ArcTables.escapeHtml === 'function') {
+    if (root && root.Elab2ArcTables && typeof root.Elab2ArcTables.escapeHtml === 'function') {
       return root.Elab2ArcTables.escapeHtml(s);
     }
-    return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
   function memfsPathJoin(...segments) {
     if (root.Elab2ArcFsService && typeof root.Elab2ArcFsService.memfsPathJoin === 'function') {
@@ -60,7 +60,7 @@
   function formatAssayId(title) {
     return root.Elab2ArcFsService?.formatAssayId
       ? root.Elab2ArcFsService.formatAssayId(title)
-      : String(title || '').replace(/\//g, '|').replace(/[^a-zA-Z0-9_\-]/g, '_');
+      : String(title || '').replace(/\//g, '|').replace(/[^a-zA-Z0-9_-]/g, '_');
   }
 
   function createUserAbortError(message = 'Conversion stopped by user') {
@@ -432,7 +432,7 @@ ${filesDesc}
     const baseRelDir = `${baseAssayPath.replace(gitRoot, '')}/${containerFolder}/${experimentFolderName}`;
 
     // Fetch attachment binaries with bounded concurrency (4x faster on multi-file entries)
-    const fetchedBlobs = new Array(uploadList.length);
+    const fetchedBlobs = Array.from({ length: uploadList.length });
     const concurrency = Math.min(4, uploadList.length);
     let nextIdx = 0;
     await Promise.all(Array.from({ length: concurrency }, async () => {

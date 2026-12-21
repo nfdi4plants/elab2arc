@@ -468,7 +468,7 @@
    * @returns {boolean}
    */
   function hasWordBoundary(text, pattern) {
-    var escaped = pattern.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
+    var escaped = pattern.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&');
     var re = new RegExp('(?:^|[\\s_\\-/])' + escaped + '(?:$|[\\s_\\-/])', 'i');
     return re.test(text);
   }
@@ -1401,11 +1401,11 @@
 
       // Fix #22 — Remove unused materials (medium, wrapped for safety)
       try {
-        function filterUnusedMaterials(materials) {
-          if (!materials) return;
-          materials.sources = (materials.sources || []).filter(function(s) { return s && usedMaterialIds[s['@id']]; });
-          materials.samples = (materials.samples || []).filter(function(s) { return s && usedMaterialIds[s['@id']]; });
-          materials.otherMaterials = (materials.otherMaterials || []).filter(function(m) { return m && usedMaterialIds[m['@id']]; });
+        function filterUnusedMaterials(matContainer) {
+          if (!matContainer) return;
+          matContainer.sources = (matContainer.sources || []).filter(function(s) { return s && usedMaterialIds[s['@id']]; });
+          matContainer.samples = (matContainer.samples || []).filter(function(s) { return s && usedMaterialIds[s['@id']]; });
+          matContainer.otherMaterials = (matContainer.otherMaterials || []).filter(function(m) { return m && usedMaterialIds[m['@id']]; });
         }
         filterUnusedMaterials(study.materials);
         (study.assays || []).forEach(function(assay) {
@@ -1460,14 +1460,14 @@
 
       // Collect all characteristic category IDs actually used
       var usedCharCatIds = {};
-      function collectUsedCharCats(materials) {
-        if (!materials) return;
-        (materials.sources || []).forEach(function(s) {
+      function collectUsedCharCats(matContainer) {
+        if (!matContainer) return;
+        (matContainer.sources || []).forEach(function(s) {
           (s.characteristics || []).forEach(function(c) {
             if (c && c.characteristicType && c.characteristicType['@id']) usedCharCatIds[c.characteristicType['@id']] = true;
           });
         });
-        (materials.samples || []).forEach(function(s) {
+        (matContainer.samples || []).forEach(function(s) {
           (s.characteristics || []).forEach(function(c) {
             if (c && c.characteristicType && c.characteristicType['@id']) usedCharCatIds[c.characteristicType['@id']] = true;
           });
@@ -1513,14 +1513,14 @@
 
       // Collect all unit IDs actually used (including process parameterValues)
       var usedUnitIds = {};
-      function collectUsedUnits(materials, processSeq) {
-        if (materials) {
-          (materials.sources || []).forEach(function(s) {
+      function collectUsedUnits(matContainer, processSeq) {
+        if (matContainer) {
+          (matContainer.sources || []).forEach(function(s) {
             (s.characteristics || []).forEach(function(c) {
               if (c && c.unit && c.unit['@id']) usedUnitIds[c.unit['@id']] = true;
             });
           });
-          (materials.samples || []).forEach(function(s) {
+          (matContainer.samples || []).forEach(function(s) {
             (s.characteristics || []).forEach(function(c) {
               if (c && c.unit && c.unit['@id']) usedUnitIds[c.unit['@id']] = true;
             });
