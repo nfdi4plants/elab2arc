@@ -1,5 +1,5 @@
 {
-  "assetVersion": "2026-12-16-7685766",
+  "assetVersion": "2026-12-21-0c4f143",
   "layers": {
     "store": [
       "js/vendor/zustand-vanilla.js",
@@ -62,5 +62,5 @@
       "js/elab2arc-core20260504.js"
     ]
   },
-  "gitCommit": "7685766"
+  "gitCommit": "0c4f143"
 }

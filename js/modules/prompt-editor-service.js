@@ -1368,6 +1368,180 @@ Return ONLY valid JSON, no additional text.`
     const PROMPT_SEED_VERSION = 6; // 1 = pre-DeepSeek tuning, 2 = DeepSeek (Example 6, no wildcards), 3 = + cardinality-change rule 6, 4 = prompt version 6, 5 = prompt version 7 (verified ontologies & unitized cells), 6 = prompt version 8 (agent-parity schema, factors, assayMetadata & mixed-unit rules)
     const KNOWN_DEFAULT_PROMPTS = [LEGACY_DEFAULT_PROMPT, DEFAULT_PROMPT_V2, DEFAULT_PROMPT_V3, DEFAULT_PROMPT_V4, DEFAULT_PROMPT_V5, DEFAULT_PROMPT];
 
+    const AGENT_PROMPTS_STORAGE_KEY = 'customAgentSystemPrompts';
+
+    function getDefaultAgentPrompts() {
+      const agent = root.Elab2ArcAgent;
+      return {
+        hybridFastSystemPrompt: String(agent?.DEFAULT_HYBRID_FAST_SYSTEM_PROMPT || ''),
+        agentSystemPrompt: typeof agent?.getDefaultAgentSystemPrompt === 'function'
+          ? String(agent.getDefaultAgentSystemPrompt(true) || '')
+          : ''
+      };
+    }
+
+    function normalizeAgentOverride(raw, defaultVariants) {
+      if (raw === null || raw === undefined) return null;
+      const text = String(raw).trim();
+      if (!text) return null;
+      for (const dflt of defaultVariants) {
+        if (dflt && text === String(dflt).trim()) return null;
+      }
+      return text;
+    }
+
+    function getDefaultAgentPromptVariants() {
+      const defaults = getDefaultAgentPrompts();
+      const agent = root.Elab2ArcAgent;
+      return {
+        hybrid: [defaults.hybridFastSystemPrompt],
+        agent: agent && typeof agent.getDefaultAgentSystemPrompt === 'function'
+          ? [agent.getDefaultAgentSystemPrompt(true), agent.getDefaultAgentSystemPrompt(false)]
+          : [defaults.agentSystemPrompt]
+      };
+    }
+
+    function normalizeAgentPromptSnapshot(agentPrompts) {
+      const variants = getDefaultAgentPromptVariants();
+      return {
+        hybridFastSystemPrompt: normalizeAgentOverride(agentPrompts?.hybridFastSystemPrompt, variants.hybrid),
+        agentSystemPrompt: normalizeAgentOverride(agentPrompts?.agentSystemPrompt, variants.agent)
+      };
+    }
+
+    function loadCustomAgentOverrides() {
+      const agent = root.Elab2ArcAgent;
+      if (agent && typeof agent.loadCustomAgentPrompts === 'function') {
+        return agent.loadCustomAgentPrompts();
+      }
+      try {
+        const raw = localStorage.getItem(AGENT_PROMPTS_STORAGE_KEY);
+        const parsed = raw ? JSON.parse(raw) : null;
+        if (parsed && typeof parsed === 'object') {
+          return normalizeAgentPromptSnapshot(parsed);
+        }
+      } catch (_) { /* ignore malformed customAgentSystemPrompts */ }
+      return { hybridFastSystemPrompt: null, agentSystemPrompt: null };
+    }
+
+    function loadAgentPromptsFromStorage() {
+      const defaults = getDefaultAgentPrompts();
+      const custom = loadCustomAgentOverrides();
+      return {
+        hybridFastSystemPrompt: custom.hybridFastSystemPrompt || defaults.hybridFastSystemPrompt,
+        agentSystemPrompt: custom.agentSystemPrompt || defaults.agentSystemPrompt,
+        isCustomHybridFast: Boolean(custom.hybridFastSystemPrompt),
+        isCustomAgentic: Boolean(custom.agentSystemPrompt)
+      };
+    }
+
+    function isPromptInputCustomized(inputEl, defaultVariants, storedIsCustom) {
+      if (!inputEl) return storedIsCustom;
+      const hasKnownDefaults = defaultVariants.some((v) => String(v || '').trim().length > 0);
+      if (hasKnownDefaults) {
+        return Boolean(normalizeAgentOverride(inputEl.value, defaultVariants));
+      }
+      return storedIsCustom;
+    }
+
+    function updateAgentPromptCustomBadges() {
+      const stored = loadAgentPromptsFromStorage();
+      const variants = getDefaultAgentPromptVariants();
+      const hybridBadge = document.getElementById('hybridFastCustomBadge');
+      const agentBadge = document.getElementById('agenticCustomBadge');
+      if (hybridBadge) {
+        const isCustom = isPromptInputCustomized(document.getElementById('hybridFastPromptInput'), variants.hybrid, stored.isCustomHybridFast);
+        hybridBadge.classList.toggle('d-none', !isCustom);
+      }
+      if (agentBadge) {
+        const isCustom = isPromptInputCustomized(document.getElementById('agenticPromptInput'), variants.agent, stored.isCustomAgentic);
+        agentBadge.classList.toggle('d-none', !isCustom);
+      }
+    }
+
+    function saveAgentPromptsToStorage(agentPrompts = {}, options = {}) {
+      const attemptSave = () => {
+        const agent = root.Elab2ArcAgent;
+        if (agent && typeof agent.saveCustomAgentPrompts === 'function') {
+          const res = agent.saveCustomAgentPrompts(agentPrompts);
+          return {
+            ...res,
+            persisted: res?.persisted !== false,
+            error: res?.error || null
+          };
+        }
+        const { hybridFastSystemPrompt, agentSystemPrompt } = normalizeAgentPromptSnapshot(agentPrompts);
+        let persisted = true;
+        let error = null;
+        try {
+          if (!hybridFastSystemPrompt && !agentSystemPrompt) {
+            localStorage.removeItem(AGENT_PROMPTS_STORAGE_KEY);
+          } else {
+            localStorage.setItem(AGENT_PROMPTS_STORAGE_KEY, JSON.stringify({
+              hybridFastSystemPrompt,
+              agentSystemPrompt
+            }));
+          }
+        } catch (err) {
+          persisted = false;
+          error = err;
+        }
+        return {
+          hybridFastSystemPrompt,
+          agentSystemPrompt,
+          hasCustomHybridFast: Boolean(hybridFastSystemPrompt),
+          hasCustomAgentic: Boolean(agentSystemPrompt),
+          persisted,
+          error
+        };
+      };
+
+      let latestSaved = null;
+      const reclaim = retryWithHistoryReclaim(() => {
+        const res = attemptSave();
+        latestSaved = res;
+        if (!res.persisted) {
+          throw (res.error || new Error('Storage write failed'));
+        }
+      }, { preserveIds: options.preserveIds });
+      const saved = {
+        ...(latestSaved || attemptSave()),
+        persisted: reclaim.ok,
+        prunedCount: reclaim.prunedCount,
+        error: reclaim.ok ? null : (latestSaved?.error || reclaim.error)
+      };
+      updateAgentPromptCustomBadges();
+      return saved;
+    }
+
+    function readAgentPromptInputs() {
+      const stored = loadAgentPromptsFromStorage();
+      const hybridEl = document.getElementById('hybridFastPromptInput');
+      const agentEl = document.getElementById('agenticPromptInput');
+      return {
+        hybridFastSystemPrompt: hybridEl ? hybridEl.value : stored.hybridFastSystemPrompt,
+        agentSystemPrompt: agentEl ? agentEl.value : stored.agentSystemPrompt
+      };
+    }
+
+    function populateAgentPromptInputs(prompts = null) {
+      const resolved = prompts || loadAgentPromptsFromStorage();
+      const hybridEl = document.getElementById('hybridFastPromptInput');
+      const agentEl = document.getElementById('agenticPromptInput');
+      if (hybridEl) hybridEl.value = resolved.hybridFastSystemPrompt || '';
+      if (agentEl) agentEl.value = resolved.agentSystemPrompt || '';
+      updateAgentPromptCustomBadges();
+    }
+
+    function readFastPromptInputs() {
+      return {
+        systemRole: document.getElementById('systemRoleInput')?.value || '',
+        jsonSchema: document.getElementById('jsonSchemaInput')?.value || '',
+        extractionRules: document.getElementById('extractionRulesInput')?.value || '',
+        examples: document.getElementById('examplesInput')?.value || ''
+      };
+    }
+
     // Load custom prompt from localStorage or use default
     function loadPromptFromStorage() {
       const saved = localStorage.getItem('customLLMPrompt');
@@ -1383,12 +1557,39 @@ Return ONLY valid JSON, no additional text.`
     }
 
     // Save custom prompt to localStorage
-    function savePromptToStorage(promptSections) {
-      localStorage.setItem('customLLMPrompt', JSON.stringify(promptSections));
+    function savePromptToStorage(promptSections, agentPrompts = null, options = {}) {
+      const serialized = JSON.stringify(promptSections);
+      const promptReclaim = retryWithHistoryReclaim(() => {
+        localStorage.setItem('customLLMPrompt', serialized);
+      }, { preserveIds: options.preserveIds });
+
+      if (!promptReclaim.ok) {
+        console.error('[Prompt Editor] Could not save custom prompt to localStorage:', promptReclaim.error);
+        return {
+          ok: false,
+          promptSaved: false,
+          historySaved: false,
+          promptId: null,
+          prunedCount: 0,
+          error: promptReclaim.error
+        };
+      }
+
       console.log('[Prompt Editor] Saved custom prompt to localStorage');
 
-      // Also save to version history
-      savePromptVersion(promptSections);
+      // Also save to version history (caller surfaces any storage warning toast)
+      const histRes = savePromptVersionWithStatus(promptSections, '', agentPrompts, {
+        silent: true,
+        preserveIds: options.preserveIds
+      });
+      return {
+        ok: histRes.ok,
+        promptSaved: true,
+        historySaved: histRes.ok,
+        promptId: histRes.promptId,
+        prunedCount: promptReclaim.prunedCount + histRes.prunedCount,
+        error: histRes.error
+      };
     }
 
     // Assemble full prompt from sections
@@ -1401,43 +1602,215 @@ Return ONLY valid JSON, no additional text.`
 
     // ========== PROMPT VERSION HISTORY ==========
 
-    /**
-     * Save a prompt version to history
-     * @param {Object} promptSections - Prompt sections object
-     * @param {string} description - Optional description
-     */
-    function savePromptVersion(promptSections, description = '') {
+    function compactHistoryEntry(entry) {
+      if (!entry || typeof entry !== 'object') return entry;
+      if (!entry.sections || !('fullPrompt' in entry)) return entry;
+      const { fullPrompt: _fullPrompt, ...rest } = entry;
+      return rest;
+    }
+
+    function getVersionFullPrompt(version) {
+      if (!version || typeof version !== 'object') return '';
+      return version.fullPrompt || assembleFullPrompt(version.sections || {});
+    }
+
+    function persistPromptHistory(entries, { preserveIds = [] } = {}) {
+      let list = entries.slice(0, 50).map(compactHistoryEntry);
+      const originalLen = list.length;
+      const protectedSet = new Set(preserveIds.filter(Boolean));
+      let lastError = null;
+      while (list.length > 0) {
+        try {
+          localStorage.setItem('promptHistory', JSON.stringify(list));
+          return {
+            ok: true,
+            savedCount: list.length,
+            prunedCount: originalLen - list.length,
+            error: null
+          };
+        } catch (err) {
+          lastError = err;
+          if (list.length === 1) break;
+          let dropIdx = -1;
+          for (let i = list.length - 1; i >= 1; i--) {
+            if (!protectedSet.has(list[i]?.promptId)) {
+              dropIdx = i;
+              break;
+            }
+          }
+          if (dropIdx !== -1) {
+            list.splice(dropIdx, 1);
+          } else {
+            list.pop();
+          }
+        }
+      }
+      return { ok: false, savedCount: 0, prunedCount: 0, error: lastError };
+    }
+
+    function retryWithHistoryReclaim(writeFn, { preserveIds = [] } = {}) {
+      let lastError = null;
+      try {
+        writeFn();
+        return { ok: true, prunedCount: 0, error: null };
+      } catch (err) {
+        lastError = err;
+      }
+
+      let raw = null;
+      let parsed = null;
+      try {
+        raw = localStorage.getItem('promptHistory');
+        if (!raw) return { ok: false, prunedCount: 0, error: lastError };
+        parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed) || parsed.length === 0) {
+          return { ok: false, prunedCount: 0, error: lastError };
+        }
+      } catch (_) {
+        return { ok: false, prunedCount: 0, error: lastError };
+      }
+
+      const compacted = parsed.slice(0, 50).map(compactHistoryEntry);
+      const compactJson = JSON.stringify(compacted);
+      if (compactJson.length < raw.length) {
+        try {
+          localStorage.setItem('promptHistory', compactJson);
+          writeFn();
+          return { ok: true, prunedCount: 0, error: null };
+        } catch (retryErr) {
+          lastError = retryErr;
+        }
+      }
+
+      const protectedSet = new Set(preserveIds.filter(Boolean));
+      const trimmed = compacted.slice();
+      let dropped = 0;
+      while (trimmed.length > 0) {
+        let dropIdx = -1;
+        for (let i = trimmed.length - 1; i >= 0; i--) {
+          if (!protectedSet.has(trimmed[i]?.promptId)) {
+            dropIdx = i;
+            break;
+          }
+        }
+        if (dropIdx === -1) break;
+        trimmed.splice(dropIdx, 1);
+        dropped++;
+        try {
+          if (trimmed.length > 0) {
+            localStorage.setItem('promptHistory', JSON.stringify(trimmed));
+          } else {
+            localStorage.removeItem('promptHistory');
+          }
+        } catch (_) {
+          continue;
+        }
+        try {
+          writeFn();
+          return { ok: true, prunedCount: dropped, error: null };
+        } catch (retryErr) {
+          lastError = retryErr;
+        }
+      }
+
+      try {
+        localStorage.setItem('promptHistory', raw);
+      } catch (rollbackErr) {
+        console.warn('[Prompt History] Failed to restore promptHistory after write error:', rollbackErr);
+      }
+      return { ok: false, prunedCount: 0, error: lastError };
+    }
+
+    function snapshotPrimaryPromptStorage() {
+      const prevAgentRaw = localStorage.getItem(AGENT_PROMPTS_STORAGE_KEY);
+      const prevPromptRaw = localStorage.getItem('customLLMPrompt');
+      const prevHistoryRaw = localStorage.getItem('promptHistory');
+      return ({ includeHistory = false } = {}) => {
+        try {
+          if (prevAgentRaw === null) localStorage.removeItem(AGENT_PROMPTS_STORAGE_KEY);
+          else localStorage.setItem(AGENT_PROMPTS_STORAGE_KEY, prevAgentRaw);
+        } catch (rollbackErr) {
+          console.warn(`[Prompt Editor] Rollback failed for ${AGENT_PROMPTS_STORAGE_KEY}:`, rollbackErr);
+        }
+        try {
+          if (prevPromptRaw === null) localStorage.removeItem('customLLMPrompt');
+          else localStorage.setItem('customLLMPrompt', prevPromptRaw);
+        } catch (rollbackErr) {
+          console.warn('[Prompt Editor] Rollback failed for customLLMPrompt:', rollbackErr);
+        }
+        if (includeHistory) {
+          try {
+            if (prevHistoryRaw === null) localStorage.removeItem('promptHistory');
+            else localStorage.setItem('promptHistory', prevHistoryRaw);
+          } catch (rollbackErr) {
+            console.warn('[Prompt Editor] Rollback failed for promptHistory:', rollbackErr);
+          }
+        }
+        updateAgentPromptCustomBadges();
+      };
+    }
+
+    function formatStorageHistoryWarning(actionLabel, historySaved, prunedCount) {
+      if (!historySaved && prunedCount > 0) {
+        return `${actionLabel} (removed ${prunedCount} older prompt history version(s) to make room), but browser storage is full so version history could not be updated.`;
+      }
+      if (!historySaved) {
+        return `${actionLabel}, but browser storage is full so version history could not be updated.`;
+      }
+      if (prunedCount > 0) {
+        return `Browser storage nearly full — removed ${prunedCount} older prompt history version(s) to make room.`;
+      }
+      return null;
+    }
+
+    function savePromptVersionWithStatus(promptSections, description = '', agentPrompts = null, options = {}) {
       try {
         const promptId = window.Elab2ArcMetadata?.generateUUID() || Date.now().toString();
         const timestamp = new Date().toISOString();
-        const fullPrompt = assembleFullPrompt(promptSections);
+        const hasAgentSnapshot = Boolean(agentPrompts && typeof agentPrompts === 'object');
 
         const version = {
           promptId: promptId,
           timestamp: timestamp,
           sections: promptSections,
-          fullPrompt: fullPrompt,
+          ...(hasAgentSnapshot ? { agentPrompts: normalizeAgentPromptSnapshot(agentPrompts) } : {}),
           description: description || `Saved on ${new Date(timestamp).toLocaleString()}`
         };
 
-        // Load existing history
-        let history = loadPromptHistory();
-
-        // Add new version at the beginning
+        // Load existing history, prepend new version, and persist with quota pruning
+        const history = loadPromptHistory();
         history.unshift(version);
 
-        // Keep only last 50 versions
-        history = history.slice(0, 50);
-
-        // Save back to localStorage
-        localStorage.setItem('promptHistory', JSON.stringify(history));
-        console.log('[Prompt History] Saved version:', promptId);
-
-        return promptId;
+        const res = persistPromptHistory(history, { preserveIds: options?.preserveIds });
+        if (res.ok) {
+          console.log('[Prompt History] Saved version:', promptId);
+          return { ok: true, promptId, prunedCount: res.prunedCount, error: null };
+        }
+        console.error('[Prompt History] Error saving version:', res.error);
+        return { ok: false, promptId: null, prunedCount: 0, error: res.error };
       } catch (error) {
         console.error('[Prompt History] Error saving version:', error);
-        return null;
+        return { ok: false, promptId: null, prunedCount: 0, error };
       }
+    }
+
+    /**
+     * Save a prompt version to history
+     * @param {Object} promptSections - Prompt sections object
+     * @param {string} description - Optional description
+     * @param {Object|null} agentPrompts - Optional Automatic/Thorough system prompts
+     * @param {Object} options - Optional flags ({ silent })
+     */
+    function savePromptVersion(promptSections, description = '', agentPrompts = null, options = {}) {
+      const res = savePromptVersionWithStatus(promptSections, description, agentPrompts, options);
+      if (!options?.silent) {
+        if (res.ok && res.prunedCount > 0) {
+          showWarningToast(`Browser storage nearly full — removed ${res.prunedCount} older prompt history version(s) to make room.`);
+        } else if (!res.ok) {
+          showWarningToast('Browser storage is full — could not save prompt version history. Delete old versions or free site storage.');
+        }
+      }
+      return res.ok ? res.promptId : null;
     }
 
     /**
@@ -1460,30 +1833,70 @@ Return ONLY valid JSON, no additional text.`
     /**
      * Restore a specific prompt version
      * @param {string} promptId - ID of the prompt to restore
+     * @param {Object} options - Optional flags ({ silent })
      */
-    function restorePromptVersion(promptId) {
+    function restorePromptVersion(promptId, options = {}) {
       try {
         const history = loadPromptHistory();
         const version = history.find(v => v.promptId === promptId);
 
-        if (version) {
-          // Update current prompt
-          savePromptToStorage(version.sections);
-
-          // Update UI if modal is open
-          document.getElementById('systemRoleInput').value = version.sections.systemRole;
-          document.getElementById('jsonSchemaInput').value = version.sections.jsonSchema;
-          document.getElementById('extractionRulesInput').value = version.sections.extractionRules;
-          document.getElementById('examplesInput').value = version.sections.examples;
-
-          updateFullPromptPreview();
-
-          console.log('[Prompt History] Restored version:', promptId);
-          return true;
-        } else {
+        if (!version) {
           console.warn('[Prompt History] Version not found:', promptId);
           return false;
         }
+
+        const rollback = snapshotPrimaryPromptStorage();
+        let totalPruned = 0;
+
+        const restoredAgentPrompts = version.agentPrompts && typeof version.agentPrompts === 'object'
+          ? version.agentPrompts
+          : null;
+        if (restoredAgentPrompts) {
+          const agentResult = saveAgentPromptsToStorage(restoredAgentPrompts, { preserveIds: [promptId] });
+          totalPruned += agentResult.prunedCount || 0;
+          if (agentResult.persisted === false) {
+            rollback({ includeHistory: true });
+            console.error('[Prompt History] Could not persist restored agent prompts:', agentResult.error);
+            if (!options?.silent) {
+              showWarningToast('Browser storage is full — could not restore prompt version. Delete old versions or free site storage.');
+            }
+            return false;
+          }
+        }
+
+        // Update current prompt and record restored snapshot in history
+        const saveResult = savePromptToStorage(version.sections, restoredAgentPrompts, { preserveIds: [promptId] });
+        if (!saveResult.ok) {
+          rollback({ includeHistory: true });
+          console.error('[Prompt History] Could not persist restored version:', saveResult.error);
+          if (!options?.silent) {
+            showWarningToast('Browser storage is full — prompt history could not be updated. Delete old versions or free site storage.');
+          }
+          return false;
+        }
+        totalPruned += saveResult.prunedCount || 0;
+
+        if (restoredAgentPrompts) {
+          populateAgentPromptInputs(loadAgentPromptsFromStorage());
+        }
+
+        // Update UI if modal is open
+        const sysEl = document.getElementById('systemRoleInput');
+        if (sysEl) sysEl.value = version.sections.systemRole;
+        const schemaEl = document.getElementById('jsonSchemaInput');
+        if (schemaEl) schemaEl.value = version.sections.jsonSchema;
+        const rulesEl = document.getElementById('extractionRulesInput');
+        if (rulesEl) rulesEl.value = version.sections.extractionRules;
+        const exEl = document.getElementById('examplesInput');
+        if (exEl) exEl.value = version.sections.examples;
+
+        updateFullPromptPreview();
+
+        if (totalPruned > 0) {
+          showWarningToast(`Browser storage nearly full — removed ${totalPruned} older prompt history version(s) to make room.`);
+        }
+        console.log('[Prompt History] Restored version:', promptId);
+        return true;
       } catch (error) {
         console.error('[Prompt History] Error restoring version:', error);
         return false;
@@ -1497,7 +1910,7 @@ Return ONLY valid JSON, no additional text.`
     function deletePromptVersion(promptId) {
       try {
         let history = loadPromptHistory();
-        history = history.filter(v => v.promptId !== promptId);
+        history = history.filter(v => v.promptId !== promptId).map(compactHistoryEntry);
         localStorage.setItem('promptHistory', JSON.stringify(history));
         console.log('[Prompt History] Deleted version:', promptId);
         return true;
@@ -1581,7 +1994,8 @@ Return ONLY valid JSON, no additional text.`
         const version = history.find(v => v.promptId === promptId);
 
         if (version) {
-          const json = JSON.stringify(version, null, 2);
+          const exportEntry = { ...version, fullPrompt: getVersionFullPrompt(version) };
+          const json = JSON.stringify(exportEntry, null, 2);
           const blob = new Blob([json], { type: 'application/json' });
           const url = URL.createObjectURL(blob);
 
@@ -1659,51 +2073,67 @@ Return ONLY valid JSON, no additional text.`
       // in a v2 user's history.
       const history = loadPromptHistory();
       if (!history.some(v => v.description === 'Original Default (pre-DeepSeek tuning)')) {
-        savePromptVersion(LEGACY_DEFAULT_PROMPT, 'Original Default (pre-DeepSeek tuning)');
+        savePromptVersion(LEGACY_DEFAULT_PROMPT, 'Original Default (pre-DeepSeek tuning)', null, { silent: true });
       }
       if (!history.some(v => v.description === 'DeepSeek (Recommended Default) v2')) {
-        savePromptVersion(DEFAULT_PROMPT_V2, 'DeepSeek (Recommended Default) v2');
+        savePromptVersion(DEFAULT_PROMPT_V2, 'DeepSeek (Recommended Default) v2', null, { silent: true });
       }
       if (!history.some(v => v.description === 'DeepSeek (Recommended Default) v3')) {
-        savePromptVersion(DEFAULT_PROMPT_V3, 'DeepSeek (Recommended Default) v3');
+        savePromptVersion(DEFAULT_PROMPT_V3, 'DeepSeek (Recommended Default) v3', null, { silent: true });
       }
       if (!history.some(v => v.description === 'Prompt version 6 (Recommended Default) v4')) {
-        savePromptVersion(DEFAULT_PROMPT_V4, 'Prompt version 6 (Recommended Default) v4');
+        savePromptVersion(DEFAULT_PROMPT_V4, 'Prompt version 6 (Recommended Default) v4', null, { silent: true });
       }
       if (!history.some(v => v.description === 'Prompt version 7 (Verified Ontologies & Unitized Cells) v5')) {
-        savePromptVersion(DEFAULT_PROMPT_V5, 'Prompt version 7 (Verified Ontologies & Unitized Cells) v5');
+        savePromptVersion(DEFAULT_PROMPT_V5, 'Prompt version 7 (Verified Ontologies & Unitized Cells) v5', null, { silent: true });
       }
       if (!history.some(v => v.description === 'Prompt version 8 (Agent-Parity Schema & Mixed-Unit Rules) v6')) {
-        savePromptVersion(DEFAULT_PROMPT, 'Prompt version 8 (Agent-Parity Schema & Mixed-Unit Rules) v6');
+        savePromptVersion(DEFAULT_PROMPT, 'Prompt version 8 (Agent-Parity Schema & Mixed-Unit Rules) v6', { hybridFastSystemPrompt: null, agentSystemPrompt: null }, { silent: true });
       }
+      let activePromptWriteOk = true;
       if (existingIsKnownDefault) {
-        localStorage.setItem('customLLMPrompt', JSON.stringify(DEFAULT_PROMPT));
-        // Refresh the editor textareas too, in case the modal happens to
-        // already be open (or gets opened right after) - so what's
-        // displayed always matches what's now actually active.
-        const systemRoleInput = document.getElementById('systemRoleInput');
-        if (systemRoleInput) {
-          systemRoleInput.value = DEFAULT_PROMPT.systemRole;
-          document.getElementById('jsonSchemaInput').value = DEFAULT_PROMPT.jsonSchema;
-          document.getElementById('extractionRulesInput').value = DEFAULT_PROMPT.extractionRules;
-          document.getElementById('examplesInput').value = DEFAULT_PROMPT.examples;
-          updateFullPromptPreview();
+        try {
+          localStorage.setItem('customLLMPrompt', JSON.stringify(DEFAULT_PROMPT));
+          // Refresh the editor textareas too, in case the modal happens to
+          // already be open (or gets opened right after) - so what's
+          // displayed always matches what's now actually active.
+          const systemRoleInput = document.getElementById('systemRoleInput');
+          if (systemRoleInput) {
+            systemRoleInput.value = DEFAULT_PROMPT.systemRole;
+            document.getElementById('jsonSchemaInput').value = DEFAULT_PROMPT.jsonSchema;
+            document.getElementById('extractionRulesInput').value = DEFAULT_PROMPT.extractionRules;
+            document.getElementById('examplesInput').value = DEFAULT_PROMPT.examples;
+            updateFullPromptPreview();
+          }
+        } catch (error) {
+          activePromptWriteOk = false;
+          console.warn('[Prompt Editor] Could not persist migrated default prompt:', error);
         }
       }
       renderVersionHistoryList();
-      localStorage.setItem('promptSeedVersion', String(PROMPT_SEED_VERSION));
+      if (activePromptWriteOk) {
+        try {
+          localStorage.setItem('promptSeedVersion', String(PROMPT_SEED_VERSION));
+        } catch (error) {
+          console.warn('[Prompt Editor] Could not persist promptSeedVersion:', error);
+        }
+      }
     }
     runPromptSeedMigration();
+    populateAgentPromptInputs(loadAgentPromptsFromStorage());
 
     // Initialize prompt editor when modal is shown
     document.getElementById('promptEditorModal')?.addEventListener('show.bs.modal', function() {
       const currentPrompt = loadPromptFromStorage();
 
-      // Populate textareas
+      // Populate Fast 1-shot textareas
       document.getElementById('systemRoleInput').value = currentPrompt.systemRole;
       document.getElementById('jsonSchemaInput').value = currentPrompt.jsonSchema;
       document.getElementById('extractionRulesInput').value = currentPrompt.extractionRules;
       document.getElementById('examplesInput').value = currentPrompt.examples;
+
+      // Populate Automatic (hybrid_fast) and Thorough (agentic) textareas + badges
+      populateAgentPromptInputs(loadAgentPromptsFromStorage());
 
       // Update preview & opt-in memory tab
       updateFullPromptPreview();
@@ -1730,53 +2160,138 @@ Return ONLY valid JSON, no additional text.`
       runPromptSeedMigration();
     });
 
-    // Update full prompt preview when any tab is changed
+    // Update full prompt preview when any tab or preview mode is changed
     function updateFullPromptPreview() {
-      const sections = {
-        systemRole: document.getElementById('systemRoleInput').value,
-        jsonSchema: document.getElementById('jsonSchemaInput').value,
-        extractionRules: document.getElementById('extractionRulesInput').value,
-        examples: document.getElementById('examplesInput').value
-      };
+      const previewMode = document.getElementById('fullPromptPreviewMode')?.value || 'fast';
+      let basePrompt = '';
+      if (previewMode === 'hybrid_fast') {
+        const raw = document.getElementById('hybridFastPromptInput')?.value || '';
+        basePrompt = raw.trim() ? raw : (loadAgentPromptsFromStorage().hybridFastSystemPrompt || '');
+      } else if (previewMode === 'agentic') {
+        const raw = document.getElementById('agenticPromptInput')?.value || '';
+        basePrompt = raw.trim() ? raw : (loadAgentPromptsFromStorage().agentSystemPrompt || '');
+      } else {
+        basePrompt = assembleFullPrompt(readFastPromptInputs());
+      }
 
-      const fullPrompt = assembleFullPrompt(sections);
       const store = root.Elab2ArcAgentSessionStore;
       const memoryBlock = store && typeof store.buildLearnedPreferencesPromptBlock === 'function'
         ? String(store.buildLearnedPreferencesPromptBlock() || '').trim()
         : '';
       const previewEl = document.getElementById('fullPromptPreview');
       if (previewEl) {
-        previewEl.value = memoryBlock ? `${fullPrompt}\n\n${memoryBlock}` : fullPrompt;
+        previewEl.value = memoryBlock ? `${basePrompt}\n\n${memoryBlock}` : basePrompt;
       }
     }
 
-    // Update preview when switching to Full Prompt tab
-    document.getElementById('fullPrompt-tab')?.addEventListener('shown.bs.tab', updateFullPromptPreview);
+    function saveCurrentEditorPrompts() {
+      const sections = readFastPromptInputs();
+      const agentPrompts = readAgentPromptInputs();
+      const rollback = snapshotPrimaryPromptStorage();
+      const savedAgent = saveAgentPromptsToStorage(agentPrompts);
+      const agentSaved = savedAgent.persisted !== false;
+      const normalizedAgent = {
+        hybridFastSystemPrompt: savedAgent.hybridFastSystemPrompt,
+        agentSystemPrompt: savedAgent.agentSystemPrompt
+      };
+      if (!agentSaved) {
+        rollback({ includeHistory: true });
+        return {
+          ok: false,
+          agentSaved: false,
+          promptSaved: false,
+          historySaved: false,
+          prunedCount: 0,
+          sections,
+          agentPrompts: normalizedAgent
+        };
+      }
+      const promptRes = savePromptToStorage(sections, normalizedAgent);
+      if (!promptRes.promptSaved) {
+        rollback({ includeHistory: true });
+        return {
+          ok: false,
+          agentSaved: false,
+          promptSaved: false,
+          historySaved: false,
+          prunedCount: 0,
+          sections,
+          agentPrompts: normalizedAgent
+        };
+      }
+      populateAgentPromptInputs(loadAgentPromptsFromStorage());
+      return {
+        ok: promptRes.ok,
+        agentSaved: true,
+        promptSaved: true,
+        historySaved: promptRes.historySaved,
+        prunedCount: (savedAgent.prunedCount || 0) + promptRes.prunedCount,
+        sections,
+        agentPrompts: normalizedAgent
+      };
+    }
 
-    // Also update preview when typing in any textarea (with debounce)
+    function resetSingleAgentPrompt(fieldKey, inputId, label) {
+      const defaults = getDefaultAgentPrompts();
+      const nextPrompts = loadCustomAgentOverrides();
+      nextPrompts[fieldKey] = null;
+      const saved = saveAgentPromptsToStorage(nextPrompts);
+      if (saved.persisted === false) {
+        showErrorToast(`Browser storage is full — could not reset ${label}. Delete old versions or free site storage.`);
+        return;
+      }
+      const inputEl = document.getElementById(inputId);
+      if (inputEl) inputEl.value = defaults[fieldKey] || '';
+      updateAgentPromptCustomBadges();
+      updateFullPromptPreview();
+      if (saved.prunedCount > 0) {
+        showWarningToast(`Browser storage nearly full — removed ${saved.prunedCount} older prompt history version(s) to make room.`);
+      }
+      showSuccessToast(`${label} reset to built-in default.`);
+    }
+
+    // Update preview when switching to Full Prompt tab or changing preview mode
+    document.getElementById('fullPrompt-tab')?.addEventListener('shown.bs.tab', updateFullPromptPreview);
+    document.getElementById('fullPromptPreviewMode')?.addEventListener('change', updateFullPromptPreview);
+
+    // Also update preview & badges when typing in any textarea (with debounce)
     let previewUpdateTimeout;
-    ['systemRoleInput', 'jsonSchemaInput', 'extractionRulesInput', 'examplesInput'].forEach(id => {
+    ['systemRoleInput', 'jsonSchemaInput', 'extractionRulesInput', 'examplesInput', 'hybridFastPromptInput', 'agenticPromptInput'].forEach(id => {
       document.getElementById(id)?.addEventListener('input', function() {
+        if (id === 'hybridFastPromptInput' || id === 'agenticPromptInput') {
+          updateAgentPromptCustomBadges();
+        }
         clearTimeout(previewUpdateTimeout);
         previewUpdateTimeout = setTimeout(updateFullPromptPreview, 500);
       });
     });
 
+    document.getElementById('resetHybridFastPromptBtn')?.addEventListener('click', function() {
+      resetSingleAgentPrompt('hybridFastSystemPrompt', 'hybridFastPromptInput', 'Automatic (Hybrid Fast) system prompt');
+    });
+
+    document.getElementById('resetAgenticPromptBtn')?.addEventListener('click', function() {
+      resetSingleAgentPrompt('agentSystemPrompt', 'agenticPromptInput', 'Thorough (Agentic) system prompt');
+    });
+
     // Save prompt button
     document.getElementById('savePromptBtn')?.addEventListener('click', function() {
-      const sections = {
-        systemRole: document.getElementById('systemRoleInput').value,
-        jsonSchema: document.getElementById('jsonSchemaInput').value,
-        extractionRules: document.getElementById('extractionRulesInput').value,
-        examples: document.getElementById('examplesInput').value
-      };
+      const res = saveCurrentEditorPrompts();
+      updateFullPromptPreview();
 
-      savePromptToStorage(sections);
+      if (!res.agentSaved || !res.promptSaved) {
+        showErrorToast('Browser storage is full — could not save prompt changes. Delete old versions or free site storage.');
+        return;
+      }
+      const storageWarn = formatStorageHistoryWarning('Prompt saved', res.historySaved, res.prunedCount);
+      if (storageWarn) {
+        showWarningToast(storageWarn);
+      }
 
       // Show success feedback
       const btn = this;
       const originalText = btn.textContent;
-      btn.textContent = 'Saved!';
+      btn.textContent = res.historySaved ? 'Saved!' : 'Saved (no history)';
       btn.classList.remove('btn-info');
       btn.classList.add('btn-success');
 
@@ -1789,14 +2304,17 @@ Return ONLY valid JSON, no additional text.`
 
     // Save and convert button
     document.getElementById('saveAndConvertBtn')?.addEventListener('click', function() {
-      const sections = {
-        systemRole: document.getElementById('systemRoleInput').value,
-        jsonSchema: document.getElementById('jsonSchemaInput').value,
-        extractionRules: document.getElementById('extractionRulesInput').value,
-        examples: document.getElementById('examplesInput').value
-      };
+      const res = saveCurrentEditorPrompts();
+      updateFullPromptPreview();
 
-      savePromptToStorage(sections);
+      if (!res.agentSaved || !res.promptSaved) {
+        showErrorToast('Browser storage is full — could not save prompt changes. Delete old versions or free site storage.');
+        return;
+      }
+      const storageWarn = formatStorageHistoryWarning('Prompt saved', res.historySaved, res.prunedCount);
+      if (storageWarn) {
+        showWarningToast(storageWarn);
+      }
 
       // Close modal
       const modal = bootstrap.Modal.getInstance(document.getElementById('promptEditorModal'));
@@ -1808,19 +2326,49 @@ Return ONLY valid JSON, no additional text.`
 
     // Reset to default button
     document.getElementById('resetPromptBtn')?.addEventListener('click', function() {
-      if (confirm('Are you sure you want to reset the prompt to default? This will overwrite your custom prompt.')) {
+      if (confirm('Are you sure you want to reset all prompts (Fast, Automatic, and Thorough) to defaults? This will overwrite your custom prompts.')) {
+        const rollback = snapshotPrimaryPromptStorage();
+        let agentResetPersisted = true;
+        if (root.Elab2ArcAgent && typeof root.Elab2ArcAgent.resetCustomAgentPrompts === 'function') {
+          const agentResetRes = root.Elab2ArcAgent.resetCustomAgentPrompts();
+          agentResetPersisted = agentResetRes?.persisted !== false;
+        } else {
+          try {
+            localStorage.removeItem(AGENT_PROMPTS_STORAGE_KEY);
+          } catch (_) {
+            agentResetPersisted = false;
+          }
+        }
+        if (!agentResetPersisted) {
+          rollback({ includeHistory: true });
+          showErrorToast('Browser storage is full — could not reset prompts. Delete old versions or free site storage.');
+          return;
+        }
+        const resetRes = savePromptToStorage(DEFAULT_PROMPT, { hybridFastSystemPrompt: null, agentSystemPrompt: null });
+        if (!resetRes.promptSaved) {
+          rollback({ includeHistory: true });
+          showErrorToast('Browser storage is full — could not reset prompts. Delete old versions or free site storage.');
+          return;
+        }
+
         document.getElementById('systemRoleInput').value = DEFAULT_PROMPT.systemRole;
         document.getElementById('jsonSchemaInput').value = DEFAULT_PROMPT.jsonSchema;
         document.getElementById('extractionRulesInput').value = DEFAULT_PROMPT.extractionRules;
         document.getElementById('examplesInput').value = DEFAULT_PROMPT.examples;
 
-        savePromptToStorage(DEFAULT_PROMPT);
+        const defaults = getDefaultAgentPrompts();
+        populateAgentPromptInputs(defaults);
         updateFullPromptPreview();
+
+        const storageWarn = formatStorageHistoryWarning('Prompts reset', resetRes.historySaved, resetRes.prunedCount);
+        if (storageWarn) {
+          showWarningToast(storageWarn);
+        }
 
         // Show feedback
         const btn = this;
         const originalText = btn.textContent;
-        btn.textContent = 'Reset Complete!';
+        btn.textContent = resetRes.historySaved ? 'Reset Complete!' : 'Reset (no history)';
         setTimeout(() => {
           btn.textContent = originalText;
         }, 2000);
@@ -1955,6 +2503,21 @@ Return ONLY valid JSON, no additional text.`
       updateVersionCount();
     }
 
+    function formatVersionTextForInspector(sections, agentPrompts, includeAgentPrompts) {
+      const blocks = [
+        `=== SYSTEM ROLE ===\n${String(sections?.systemRole || '')}`,
+        `=== JSON SCHEMA ===\n${String(sections?.jsonSchema || '')}`,
+        `=== EXTRACTION RULES ===\n${String(sections?.extractionRules || '')}`,
+        `=== EXAMPLES ===\n${String(sections?.examples || '')}`
+      ];
+      if (includeAgentPrompts && agentPrompts) {
+        const defaults = getDefaultAgentPrompts();
+        blocks.push(`=== AUTOMATIC (HYBRID_FAST) SYSTEM PROMPT ===\n${String(agentPrompts.hybridFastSystemPrompt || defaults.hybridFastSystemPrompt || '')}`);
+        blocks.push(`=== THOROUGH (AGENTIC) SYSTEM PROMPT ===\n${String(agentPrompts.agentSystemPrompt || defaults.agentSystemPrompt || '')}`);
+      }
+      return blocks.join('\n\n');
+    }
+
     /**
      * View a specific prompt version (show in modal/alert)
      */
@@ -1963,19 +2526,8 @@ Return ONLY valid JSON, no additional text.`
       const version = history.find(v => v.promptId === promptId);
 
       if (version) {
-        const content = `
-=== SYSTEM ROLE ===
-${version.sections.systemRole}
-
-=== JSON SCHEMA ===
-${version.sections.jsonSchema}
-
-=== EXTRACTION RULES ===
-${version.sections.extractionRules}
-
-=== EXAMPLES ===
-${version.sections.examples}
-        `.trim();
+        const hasAgent = Boolean(version.agentPrompts && typeof version.agentPrompts === 'object');
+        const content = formatVersionTextForInspector(version.sections, version.agentPrompts, hasAgent);
 
         // Create a modal-like display using Bootstrap alert
         const alertDiv = document.createElement('div');
@@ -2011,9 +2563,16 @@ ${version.sections.examples}
           return;
         }
 
-        // Create unified diff for full prompt
-        const oldText = version.fullPrompt;
-        const newText = assembleFullPrompt(current);
+        // Create unified diff for full prompt (only include Automatic/Thorough when the snapshot tracks them)
+        const currentAgent = loadAgentPromptsFromStorage();
+        const hasVersionAgent = Boolean(version.agentPrompts && typeof version.agentPrompts === 'object');
+        const includeAgent = hasVersionAgent;
+        const oldText = includeAgent
+          ? formatVersionTextForInspector(version.sections, version.agentPrompts, true)
+          : getVersionFullPrompt(version);
+        const newText = includeAgent
+          ? formatVersionTextForInspector(current, currentAgent, true)
+          : assembleFullPrompt(current);
 
         const diff = window.Diff.createPatch(
           'prompt.txt',
@@ -2060,14 +2619,14 @@ ${version.sections.examples}
 
       const timestamp = new Date(version.timestamp).toLocaleString();
       if (confirm(`Restore prompt version from ${timestamp}?\n\nThis will replace your current prompt.`)) {
-        const success = restorePromptVersion(promptId);
+        const success = restorePromptVersion(promptId, { silent: true });
 
         if (success) {
           showSuccessToast('Version restored successfully!');
           // Refresh the version list
           renderVersionHistoryList();
         } else {
-          showErrorToast('Error restoring version. Please try again.');
+          showErrorToast('Error restoring version — browser storage may be full. Delete old versions or free site storage and try again.');
         }
       }
     };
@@ -2122,7 +2681,7 @@ ${version.sections.examples}
           exportedAt: new Date().toISOString(),
           exportedBy: 'elab2arc-prompt-editor',
           versionCount: history.length,
-          versions: history
+          versions: history.map(v => ({ ...v, fullPrompt: getVersionFullPrompt(v) }))
         };
 
         const json = JSON.stringify(exportData, null, 2);
@@ -2153,46 +2712,53 @@ ${version.sections.examples}
         const reader = new FileReader();
 
         reader.onload = function(e) {
+          let importedData;
           try {
-            const importedData = JSON.parse(e.target.result);
-
-            // Validate structure
-            if (!importedData.promptId || !importedData.sections) {
-              showErrorToast('Invalid prompt version file. Missing required fields.');
-              return;
-            }
-
-            // Load existing history
-            let history = loadPromptHistory();
-
-            // Check if this version already exists
-            const existingIndex = history.findIndex(v => v.promptId === importedData.promptId);
-            if (existingIndex >= 0) {
-              if (!confirm('A version with this ID already exists. Replace it?')) {
-                return;
-              }
-              // Remove existing version
-              history.splice(existingIndex, 1);
-            }
-
-            // Add imported version at the beginning
-            history.unshift(importedData);
-
-            // Keep only last 50 versions
-            history = history.slice(0, 50);
-
-            // Save back to localStorage
-            localStorage.setItem('promptHistory', JSON.stringify(history));
-
-            console.log('[Prompt History] Imported single version:', importedData.promptId);
-            showSuccessToast('Version imported successfully!');
-
-            // Refresh the version list
-            renderVersionHistoryList();
+            importedData = JSON.parse(e.target.result);
           } catch (parseError) {
             console.error('[Prompt History] Error parsing imported file:', parseError);
             showErrorToast('Error parsing JSON file. Please check the file format.');
+            return;
           }
+
+          // Validate structure
+          if (!importedData.promptId || !importedData.sections) {
+            showErrorToast('Invalid prompt version file. Missing required fields.');
+            return;
+          }
+
+          // Load existing history
+          let history = loadPromptHistory();
+
+          // Check if this version already exists
+          const existingIndex = history.findIndex(v => v.promptId === importedData.promptId);
+          if (existingIndex >= 0) {
+            if (!confirm('A version with this ID already exists. Replace it?')) {
+              return;
+            }
+            // Remove existing version
+            history.splice(existingIndex, 1);
+          }
+
+          // Add imported version at the beginning
+          history.unshift(importedData);
+
+          // Persist compacted history with quota pruning
+          const saveRes = persistPromptHistory(history);
+          if (!saveRes.ok) {
+            console.error('[Prompt History] Error saving imported version:', saveRes.error);
+            showErrorToast('Browser storage is full — could not import prompt version. Delete old versions or free site storage.');
+            return;
+          }
+          if (saveRes.prunedCount > 0) {
+            showWarningToast(`Browser storage nearly full — removed ${saveRes.prunedCount} older prompt history version(s) to make room.`);
+          }
+
+          console.log('[Prompt History] Imported single version:', importedData.promptId);
+          showSuccessToast('Version imported successfully!');
+
+          // Refresh the version list
+          renderVersionHistoryList();
         };
 
         reader.readAsText(file);
@@ -2211,62 +2777,66 @@ ${version.sections.examples}
         const reader = new FileReader();
 
         reader.onload = function(e) {
+          let importedData;
           try {
-            const importedData = JSON.parse(e.target.result);
-
-            // Validate structure
-            if (!importedData.versions || !Array.isArray(importedData.versions)) {
-              showErrorToast('Invalid prompt history file. Missing or invalid "versions" array.');
-              return;
-            }
-
-            // Confirm replacement
-            const currentHistory = loadPromptHistory();
-            if (currentHistory.length > 0) {
-              const confirmMsg = `This will replace your current ${currentHistory.length} version(s) with ${importedData.versions.length} imported version(s).\n\nYour current history will be automatically downloaded as a backup.\n\nContinue?`;
-              if (!confirm(confirmMsg)) {
-                return;
-              }
-
-              // Auto-backup current history before replacing
-              const backupData = {
-                exportedAt: new Date().toISOString(),
-                exportedBy: 'elab2arc-prompt-editor-auto-backup',
-                versionCount: currentHistory.length,
-                versions: currentHistory
-              };
-
-              const backupJson = JSON.stringify(backupData, null, 2);
-              const backupBlob = new Blob([backupJson], { type: 'application/json' });
-              const backupUrl = URL.createObjectURL(backupBlob);
-
-              const backupLink = document.createElement('a');
-              backupLink.href = backupUrl;
-              backupLink.download = `prompt-history-backup-${Date.now()}.json`;
-              backupLink.click();
-
-              URL.revokeObjectURL(backupUrl);
-              console.log('[Prompt History] Auto-backup created before import');
-            }
-
-            // Replace history with imported versions
-            let newHistory = importedData.versions;
-
-            // Keep only last 50 versions
-            newHistory = newHistory.slice(0, 50);
-
-            // Save to localStorage
-            localStorage.setItem('promptHistory', JSON.stringify(newHistory));
-
-            console.log('[Prompt History] Imported all versions:', newHistory.length);
-            showSuccessToast(`Successfully imported ${newHistory.length} version(s)!${currentHistory.length > 0 ? '<br><br>Your previous history has been downloaded as a backup.' : ''}`);
-
-            // Refresh the version list
-            renderVersionHistoryList();
+            importedData = JSON.parse(e.target.result);
           } catch (parseError) {
             console.error('[Prompt History] Error parsing imported file:', parseError);
             showErrorToast('Error parsing JSON file. Please check the file format.');
+            return;
           }
+
+          // Validate structure
+          if (!importedData.versions || !Array.isArray(importedData.versions)) {
+            showErrorToast('Invalid prompt history file. Missing or invalid "versions" array.');
+            return;
+          }
+
+          // Confirm replacement
+          const currentHistory = loadPromptHistory();
+          if (currentHistory.length > 0) {
+            const confirmMsg = `This will replace your current ${currentHistory.length} version(s) with ${importedData.versions.length} imported version(s).\n\nYour current history will be automatically downloaded as a backup.\n\nContinue?`;
+            if (!confirm(confirmMsg)) {
+              return;
+            }
+
+            // Auto-backup current history before replacing
+            const backupData = {
+              exportedAt: new Date().toISOString(),
+              exportedBy: 'elab2arc-prompt-editor-auto-backup',
+              versionCount: currentHistory.length,
+              versions: currentHistory.map(v => ({ ...v, fullPrompt: getVersionFullPrompt(v) }))
+            };
+
+            const backupJson = JSON.stringify(backupData, null, 2);
+            const backupBlob = new Blob([backupJson], { type: 'application/json' });
+            const backupUrl = URL.createObjectURL(backupBlob);
+
+            const backupLink = document.createElement('a');
+            backupLink.href = backupUrl;
+            backupLink.download = `prompt-history-backup-${Date.now()}.json`;
+            backupLink.click();
+
+            URL.revokeObjectURL(backupUrl);
+            console.log('[Prompt History] Auto-backup created before import');
+          }
+
+          // Persist compacted history with quota pruning
+          const saveRes = persistPromptHistory(importedData.versions);
+          if (!saveRes.ok) {
+            console.error('[Prompt History] Error saving imported versions:', saveRes.error);
+            showErrorToast('Browser storage is full — could not import prompt versions. Delete old versions or free site storage.');
+            return;
+          }
+          if (saveRes.prunedCount > 0) {
+            showWarningToast(`Browser storage nearly full — removed ${saveRes.prunedCount} older prompt history version(s) to make room.`);
+          }
+
+          console.log('[Prompt History] Imported all versions:', saveRes.savedCount);
+          showSuccessToast(`Successfully imported ${saveRes.savedCount} version(s)!${currentHistory.length > 0 ? '<br><br>Your previous history has been downloaded as a backup.' : ''}`);
+
+          // Refresh the version list
+          renderVersionHistoryList();
         };
 
         reader.readAsText(file);
@@ -2744,7 +3314,11 @@ ${version.sections.examples}
       comparePrompts,
       runPromptSeedMigration,
       renderPromptMemoryTab,
-      openPromptEditorMemoryTab
+      openPromptEditorMemoryTab,
+      getDefaultAgentPrompts,
+      loadAgentPromptsFromStorage,
+      saveAgentPromptsToStorage,
+      updateFullPromptPreview
     };
   }
 

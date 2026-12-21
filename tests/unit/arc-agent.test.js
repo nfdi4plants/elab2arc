@@ -904,7 +904,220 @@ function makeSseResponse(lines) {
     assert.ok(agentRes.report.prompt.full.includes('=== Available Tools ==='));
   }
 
-  console.log('arc-agent: 11/11 test groups passed');
+  // 12. Editable HYBRID_FAST_SYSTEM_PROMPT & Agentic system prompt persistence and runtime wiring
+  {
+    const w = loadAgentWindow({ llmApiProvider: 'dataplan' });
+    const mockNoOntologyFetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => []
+    });
+    const customHybridPrompt = 'CUSTOM HYBRID PROMPT OVERRIDE FOR BENCHMARK TEST';
+    const customAgentPrompt = 'CUSTOM AGENTIC PROMPT OVERRIDE FOR TOOL LOOP TEST';
+    try {
+      const defHybrid = w.Elab2ArcAgent.DEFAULT_HYBRID_FAST_SYSTEM_PROMPT;
+      const defAgentTrue = w.Elab2ArcAgent.getDefaultAgentSystemPrompt(true);
+      const defAgentFalse = w.Elab2ArcAgent.getDefaultAgentSystemPrompt(false);
+      assert.ok(defHybrid.includes("You are elab2ARC's ISA-Tab scientific extractor"));
+      assert.ok(defAgentTrue.includes('eln_get_linked_entry') && !defAgentFalse.includes('eln_get_linked_entry'));
+
+      // Saving built-in defaults should not pollute localStorage
+      const noopSave = w.Elab2ArcAgent.saveCustomAgentPrompts({
+        hybridFastSystemPrompt: defHybrid,
+        agentSystemPrompt: defAgentTrue
+      });
+      assert.equal(noopSave.hasCustomHybridFast, false);
+      assert.equal(noopSave.hasCustomAgentic, false);
+      assert.equal(w.localStorage.getItem(w.Elab2ArcAgent.CUSTOM_AGENT_PROMPTS_STORAGE_KEY), null);
+
+      // Persist custom overrides
+      const customSave = w.Elab2ArcAgent.saveCustomAgentPrompts({
+        hybridFastSystemPrompt: customHybridPrompt,
+        agentSystemPrompt: customAgentPrompt
+      });
+      assert.equal(customSave.hasCustomHybridFast, true);
+      assert.equal(customSave.hasCustomAgentic, true);
+      assert.ok(w.localStorage.getItem(w.Elab2ArcAgent.CUSTOM_AGENT_PROMPTS_STORAGE_KEY));
+
+      // Verify hybrid_fast uses custom HYBRID_FAST_SYSTEM_PROMPT
+      let capturedHybridSystem = '';
+      const hybridRes = await w.Elab2ArcAgent.runExtractionAgent({
+        protocolText: 'Grow E. coli S1 at 37 °C for 2 hours.',
+        metadata: { assayId: 'Custom_Hybrid_Test' },
+        llmImpl: {
+          getSelectedProvider: () => 'dataplan',
+          getSelectedModel: () => 'MiniMax-M3.1-Flash',
+          stripThinkingBlocks: (s) => s,
+          async chatCompletion({ messages }) {
+            capturedHybridSystem = messages[0].content;
+            return {
+              content: JSON.stringify({
+                samples: [{ name: 'S1', organism: 'Escherichia coli', characteristics: [] }],
+                protocols: [{ name: 'Growth', inputs: ['S1'], outputs: ['S1_out'], parameters: [{ name: 'Temperature', value: '37', unit: '°C' }] }]
+              }),
+              finishReason: 'stop',
+              usage: { prompt_tokens: 50, completion_tokens: 40, total_tokens: 90 }
+            };
+          }
+        },
+        fetchImpl: mockNoOntologyFetch
+      });
+      assert.equal(capturedHybridSystem, customHybridPrompt);
+      assert.equal(hybridRes.report.prompt.source, 'hybrid_fast_custom');
+      assert.equal(hybridRes.report.prompt.systemPrompt, customHybridPrompt);
+
+      // Verify agentic tool loop uses custom agentic system prompt
+      let capturedAgentSystem = '';
+      const agentRes = await w.Elab2ArcAgent.runExtractionAgent({
+        protocolText: 'Grow E. coli S1 at 37 °C for 2 hours.',
+        metadata: { assayId: 'Custom_Agentic_Test' },
+        forceToolLoop: true,
+        maxTurns: 2,
+        llmImpl: {
+          getSelectedProvider: () => 'dataplan',
+          getSelectedModel: () => 'glm-5.3',
+          async chatCompletion({ messages }) {
+            capturedAgentSystem = messages[0].content;
+            return {
+              content: '',
+              toolCalls: [{
+                id: 'sub1',
+                name: 'submit_extraction',
+                arguments: {
+                  samples: [{ name: 'S1', organism: 'Escherichia coli', characteristics: [] }],
+                  protocols: [{ name: 'Growth', inputs: ['S1'], outputs: ['S1_out'], parameters: [{ name: 'Temperature', value: '37', unit: '°C' }] }]
+                }
+              }]
+            };
+          }
+        },
+        fetchImpl: mockNoOntologyFetch
+      });
+      assert.equal(capturedAgentSystem, customAgentPrompt);
+      assert.equal(agentRes.report.prompt.source, 'agentic_custom');
+      assert.equal(agentRes.report.prompt.systemPrompt, customAgentPrompt);
+
+      // Reset clears storage and restores default source labels
+      w.Elab2ArcAgent.resetCustomAgentPrompts();
+      assert.equal(w.localStorage.getItem(w.Elab2ArcAgent.CUSTOM_AGENT_PROMPTS_STORAGE_KEY), null);
+
+      const revertedHybridRes = await w.Elab2ArcAgent.runExtractionAgent({
+        protocolText: 'Grow E. coli S1 at 37 °C for 2 hours.',
+        llmImpl: {
+          getSelectedProvider: () => 'dataplan',
+          getSelectedModel: () => 'MiniMax-M3.1-Flash',
+          stripThinkingBlocks: (s) => s,
+          async chatCompletion() {
+            return {
+              content: JSON.stringify({
+                samples: [{ name: 'S1', organism: 'Escherichia coli', characteristics: [] }],
+                protocols: [{ name: 'Growth', inputs: ['S1'], outputs: ['S1_out'], parameters: [{ name: 'Temperature', value: '37', unit: '°C' }] }]
+              }),
+              finishReason: 'stop'
+            };
+          }
+        },
+        fetchImpl: mockNoOntologyFetch
+      });
+      assert.equal(revertedHybridRes.report.prompt.source, 'hybrid_fast');
+      assert.equal(revertedHybridRes.report.prompt.systemPrompt, defHybrid);
+
+      const revertedAgentRes = await w.Elab2ArcAgent.runExtractionAgent({
+        protocolText: 'Grow E. coli S1 at 37 °C for 2 hours.',
+        forceToolLoop: true,
+        maxTurns: 2,
+        llmImpl: {
+          getSelectedProvider: () => 'dataplan',
+          getSelectedModel: () => 'glm-5.3',
+          async chatCompletion() {
+            return {
+              content: '',
+              toolCalls: [{
+                id: 'sub2',
+                name: 'submit_extraction',
+                arguments: {
+                  samples: [{ name: 'S1', organism: 'Escherichia coli', characteristics: [] }],
+                  protocols: [{ name: 'Growth', inputs: ['S1'], outputs: ['S1_out'], parameters: [{ name: 'Temperature', value: '37', unit: '°C' }] }]
+                }
+              }]
+            };
+          }
+        },
+        fetchImpl: mockNoOntologyFetch
+      });
+      assert.equal(revertedAgentRes.report.prompt.source, 'agentic');
+      assert.ok(revertedAgentRes.report.prompt.systemPrompt.includes('ISA-Tab extraction agent'));
+
+      // M1: custom Thorough prompt with hasLinkedLookup=false replaces default T1 linked-lookup line
+      // and adds a skip note when custom prose explicitly names eln_get_linked_entry
+      w.Elab2ArcAgent.saveCustomAgentPrompts({
+        hybridFastSystemPrompt: '   ',
+        agentSystemPrompt: defAgentTrue + '\nCustom extra rule.'
+      });
+      assert.equal(w.Elab2ArcAgent.loadCustomAgentPrompts().hybridFastSystemPrompt, null, 'whitespace-only clears hybrid override');
+      const noLinkedFromDefault = w.Elab2ArcAgent.getEffectiveAgentSystemPrompt(false);
+      assert.equal(noLinkedFromDefault.isCustom, true);
+      assert.ok(!noLinkedFromDefault.prompt.includes('eln_get_linked_entry'), 'default T1 linked-lookup line must be replaced when hasLinkedLookup=false');
+      assert.ok(noLinkedFromDefault.prompt.includes('Custom extra rule.'));
+
+      const customMentioningTool = w.Elab2ArcAgent.getEffectiveAgentSystemPrompt(false, {
+        agentSystemPrompt: 'Please call eln_get_linked_entry if helpful.'
+      });
+      assert.ok(customMentioningTool.prompt.includes('unavailable for this entry (no linked IDs); skip it.'));
+
+      // Explicit opts override stored values (including explicit built-in defaults)
+      assert.equal(
+        w.Elab2ArcAgent.getEffectiveHybridFastSystemPrompt({ hybridFastSystemPrompt: 'OPTS HYBRID OVERRIDE' }).prompt,
+        'OPTS HYBRID OVERRIDE'
+      );
+      w.Elab2ArcAgent.saveCustomAgentPrompts({
+        hybridFastSystemPrompt: 'STORED HYBRID CUSTOM',
+        agentSystemPrompt: 'STORED AGENTIC CUSTOM'
+      });
+      const explicitDefaultHybrid = w.Elab2ArcAgent.getEffectiveHybridFastSystemPrompt({
+        hybridFastSystemPrompt: defHybrid
+      });
+      assert.equal(explicitDefaultHybrid.prompt, defHybrid);
+      assert.equal(explicitDefaultHybrid.isCustom, false);
+      const explicitDefaultAgent = w.Elab2ArcAgent.getEffectiveAgentSystemPrompt(false, {
+        agentSystemPrompt: defAgentTrue
+      });
+      assert.equal(explicitDefaultAgent.prompt, w.Elab2ArcAgent.getDefaultAgentSystemPrompt(false));
+      assert.equal(explicitDefaultAgent.isCustom, false);
+
+      // Storage write/remove errors are surfaced via persisted=false and error
+      const quotaErr = Object.assign(new Error('Quota exceeded'), { name: 'QuotaExceededError' });
+      const failingStore = {
+        getItem: () => null,
+        setItem: () => { throw quotaErr; },
+        removeItem: () => { throw quotaErr; }
+      };
+      const failedSave = w.Elab2ArcAgent.saveCustomAgentPrompts({ hybridFastSystemPrompt: 'CUSTOM' }, failingStore);
+      assert.equal(failedSave.persisted, false);
+      assert.equal(failedSave.error, quotaErr);
+      const failedReset = w.Elab2ArcAgent.resetCustomAgentPrompts(failingStore);
+      assert.equal(failedReset.persisted, false);
+      assert.equal(failedReset.error, quotaErr);
+
+      // Malformed / non-object JSON in customAgentSystemPrompts falls back cleanly
+      w.localStorage.setItem(w.Elab2ArcAgent.CUSTOM_AGENT_PROMPTS_STORAGE_KEY, '{bad json');
+      const malformedParsed = w.Elab2ArcAgent.loadCustomAgentPrompts();
+      assert.equal(malformedParsed.hybridFastSystemPrompt, null);
+      assert.equal(malformedParsed.agentSystemPrompt, null);
+      w.localStorage.setItem(w.Elab2ArcAgent.CUSTOM_AGENT_PROMPTS_STORAGE_KEY, '42');
+      const nonObjParsed = w.Elab2ArcAgent.loadCustomAgentPrompts();
+      assert.equal(nonObjParsed.hybridFastSystemPrompt, null);
+      assert.equal(nonObjParsed.agentSystemPrompt, null);
+
+      // Whitespace-only save of both clears storage key
+      w.Elab2ArcAgent.saveCustomAgentPrompts({ hybridFastSystemPrompt: ' \n ', agentSystemPrompt: '\t' });
+      assert.equal(w.localStorage.getItem(w.Elab2ArcAgent.CUSTOM_AGENT_PROMPTS_STORAGE_KEY), null);
+    } finally {
+      w.localStorage.clear();
+    }
+  }
+
+  console.log('arc-agent: 12/12 test groups passed');
 })().catch((err) => {
   console.error(err);
   process.exit(1);

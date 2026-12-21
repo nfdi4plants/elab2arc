@@ -829,8 +829,8 @@ ${filesDesc}
     return { resolvedModelUsed, llmProvider, llmMode, apiParams, chunkInfo, tokenInfo, errors, warnings, telemetry };
   }
 
-  const DEFAULT_TOOL_VERSION = '2026-12-16-7685766';
-  const DEFAULT_GIT_COMMIT = '7685766';
+  const DEFAULT_TOOL_VERSION = '2026-12-21-0c4f143';
+  const DEFAULT_GIT_COMMIT = '0c4f143';
 
   function buildToolMetadataPayload() {
     return {

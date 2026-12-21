@@ -6,8 +6,8 @@
 (function(window) {
   'use strict';
 
-  const DEFAULT_TOOL_VERSION = '2026-12-16-7685766';
-  const DEFAULT_GIT_COMMIT = '7685766';
+  const DEFAULT_TOOL_VERSION = '2026-12-21-0c4f143';
+  const DEFAULT_GIT_COMMIT = '0c4f143';
   const DEFAULT_REPOSITORY_URL = 'https://github.com/nfdi4plants/elab2arc';
 
   function clonePromptMetadata(prompt) {
@@ -20,7 +20,8 @@
 
   /**
    * Resolve the prompt metadata that was actually sent to the LLM across all modes:
-   * hybrid_fast, agentic, oneshot_fallback, oneshot_default, oneshot_custom, or raw.
+   * hybrid_fast, hybrid_fast_custom, agentic, agentic_custom, oneshot_fallback,
+   * oneshot_default, oneshot_custom, or raw.
    * Never misattributes the one-shot Prompt Editor sections to hybrid_fast or agentic runs.
    * @param {Object} [options]
    * @returns {Object|null}
@@ -163,22 +164,25 @@
         ...(llmMode ? { mode: llmMode } : {}),
         model: llmModel || 'unknown',
         modelUsed: llmModelUsed || llmModel || 'unknown',
-        prompt: prompt && typeof prompt === 'object' ? {
-          ...(prompt.source ? { source: prompt.source } : {}),
-          ...(prompt.systemPrompt ? { systemPrompt: prompt.systemPrompt } : {}),
-          systemRole: prompt.systemRole || promptSections?.systemRole || '',
-          jsonSchema: prompt.jsonSchema || promptSections?.jsonSchema || '',
-          extractionRules: prompt.extractionRules || promptSections?.extractionRules || '',
-          examples: prompt.examples || promptSections?.examples || '',
-          ...(prompt.userContextHeader ? { userContextHeader: prompt.userContextHeader } : {}),
-          ...(prompt.refinementContext ? { refinementContext: prompt.refinementContext } : {}),
-          ...(prompt.userInstruction ? { userInstruction: prompt.userInstruction } : {}),
-          ...(Array.isArray(prompt.tools) && prompt.tools.length > 0 ? { tools: [...prompt.tools] } : {}),
-          ...(prompt.oneShotFallbackPrompt ? { oneShotFallbackPrompt: prompt.oneShotFallbackPrompt } : {}),
-          ...(prompt.usedOneShotFallback ? { usedOneShotFallback: true } : {}),
-          ...(prompt.repairPrompt ? { repairPrompt: prompt.repairPrompt } : {}),
-          full: prompt.full || fullPrompt || ''
-        } : {
+        prompt: prompt && typeof prompt === 'object' ? (() => {
+          const isAgentPrompt = /^(?:hybrid_fast|agentic)/.test(String(prompt.source || ''));
+          return {
+            ...(prompt.source ? { source: prompt.source } : {}),
+            ...(prompt.systemPrompt ? { systemPrompt: prompt.systemPrompt } : {}),
+            systemRole: isAgentPrompt ? (prompt.systemRole || '') : (prompt.systemRole || promptSections?.systemRole || ''),
+            jsonSchema: isAgentPrompt ? (prompt.jsonSchema || '') : (prompt.jsonSchema || promptSections?.jsonSchema || ''),
+            extractionRules: isAgentPrompt ? (prompt.extractionRules || '') : (prompt.extractionRules || promptSections?.extractionRules || ''),
+            examples: isAgentPrompt ? (prompt.examples || '') : (prompt.examples || promptSections?.examples || ''),
+            ...(prompt.userContextHeader ? { userContextHeader: prompt.userContextHeader } : {}),
+            ...(prompt.refinementContext ? { refinementContext: prompt.refinementContext } : {}),
+            ...(prompt.userInstruction ? { userInstruction: prompt.userInstruction } : {}),
+            ...(Array.isArray(prompt.tools) && prompt.tools.length > 0 ? { tools: [...prompt.tools] } : {}),
+            ...(prompt.oneShotFallbackPrompt ? { oneShotFallbackPrompt: prompt.oneShotFallbackPrompt } : {}),
+            ...(prompt.usedOneShotFallback ? { usedOneShotFallback: true } : {}),
+            ...(prompt.repairPrompt ? { repairPrompt: prompt.repairPrompt } : {}),
+            full: prompt.full || fullPrompt || ''
+          };
+        })() : {
           systemRole: promptSections?.systemRole || '',
           jsonSchema: promptSections?.jsonSchema || '',
           extractionRules: promptSections?.extractionRules || '',

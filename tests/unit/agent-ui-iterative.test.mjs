@@ -834,6 +834,464 @@ test('11. Callable /mcp-tool-name slash autocomplete, real-time monitoring card,
   assert.match(ctrl.getPendingQuotes()[0].text, /PECO:0007404/);
 });
 
+test('12. AI Prompt Editor edits, previews, badges, version-restores, and resets HYBRID_FAST and Agentic system prompts', () => {
+  const AGENT_SRC = fs.readFileSync(path.join(MODULES_DIR, 'arc-agent-20261202.js'), 'utf8');
+  const PROMPT_EDITOR_SRC = fs.readFileSync(path.join(MODULES_DIR, 'prompt-editor-service.js'), 'utf8');
+  const w = createWorkspaceDom();
+  w.eval(AGENT_SRC);
+  w.eval(PROMPT_EDITOR_SRC);
+  if (!w.Elab2ArcPromptEditor) {
+    w.document.dispatchEvent(new w.Event('DOMContentLoaded'));
+  }
+  const doc = w.document;
+  const store = w.Elab2ArcAgentSessionStore;
+  const modal = doc.getElementById('promptEditorModal');
+  const hybridInput = doc.getElementById('hybridFastPromptInput');
+  const agentInput = doc.getElementById('agenticPromptInput');
+  const hybridBadge = doc.getElementById('hybridFastCustomBadge');
+  const agentBadge = doc.getElementById('agenticCustomBadge');
+  const previewMode = doc.getElementById('fullPromptPreviewMode');
+  const previewEl = doc.getElementById('fullPromptPreview');
+
+  // 1. Opening modal populates both built-in v8 prompts with custom badges hidden
+  modal.dispatchEvent(new w.Event('show.bs.modal'));
+  assert.equal(hybridInput.value, w.Elab2ArcAgent.DEFAULT_HYBRID_FAST_SYSTEM_PROMPT);
+  assert.equal(agentInput.value, w.Elab2ArcAgent.getDefaultAgentSystemPrompt(true));
+  assert.equal(hybridBadge.classList.contains('d-none'), true);
+  assert.equal(agentBadge.classList.contains('d-none'), true);
+
+  // Add an opt-in memory rule so Full Prompt Preview includes it across all modes
+  store.recordLearnedInstruction({ instruction: 'Always preserve strain accession codes', scope: 'personal', phase: 'prompt_editor' });
+
+  // 2. Edit both Automatic & Thorough prompts and click Save
+  const editedHybrid = 'CUSTOM AUTOMATIC V8 PROMPT TEXT';
+  const editedAgentic = 'CUSTOM THOROUGH AGENTIC PROMPT TEXT';
+  hybridInput.value = editedHybrid;
+  hybridInput.dispatchEvent(new w.Event('input', { bubbles: true }));
+  agentInput.value = editedAgentic;
+  agentInput.dispatchEvent(new w.Event('input', { bubbles: true }));
+  doc.getElementById('savePromptBtn').click();
+
+  assert.equal(hybridBadge.classList.contains('d-none'), false, 'Automatic custom badge must show');
+  assert.equal(agentBadge.classList.contains('d-none'), false, 'Thorough custom badge must show');
+  const storedRaw = JSON.parse(w.localStorage.getItem('customAgentSystemPrompts'));
+  assert.equal(storedRaw.hybridFastSystemPrompt, editedHybrid);
+  assert.equal(storedRaw.agentSystemPrompt, editedAgentic);
+  assert.equal(w.Elab2ArcAgent.getEffectiveHybridFastSystemPrompt().prompt, editedHybrid);
+  assert.equal(w.Elab2ArcAgent.getEffectiveAgentSystemPrompt(true).prompt, editedAgentic);
+
+  // 3. Full Prompt Preview switches cleanly between Fast, Automatic, and Thorough + Memory
+  previewMode.value = 'fast';
+  previewMode.dispatchEvent(new w.Event('change'));
+  assert.match(previewEl.value, /scientific data extraction assistant/);
+  assert.match(previewEl.value, /Always preserve strain accession codes/);
+
+  previewMode.value = 'hybrid_fast';
+  previewMode.dispatchEvent(new w.Event('change'));
+  assert.match(previewEl.value, /CUSTOM AUTOMATIC V8 PROMPT TEXT/);
+  assert.match(previewEl.value, /Always preserve strain accession codes/);
+
+  previewMode.value = 'agentic';
+  previewMode.dispatchEvent(new w.Event('change'));
+  assert.match(previewEl.value, /CUSTOM THOROUGH AGENTIC PROMPT TEXT/);
+  assert.match(previewEl.value, /Always preserve strain accession codes/);
+
+  // 4. Saved version history captures agentPrompts snapshot
+  const savedHistory = w.PromptVersionHistory.load();
+  const savedVersionId = savedHistory[0].promptId;
+  assert.equal(savedHistory[0].agentPrompts.hybridFastSystemPrompt, editedHybrid);
+  assert.equal(savedHistory[0].agentPrompts.agentSystemPrompt, editedAgentic);
+
+  // 5. Reset ONLY Automatic prompt -> Automatic reverts, Thorough custom prompt remains
+  doc.getElementById('resetHybridFastPromptBtn').click();
+  assert.equal(hybridInput.value, w.Elab2ArcAgent.DEFAULT_HYBRID_FAST_SYSTEM_PROMPT);
+  assert.equal(hybridBadge.classList.contains('d-none'), true);
+  assert.equal(agentBadge.classList.contains('d-none'), false);
+  assert.equal(w.Elab2ArcAgent.getEffectiveHybridFastSystemPrompt().isCustom, false);
+  assert.equal(w.Elab2ArcAgent.getEffectiveAgentSystemPrompt(true).prompt, editedAgentic);
+
+  // 6. Restore saved version -> both custom agent prompts come back
+  assert.equal(w.PromptVersionHistory.restore(savedVersionId), true);
+  assert.equal(hybridInput.value, editedHybrid);
+  assert.equal(agentInput.value, editedAgentic);
+  assert.equal(hybridBadge.classList.contains('d-none'), false);
+
+  // 7. Reset All Prompts clears customAgentSystemPrompts and restores defaults across all modes
+  w.confirm = () => true;
+  doc.getElementById('resetPromptBtn').click();
+  assert.equal(hybridInput.value, w.Elab2ArcAgent.DEFAULT_HYBRID_FAST_SYSTEM_PROMPT);
+  assert.equal(agentInput.value, w.Elab2ArcAgent.getDefaultAgentSystemPrompt(true));
+  assert.equal(hybridBadge.classList.contains('d-none'), true);
+  assert.equal(agentBadge.classList.contains('d-none'), true);
+  assert.equal(w.localStorage.getItem('customAgentSystemPrompts'), null);
+
+  // 8. H1: saving at defaults records null overrides in promptHistory (never freezes raw built-in text)
+  const resetSnap = w.PromptVersionHistory.load()[0];
+  assert.equal(resetSnap.agentPrompts.hybridFastSystemPrompt, null);
+  assert.equal(resetSnap.agentPrompts.agentSystemPrompt, null);
+  w.Elab2ArcAgent.saveCustomAgentPrompts({ hybridFastSystemPrompt: editedHybrid, agentSystemPrompt: editedAgentic });
+  assert.equal(w.PromptVersionHistory.restore(resetSnap.promptId), true);
+  assert.equal(w.localStorage.getItem('customAgentSystemPrompts'), null);
+  assert.equal(hybridInput.value, w.Elab2ArcAgent.DEFAULT_HYBRID_FAST_SYSTEM_PROMPT);
+  assert.equal(agentInput.value, w.Elab2ArcAgent.getDefaultAgentSystemPrompt(true));
+
+  // Restoring a legacy snapshot (no agentPrompts key) keeps current custom agent prompts intact
+  w.Elab2ArcAgent.saveCustomAgentPrompts({ hybridFastSystemPrompt: editedHybrid, agentSystemPrompt: null });
+  const histWithLegacy = w.PromptVersionHistory.load();
+  const legacyId = 'legacy-no-agent-prompts';
+  histWithLegacy.push({
+    promptId: legacyId,
+    timestamp: '2026-01-01T00:00:00.000Z',
+    sections: resetSnap.sections,
+    fullPrompt: resetSnap.fullPrompt,
+    description: 'Legacy pre-agent snapshot'
+  });
+  w.localStorage.setItem('promptHistory', JSON.stringify(histWithLegacy));
+  assert.equal(w.PromptVersionHistory.restore(legacyId), true);
+  assert.equal(w.Elab2ArcAgent.loadCustomAgentPrompts().hybridFastSystemPrompt, editedHybrid);
+
+  // 9. M2: resetting Automatic while Thorough has unsaved edits does NOT save or clear the Thorough draft
+  w.Elab2ArcAgent.saveCustomAgentPrompts({ hybridFastSystemPrompt: editedHybrid, agentSystemPrompt: null });
+  hybridInput.value = editedHybrid;
+  const unsavedAgentDraft = 'UNSAVED THOROUGH DRAFT';
+  agentInput.value = unsavedAgentDraft;
+  doc.getElementById('resetHybridFastPromptBtn').click();
+  assert.equal(w.localStorage.getItem('customAgentSystemPrompts'), null, 'unsaved Thorough draft must not be persisted');
+  assert.equal(agentInput.value, unsavedAgentDraft, 'unsaved Thorough textarea must remain untouched');
+
+  // 10. L1: saving whitespace-only Automatic prompt refreshes textarea back to default and hides badge
+  hybridInput.value = '   \n  ';
+  doc.getElementById('savePromptBtn').click();
+  assert.equal(hybridInput.value, w.Elab2ArcAgent.DEFAULT_HYBRID_FAST_SYSTEM_PROMPT);
+  assert.equal(hybridBadge.classList.contains('d-none'), true);
+
+  // 11. M3: conversion-metadata never fills Fast promptSections into agentic_custom / hybrid_fast_custom records
+  const META_SRC = fs.readFileSync(path.join(MODULES_DIR, 'conversion-metadata.js'), 'utf8');
+  w.eval(META_SRC);
+  const metaRecord = w.Elab2ArcMetadata.createConversionMetadata({
+    llmEnabled: true,
+    llmModel: 'MiniMax-M3.1-Flash',
+    promptSections: { systemRole: 'FAST ROLE', jsonSchema: 'FAST SCHEMA', extractionRules: 'FAST RULES', examples: 'FAST EX' },
+    prompt: { source: 'agentic_custom', systemPrompt: 'CUSTOM AGENTIC', systemRole: 'CUSTOM AGENTIC', jsonSchema: '', extractionRules: '', examples: '', full: 'CUSTOM AGENTIC' }
+  });
+  assert.equal(metaRecord.llm.prompt.source, 'agentic_custom');
+  assert.equal(metaRecord.llm.prompt.systemRole, 'CUSTOM AGENTIC');
+  assert.equal(metaRecord.llm.prompt.jsonSchema, '');
+  assert.equal(metaRecord.llm.prompt.extractionRules, '');
+  assert.equal(metaRecord.llm.prompt.examples, '');
+
+  // 12. L6: compact history storage, quota pruning recovery, hard-full honesty, and atomic rollback
+  const histAfterSave = w.PromptVersionHistory.load();
+  assert.equal('fullPrompt' in histAfterSave[0], false, 'newly saved history entries omit redundant fullPrompt');
+
+  const origSetItem = w.Storage.prototype.setItem;
+  const origWarnToast = w.showWarningToast;
+  const origErrorToast = w.showErrorToast;
+  const warnMessages = [];
+  const errorMessages = [];
+  const makeQuotaError = () => Object.assign(new Error('Quota exceeded'), { name: 'QuotaExceededError' });
+  w.showWarningToast = (msg) => { warnMessages.push(String(msg)); };
+  w.showErrorToast = (msg) => { errorMessages.push(String(msg)); };
+
+  try {
+    // 12a. Recoverable quota: legacy fullPrompt stripped + oldest entries pruned until newest fits
+    const seededHist = w.PromptVersionHistory.load();
+    const baseSections = seededHist[0].sections;
+    const manyEntries = [];
+    for (let i = 0; i < 8; i++) {
+      manyEntries.push({
+        promptId: `quota-old-${i}`,
+        timestamp: `2026-01-0${i + 1}T00:00:00.000Z`,
+        sections: { ...baseSections, systemRole: `ROLE_${i}_${'x'.repeat(200)}` },
+        fullPrompt: `LEGACY_DUP_${i}_${'y'.repeat(200)}`,
+        description: `Old ${i}`
+      });
+    }
+    origSetItem.call(w.localStorage, 'promptHistory', JSON.stringify(manyEntries));
+    const singleCompactLen = JSON.stringify([
+      {
+        promptId: 'probe-id-00000000',
+        timestamp: '2026-01-10T00:00:00.000Z',
+        sections: { ...baseSections, systemRole: `ROLE_NEW_${'z'.repeat(200)}` },
+        description: 'quota-evict-test'
+      }
+    ]).length;
+    const capChars = singleCompactLen * 2 + 120;
+    let evictIntercepts = 0;
+    w.Storage.prototype.setItem = function (key, value) {
+      if (key === 'promptHistory' && String(value).length > capChars) {
+        evictIntercepts++;
+        throw makeQuotaError();
+      }
+      return origSetItem.call(this, key, value);
+    };
+    warnMessages.length = 0;
+    const savedEvictId = w.PromptVersionHistory.save(
+      { ...baseSections, systemRole: `ROLE_NEW_${'z'.repeat(200)}` },
+      'quota-evict-test'
+    );
+    assert.ok(evictIntercepts > 0, 'Storage.prototype.setItem must intercept quota overflow');
+    assert.ok(savedEvictId, 'save should succeed after evicting oldest entries');
+    const prunedHist = w.PromptVersionHistory.load();
+    assert.equal(prunedHist[0].promptId, savedEvictId);
+    assert.ok(prunedHist.length < manyEntries.length + 1, 'oldest entries must be pruned');
+    assert.equal('fullPrompt' in prunedHist[0], false);
+    assert.ok(warnMessages.some((m) => /removed \d+ older/i.test(m)), 'warning toast must report pruned count');
+    assert.equal(w.PromptVersionHistory.restore(savedEvictId), true);
+
+    // 12b. Hard-full promptHistory: save returns null, restore returns false with atomic rollback, UI button does not claim full save
+    const targetSnapId = w.PromptVersionHistory.save(
+      { ...baseSections, systemRole: 'RESTORE_TARGET_ROLE' },
+      'restore-target',
+      { hybridFastSystemPrompt: 'RESTORE_TARGET_HYBRID', agentSystemPrompt: null }
+    );
+    assert.ok(targetSnapId);
+    w.localStorage.setItem('customLLMPrompt', JSON.stringify({ ...baseSections, systemRole: 'CURRENT_KEEP_ROLE' }));
+    w.localStorage.setItem('customAgentSystemPrompts', JSON.stringify({ hybridFastSystemPrompt: 'CURRENT_KEEP_HYBRID', agentSystemPrompt: null }));
+    const prevPromptRaw = w.localStorage.getItem('customLLMPrompt');
+    const prevAgentRaw = w.localStorage.getItem('customAgentSystemPrompts');
+
+    let hardFullIntercepts = 0;
+    w.Storage.prototype.setItem = function (key, value) {
+      if (key === 'promptHistory') {
+        hardFullIntercepts++;
+        throw makeQuotaError();
+      }
+      return origSetItem.call(this, key, value);
+    };
+    warnMessages.length = 0;
+    errorMessages.length = 0;
+    assert.equal(w.PromptVersionHistory.save(baseSections, 'cannot-fit'), null);
+    assert.ok(hardFullIntercepts > 0, 'hard-full intercept must fire');
+    assert.ok(warnMessages.some((m) => /storage is full/i.test(m)));
+
+    warnMessages.length = 0;
+    assert.equal(w.PromptVersionHistory.restore(targetSnapId), false, 'restore must return false when history write fails');
+    assert.equal(w.localStorage.getItem('customLLMPrompt'), prevPromptRaw, 'customLLMPrompt must roll back atomically');
+    assert.equal(w.localStorage.getItem('customAgentSystemPrompts'), prevAgentRaw, 'customAgentSystemPrompts must roll back atomically');
+    assert.ok(warnMessages.some((m) => /storage is full/i.test(m)));
+
+    warnMessages.length = 0;
+    const saveBtn = doc.getElementById('savePromptBtn');
+    saveBtn.click();
+    assert.equal(saveBtn.textContent, 'Saved (no history)');
+    assert.ok(warnMessages.some((m) => /version history could not be updated/i.test(m)));
+
+    // 12c. Atomic rollback when customLLMPrompt throws while customAgentSystemPrompts succeeds
+    let promptFailIntercepts = 0;
+    w.Storage.prototype.setItem = function (key, value) {
+      if (key === 'customLLMPrompt') {
+        promptFailIntercepts++;
+        throw makeQuotaError();
+      }
+      return origSetItem.call(this, key, value);
+    };
+    warnMessages.length = 0;
+    const agentBefore = w.localStorage.getItem('customAgentSystemPrompts');
+    assert.equal(w.PromptVersionHistory.restore(targetSnapId), false);
+    assert.ok(promptFailIntercepts > 0, 'customLLMPrompt failure intercept must fire');
+    assert.equal(w.localStorage.getItem('customAgentSystemPrompts'), agentBefore, 'customAgentSystemPrompts must roll back if customLLMPrompt fails');
+    assert.ok(warnMessages.some((m) => /storage is full/i.test(m)));
+
+    // 12d. 50-entry history + customLLMPrompt quota reclaim: minimal 1-by-1 pruning and exact prunedCount toast
+    w.Storage.prototype.setItem = origSetItem;
+    const fiftyEntries = [];
+    for (let i = 0; i < 50; i++) {
+      fiftyEntries.push({
+        promptId: `fifty-old-${i}`,
+        timestamp: new Date(Date.UTC(2026, 0, 1, 0, i, 0)).toISOString(),
+        sections: { ...baseSections, systemRole: `FIFTY_ROLE_${i}_${'a'.repeat(100)}` },
+        description: `Fifty ${i}`
+      });
+    }
+    w.localStorage.setItem('promptHistory', JSON.stringify(fiftyEntries));
+    w.localStorage.setItem('customLLMPrompt', JSON.stringify(baseSections));
+    doc.getElementById('systemRoleInput').value = baseSections.systemRole;
+    doc.getElementById('jsonSchemaInput').value = baseSections.jsonSchema;
+    doc.getElementById('extractionRulesInput').value = baseSections.extractionRules;
+    doc.getElementById('examplesInput').value = baseSections.examples;
+    const currentTotalWith = (key, value) => {
+      let sum = 0;
+      let seen = false;
+      for (let i = 0; i < w.localStorage.length; i++) {
+        const k = w.localStorage.key(i);
+        if (k === key) {
+          sum += key.length + String(value).length;
+          seen = true;
+        } else {
+          sum += (k ? k.length : 0) + (w.localStorage.getItem(k) || '').length;
+        }
+      }
+      if (!seen) sum += key.length + String(value).length;
+      return sum;
+    };
+    const baselinePromptRaw = w.localStorage.getItem('customLLMPrompt');
+    const totalCap = currentTotalWith('customLLMPrompt', baselinePromptRaw) + 1500;
+    let reclaimIntercepts = 0;
+    w.Storage.prototype.setItem = function (key, value) {
+      if (currentTotalWith(key, value) > totalCap) {
+        reclaimIntercepts++;
+        throw makeQuotaError();
+      }
+      return origSetItem.call(this, key, value);
+    };
+    doc.getElementById('systemRoleInput').value = `${baseSections.systemRole}\n${'X'.repeat(2000)}`;
+    warnMessages.length = 0;
+    errorMessages.length = 0;
+    saveBtn.click();
+    const afterReclaimHist = w.PromptVersionHistory.load();
+    assert.ok(reclaimIntercepts > 0, 'total-budget cap must trigger reclaim on customLLMPrompt');
+    assert.equal(saveBtn.textContent, 'Saved!');
+    assert.ok(afterReclaimHist.length >= 45 && afterReclaimHist.length < 51, `expected minimal 1-by-1 pruning (>=45 kept), got ${afterReclaimHist.length}`);
+    assert.ok(
+      currentTotalWith('promptHistory', JSON.stringify(afterReclaimHist)) <= totalCap,
+      'persisted history must fit within totalCap'
+    );
+    const nextEvicted = fiftyEntries[afterReclaimHist.length - 1];
+    assert.ok(
+      currentTotalWith('promptHistory', JSON.stringify([...afterReclaimHist, nextEvicted])) > totalCap,
+      'keeping even one additional evicted entry must exceed totalCap (exact minimal prune)'
+    );
+    const expectedPruned = 51 - afterReclaimHist.length;
+    assert.ok(
+      warnMessages.some((m) => m.includes(`removed ${expectedPruned} older`)),
+      `warning toast must report exact pruned count (${expectedPruned}), got: ${warnMessages.join(' | ')}`
+    );
+
+    // 12e. Atomic Save: when customLLMPrompt fails, customAgentSystemPrompts rolls back completely
+    w.Storage.prototype.setItem = origSetItem;
+    w.localStorage.setItem('customAgentSystemPrompts', JSON.stringify({ hybridFastSystemPrompt: 'KEEP_AGENT_BEFORE_SAVE', agentSystemPrompt: null }));
+    const keepAgentBeforeSave = w.localStorage.getItem('customAgentSystemPrompts');
+    hybridInput.value = 'UNSAVED_NEW_HYBRID';
+    w.Storage.prototype.setItem = function (key, value) {
+      if (key === 'customLLMPrompt') {
+        throw makeQuotaError();
+      }
+      return origSetItem.call(this, key, value);
+    };
+    warnMessages.length = 0;
+    errorMessages.length = 0;
+    saveBtn.textContent = 'Save Changes';
+    saveBtn.click();
+    assert.ok(errorMessages.some((m) => /storage is full/i.test(m)));
+    assert.notEqual(saveBtn.textContent, 'Saved!');
+    assert.equal(w.localStorage.getItem('customAgentSystemPrompts'), keepAgentBeforeSave);
+
+    // 12f. Atomic Reset All: when customLLMPrompt fails, storage and textarea stay untouched
+    w.Storage.prototype.setItem = origSetItem;
+    w.localStorage.setItem('customAgentSystemPrompts', JSON.stringify({ hybridFastSystemPrompt: 'KEEP_AGENT_BEFORE_RESET', agentSystemPrompt: null }));
+    const keepAgentBeforeReset = w.localStorage.getItem('customAgentSystemPrompts');
+    hybridInput.value = 'KEEP_AGENT_BEFORE_RESET';
+    w.confirm = () => true;
+    w.Storage.prototype.setItem = function (key, value) {
+      if (key === 'customLLMPrompt') {
+        throw makeQuotaError();
+      }
+      return origSetItem.call(this, key, value);
+    };
+    errorMessages.length = 0;
+    doc.getElementById('resetPromptBtn').click();
+    assert.ok(errorMessages.some((m) => /storage is full/i.test(m)));
+    assert.equal(w.localStorage.getItem('customAgentSystemPrompts'), keepAgentBeforeReset);
+    assert.equal(hybridInput.value, 'KEEP_AGENT_BEFORE_RESET');
+
+    // 12g. Failed restorePromptVersionUI emits only one error toast + deletePromptVersion compacts legacy fullPrompt
+    w.Storage.prototype.setItem = origSetItem;
+    const gSnapId = w.PromptVersionHistory.save(baseSections, 'single-toast-target');
+    assert.ok(gSnapId);
+    w.Storage.prototype.setItem = function (key, value) {
+      if (key === 'promptHistory') {
+        throw makeQuotaError();
+      }
+      return origSetItem.call(this, key, value);
+    };
+    warnMessages.length = 0;
+    errorMessages.length = 0;
+    w.confirm = () => true;
+    w.restorePromptVersionUI(gSnapId);
+    assert.equal(warnMessages.length, 0, 'restorePromptVersionUI should not emit duplicate warning toast');
+    assert.equal(errorMessages.length, 1, 'restorePromptVersionUI should emit exactly one error toast');
+
+    w.Storage.prototype.setItem = origSetItem;
+    w.localStorage.setItem('promptHistory', JSON.stringify([
+      { promptId: 'legacy-keep', timestamp: '2026-01-02T00:00:00.000Z', sections: baseSections, fullPrompt: 'LEGACY_FULL', description: 'Keep' },
+      { promptId: 'legacy-del', timestamp: '2026-01-01T00:00:00.000Z', sections: baseSections, fullPrompt: 'LEGACY_FULL_2', description: 'Delete' }
+    ]));
+    assert.equal(w.PromptVersionHistory.delete('legacy-del'), true);
+    const afterDel = w.PromptVersionHistory.load();
+    assert.equal(afterDel.length, 1);
+    assert.equal('fullPrompt' in afterDel[0], false, 'deletePromptVersion must compact legacy fullPrompt entries');
+
+    // 12h. Reclaim prunes 1 entry to save customLLMPrompt, then follow-up history write fails -> toast reports both
+    w.Storage.prototype.setItem = origSetItem;
+    const hEntries = [];
+    for (let i = 0; i < 4; i++) {
+      hEntries.push({
+        promptId: `reclaim-no-hist-${i}`,
+        timestamp: new Date(Date.UTC(2026, 0, 2, 0, i, 0)).toISOString(),
+        sections: baseSections,
+        description: `H${i}`
+      });
+    }
+    w.localStorage.setItem('promptHistory', JSON.stringify(hEntries));
+    w.localStorage.setItem('customLLMPrompt', JSON.stringify(baseSections));
+    let promptWriteSucceeded = false;
+    let historyReclaimWrites = 0;
+    w.Storage.prototype.setItem = function (key, value) {
+      if (key === 'promptHistory') {
+        if (promptWriteSucceeded) {
+          throw makeQuotaError();
+        }
+        historyReclaimWrites++;
+        return origSetItem.call(this, key, value);
+      }
+      if (key === 'customLLMPrompt') {
+        if (historyReclaimWrites < 1) {
+          throw makeQuotaError();
+        }
+        promptWriteSucceeded = true;
+        return origSetItem.call(this, key, value);
+      }
+      return origSetItem.call(this, key, value);
+    };
+    warnMessages.length = 0;
+    errorMessages.length = 0;
+    saveBtn.textContent = 'Save Changes';
+    saveBtn.click();
+    assert.equal(saveBtn.textContent, 'Saved (no history)');
+    assert.ok(
+      warnMessages.some((m) => m.includes('removed 1 older') && /version history could not be updated/i.test(m)),
+      `expected toast with both pruned count and history failure, got: ${warnMessages.join(' | ')}`
+    );
+
+    // 12i. preserveIds is honored by persistPromptHistory (evicts middle instead of protected oldest)
+    w.Storage.prototype.setItem = origSetItem;
+    const pEntries = [
+      { promptId: 'newest-entry', timestamp: '2026-01-03T00:00:00.000Z', sections: baseSections, description: 'Newest' },
+      { promptId: 'middle-entry', timestamp: '2026-01-02T00:00:00.000Z', sections: baseSections, description: 'Middle' },
+      { promptId: 'protected-oldest', timestamp: '2026-01-01T00:00:00.000Z', sections: baseSections, description: 'Protected' }
+    ];
+    w.localStorage.setItem('promptHistory', JSON.stringify(pEntries));
+    const threeEntriesCap = JSON.stringify(pEntries).length + 400;
+    w.Storage.prototype.setItem = function (key, value) {
+      if (key === 'promptHistory' && String(value).length > threeEntriesCap) {
+        throw makeQuotaError();
+      }
+      return origSetItem.call(this, key, value);
+    };
+    warnMessages.length = 0;
+    assert.equal(w.PromptVersionHistory.restore('protected-oldest'), true);
+    const preservedHist = w.PromptVersionHistory.load();
+    assert.equal(preservedHist.length, 3);
+    assert.ok(preservedHist.some((e) => e.promptId === 'protected-oldest'), 'protected-oldest must be preserved');
+    assert.ok(!preservedHist.some((e) => e.promptId === 'middle-entry'), 'middle-entry should be evicted before protected-oldest');
+  } finally {
+    w.Storage.prototype.setItem = origSetItem;
+    w.showWarningToast = origWarnToast;
+    w.showErrorToast = origErrorToast;
+  }
+});
+
 
 
 

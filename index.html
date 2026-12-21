@@ -2407,6 +2407,16 @@ video {
                 </button>
               </li>
               <li class="nav-item" role="presentation">
+                <button class="nav-link" id="hybridFastPrompt-tab" data-bs-toggle="tab" data-bs-target="#hybridFastPrompt" type="button" role="tab" aria-controls="hybridFastPrompt" aria-selected="false">
+                  Automatic (Hybrid Fast) <span class="badge bg-primary-subtle text-primary-emphasis border ms-1 d-none" id="hybridFastCustomBadge">Custom</span>
+                </button>
+              </li>
+              <li class="nav-item" role="presentation">
+                <button class="nav-link" id="agenticPrompt-tab" data-bs-toggle="tab" data-bs-target="#agenticPrompt" type="button" role="tab" aria-controls="agenticPrompt" aria-selected="false">
+                  Thorough (Agentic) <span class="badge bg-primary-subtle text-primary-emphasis border ms-1 d-none" id="agenticCustomBadge">Custom</span>
+                </button>
+              </li>
+              <li class="nav-item" role="presentation">
                 <button class="nav-link" id="promptMemory-tab" data-bs-toggle="tab" data-bs-target="#promptMemory" type="button" role="tab" aria-controls="promptMemory" aria-selected="false">
                   Memory <span class="badge bg-info-subtle text-info-emphasis border ms-1" id="promptMemoryTabBadge">0</span>
                 </button>
@@ -2428,7 +2438,7 @@ video {
               <!-- System Role Tab -->
               <div class="tab-pane fade show active" id="systemRole" role="tabpanel" aria-labelledby="systemRole-tab">
                 <div class="text-muted small mb-2" style="padding: 0.25rem 0;">
-                  <strong>System Role:</strong> This defines the AI's role and sets the context for analysis. Be clear and specific.
+                  <strong>System Role (Fast 1-shot mode):</strong> This defines the AI's role and sets the context for analysis. Be clear and specific.
                 </div>
                 <label for="systemRoleInput" class="form-label small mb-1">System Role and Context</label>
                 <textarea class="form-control form-control-sm font-monospace" id="systemRoleInput" rows="6" placeholder="You are a scientific data extraction assistant..."></textarea>
@@ -2437,7 +2447,7 @@ video {
               <!-- JSON Schema Tab -->
               <div class="tab-pane fade" id="jsonSchema" role="tabpanel" aria-labelledby="jsonSchema-tab">
                 <div class="text-muted small mb-2" style="padding: 0.25rem 0;">
-                  <strong>JSON Schema:</strong> This defines the expected structure of the JSON output. Only modify if you understand ISA-Tab format.
+                  <strong>JSON Schema (Fast 1-shot mode):</strong> This defines the expected structure of the JSON output. Only modify if you understand ISA-Tab format.
                 </div>
                 <label for="jsonSchemaInput" class="form-label small mb-1">Expected JSON Output Structure</label>
                 <textarea class="form-control form-control-sm font-monospace" id="jsonSchemaInput" rows="20" placeholder='{"samples": [...], "protocols": [...]}'></textarea>
@@ -2446,7 +2456,7 @@ video {
               <!-- Extraction Rules Tab -->
               <div class="tab-pane fade" id="extractionRules" role="tabpanel" aria-labelledby="extractionRules-tab">
                 <div class="text-muted small mb-2" style="padding: 0.25rem 0;">
-                  <strong>Extraction Rules:</strong> These are critical instructions for parameter extraction, sample handling, protocol linking, and data file mapping.
+                  <strong>Extraction Rules (Fast 1-shot mode):</strong> These are critical instructions for parameter extraction, sample handling, protocol linking, and data file mapping.
                 </div>
                 <label for="extractionRulesInput" class="form-label small mb-1">Extraction Rules</label>
                 <textarea class="form-control form-control-sm font-monospace" id="extractionRulesInput" rows="20" placeholder="CRITICAL - PARAMETER EXTRACTION RULES: ..."></textarea>
@@ -2455,10 +2465,34 @@ video {
               <!-- Examples Tab -->
               <div class="tab-pane fade" id="examples" role="tabpanel" aria-labelledby="examples-tab">
                 <div class="text-muted small mb-2" style="padding: 0.25rem 0;">
-                  <strong>Examples:</strong> Provide concrete examples to guide the AI's output format. Good examples improve extraction accuracy.
+                  <strong>Examples (Fast 1-shot mode):</strong> Provide concrete examples to guide the AI's output format. Good examples improve extraction accuracy.
                 </div>
                 <label for="examplesInput" class="form-label small mb-1">Examples of Good Extraction</label>
                 <textarea class="form-control form-control-sm font-monospace" id="examplesInput" rows="20" placeholder="EXAMPLES: **Good parameter extraction**..."></textarea>
+              </div>
+
+              <!-- Automatic (Hybrid Fast) System Prompt Tab -->
+              <div class="tab-pane fade" id="hybridFastPrompt" role="tabpanel" aria-labelledby="hybridFastPrompt-tab">
+                <div class="text-muted small mb-2" style="padding: 0.25rem 0;">
+                  <strong>Automatic (Hybrid Fast) System Prompt:</strong> Used by <strong>Automatic</strong> mode (2-step Turn 1 extraction + deterministic validation + optional Turn 2 surgical repair, default on <code>MiniMax-M3.1-Flash</code>). Memory rules are appended automatically; leaving it at the built-in default lets future updates apply automatically.
+                </div>
+                <div class="d-flex align-items-center justify-content-between mb-1">
+                  <label for="hybridFastPromptInput" class="form-label small mb-0">Automatic (Hybrid Fast) System Prompt</label>
+                  <button type="button" class="btn btn-outline-secondary btn-xs" id="resetHybridFastPromptBtn">Reset This Prompt</button>
+                </div>
+                <textarea class="form-control form-control-sm font-monospace" id="hybridFastPromptInput" rows="20" placeholder="You are elab2ARC's ISA-Tab scientific extractor..."></textarea>
+              </div>
+
+              <!-- Thorough (Agentic) System Prompt Tab -->
+              <div class="tab-pane fade" id="agenticPrompt" role="tabpanel" aria-labelledby="agenticPrompt-tab">
+                <div class="text-muted small mb-2" style="padding: 0.25rem 0;">
+                  <strong>Thorough (Agentic) System Prompt:</strong> Used by <strong>Thorough</strong> multi-turn tool-calling agentic mode. Linked-entry lookup (<code>eln_get_linked_entry</code>) is automatically enabled only when linked IDs exist, and Memory rules are appended automatically.
+                </div>
+                <div class="d-flex align-items-center justify-content-between mb-1">
+                  <label for="agenticPromptInput" class="form-label small mb-0">Thorough (Agentic) System Prompt</label>
+                  <button type="button" class="btn btn-outline-secondary btn-xs" id="resetAgenticPromptBtn">Reset This Prompt</button>
+                </div>
+                <textarea class="form-control form-control-sm font-monospace" id="agenticPromptInput" rows="20" placeholder="You are elab2ARC's ISA-Tab extraction agent..."></textarea>
               </div>
 
               <!-- Memory (Personal & Project ARC) Tab -->
@@ -2508,9 +2542,16 @@ video {
               <!-- Full Prompt Preview Tab -->
               <div class="tab-pane fade" id="fullPrompt" role="tabpanel" aria-labelledby="fullPrompt-tab">
                 <div class="text-muted small mb-2" style="padding: 0.25rem 0;">
-                  <strong>Read-Only Preview:</strong> This shows how your sections combine into the final prompt sent to the AI.
+                  <strong>Read-Only Preview:</strong> Select an extraction mode to preview how its system prompt combines with saved Memory rules before sending.
                 </div>
-                <label for="fullPromptPreview" class="form-label small mb-1">Assembled Prompt (Read-Only)</label>
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-1">
+                  <label for="fullPromptPreview" class="form-label small mb-0">Assembled Prompt (Read-Only)</label>
+                  <select class="form-select form-select-sm" id="fullPromptPreviewMode" style="width: auto; min-width: 240px;" aria-label="Preview mode">
+                    <option value="fast" selected>Fast (1-Shot) + Memory</option>
+                    <option value="hybrid_fast">Automatic (Hybrid Fast) + Memory</option>
+                    <option value="agentic">Thorough (Agentic) + Memory</option>
+                  </select>
+                </div>
                 <textarea class="form-control form-control-sm font-monospace bg-light" id="fullPromptPreview" rows="25" readonly></textarea>
               </div>
 
@@ -2615,73 +2656,73 @@ video {
   </script>
 
   <!-- Unified Zustand vanilla store (offline-safe, zero CDN race) -->
-  <script src="./js/vendor/zustand-vanilla.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/background-execution.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/conversion-settings-store.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/vendor/zustand-vanilla.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/background-execution.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/conversion-settings-store.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
   <!-- Cloud LLM consent facade backed by window.Elab2ArcStore -->
-  <script src="./js/modules/llm-consent-store.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/llm-consent-store.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
   <!-- Multi-entry agent session store & persistent learned user feedback memory -->
-  <script src="./js/modules/agent-session-store.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/agent-session-store.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
 
   <!-- Application code (order matters - load after DOM and libraries) -->
-  <script src="./js/modules/arc-explorer-preview.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/MEMfsGUI1006.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/arc-explorer-preview.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/MEMfsGUI1006.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
 
   <!-- Diff libraries for canonical JSON metadata & ISA table comparison -->
   <script src="./js/vendor/daff.min.js?v=1.4.2"></script>
   <script src="./js/vendor/microdiff.js?v=1.6.0"></script>
 
   <!-- Load modular components before core -->
-  <script src="./js/modules/conversion-metadata.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/sync-state-20261130.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/conversion-metadata.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/sync-state-20261130.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
   <!-- Pushes to the DataHUB without ever forcing: a rejected push is merged and retried -->
-  <script src="./js/modules/git-safe-push-20261130.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/isa-generation-20260422-1145.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/isa-enrichment-20260504.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/llm-service20260504.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/extra-fields-handler.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/git-lfs-service.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/arc-skeleton-service.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/readme-generator20260504.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/git-safe-push-20261130.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/isa-generation-20260422-1145.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/isa-enrichment-20260504.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/llm-service20260504.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/extra-fields-handler.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/git-lfs-service.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/arc-skeleton-service.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/readme-generator20260504.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
 
   <!-- Multi-ELN & alternative input plugins (Kadi4Mat API, .eln RO-Crate, vault/file upload) -->
-  <script src="./js/modules/eln-adapter-20261201.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/arc-agent-20261202.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/agent-ui.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/dataplan-dmp-bridge.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/mcp-slash-runner.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/fair-evaluator.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/edge-ocr-20261202.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/alt-input-parsers-20260730.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/alt-input-convert-20260730.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/eln-adapter-20261201.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/arc-agent-20261202.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/agent-ui.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/dataplan-dmp-bridge.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/mcp-slash-runner.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/fair-evaluator.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/edge-ocr-20261202.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/alt-input-parsers-20260730.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/alt-input-convert-20260730.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
 
   <!-- Selection store, eLabFTW client, app state & table rendering modules -->
-  <script src="./js/modules/selection-store.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/elabftw-client.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/app-state.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/ui-tables.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/llm-graph-visualizer.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/side-by-side-workbench.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/ui-redesign-controller.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/selection-store.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/elabftw-client.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/app-state.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/ui-tables.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/llm-graph-visualizer.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/side-by-side-workbench.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/ui-redesign-controller.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
 
   <!-- Main application core -->
-  <script src="./js/modules/arc-workspace-manager.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/git-datahub-service.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/git-commit-push-service.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/arc-sync-runner.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/conversion-batch-runner.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/arc-fs-export-service.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/entry-extraction-runner.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/http-proxy-service.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/prompt-editor-service.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/dmp-fair-ui.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/readme-ui-controller.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/metadata-history-ui.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/llm-settings-ui.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/experiment-preview-ui.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/datahub-projects-ui.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/modules/conversion-pipeline.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
-  <script src="./js/elab2arc-core20260504.js?v=2026-12-16-7685766" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/arc-workspace-manager.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/git-datahub-service.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/git-commit-push-service.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/arc-sync-runner.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/conversion-batch-runner.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/arc-fs-export-service.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/entry-extraction-runner.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/http-proxy-service.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/prompt-editor-service.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/dmp-fair-ui.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/readme-ui-controller.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/metadata-history-ui.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/llm-settings-ui.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/experiment-preview-ui.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/datahub-projects-ui.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/modules/conversion-pipeline.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
+  <script src="./js/elab2arc-core20260504.js?v=2026-12-21-0c4f143" type="text/javascript" charset="utf-8"></script>
 
   <!-- vis-network for LLM process graph visualization (pinned version + SRI) -->
   <script src="https://unpkg.com/vis-network@10.1.6/standalone/umd/vis-network.min.js" integrity="sha384-EJkqVnPh2r+2Z4iaaRebKjAckBtIWGv8YLDuCjShRmrYXK4iVhY4S/7Bl+zMQPGB" crossorigin="anonymous"></script>
