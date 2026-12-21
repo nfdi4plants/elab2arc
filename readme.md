@@ -4,9 +4,10 @@
 
 🚀 **Try elab2ARC Now (Demo Tokens Included):** [e2a.dataplan.top](https://e2a.dataplan.top)
 
-[![elab2ARC Demo Preview — click to watch the full video with audio and captions](images/full_v2/elab2arc_landing_fast_cover.jpg)](https://elab2arc-review.dataplan.top/video/)
+https://github.com/user-attachments/assets/0194ffd8-d0c1-4360-b7e1-f1c8f7c82b0a
 
-🎥 **[Watch Full 7:45 Video (Audio + Captions)](https://elab2arc-review.dataplan.top/video/)** · [1-min Overview MP4](images/full_v2/elab2arc_landing_fast.mp4) · [2-min Walkthrough MP4](images/full_v2/elab2arc_landing_compact.mp4) · [Subtitles (`.srt`)](images/full_v2/elab2arc_agentic_tutorial.srt)
+
+🎥 **[Watch Full 7:45 Video (Audio + Captions)](https://elab2arc-review.dataplan.top/video/)** ·· [2-min Walkthrough MP4](images/full_v2/elab2arc_landing_compact.mp4) · [Subtitles (`.srt`)](images/full_v2/elab2arc_agentic_tutorial.srt)
 
 ---
 
