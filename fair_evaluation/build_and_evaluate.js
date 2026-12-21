@@ -28,8 +28,10 @@ const { JSDOM } = (() => {
   try { return require('jsdom'); } catch (_) { return require(path.join(REPO_ROOT, 'tests', 'unit', 'node_modules', 'jsdom')); }
 })();
 const WORKSPACE_ROOT = path.resolve(REPO_ROOT, '..');
-const RETEST_BASE = '/Users/xr/git/protocolrender/microbe_protocols/protocol-eva/results/audit_test_set_1_retest_package/data';
-const S11_INPUT_DIR = path.resolve(WORKSPACE_ROOT, '..', 'protocol-eva', 's11-manual-annotation', 'datasets', 'protocol_inputs');
+const PROTOCOL_EVA_DIR = process.env.PROTOCOL_EVA_DIR || path.resolve(WORKSPACE_ROOT, '..', 'protocol-eva');
+const RETEST_BASE = process.env.RETEST_BASE || path.join(PROTOCOL_EVA_DIR, 'results', 'audit_test_set_1_retest_package', 'data');
+const S11_INPUT_DIR = path.join(PROTOCOL_EVA_DIR, 's11-manual-annotation', 'datasets', 'protocol_inputs');
+const S11_V8_DIR = path.join(PROTOCOL_EVA_DIR, 's11-v8-evaluation');
 const EVAL_BASE = path.join(WORKSPACE_ROOT, 'golden_standard', 'work');
 const GOLDEN_OUTPUT = path.join(WORKSPACE_ROOT, 'golden_standard', 'output');
 const ALT_INPUT_ELN = path.join(WORKSPACE_ROOT, 'alternative-input', '2026-07-30-143230-export.eln');
@@ -488,14 +490,14 @@ async function main() {
   // Group 3: 6 curated eLabFTW entry ARCs (5 S11 entries + Glucose/CCCP)
   // -------------------------------------------------------------------------
   const s11Meta = [
-    { key: 'phage', id: 85318, assayId: 'EXP001_BAS33_bacteriophage_sequencing', title: 'EXP001_BAS33 Bacteriophage Sequencing', author: { firstName: 'Vivien', lastName: 'Joisten-Rosenthal', email: 'vivien@hhu.test', orcid: '0000-0002-1825-0097', affiliation: 'Biological Data Science' } },
+    { key: 'phage', id: 85318, assayId: 'EXP001_BAS33_bacteriophage_sequencing', title: 'EXP001_BAS33 Bacteriophage Sequencing', author: { firstName: 'Curator', lastName: 'One', email: 'curator1@example.org', orcid: '0000-0002-1825-0097', affiliation: 'Biological Data Science' } },
     { key: 'sdy1', id: 51585, assayId: 'SDY1_phenotyping_SSD1', title: 'SDY1 Phenotyping SSD1', author: { firstName: 'Jane', lastName: 'Researcher', email: 'jane@ceplas.test', orcid: '0000-0002-1825-0097', affiliation: 'CEPLAS' } },
     { key: 'ux511', id: 72729, assayId: 'Generation_of_UX511-523', title: 'Generation of UX511-523', author: { firstName: 'Alex', lastName: 'Strain', email: 'alex@ceplas.test', orcid: '0000-0002-1825-0097', affiliation: 'CEPLAS' } },
     { key: 'biolector034', id: 73918, assayId: 'Pima1_Malt_Glc_BioLector-034', title: 'Pima1 Malt Glc BioLector-034', author: { firstName: 'Sam', lastName: 'Ferment', email: 'sam@fzj.test', orcid: '0000-0002-1825-0097', affiliation: 'IBG-4' } },
     { key: 'pux782', id: 71968, assayId: 'Generation_of_pUX782-787', title: 'Generation of pUX782-787', author: { firstName: 'Pat', lastName: 'Plasmid', email: 'pat@ceplas.test', orcid: '0000-0002-1825-0097', affiliation: 'CEPLAS' } }
   ];
 
-  const V8_RUNS_DIR = '/Users/xr/.gemini/antigravity-cli/brain/96a16568-a640-413d-afb6-edf4caf83795/scratch/bench_oneshot_v8/runs/claude-opus-5-5';
+  const V8_RUNS_DIR = process.env.V8_RUNS_DIR || path.join(S11_V8_DIR, 'results', 'outputs', 'claude-opus-5-5__fast_v8');
   for (const item of s11Meta) {
     const md = fs.readFileSync(path.join(S11_INPUT_DIR, `${item.key}.md`), 'utf8');
     const v8Dir = path.join(V8_RUNS_DIR, item.key);
@@ -554,19 +556,26 @@ async function main() {
     });
   }
 
-  // Glucose & CCCP treatment curated entry (golden_standard/output/)
+  // Glucose & CCCP treatment curated entry (prefer sanitized s11-v8-evaluation input)
   {
-    const gDir = path.join(GOLDEN_OUTPUT, 'EXP_JaE_008_Glucose_and_CCCP_treatment');
-    const gMd = fs.readFileSync(path.join(gDir, 'eLabFTW_protocol_63609_EXP_JaE_008_Glucose_and_CCCP_t.elab2arc.md'), 'utf8');
-    const gJson = JSON.parse(fs.readFileSync(path.join(gDir, 'eLabFTW_protocol_63609_EXP_JaE_008_Glucose_and_CCCP_t.elab2arc.json'), 'utf8'));
-    const contact = { firstName: 'Jacqueline', lastName: 'Eßer', email: 'jacqueline@ceplas.test', orcid: '0000-0002-1825-0097', affiliation: 'CEPLAS' };
+    const cleanGlucoseMd = path.join(S11_V8_DIR, 'datasets', 'protocol_inputs', 'glucose.md');
+    const cleanGlucoseJson = path.join(S11_V8_DIR, 'results', 'outputs', 'claude-opus-5-5__thorough_stress70', 'glucose', 'llm.json');
+    const gDir = path.join(GOLDEN_OUTPUT, 'EXP_008_Glucose_and_CCCP_treatment');
+    const gMd = fs.existsSync(cleanGlucoseMd)
+      ? fs.readFileSync(cleanGlucoseMd, 'utf8')
+      : fs.readFileSync(path.join(gDir, 'eLabFTW_protocol_70_EXP_008_Glucose_and_CCCP_t.elab2arc.md'), 'utf8');
+    const gJsonRaw = fs.existsSync(cleanGlucoseJson)
+      ? JSON.parse(fs.readFileSync(cleanGlucoseJson, 'utf8'))
+      : JSON.parse(fs.readFileSync(path.join(gDir, 'eLabFTW_protocol_70_EXP_008_Glucose_and_CCCP_t.elab2arc.json'), 'utf8'));
+    const gJson = gJsonRaw.llmData || gJsonRaw;
+    const contact = { firstName: 'Experimenter', lastName: 'One', email: 'experimenter@example.org', orcid: '0000-0002-1825-0097', affiliation: 'Research Institute' };
     const entryBase = {
-      id: 63609,
-      numericId: 63609,
-      assayId: 'EXP_JaE_008_Glucose_and_CCCP_treatment',
-      title: 'EXP_JaE_008 Glucose and CCCP treatment in E. coli',
+      id: 70,
+      numericId: 70,
+      assayId: 'EXP_008_Glucose_and_CCCP_treatment',
+      title: 'EXP_008 Glucose and CCCP treatment in E. coli',
       markdown: gMd,
-      protocolFilename: 'eLabFTW_protocol_63609_EXP_JaE_008_Glucose_and_CCCP_t.elab2arc.md',
+      protocolFilename: 'eLabFTW_protocol_70_EXP_008_Glucose_and_CCCP_t.elab2arc.md',
       sourceInstance: 'https://elab.dataplan.top/api/v2/',
       contact
     };

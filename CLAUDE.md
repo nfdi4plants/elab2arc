@@ -193,7 +193,7 @@ After serialization, `Elab2ArcEnrich.enrichIsaJson()` (from `js/modules/isa-enri
 **Sample/process table preservation on LLM-disabled re-conversion (added August 2026):**
 `generateIsaAssayElab2arcWithDatamap()` / `generateIsaStudy()` build a fresh in-memory
 `ArcAssay`/`ArcStudy` and write the whole `isa.assay.xlsx`/`isa.study.xlsx` workbook every
-conversion - this is ARCtrl's own xlsx serialization model (same as ARCitect on every save, not
+conversion - this is ARCtrl's own xlsx serialization model (same as ARCitISA on every save, not
 an elab2arc shortcut; see "Independent audit" above and `TODOs.md`'s E11 discussion for the full
 history of this). Previously, `Tables` (the sample table + per-protocol process tables, which
 carry any parameter-character and ontology-annotation columns) were set to `[]` whenever
@@ -374,7 +374,7 @@ down. If your local dev server isn't already on one of the allowlisted ports, ru
 proxy instead (see below) rather than asking for your port to be added to the allowlist.
 
 #### Local Python CORS Proxy (cors-proxy-py)
-A Python port of the Node.js CORS proxy is available at `/Users/xr/git/elab2arc/cors-proxy-py/` for local development — run your own instance rather than relying on the production `wb-e.com` proxies above:
+A Python port of the Node.js CORS proxy is available at `../cors-proxy-py/` for local development — run your own instance rather than relying on the production `wb-e.com` proxies above:
 
 ```bash
 # Install and run locally
@@ -1151,7 +1151,7 @@ Run them one at a time.
 | Browser E2E (agentic) | `cd tests/e2e && npx playwright test sync/agentic-local-llm.spec.mjs --reporter=line` | In-browser `tool_use` loop with live EBI OLS4 lookup, linked-entry fetch, ISA validation, and optional live local LLM run |
 | Browser E2E (local LLM) | `cd tests/e2e && npx playwright test sync/omlx-local-llm.spec.mjs --reporter=line` | End-to-end conversion against local OpenAI-compatible servers (LM Studio / oMLX) with incremental skip and change tracing |
 | MCP | `cd mcp && node test/mcp-e2e.test.mjs` | The MCP server v0.4.0 end to end (**16/16**): protocol negotiation, all five tools (`list_elabftw_entries`, `check_arc_changes`, `convert_entries`, `ols4_search_term`, `validate_arc_isa`) and annotations, the `elab2arc-sync` skill, list → check → convert → edit → check → incremental convert → check, and credential redaction |
-| FAIR Evaluation | `cd fair_evaluation && node build_and_evaluate.js && /Users/xr/git/elab2arc/isa-api/.venv/bin/python3 evaluate_fair.py` | Builds deterministic + LLM-assisted + multi-ELN ARCs across 20 distinct ARCs (115 assays / 33 packages) and validates with `isatools.isajson.validate`, ARC 2.0 / `invenio@3.2.0` checks, and 15 RDA FAIR maturity indicators |
+| FAIR Evaluation | `cd fair_evaluation && node build_and_evaluate.js && ../isa-api/.venv/bin/python3 evaluate_fair.py` | Builds deterministic + LLM-assisted + multi-ELN ARCs across 20 distinct ARCs (115 assays / 33 packages) and validates with `isatools.isajson.validate`, ARC 2.0 / `invenio@3.2.0` checks, and 15 RDA FAIR maturity indicators |
 
 **Harness files** (`tests/e2e/sync/`, shared by the E2E and MCP suites): `elabftw_mock_server.py` (mock eLabFTW API), `kadi4mat_mock_server.py` (mock Kadi4Mat REST API v1), `git_http_server.py` (local bare git repo served over smart HTTP), and `static_server.py` (serves the app and logs path, `Referer`, and `Cookie` of every request). The browser E2E starts the git and static servers (and `kadi4mat_mock_server.py` for multi-ELN tests) and mocks eLabFTW inside the browser with Playwright routes; the MCP test starts `elabftw_mock_server.py`, `git_http_server.py`, and `static_server.py`.
 

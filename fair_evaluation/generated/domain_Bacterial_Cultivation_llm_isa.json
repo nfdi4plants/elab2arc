@@ -276,7 +276,7 @@
             },
             {
               "@id": "https://bioregistry.io/UO:0000027",
-              "annotationValue": "\u00b0C",
+              "annotationValue": "°C",
               "termSource": "UO",
               "termAccession": "http://purl.obolibrary.org/obo/UO_0000027"
             },
@@ -683,8 +683,8 @@
               ],
               "inputs": [
                 {
-                  "@id": "#Source_GBS_bacterial_stock_(-80\u00b0C)",
-                  "name": "GBS bacterial stock (-80\u00b0C)"
+                  "@id": "#Source_GBS_bacterial_stock_(-80°C)",
+                  "name": "GBS bacterial stock (-80°C)"
                 }
               ],
               "outputs": [
@@ -4009,7 +4009,7 @@
             },
             {
               "@id": "https://bioregistry.io/UO:0000017",
-              "annotationValue": "\u03bcm",
+              "annotationValue": "μm",
               "termSource": "UO",
               "termAccession": "http://purl.obolibrary.org/obo/UO_0000017"
             }
@@ -6141,59 +6141,59 @@
                     }
                   },
                   {
-                    "@id": "#ProtocolParameter/#UserTerm_NaH2PO4\u2022H2O_concentration",
+                    "@id": "#ProtocolParameter/#UserTerm_NaH2PO4•H2O_concentration",
                     "parameterName": {
-                      "@id": "#UserTerm_NaH2PO4\u2022H2O_concentration",
-                      "annotationValue": "NaH2PO4\u2022H2O concentration"
+                      "@id": "#UserTerm_NaH2PO4•H2O_concentration",
+                      "annotationValue": "NaH2PO4•H2O concentration"
                     }
                   },
                   {
-                    "@id": "#ProtocolParameter/#UserTerm_ZnSO4\u20227H2O_amount",
+                    "@id": "#ProtocolParameter/#UserTerm_ZnSO4•7H2O_amount",
                     "parameterName": {
-                      "@id": "#UserTerm_ZnSO4\u20227H2O_amount",
-                      "annotationValue": "ZnSO4\u20227H2O amount"
+                      "@id": "#UserTerm_ZnSO4•7H2O_amount",
+                      "annotationValue": "ZnSO4•7H2O amount"
                     }
                   },
                   {
-                    "@id": "#ProtocolParameter/#UserTerm_MnSO4\u2022H2O_amount",
+                    "@id": "#ProtocolParameter/#UserTerm_MnSO4•H2O_amount",
                     "parameterName": {
-                      "@id": "#UserTerm_MnSO4\u2022H2O_amount",
-                      "annotationValue": "MnSO4\u2022H2O amount"
+                      "@id": "#UserTerm_MnSO4•H2O_amount",
+                      "annotationValue": "MnSO4•H2O amount"
                     }
                   },
                   {
-                    "@id": "#ProtocolParameter/#UserTerm_Na2mOO4\u20222H2O_amount",
+                    "@id": "#ProtocolParameter/#UserTerm_Na2mOO4•2H2O_amount",
                     "parameterName": {
-                      "@id": "#UserTerm_Na2mOO4\u20222H2O_amount",
-                      "annotationValue": "Na2mOO4\u20222H2O amount"
+                      "@id": "#UserTerm_Na2mOO4•2H2O_amount",
+                      "annotationValue": "Na2mOO4•2H2O amount"
                     }
                   },
                   {
-                    "@id": "#ProtocolParameter/#UserTerm_CoSO4\u20227H2O_amount",
+                    "@id": "#ProtocolParameter/#UserTerm_CoSO4•7H2O_amount",
                     "parameterName": {
-                      "@id": "#UserTerm_CoSO4\u20227H2O_amount",
-                      "annotationValue": "CoSO4\u20227H2O amount"
+                      "@id": "#UserTerm_CoSO4•7H2O_amount",
+                      "annotationValue": "CoSO4•7H2O amount"
                     }
                   },
                   {
-                    "@id": "#ProtocolParameter/#UserTerm_CuCl2\u20222H2O_amount",
+                    "@id": "#ProtocolParameter/#UserTerm_CuCl2•2H2O_amount",
                     "parameterName": {
-                      "@id": "#UserTerm_CuCl2\u20222H2O_amount",
-                      "annotationValue": "CuCl2\u20222H2O amount"
+                      "@id": "#UserTerm_CuCl2•2H2O_amount",
+                      "annotationValue": "CuCl2•2H2O amount"
                     }
                   },
                   {
-                    "@id": "#ProtocolParameter/#UserTerm_Fe(NH4)2(SO4)2\u20226H2O_amount",
+                    "@id": "#ProtocolParameter/#UserTerm_Fe(NH4)2(SO4)2•6H2O_amount",
                     "parameterName": {
-                      "@id": "#UserTerm_Fe(NH4)2(SO4)2\u20226H2O_amount",
-                      "annotationValue": "Fe(NH4)2(SO4)2\u20226H2O amount"
+                      "@id": "#UserTerm_Fe(NH4)2(SO4)2•6H2O_amount",
+                      "annotationValue": "Fe(NH4)2(SO4)2•6H2O amount"
                     }
                   },
                   {
-                    "@id": "#ProtocolParameter/#UserTerm_Na2EDTA\u20222H2O_amount",
+                    "@id": "#ProtocolParameter/#UserTerm_Na2EDTA•2H2O_amount",
                     "parameterName": {
-                      "@id": "#UserTerm_Na2EDTA\u20222H2O_amount",
-                      "annotationValue": "Na2EDTA\u20222H2O amount"
+                      "@id": "#UserTerm_Na2EDTA•2H2O_amount",
+                      "annotationValue": "Na2EDTA•2H2O amount"
                     }
                   }
                 ]
@@ -6210,7 +6210,7 @@
                 },
                 {
                   "category": {
-                    "@id": "#ProtocolParameter/#UserTerm_NaH2PO4\u2022H2O_concentration"
+                    "@id": "#ProtocolParameter/#UserTerm_NaH2PO4•H2O_concentration"
                   },
                   "value": 0.5,
                   "unit": {
@@ -6219,7 +6219,7 @@
                 },
                 {
                   "category": {
-                    "@id": "#ProtocolParameter/#UserTerm_ZnSO4\u20227H2O_amount"
+                    "@id": "#ProtocolParameter/#UserTerm_ZnSO4•7H2O_amount"
                   },
                   "value": 23,
                   "unit": {
@@ -6228,7 +6228,7 @@
                 },
                 {
                   "category": {
-                    "@id": "#ProtocolParameter/#UserTerm_MnSO4\u2022H2O_amount"
+                    "@id": "#ProtocolParameter/#UserTerm_MnSO4•H2O_amount"
                   },
                   "value": 152,
                   "unit": {
@@ -6237,7 +6237,7 @@
                 },
                 {
                   "category": {
-                    "@id": "#ProtocolParameter/#UserTerm_Na2mOO4\u20222H2O_amount"
+                    "@id": "#ProtocolParameter/#UserTerm_Na2mOO4•2H2O_amount"
                   },
                   "value": 7.3,
                   "unit": {
@@ -6246,7 +6246,7 @@
                 },
                 {
                   "category": {
-                    "@id": "#ProtocolParameter/#UserTerm_CoSO4\u20227H2O_amount"
+                    "@id": "#ProtocolParameter/#UserTerm_CoSO4•7H2O_amount"
                   },
                   "value": 14,
                   "unit": {
@@ -6255,7 +6255,7 @@
                 },
                 {
                   "category": {
-                    "@id": "#ProtocolParameter/#UserTerm_CuCl2\u20222H2O_amount"
+                    "@id": "#ProtocolParameter/#UserTerm_CuCl2•2H2O_amount"
                   },
                   "value": 6.8,
                   "unit": {
@@ -6264,7 +6264,7 @@
                 },
                 {
                   "category": {
-                    "@id": "#ProtocolParameter/#UserTerm_Fe(NH4)2(SO4)2\u20226H2O_amount"
+                    "@id": "#ProtocolParameter/#UserTerm_Fe(NH4)2(SO4)2•6H2O_amount"
                   },
                   "value": 4.6,
                   "unit": {
@@ -6273,7 +6273,7 @@
                 },
                 {
                   "category": {
-                    "@id": "#ProtocolParameter/#UserTerm_Na2EDTA\u20222H2O_amount"
+                    "@id": "#ProtocolParameter/#UserTerm_Na2EDTA•2H2O_amount"
                   },
                   "value": 4.4,
                   "unit": {
@@ -6291,8 +6291,8 @@
                   "name": "NaNO3 powder"
                 },
                 {
-                  "@id": "#Source_NaH2PO4\u2022H2O_powder",
-                  "name": "NaH2PO4\u2022H2O powder"
+                  "@id": "#Source_NaH2PO4•H2O_powder",
+                  "name": "NaH2PO4•H2O powder"
                 },
                 {
                   "@id": "#Source_Trace_metal_salts",
@@ -6905,9 +6905,9 @@
               "value": "Stock Solution Preparation"
             },
             {
-              "@id": "#Comment_process_1_description_Preparation_of_NaNO3,_NaH2PO4\u2022H2O_and_Trace_Metal_stock_solutions_using_distilled_water.",
+              "@id": "#Comment_process_1_description_Preparation_of_NaNO3,_NaH2PO4•H2O_and_Trace_Metal_stock_solutions_using_distilled_water.",
               "name": "process_1_description",
-              "value": "Preparation of NaNO3, NaH2PO4\u2022H2O and Trace Metal stock solutions using distilled water."
+              "value": "Preparation of NaNO3, NaH2PO4•H2O and Trace Metal stock solutions using distilled water."
             },
             {
               "@id": "#Comment_process_2_name_Vitamin_Solution_Preparation",
@@ -6985,9 +6985,9 @@
               "value": "85319_Cyanobacteria_growth"
             },
             {
-              "@id": "#Comment_description_Preparation_of_NaNO3,_NaH2PO4\u2022H2O_and_Trace_Metal_stock_solutions_using_distilled_water._|_Preparation_of_vitamin_solution_and_filtration._|_Mixing_of_salts_and_stock_solutions_followed_by_autoclaving._|_Addition_of_vitamins_to_the_cooled_sterilized_medium._|_Cleaning,_plugging,_autoclaving_and_drying_of_Erlenmeyer_flasks._|_Adding_cyanobacteria_biomass_to_the_prepared_medium_in_sterile_flasks._|_Weekly_addition_of_nutrient_solution_to_maintain_log_phase._|_Harvesting_biomass_after_28_days,_followed_by_lyophilization.",
+              "@id": "#Comment_description_Preparation_of_NaNO3,_NaH2PO4•H2O_and_Trace_Metal_stock_solutions_using_distilled_water._|_Preparation_of_vitamin_solution_and_filtration._|_Mixing_of_salts_and_stock_solutions_followed_by_autoclaving._|_Addition_of_vitamins_to_the_cooled_sterilized_medium._|_Cleaning,_plugging,_autoclaving_and_drying_of_Erlenmeyer_flasks._|_Adding_cyanobacteria_biomass_to_the_prepared_medium_in_sterile_flasks._|_Weekly_addition_of_nutrient_solution_to_maintain_log_phase._|_Harvesting_biomass_after_28_days,_followed_by_lyophilization.",
               "name": "description",
-              "value": "Preparation of NaNO3, NaH2PO4\u2022H2O and Trace Metal stock solutions using distilled water. | Preparation of vitamin solution and filtration. | Mixing of salts and stock solutions followed by autoclaving. | Addition of vitamins to the cooled sterilized medium. | Cleaning, plugging, autoclaving and drying of Erlenmeyer flasks. | Adding cyanobacteria biomass to the prepared medium in sterile flasks. | Weekly addition of nutrient solution to maintain log phase. | Harvesting biomass after 28 days, followed by lyophilization."
+              "value": "Preparation of NaNO3, NaH2PO4•H2O and Trace Metal stock solutions using distilled water. | Preparation of vitamin solution and filtration. | Mixing of salts and stock solutions followed by autoclaving. | Addition of vitamins to the cooled sterilized medium. | Cleaning, plugging, autoclaving and drying of Erlenmeyer flasks. | Adding cyanobacteria biomass to the prepared medium in sterile flasks. | Weekly addition of nutrient solution to maintain log phase. | Harvesting biomass after 28 days, followed by lyophilization."
             }
           ],
           "measurementType": {
@@ -8326,8 +8326,8 @@
             "characteristics": []
           },
           {
-            "@id": "#Source_GBS_bacterial_stock_(-80\u00b0C)",
-            "name": "Source GBS bacterial stock (-80\u00b0C)",
+            "@id": "#Source_GBS_bacterial_stock_(-80°C)",
+            "name": "Source GBS bacterial stock (-80°C)",
             "characteristics": []
           },
           {
@@ -8506,8 +8506,8 @@
             "characteristics": []
           },
           {
-            "@id": "#Source_NaH2PO4\u2022H2O_powder",
-            "name": "Source NaH2PO4\u2022H2O powder",
+            "@id": "#Source_NaH2PO4•H2O_powder",
+            "name": "Source NaH2PO4•H2O powder",
             "characteristics": []
           },
           {
@@ -10372,51 +10372,51 @@
               }
             },
             {
-              "@id": "#ProtocolParameter/#UserTerm_NaH2PO4\u2022H2O_concentration",
+              "@id": "#ProtocolParameter/#UserTerm_NaH2PO4•H2O_concentration",
               "parameterName": {
-                "annotationValue": "#UserTerm NaH2PO4\u2022H2O concentration"
+                "annotationValue": "#UserTerm NaH2PO4•H2O concentration"
               }
             },
             {
-              "@id": "#ProtocolParameter/#UserTerm_ZnSO4\u20227H2O_amount",
+              "@id": "#ProtocolParameter/#UserTerm_ZnSO4•7H2O_amount",
               "parameterName": {
-                "annotationValue": "#UserTerm ZnSO4\u20227H2O amount"
+                "annotationValue": "#UserTerm ZnSO4•7H2O amount"
               }
             },
             {
-              "@id": "#ProtocolParameter/#UserTerm_MnSO4\u2022H2O_amount",
+              "@id": "#ProtocolParameter/#UserTerm_MnSO4•H2O_amount",
               "parameterName": {
-                "annotationValue": "#UserTerm MnSO4\u2022H2O amount"
+                "annotationValue": "#UserTerm MnSO4•H2O amount"
               }
             },
             {
-              "@id": "#ProtocolParameter/#UserTerm_Na2mOO4\u20222H2O_amount",
+              "@id": "#ProtocolParameter/#UserTerm_Na2mOO4•2H2O_amount",
               "parameterName": {
-                "annotationValue": "#UserTerm Na2mOO4\u20222H2O amount"
+                "annotationValue": "#UserTerm Na2mOO4•2H2O amount"
               }
             },
             {
-              "@id": "#ProtocolParameter/#UserTerm_CoSO4\u20227H2O_amount",
+              "@id": "#ProtocolParameter/#UserTerm_CoSO4•7H2O_amount",
               "parameterName": {
-                "annotationValue": "#UserTerm CoSO4\u20227H2O amount"
+                "annotationValue": "#UserTerm CoSO4•7H2O amount"
               }
             },
             {
-              "@id": "#ProtocolParameter/#UserTerm_CuCl2\u20222H2O_amount",
+              "@id": "#ProtocolParameter/#UserTerm_CuCl2•2H2O_amount",
               "parameterName": {
-                "annotationValue": "#UserTerm CuCl2\u20222H2O amount"
+                "annotationValue": "#UserTerm CuCl2•2H2O amount"
               }
             },
             {
-              "@id": "#ProtocolParameter/#UserTerm_Fe(NH4)2(SO4)2\u20226H2O_amount",
+              "@id": "#ProtocolParameter/#UserTerm_Fe(NH4)2(SO4)2•6H2O_amount",
               "parameterName": {
-                "annotationValue": "#UserTerm Fe(NH4)2(SO4)2\u20226H2O amount"
+                "annotationValue": "#UserTerm Fe(NH4)2(SO4)2•6H2O amount"
               }
             },
             {
-              "@id": "#ProtocolParameter/#UserTerm_Na2EDTA\u20222H2O_amount",
+              "@id": "#ProtocolParameter/#UserTerm_Na2EDTA•2H2O_amount",
               "parameterName": {
-                "annotationValue": "#UserTerm Na2EDTA\u20222H2O amount"
+                "annotationValue": "#UserTerm Na2EDTA•2H2O amount"
               }
             },
             {

@@ -38,9 +38,9 @@
       "identifier": "Curated_pux782",
       "people": [
         {
-          "@id": "#Jacqueline_E\u00dfer",
-          "firstName": "Jacqueline",
-          "lastName": "E\u00dfer",
+          "@id": "#Experimenter_One",
+          "firstName": "Experimenter",
+          "lastName": "One",
           "roles": [
             {
               "annotationValue": "researcher",
@@ -786,19 +786,19 @@
           "unitCategories": [
             {
               "@id": "https://bioregistry.io/UO:0010050",
-              "annotationValue": "ng/\u00b5l",
+              "annotationValue": "ng/µl",
               "termSource": "UO",
               "termAccession": "http://purl.obolibrary.org/obo/UO_0010050"
             },
             {
               "@id": "https://bioregistry.io/UO:0000101",
-              "annotationValue": "\u00b5l",
+              "annotationValue": "µl",
               "termSource": "UO",
               "termAccession": "http://purl.obolibrary.org/obo/UO_0000101"
             },
             {
               "@id": "https://bioregistry.io/UO:0000027",
-              "annotationValue": "\u00b0C",
+              "annotationValue": "°C",
               "termSource": "UO",
               "termAccession": "http://purl.obolibrary.org/obo/UO_0000027"
             },
@@ -1248,17 +1248,17 @@
                     }
                   },
                   {
-                    "@id": "#ProtocolParameter/#UserTerm_50_\u00b0C_step_duration",
+                    "@id": "#ProtocolParameter/#UserTerm_50_°C_step_duration",
                     "parameterName": {
-                      "@id": "#UserTerm_50_\u00b0C_step_duration",
-                      "annotationValue": "50 \u00b0C step duration"
+                      "@id": "#UserTerm_50_°C_step_duration",
+                      "annotationValue": "50 °C step duration"
                     }
                   },
                   {
-                    "@id": "#ProtocolParameter/#UserTerm_80_\u00b0C_step_duration",
+                    "@id": "#ProtocolParameter/#UserTerm_80_°C_step_duration",
                     "parameterName": {
-                      "@id": "#UserTerm_80_\u00b0C_step_duration",
-                      "annotationValue": "80 \u00b0C step duration"
+                      "@id": "#UserTerm_80_°C_step_duration",
+                      "annotationValue": "80 °C step duration"
                     }
                   },
                   {
@@ -1456,7 +1456,7 @@
                 },
                 {
                   "category": {
-                    "@id": "#ProtocolParameter/#UserTerm_50_\u00b0C_step_duration"
+                    "@id": "#ProtocolParameter/#UserTerm_50_°C_step_duration"
                   },
                   "value": 5,
                   "unit": {
@@ -1465,7 +1465,7 @@
                 },
                 {
                   "category": {
-                    "@id": "#ProtocolParameter/#UserTerm_80_\u00b0C_step_duration"
+                    "@id": "#ProtocolParameter/#UserTerm_80_°C_step_duration"
                   },
                   "value": 5,
                   "unit": {
@@ -1687,7 +1687,7 @@
                 },
                 {
                   "category": {
-                    "@id": "#ProtocolParameter/#UserTerm_50_\u00b0C_step_duration"
+                    "@id": "#ProtocolParameter/#UserTerm_50_°C_step_duration"
                   },
                   "value": 5,
                   "unit": {
@@ -1696,7 +1696,7 @@
                 },
                 {
                   "category": {
-                    "@id": "#ProtocolParameter/#UserTerm_80_\u00b0C_step_duration"
+                    "@id": "#ProtocolParameter/#UserTerm_80_°C_step_duration"
                   },
                   "value": 5,
                   "unit": {
@@ -1917,7 +1917,7 @@
                 },
                 {
                   "category": {
-                    "@id": "#ProtocolParameter/#UserTerm_50_\u00b0C_step_duration"
+                    "@id": "#ProtocolParameter/#UserTerm_50_°C_step_duration"
                   },
                   "value": 5,
                   "unit": {
@@ -1926,7 +1926,7 @@
                 },
                 {
                   "category": {
-                    "@id": "#ProtocolParameter/#UserTerm_80_\u00b0C_step_duration"
+                    "@id": "#ProtocolParameter/#UserTerm_80_°C_step_duration"
                   },
                   "value": 5,
                   "unit": {
@@ -2147,7 +2147,7 @@
                 },
                 {
                   "category": {
-                    "@id": "#ProtocolParameter/#UserTerm_50_\u00b0C_step_duration"
+                    "@id": "#ProtocolParameter/#UserTerm_50_°C_step_duration"
                   },
                   "value": 5,
                   "unit": {
@@ -2156,7 +2156,7 @@
                 },
                 {
                   "category": {
-                    "@id": "#ProtocolParameter/#UserTerm_80_\u00b0C_step_duration"
+                    "@id": "#ProtocolParameter/#UserTerm_80_°C_step_duration"
                   },
                   "value": 5,
                   "unit": {
@@ -2377,7 +2377,7 @@
                 },
                 {
                   "category": {
-                    "@id": "#ProtocolParameter/#UserTerm_50_\u00b0C_step_duration"
+                    "@id": "#ProtocolParameter/#UserTerm_50_°C_step_duration"
                   },
                   "value": 5,
                   "unit": {
@@ -2386,7 +2386,7 @@
                 },
                 {
                   "category": {
-                    "@id": "#ProtocolParameter/#UserTerm_80_\u00b0C_step_duration"
+                    "@id": "#ProtocolParameter/#UserTerm_80_°C_step_duration"
                   },
                   "value": 5,
                   "unit": {
@@ -2607,7 +2607,7 @@
                 },
                 {
                   "category": {
-                    "@id": "#ProtocolParameter/#UserTerm_50_\u00b0C_step_duration"
+                    "@id": "#ProtocolParameter/#UserTerm_50_°C_step_duration"
                   },
                   "value": 5,
                   "unit": {
@@ -2616,7 +2616,7 @@
                 },
                 {
                   "category": {
-                    "@id": "#ProtocolParameter/#UserTerm_80_\u00b0C_step_duration"
+                    "@id": "#ProtocolParameter/#UserTerm_80_°C_step_duration"
                   },
                   "value": 5,
                   "unit": {
@@ -3119,10 +3119,10 @@
                 },
                 {
                   "category": {
-                    "@id": "#ProtocolParameter/#UserTerm_Primer_fw_(100_\u00b5M)_volume",
+                    "@id": "#ProtocolParameter/#UserTerm_Primer_fw_(100_µM)_volume",
                     "parameterName": {
-                      "@id": "#UserTerm_Primer_fw_(100_\u00b5M)_volume",
-                      "annotationValue": "Primer fw (100 \u00b5M) volume"
+                      "@id": "#UserTerm_Primer_fw_(100_µM)_volume",
+                      "annotationValue": "Primer fw (100 µM) volume"
                     }
                   },
                   "value": 0.2,
@@ -3132,10 +3132,10 @@
                 },
                 {
                   "category": {
-                    "@id": "#ProtocolParameter/#UserTerm_Primer_rv_(100_\u00b5M)_volume",
+                    "@id": "#ProtocolParameter/#UserTerm_Primer_rv_(100_µM)_volume",
                     "parameterName": {
-                      "@id": "#UserTerm_Primer_rv_(100_\u00b5M)_volume",
-                      "annotationValue": "Primer rv (100 \u00b5M) volume"
+                      "@id": "#UserTerm_Primer_rv_(100_µM)_volume",
+                      "annotationValue": "Primer rv (100 µM) volume"
                     }
                   },
                   "value": 0.2,
@@ -3145,10 +3145,10 @@
                 },
                 {
                   "category": {
-                    "@id": "#ProtocolParameter/#UserTerm_GoTaq\u00ae_Green_Master_Mix_2X_volume",
+                    "@id": "#ProtocolParameter/#UserTerm_GoTaq®_Green_Master_Mix_2X_volume",
                     "parameterName": {
-                      "@id": "#UserTerm_GoTaq\u00ae_Green_Master_Mix_2X_volume",
-                      "annotationValue": "GoTaq\u00ae Green Master Mix 2X volume"
+                      "@id": "#UserTerm_GoTaq®_Green_Master_Mix_2X_volume",
+                      "annotationValue": "GoTaq® Green Master Mix 2X volume"
                     }
                   },
                   "value": 10,
@@ -3415,7 +3415,7 @@
                 },
                 {
                   "category": {
-                    "@id": "#ProtocolParameter/#UserTerm_Primer_fw_(100_\u00b5M)_volume"
+                    "@id": "#ProtocolParameter/#UserTerm_Primer_fw_(100_µM)_volume"
                   },
                   "value": 0.2,
                   "unit": {
@@ -3424,7 +3424,7 @@
                 },
                 {
                   "category": {
-                    "@id": "#ProtocolParameter/#UserTerm_Primer_rv_(100_\u00b5M)_volume"
+                    "@id": "#ProtocolParameter/#UserTerm_Primer_rv_(100_µM)_volume"
                   },
                   "value": 0.2,
                   "unit": {
@@ -3433,7 +3433,7 @@
                 },
                 {
                   "category": {
-                    "@id": "#ProtocolParameter/#UserTerm_GoTaq\u00ae_Green_Master_Mix_2X_volume"
+                    "@id": "#ProtocolParameter/#UserTerm_GoTaq®_Green_Master_Mix_2X_volume"
                   },
                   "value": 10,
                   "unit": {
@@ -3649,7 +3649,7 @@
                 },
                 {
                   "category": {
-                    "@id": "#ProtocolParameter/#UserTerm_Primer_fw_(100_\u00b5M)_volume"
+                    "@id": "#ProtocolParameter/#UserTerm_Primer_fw_(100_µM)_volume"
                   },
                   "value": 0.2,
                   "unit": {
@@ -3658,7 +3658,7 @@
                 },
                 {
                   "category": {
-                    "@id": "#ProtocolParameter/#UserTerm_Primer_rv_(100_\u00b5M)_volume"
+                    "@id": "#ProtocolParameter/#UserTerm_Primer_rv_(100_µM)_volume"
                   },
                   "value": 0.2,
                   "unit": {
@@ -3667,7 +3667,7 @@
                 },
                 {
                   "category": {
-                    "@id": "#ProtocolParameter/#UserTerm_GoTaq\u00ae_Green_Master_Mix_2X_volume"
+                    "@id": "#ProtocolParameter/#UserTerm_GoTaq®_Green_Master_Mix_2X_volume"
                   },
                   "value": 10,
                   "unit": {
@@ -3883,7 +3883,7 @@
                 },
                 {
                   "category": {
-                    "@id": "#ProtocolParameter/#UserTerm_Primer_fw_(100_\u00b5M)_volume"
+                    "@id": "#ProtocolParameter/#UserTerm_Primer_fw_(100_µM)_volume"
                   },
                   "value": 0.2,
                   "unit": {
@@ -3892,7 +3892,7 @@
                 },
                 {
                   "category": {
-                    "@id": "#ProtocolParameter/#UserTerm_Primer_rv_(100_\u00b5M)_volume"
+                    "@id": "#ProtocolParameter/#UserTerm_Primer_rv_(100_µM)_volume"
                   },
                   "value": 0.2,
                   "unit": {
@@ -3901,7 +3901,7 @@
                 },
                 {
                   "category": {
-                    "@id": "#ProtocolParameter/#UserTerm_GoTaq\u00ae_Green_Master_Mix_2X_volume"
+                    "@id": "#ProtocolParameter/#UserTerm_GoTaq®_Green_Master_Mix_2X_volume"
                   },
                   "value": 10,
                   "unit": {
@@ -4117,7 +4117,7 @@
                 },
                 {
                   "category": {
-                    "@id": "#ProtocolParameter/#UserTerm_Primer_fw_(100_\u00b5M)_volume"
+                    "@id": "#ProtocolParameter/#UserTerm_Primer_fw_(100_µM)_volume"
                   },
                   "value": 0.2,
                   "unit": {
@@ -4126,7 +4126,7 @@
                 },
                 {
                   "category": {
-                    "@id": "#ProtocolParameter/#UserTerm_Primer_rv_(100_\u00b5M)_volume"
+                    "@id": "#ProtocolParameter/#UserTerm_Primer_rv_(100_µM)_volume"
                   },
                   "value": 0.2,
                   "unit": {
@@ -4135,7 +4135,7 @@
                 },
                 {
                   "category": {
-                    "@id": "#ProtocolParameter/#UserTerm_GoTaq\u00ae_Green_Master_Mix_2X_volume"
+                    "@id": "#ProtocolParameter/#UserTerm_GoTaq®_Green_Master_Mix_2X_volume"
                   },
                   "value": 10,
                   "unit": {
@@ -4351,7 +4351,7 @@
                 },
                 {
                   "category": {
-                    "@id": "#ProtocolParameter/#UserTerm_Primer_fw_(100_\u00b5M)_volume"
+                    "@id": "#ProtocolParameter/#UserTerm_Primer_fw_(100_µM)_volume"
                   },
                   "value": 0.2,
                   "unit": {
@@ -4360,7 +4360,7 @@
                 },
                 {
                   "category": {
-                    "@id": "#ProtocolParameter/#UserTerm_Primer_rv_(100_\u00b5M)_volume"
+                    "@id": "#ProtocolParameter/#UserTerm_Primer_rv_(100_µM)_volume"
                   },
                   "value": 0.2,
                   "unit": {
@@ -4369,7 +4369,7 @@
                 },
                 {
                   "category": {
-                    "@id": "#ProtocolParameter/#UserTerm_GoTaq\u00ae_Green_Master_Mix_2X_volume"
+                    "@id": "#ProtocolParameter/#UserTerm_GoTaq®_Green_Master_Mix_2X_volume"
                   },
                   "value": 10,
                   "unit": {
@@ -5221,8 +5221,8 @@
                     }
                   },
                   "value": {
-                    "@id": "#UserTerm_3_\u00b5l_20_\u00b5M_primer_(1:5_dilution)_or_6_\u00b5l_10_\u00b5M_primer_(1:10_dilution)_or_12_\u00b5l_5_\u00b5M_primer_(1:20_dilution)",
-                    "annotationValue": "3 \u00b5l 20 \u00b5M primer (1:5 dilution) or 6 \u00b5l 10 \u00b5M primer (1:10 dilution) or 12 \u00b5l 5 \u00b5M primer (1:20 dilution)"
+                    "@id": "#UserTerm_3_µl_20_µM_primer_(1:5_dilution)_or_6_µl_10_µM_primer_(1:10_dilution)_or_12_µl_5_µM_primer_(1:20_dilution)",
+                    "annotationValue": "3 µl 20 µM primer (1:5 dilution) or 6 µl 10 µM primer (1:10 dilution) or 12 µl 5 µM primer (1:20 dilution)"
                   }
                 },
                 {
@@ -5310,7 +5310,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_Primer_addition"
                   },
                   "value": {
-                    "@id": "#UserTerm_3_\u00b5l_20_\u00b5M_primer_(1:5_dilution)_or_6_\u00b5l_10_\u00b5M_primer_(1:10_dilution)_or_12_\u00b5l_5_\u00b5M_primer_(1:20_dilution)"
+                    "@id": "#UserTerm_3_µl_20_µM_primer_(1:5_dilution)_or_6_µl_10_µM_primer_(1:10_dilution)_or_12_µl_5_µM_primer_(1:20_dilution)"
                   }
                 },
                 {
@@ -5393,7 +5393,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_Primer_addition"
                   },
                   "value": {
-                    "@id": "#UserTerm_3_\u00b5l_20_\u00b5M_primer_(1:5_dilution)_or_6_\u00b5l_10_\u00b5M_primer_(1:10_dilution)_or_12_\u00b5l_5_\u00b5M_primer_(1:20_dilution)"
+                    "@id": "#UserTerm_3_µl_20_µM_primer_(1:5_dilution)_or_6_µl_10_µM_primer_(1:10_dilution)_or_12_µl_5_µM_primer_(1:20_dilution)"
                   }
                 },
                 {
@@ -5497,7 +5497,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_Primer_addition"
                   },
                   "value": {
-                    "@id": "#UserTerm_3_\u00b5l_20_\u00b5M_primer_(1:5_dilution)_or_6_\u00b5l_10_\u00b5M_primer_(1:10_dilution)_or_12_\u00b5l_5_\u00b5M_primer_(1:20_dilution)"
+                    "@id": "#UserTerm_3_µl_20_µM_primer_(1:5_dilution)_or_6_µl_10_µM_primer_(1:10_dilution)_or_12_µl_5_µM_primer_(1:20_dilution)"
                   }
                 },
                 {
@@ -5606,7 +5606,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_Primer_addition"
                   },
                   "value": {
-                    "@id": "#UserTerm_3_\u00b5l_20_\u00b5M_primer_(1:5_dilution)_or_6_\u00b5l_10_\u00b5M_primer_(1:10_dilution)_or_12_\u00b5l_5_\u00b5M_primer_(1:20_dilution)"
+                    "@id": "#UserTerm_3_µl_20_µM_primer_(1:5_dilution)_or_6_µl_10_µM_primer_(1:10_dilution)_or_12_µl_5_µM_primer_(1:20_dilution)"
                   }
                 },
                 {
@@ -5702,9 +5702,9 @@
               "value": "E. coli transformation"
             },
             {
-              "@id": "#Comment_process_2_description_Transformation_of_E._coli_with_3_\u00b5l_Golden_Gate_reaction,_plating_on_YT_+_ampicillin_+_X-Gal,_incubation_at_37_\u00b0C_overnight_(2026-02-10)._See_detailed_protocol_in:_protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md",
+              "@id": "#Comment_process_2_description_Transformation_of_E._coli_with_3_µl_Golden_Gate_reaction,_plating_on_YT_+_ampicillin_+_X-Gal,_incubation_at_37_°C_overnight_(2026-02-10)._See_detailed_protocol_in:_protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md",
               "name": "process_2_description",
-              "value": "Transformation of E. coli with 3 \u00b5l Golden Gate reaction, plating on YT + ampicillin + X-Gal, incubation at 37 \u00b0C overnight (2026-02-10). See detailed protocol in: protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md"
+              "value": "Transformation of E. coli with 3 µl Golden Gate reaction, plating on YT + ampicillin + X-Gal, incubation at 37 °C overnight (2026-02-10). See detailed protocol in: protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md"
             },
             {
               "@id": "#Comment_process_3_name_Colony_picking_and_resuspension",
@@ -5712,9 +5712,9 @@
               "value": "Colony picking and resuspension"
             },
             {
-              "@id": "#Comment_process_3_description_Cell_material_of_single_white_colonies_(pink-white_screening),_2_clones_per_plasmid,_resuspended_in_10_\u00b5l_H2O;_after_removing_1_\u00b5l_for_colony_PCR,_30_\u00b5l_dYT_medium_added_and_suspension_stored_at_4_\u00b0C_(2026-02-11)._See_detailed_protocol_in:_protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md",
+              "@id": "#Comment_process_3_description_Cell_material_of_single_white_colonies_(pink-white_screening),_2_clones_per_plasmid,_resuspended_in_10_µl_H2O;_after_removing_1_µl_for_colony_PCR,_30_µl_dYT_medium_added_and_suspension_stored_at_4_°C_(2026-02-11)._See_detailed_protocol_in:_protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md",
               "name": "process_3_description",
-              "value": "Cell material of single white colonies (pink-white screening), 2 clones per plasmid, resuspended in 10 \u00b5l H2O; after removing 1 \u00b5l for colony PCR, 30 \u00b5l dYT medium added and suspension stored at 4 \u00b0C (2026-02-11). See detailed protocol in: protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md"
+              "value": "Cell material of single white colonies (pink-white screening), 2 clones per plasmid, resuspended in 10 µl H2O; after removing 1 µl for colony PCR, 30 µl dYT medium added and suspension stored at 4 °C (2026-02-11). See detailed protocol in: protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md"
             },
             {
               "@id": "#Comment_process_4_name_Colony_PCR",
@@ -5722,9 +5722,9 @@
               "value": "Colony PCR"
             },
             {
-              "@id": "#Comment_process_4_description_Colony_PCR_with_GoTaq_Green_Master_Mix_on_1_\u00b5l_cell_suspension_per_clone_(19_\u00b5l_MM_+_1_\u00b5l_cell_suspension),_2_clones_per_plasmid_(2026-02-11)._pUX782_elongation/annealing_listed_as_'[2_min]_3_min'_and_'[66\u00b0C]_64\u00b0C';_bracketed_values_superseded._See_detailed_protocol_in:_protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md",
+              "@id": "#Comment_process_4_description_Colony_PCR_with_GoTaq_Green_Master_Mix_on_1_µl_cell_suspension_per_clone_(19_µl_MM_+_1_µl_cell_suspension),_2_clones_per_plasmid_(2026-02-11)._pUX782_elongation/annealing_listed_as_'[2_min]_3_min'_and_'[66°C]_64°C';_bracketed_values_superseded._See_detailed_protocol_in:_protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md",
               "name": "process_4_description",
-              "value": "Colony PCR with GoTaq Green Master Mix on 1 \u00b5l cell suspension per clone (19 \u00b5l MM + 1 \u00b5l cell suspension), 2 clones per plasmid (2026-02-11). pUX782 elongation/annealing listed as '[2 min] 3 min' and '[66\u00b0C] 64\u00b0C'; bracketed values superseded. See detailed protocol in: protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md"
+              "value": "Colony PCR with GoTaq Green Master Mix on 1 µl cell suspension per clone (19 µl MM + 1 µl cell suspension), 2 clones per plasmid (2026-02-11). pUX782 elongation/annealing listed as '[2 min] 3 min' and '[66°C] 64°C'; bracketed values superseded. See detailed protocol in: protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md"
             },
             {
               "@id": "#Comment_process_5_name_Agarose_gel_electrophoresis",
@@ -5732,9 +5732,9 @@
               "value": "Agarose gel electrophoresis"
             },
             {
-              "@id": "#Comment_process_5_description_0.8%_agarose_gel_in_1X_TAE_+_Midori_Green,_10_\u00b5l_PCR_loaded,_5_\u00b5l_1_kb_ladder;_all_clones_show_the_expected_PCR_product_(2026-02-11)._See_detailed_protocol_in:_protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md",
+              "@id": "#Comment_process_5_description_0.8%_agarose_gel_in_1X_TAE_+_Midori_Green,_10_µl_PCR_loaded,_5_µl_1_kb_ladder;_all_clones_show_the_expected_PCR_product_(2026-02-11)._See_detailed_protocol_in:_protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md",
               "name": "process_5_description",
-              "value": "0.8% agarose gel in 1X TAE + Midori Green, 10 \u00b5l PCR loaded, 5 \u00b5l 1 kb ladder; all clones show the expected PCR product (2026-02-11). See detailed protocol in: protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md"
+              "value": "0.8% agarose gel in 1X TAE + Midori Green, 10 µl PCR loaded, 5 µl 1 kb ladder; all clones show the expected PCR product (2026-02-11). See detailed protocol in: protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md"
             },
             {
               "@id": "#Comment_process_6_name_Inoculation_of_E._coli_cultures",
@@ -5742,9 +5742,9 @@
               "value": "Inoculation of E. coli cultures"
             },
             {
-              "@id": "#Comment_process_6_description_Cell_suspension_of_one_correct_clone_per_plasmid_added_to_5_ml_dYT_+_Amp_medium,_incubated_on_a_rotating_wheel_at_37_\u00b0C_overnight_(2026-02-11)._See_detailed_protocol_in:_protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md",
+              "@id": "#Comment_process_6_description_Cell_suspension_of_one_correct_clone_per_plasmid_added_to_5_ml_dYT_+_Amp_medium,_incubated_on_a_rotating_wheel_at_37_°C_overnight_(2026-02-11)._See_detailed_protocol_in:_protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md",
               "name": "process_6_description",
-              "value": "Cell suspension of one correct clone per plasmid added to 5 ml dYT + Amp medium, incubated on a rotating wheel at 37 \u00b0C overnight (2026-02-11). See detailed protocol in: protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md"
+              "value": "Cell suspension of one correct clone per plasmid added to 5 ml dYT + Amp medium, incubated on a rotating wheel at 37 °C overnight (2026-02-11). See detailed protocol in: protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md"
             },
             {
               "@id": "#Comment_process_7_name_MiniPrep",
@@ -5762,9 +5762,9 @@
               "value": "Sequencing (Microsynth)"
             },
             {
-              "@id": "#Comment_process_8_description_Plasmid_sequencing_at_Microsynth:_480-1200_ng_plasmid_+_primer,_ad_15_\u00b5l_H2O._Run_2026-02-12_(all_plasmids,_two_primers)_and_repeat_2026-02-16_(pUX783-787_with_oXA335_after_failed_reads)._pUX782_confirmed_2026-02-12;_pUX783-787_confirmed_2026-02-16._Results_in_plasmid_sheets._See_detailed_protocol_in:_protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md",
+              "@id": "#Comment_process_8_description_Plasmid_sequencing_at_Microsynth:_480-1200_ng_plasmid_+_primer,_ad_15_µl_H2O._Run_2026-02-12_(all_plasmids,_two_primers)_and_repeat_2026-02-16_(pUX783-787_with_oXA335_after_failed_reads)._pUX782_confirmed_2026-02-12;_pUX783-787_confirmed_2026-02-16._Results_in_plasmid_sheets._See_detailed_protocol_in:_protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md",
               "name": "process_8_description",
-              "value": "Plasmid sequencing at Microsynth: 480-1200 ng plasmid + primer, ad 15 \u00b5l H2O. Run 2026-02-12 (all plasmids, two primers) and repeat 2026-02-16 (pUX783-787 with oXA335 after failed reads). pUX782 confirmed 2026-02-12; pUX783-787 confirmed 2026-02-16. Results in plasmid sheets. See detailed protocol in: protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md"
+              "value": "Plasmid sequencing at Microsynth: 480-1200 ng plasmid + primer, ad 15 µl H2O. Run 2026-02-12 (all plasmids, two primers) and repeat 2026-02-16 (pUX783-787 with oXA335 after failed reads). pUX782 confirmed 2026-02-12; pUX783-787 confirmed 2026-02-16. Results in plasmid sheets. See detailed protocol in: protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md"
             },
             {
               "@id": "#Comment_title_2026-02-02-Generation-of-pUX782-787",
@@ -5772,9 +5772,9 @@
               "value": "2026-02-02-Generation-of-pUX782-787"
             },
             {
-              "@id": "#Comment_description_Golden_Gate_assembly_(BsaI-HF_+_T4_DNA_ligase)_of_expression_cassettes_with_different_fluorophores_and_promoters,_performed_2026-02-10._See_detailed_protocol_in:_protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md_|_Transformation_of_E._coli_with_3_\u00b5l_Golden_Gate_reaction,_plating_on_YT_+_ampicillin_+_X-Gal,_incubation_at_37_\u00b0C_overnight_(2026-02-10)._See_detailed_protocol_in:_protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md_|_Cell_material_of_single_white_colonies_(pink-white_screening),_2_clones_per_plasmid,_resuspended_in_10_\u00b5l_H2O;_after_removing_1_\u00b5l_for_colony_PCR,_30_\u00b5l_dYT_medium_added_and_suspension_stored_at_4_\u00b0C_(2026-02-11)._See_detailed_protocol_in:_protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md_|_Colony_PCR_with_GoTaq_Green_Master_Mix_on_1_\u00b5l_cell_suspension_per_clone_(19_\u00b5l_MM_+_1_\u00b5l_cell_suspension),_2_clones_per_plasmid_(2026-02-11)._pUX782_elongation/annealing_listed_as_'[2_min]_3_min'_and_'[66\u00b0C]_64\u00b0C';_bracketed_values_superseded._See_detailed_protocol_in:_protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md_|_0.8%_agarose_gel_in_1X_TAE_+_Midori_Green,_10_\u00b5l_PCR_loaded,_5_\u00b5l_1_kb_ladder;_all_clones_show_the_expected_PCR_product_(2026-02-11)._See_detailed_protocol_in:_protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md_|_Cell_suspension_of_one_correct_clone_per_plasmid_added_to_5_ml_dYT_+_Amp_medium,_incubated_on_a_rotating_wheel_at_37_\u00b0C_overnight_(2026-02-11)._See_detailed_protocol_in:_protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md_|_Plasmid_MiniPrep_of_overnight_cultures,_DNA_concentration_measured,_1:6_dilution_prepared_as_holy_stock_(2026-02-12)._See_detailed_protocol_in:_protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md_|_Plasmid_sequencing_at_Microsynth:_480-1200_ng_plasmid_+_primer,_ad_15_\u00b5l_H2O._Run_2026-02-12_(all_plasmids,_two_primers)_and_repeat_2026-02-16_(pUX783-787_with_oXA335_after_failed_reads)._pUX782_confirmed_2026-02-12;_pUX783-787_confirmed_2026-02-16._Results_in_plasmid_sheets._See_detailed_protocol_in:_protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md",
+              "@id": "#Comment_description_Golden_Gate_assembly_(BsaI-HF_+_T4_DNA_ligase)_of_expression_cassettes_with_different_fluorophores_and_promoters,_performed_2026-02-10._See_detailed_protocol_in:_protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md_|_Transformation_of_E._coli_with_3_µl_Golden_Gate_reaction,_plating_on_YT_+_ampicillin_+_X-Gal,_incubation_at_37_°C_overnight_(2026-02-10)._See_detailed_protocol_in:_protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md_|_Cell_material_of_single_white_colonies_(pink-white_screening),_2_clones_per_plasmid,_resuspended_in_10_µl_H2O;_after_removing_1_µl_for_colony_PCR,_30_µl_dYT_medium_added_and_suspension_stored_at_4_°C_(2026-02-11)._See_detailed_protocol_in:_protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md_|_Colony_PCR_with_GoTaq_Green_Master_Mix_on_1_µl_cell_suspension_per_clone_(19_µl_MM_+_1_µl_cell_suspension),_2_clones_per_plasmid_(2026-02-11)._pUX782_elongation/annealing_listed_as_'[2_min]_3_min'_and_'[66°C]_64°C';_bracketed_values_superseded._See_detailed_protocol_in:_protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md_|_0.8%_agarose_gel_in_1X_TAE_+_Midori_Green,_10_µl_PCR_loaded,_5_µl_1_kb_ladder;_all_clones_show_the_expected_PCR_product_(2026-02-11)._See_detailed_protocol_in:_protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md_|_Cell_suspension_of_one_correct_clone_per_plasmid_added_to_5_ml_dYT_+_Amp_medium,_incubated_on_a_rotating_wheel_at_37_°C_overnight_(2026-02-11)._See_detailed_protocol_in:_protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md_|_Plasmid_MiniPrep_of_overnight_cultures,_DNA_concentration_measured,_1:6_dilution_prepared_as_holy_stock_(2026-02-12)._See_detailed_protocol_in:_protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md_|_Plasmid_sequencing_at_Microsynth:_480-1200_ng_plasmid_+_primer,_ad_15_µl_H2O._Run_2026-02-12_(all_plasmids,_two_primers)_and_repeat_2026-02-16_(pUX783-787_with_oXA335_after_failed_reads)._pUX782_confirmed_2026-02-12;_pUX783-787_confirmed_2026-02-16._Results_in_plasmid_sheets._See_detailed_protocol_in:_protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md",
               "name": "description",
-              "value": "Golden Gate assembly (BsaI-HF + T4 DNA ligase) of expression cassettes with different fluorophores and promoters, performed 2026-02-10. See detailed protocol in: protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md | Transformation of E. coli with 3 \u00b5l Golden Gate reaction, plating on YT + ampicillin + X-Gal, incubation at 37 \u00b0C overnight (2026-02-10). See detailed protocol in: protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md | Cell material of single white colonies (pink-white screening), 2 clones per plasmid, resuspended in 10 \u00b5l H2O; after removing 1 \u00b5l for colony PCR, 30 \u00b5l dYT medium added and suspension stored at 4 \u00b0C (2026-02-11). See detailed protocol in: protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md | Colony PCR with GoTaq Green Master Mix on 1 \u00b5l cell suspension per clone (19 \u00b5l MM + 1 \u00b5l cell suspension), 2 clones per plasmid (2026-02-11). pUX782 elongation/annealing listed as '[2 min] 3 min' and '[66\u00b0C] 64\u00b0C'; bracketed values superseded. See detailed protocol in: protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md | 0.8% agarose gel in 1X TAE + Midori Green, 10 \u00b5l PCR loaded, 5 \u00b5l 1 kb ladder; all clones show the expected PCR product (2026-02-11). See detailed protocol in: protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md | Cell suspension of one correct clone per plasmid added to 5 ml dYT + Amp medium, incubated on a rotating wheel at 37 \u00b0C overnight (2026-02-11). See detailed protocol in: protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md | Plasmid MiniPrep of overnight cultures, DNA concentration measured, 1:6 dilution prepared as holy stock (2026-02-12). See detailed protocol in: protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md | Plasmid sequencing at Microsynth: 480-1200 ng plasmid + primer, ad 15 \u00b5l H2O. Run 2026-02-12 (all plasmids, two primers) and repeat 2026-02-16 (pUX783-787 with oXA335 after failed reads). pUX782 confirmed 2026-02-12; pUX783-787 confirmed 2026-02-16. Results in plasmid sheets. See detailed protocol in: protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md"
+              "value": "Golden Gate assembly (BsaI-HF + T4 DNA ligase) of expression cassettes with different fluorophores and promoters, performed 2026-02-10. See detailed protocol in: protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md | Transformation of E. coli with 3 µl Golden Gate reaction, plating on YT + ampicillin + X-Gal, incubation at 37 °C overnight (2026-02-10). See detailed protocol in: protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md | Cell material of single white colonies (pink-white screening), 2 clones per plasmid, resuspended in 10 µl H2O; after removing 1 µl for colony PCR, 30 µl dYT medium added and suspension stored at 4 °C (2026-02-11). See detailed protocol in: protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md | Colony PCR with GoTaq Green Master Mix on 1 µl cell suspension per clone (19 µl MM + 1 µl cell suspension), 2 clones per plasmid (2026-02-11). pUX782 elongation/annealing listed as '[2 min] 3 min' and '[66°C] 64°C'; bracketed values superseded. See detailed protocol in: protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md | 0.8% agarose gel in 1X TAE + Midori Green, 10 µl PCR loaded, 5 µl 1 kb ladder; all clones show the expected PCR product (2026-02-11). See detailed protocol in: protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md | Cell suspension of one correct clone per plasmid added to 5 ml dYT + Amp medium, incubated on a rotating wheel at 37 °C overnight (2026-02-11). See detailed protocol in: protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md | Plasmid MiniPrep of overnight cultures, DNA concentration measured, 1:6 dilution prepared as holy stock (2026-02-12). See detailed protocol in: protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md | Plasmid sequencing at Microsynth: 480-1200 ng plasmid + primer, ad 15 µl H2O. Run 2026-02-12 (all plasmids, two primers) and repeat 2026-02-16 (pUX783-787 with oXA335 after failed reads). pUX782 confirmed 2026-02-12; pUX783-787 confirmed 2026-02-16. Results in plasmid sheets. See detailed protocol in: protocols/eLabFTW_protocol_71968_Generation_of_pUX782-787.elab2arc.md"
             },
             {
               "name": "Original Measurement Type",
@@ -6620,15 +6620,15 @@
               }
             },
             {
-              "@id": "#ProtocolParameter/#UserTerm_50_\u00b0C_step_duration",
+              "@id": "#ProtocolParameter/#UserTerm_50_°C_step_duration",
               "parameterName": {
-                "annotationValue": "#UserTerm 50 \u00b0C step duration"
+                "annotationValue": "#UserTerm 50 °C step duration"
               }
             },
             {
-              "@id": "#ProtocolParameter/#UserTerm_80_\u00b0C_step_duration",
+              "@id": "#ProtocolParameter/#UserTerm_80_°C_step_duration",
               "parameterName": {
-                "annotationValue": "#UserTerm 80 \u00b0C step duration"
+                "annotationValue": "#UserTerm 80 °C step duration"
               }
             },
             {
@@ -6734,21 +6734,21 @@
               }
             },
             {
-              "@id": "#ProtocolParameter/#UserTerm_Primer_fw_(100_\u00b5M)_volume",
+              "@id": "#ProtocolParameter/#UserTerm_Primer_fw_(100_µM)_volume",
               "parameterName": {
-                "annotationValue": "#UserTerm Primer fw (100 \u00b5M) volume"
+                "annotationValue": "#UserTerm Primer fw (100 µM) volume"
               }
             },
             {
-              "@id": "#ProtocolParameter/#UserTerm_Primer_rv_(100_\u00b5M)_volume",
+              "@id": "#ProtocolParameter/#UserTerm_Primer_rv_(100_µM)_volume",
               "parameterName": {
-                "annotationValue": "#UserTerm Primer rv (100 \u00b5M) volume"
+                "annotationValue": "#UserTerm Primer rv (100 µM) volume"
               }
             },
             {
-              "@id": "#ProtocolParameter/#UserTerm_GoTaq\u00ae_Green_Master_Mix_2X_volume",
+              "@id": "#ProtocolParameter/#UserTerm_GoTaq®_Green_Master_Mix_2X_volume",
               "parameterName": {
-                "annotationValue": "#UserTerm GoTaq\u00ae Green Master Mix 2X volume"
+                "annotationValue": "#UserTerm GoTaq® Green Master Mix 2X volume"
               }
             },
             {

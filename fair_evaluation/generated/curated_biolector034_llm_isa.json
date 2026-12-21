@@ -38,9 +38,9 @@
       "identifier": "Curated_biolector034",
       "people": [
         {
-          "@id": "#Jacqueline_E\u00dfer",
-          "firstName": "Jacqueline",
-          "lastName": "E\u00dfer",
+          "@id": "#Experimenter_One",
+          "firstName": "Experimenter",
+          "lastName": "One",
           "roles": [
             {
               "annotationValue": "researcher",
@@ -835,8 +835,8 @@
                       "@id": "#Factor/Factor [Nitrogen addition]"
                     },
                     "value": {
-                      "@id": "#UserTerm_60_\u00b5l_25_g/L_(NH4)2SO4_or_60_\u00b5l_sterile_H2O",
-                      "annotationValue": "60 \u00b5l 25 g/L (NH4)2SO4 or 60 \u00b5l sterile H2O"
+                      "@id": "#UserTerm_60_µl_25_g/L_(NH4)2SO4_or_60_µl_sterile_H2O",
+                      "annotationValue": "60 µl 25 g/L (NH4)2SO4 or 60 µl sterile H2O"
                     }
                   }
                 ],
@@ -851,8 +851,8 @@
                       "@id": "#Factor/Factor [Nitrogen addition]"
                     },
                     "value": {
-                      "@id": "#UserTerm_60_\u00b5l_25_g/L_(NH4)2SO4_or_60_\u00b5l_sterile_H2O",
-                      "annotationValue": "60 \u00b5l 25 g/L (NH4)2SO4 or 60 \u00b5l sterile H2O"
+                      "@id": "#UserTerm_60_µl_25_g/L_(NH4)2SO4_or_60_µl_sterile_H2O",
+                      "annotationValue": "60 µl 25 g/L (NH4)2SO4 or 60 µl sterile H2O"
                     }
                   }
                 ],
@@ -867,8 +867,8 @@
                       "@id": "#Factor/Factor [Nitrogen addition]"
                     },
                     "value": {
-                      "@id": "#UserTerm_60_\u00b5l_25_g/L_(NH4)2SO4_or_60_\u00b5l_sterile_H2O",
-                      "annotationValue": "60 \u00b5l 25 g/L (NH4)2SO4 or 60 \u00b5l sterile H2O"
+                      "@id": "#UserTerm_60_µl_25_g/L_(NH4)2SO4_or_60_µl_sterile_H2O",
+                      "annotationValue": "60 µl 25 g/L (NH4)2SO4 or 60 µl sterile H2O"
                     }
                   }
                 ],
@@ -883,8 +883,8 @@
                       "@id": "#Factor/Factor [Nitrogen addition]"
                     },
                     "value": {
-                      "@id": "#UserTerm_60_\u00b5l_25_g/L_(NH4)2SO4_or_60_\u00b5l_sterile_H2O",
-                      "annotationValue": "60 \u00b5l 25 g/L (NH4)2SO4 or 60 \u00b5l sterile H2O"
+                      "@id": "#UserTerm_60_µl_25_g/L_(NH4)2SO4_or_60_µl_sterile_H2O",
+                      "annotationValue": "60 µl 25 g/L (NH4)2SO4 or 60 µl sterile H2O"
                     }
                   }
                 ],
@@ -899,8 +899,8 @@
                       "@id": "#Factor/Factor [Nitrogen addition]"
                     },
                     "value": {
-                      "@id": "#UserTerm_60_\u00b5l_25_g/L_(NH4)2SO4_or_60_\u00b5l_sterile_H2O",
-                      "annotationValue": "60 \u00b5l 25 g/L (NH4)2SO4 or 60 \u00b5l sterile H2O"
+                      "@id": "#UserTerm_60_µl_25_g/L_(NH4)2SO4_or_60_µl_sterile_H2O",
+                      "annotationValue": "60 µl 25 g/L (NH4)2SO4 or 60 µl sterile H2O"
                     }
                   }
                 ],
@@ -915,8 +915,8 @@
                       "@id": "#Factor/Factor [Nitrogen addition]"
                     },
                     "value": {
-                      "@id": "#UserTerm_60_\u00b5l_25_g/L_(NH4)2SO4_or_60_\u00b5l_sterile_H2O",
-                      "annotationValue": "60 \u00b5l 25 g/L (NH4)2SO4 or 60 \u00b5l sterile H2O"
+                      "@id": "#UserTerm_60_µl_25_g/L_(NH4)2SO4_or_60_µl_sterile_H2O",
+                      "annotationValue": "60 µl 25 g/L (NH4)2SO4 or 60 µl sterile H2O"
                     }
                   }
                 ],
@@ -931,8 +931,8 @@
                       "@id": "#Factor/Factor [Nitrogen addition]"
                     },
                     "value": {
-                      "@id": "#UserTerm_60_\u00b5l_25_g/L_(NH4)2SO4_or_60_\u00b5l_sterile_H2O",
-                      "annotationValue": "60 \u00b5l 25 g/L (NH4)2SO4 or 60 \u00b5l sterile H2O"
+                      "@id": "#UserTerm_60_µl_25_g/L_(NH4)2SO4_or_60_µl_sterile_H2O",
+                      "annotationValue": "60 µl 25 g/L (NH4)2SO4 or 60 µl sterile H2O"
                     }
                   }
                 ],
@@ -947,8 +947,8 @@
                       "@id": "#Factor/Factor [Nitrogen addition]"
                     },
                     "value": {
-                      "@id": "#UserTerm_60_\u00b5l_25_g/L_(NH4)2SO4_or_60_\u00b5l_sterile_H2O",
-                      "annotationValue": "60 \u00b5l 25 g/L (NH4)2SO4 or 60 \u00b5l sterile H2O"
+                      "@id": "#UserTerm_60_µl_25_g/L_(NH4)2SO4_or_60_µl_sterile_H2O",
+                      "annotationValue": "60 µl 25 g/L (NH4)2SO4 or 60 µl sterile H2O"
                     }
                   }
                 ],
@@ -963,8 +963,8 @@
                       "@id": "#Factor/Factor [Nitrogen addition]"
                     },
                     "value": {
-                      "@id": "#UserTerm_60_\u00b5l_25_g/L_(NH4)2SO4_or_60_\u00b5l_sterile_H2O",
-                      "annotationValue": "60 \u00b5l 25 g/L (NH4)2SO4 or 60 \u00b5l sterile H2O"
+                      "@id": "#UserTerm_60_µl_25_g/L_(NH4)2SO4_or_60_µl_sterile_H2O",
+                      "annotationValue": "60 µl 25 g/L (NH4)2SO4 or 60 µl sterile H2O"
                     }
                   }
                 ],
@@ -979,8 +979,8 @@
                       "@id": "#Factor/Factor [Nitrogen addition]"
                     },
                     "value": {
-                      "@id": "#UserTerm_60_\u00b5l_25_g/L_(NH4)2SO4_or_60_\u00b5l_sterile_H2O",
-                      "annotationValue": "60 \u00b5l 25 g/L (NH4)2SO4 or 60 \u00b5l sterile H2O"
+                      "@id": "#UserTerm_60_µl_25_g/L_(NH4)2SO4_or_60_µl_sterile_H2O",
+                      "annotationValue": "60 µl 25 g/L (NH4)2SO4 or 60 µl sterile H2O"
                     }
                   }
                 ],
@@ -995,8 +995,8 @@
                       "@id": "#Factor/Factor [Nitrogen addition]"
                     },
                     "value": {
-                      "@id": "#UserTerm_60_\u00b5l_25_g/L_(NH4)2SO4_or_60_\u00b5l_sterile_H2O",
-                      "annotationValue": "60 \u00b5l 25 g/L (NH4)2SO4 or 60 \u00b5l sterile H2O"
+                      "@id": "#UserTerm_60_µl_25_g/L_(NH4)2SO4_or_60_µl_sterile_H2O",
+                      "annotationValue": "60 µl 25 g/L (NH4)2SO4 or 60 µl sterile H2O"
                     }
                   }
                 ],
@@ -1011,8 +1011,8 @@
                       "@id": "#Factor/Factor [Nitrogen addition]"
                     },
                     "value": {
-                      "@id": "#UserTerm_60_\u00b5l_25_g/L_(NH4)2SO4_or_60_\u00b5l_sterile_H2O",
-                      "annotationValue": "60 \u00b5l 25 g/L (NH4)2SO4 or 60 \u00b5l sterile H2O"
+                      "@id": "#UserTerm_60_µl_25_g/L_(NH4)2SO4_or_60_µl_sterile_H2O",
+                      "annotationValue": "60 µl 25 g/L (NH4)2SO4 or 60 µl sterile H2O"
                     }
                   }
                 ],
@@ -1198,13 +1198,13 @@
             },
             {
               "@id": "https://bioregistry.io/UO:0000027",
-              "annotationValue": "\u00b0C",
+              "annotationValue": "°C",
               "termSource": "UO",
               "termAccession": "http://purl.obolibrary.org/obo/UO_0000027"
             },
             {
               "@id": "https://bioregistry.io/UO:0000101",
-              "annotationValue": "\u00b5l",
+              "annotationValue": "µl",
               "termSource": "UO",
               "termAccession": "http://purl.obolibrary.org/obo/UO_0000101"
             },
@@ -2441,8 +2441,8 @@
                     }
                   },
                   "value": {
-                    "@id": "#UserTerm_1:5_(160_\u00b5l_PBS_+_40_\u00b5l_culture)",
-                    "annotationValue": "1:5 (160 \u00b5l PBS + 40 \u00b5l culture)"
+                    "@id": "#UserTerm_1:5_(160_µl_PBS_+_40_µl_culture)",
+                    "annotationValue": "1:5 (160 µl PBS + 40 µl culture)"
                   }
                 },
                 {
@@ -2626,7 +2626,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_OD600_measurement_dilution"
                   },
                   "value": {
-                    "@id": "#UserTerm_1:5_(160_\u00b5l_PBS_+_40_\u00b5l_culture)"
+                    "@id": "#UserTerm_1:5_(160_µl_PBS_+_40_µl_culture)"
                   }
                 },
                 {
@@ -2778,7 +2778,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_OD600_measurement_dilution"
                   },
                   "value": {
-                    "@id": "#UserTerm_1:5_(160_\u00b5l_PBS_+_40_\u00b5l_culture)"
+                    "@id": "#UserTerm_1:5_(160_µl_PBS_+_40_µl_culture)"
                   }
                 },
                 {
@@ -2930,7 +2930,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_OD600_measurement_dilution"
                   },
                   "value": {
-                    "@id": "#UserTerm_1:5_(160_\u00b5l_PBS_+_40_\u00b5l_culture)"
+                    "@id": "#UserTerm_1:5_(160_µl_PBS_+_40_µl_culture)"
                   }
                 },
                 {
@@ -3082,7 +3082,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_OD600_measurement_dilution"
                   },
                   "value": {
-                    "@id": "#UserTerm_1:5_(160_\u00b5l_PBS_+_40_\u00b5l_culture)"
+                    "@id": "#UserTerm_1:5_(160_µl_PBS_+_40_µl_culture)"
                   }
                 },
                 {
@@ -3234,7 +3234,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_OD600_measurement_dilution"
                   },
                   "value": {
-                    "@id": "#UserTerm_1:5_(160_\u00b5l_PBS_+_40_\u00b5l_culture)"
+                    "@id": "#UserTerm_1:5_(160_µl_PBS_+_40_µl_culture)"
                   }
                 },
                 {
@@ -3386,7 +3386,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_OD600_measurement_dilution"
                   },
                   "value": {
-                    "@id": "#UserTerm_1:5_(160_\u00b5l_PBS_+_40_\u00b5l_culture)"
+                    "@id": "#UserTerm_1:5_(160_µl_PBS_+_40_µl_culture)"
                   }
                 },
                 {
@@ -3538,7 +3538,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_OD600_measurement_dilution"
                   },
                   "value": {
-                    "@id": "#UserTerm_1:5_(160_\u00b5l_PBS_+_40_\u00b5l_culture)"
+                    "@id": "#UserTerm_1:5_(160_µl_PBS_+_40_µl_culture)"
                   }
                 },
                 {
@@ -3690,7 +3690,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_OD600_measurement_dilution"
                   },
                   "value": {
-                    "@id": "#UserTerm_1:5_(160_\u00b5l_PBS_+_40_\u00b5l_culture)"
+                    "@id": "#UserTerm_1:5_(160_µl_PBS_+_40_µl_culture)"
                   }
                 },
                 {
@@ -3842,7 +3842,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_OD600_measurement_dilution"
                   },
                   "value": {
-                    "@id": "#UserTerm_1:5_(160_\u00b5l_PBS_+_40_\u00b5l_culture)"
+                    "@id": "#UserTerm_1:5_(160_µl_PBS_+_40_µl_culture)"
                   }
                 },
                 {
@@ -3994,7 +3994,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_OD600_measurement_dilution"
                   },
                   "value": {
-                    "@id": "#UserTerm_1:5_(160_\u00b5l_PBS_+_40_\u00b5l_culture)"
+                    "@id": "#UserTerm_1:5_(160_µl_PBS_+_40_µl_culture)"
                   }
                 },
                 {
@@ -4146,7 +4146,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_OD600_measurement_dilution"
                   },
                   "value": {
-                    "@id": "#UserTerm_1:5_(160_\u00b5l_PBS_+_40_\u00b5l_culture)"
+                    "@id": "#UserTerm_1:5_(160_µl_PBS_+_40_µl_culture)"
                   }
                 },
                 {
@@ -4426,8 +4426,8 @@
                     }
                   },
                   "value": {
-                    "@id": "#UserTerm_Verduyn_+_1%_Malt_+_250_\u00b5l_Verduyn_+_1%_Glc",
-                    "annotationValue": "Verduyn + 1% Malt + 250 \u00b5l Verduyn + 1% Glc"
+                    "@id": "#UserTerm_Verduyn_+_1%_Malt_+_250_µl_Verduyn_+_1%_Glc",
+                    "annotationValue": "Verduyn + 1% Malt + 250 µl Verduyn + 1% Glc"
                   }
                 },
                 {
@@ -4439,8 +4439,8 @@
                     }
                   },
                   "value": {
-                    "@id": "#UserTerm_Verduyn_+_1%_Ara_+_250_\u00b5l_Verduyn_+_1%_Glc",
-                    "annotationValue": "Verduyn + 1% Ara + 250 \u00b5l Verduyn + 1% Glc"
+                    "@id": "#UserTerm_Verduyn_+_1%_Ara_+_250_µl_Verduyn_+_1%_Glc",
+                    "annotationValue": "Verduyn + 1% Ara + 250 µl Verduyn + 1% Glc"
                   }
                 }
               ],
@@ -4585,7 +4585,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_Blank_1"
                   },
                   "value": {
-                    "@id": "#UserTerm_Verduyn_+_1%_Malt_+_250_\u00b5l_Verduyn_+_1%_Glc"
+                    "@id": "#UserTerm_Verduyn_+_1%_Malt_+_250_µl_Verduyn_+_1%_Glc"
                   }
                 },
                 {
@@ -4593,7 +4593,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_Blank_2"
                   },
                   "value": {
-                    "@id": "#UserTerm_Verduyn_+_1%_Ara_+_250_\u00b5l_Verduyn_+_1%_Glc"
+                    "@id": "#UserTerm_Verduyn_+_1%_Ara_+_250_µl_Verduyn_+_1%_Glc"
                   }
                 }
               ],
@@ -4732,7 +4732,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_Blank_1"
                   },
                   "value": {
-                    "@id": "#UserTerm_Verduyn_+_1%_Malt_+_250_\u00b5l_Verduyn_+_1%_Glc"
+                    "@id": "#UserTerm_Verduyn_+_1%_Malt_+_250_µl_Verduyn_+_1%_Glc"
                   }
                 },
                 {
@@ -4740,7 +4740,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_Blank_2"
                   },
                   "value": {
-                    "@id": "#UserTerm_Verduyn_+_1%_Ara_+_250_\u00b5l_Verduyn_+_1%_Glc"
+                    "@id": "#UserTerm_Verduyn_+_1%_Ara_+_250_µl_Verduyn_+_1%_Glc"
                   }
                 }
               ],
@@ -4889,7 +4889,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_Blank_1"
                   },
                   "value": {
-                    "@id": "#UserTerm_Verduyn_+_1%_Malt_+_250_\u00b5l_Verduyn_+_1%_Glc"
+                    "@id": "#UserTerm_Verduyn_+_1%_Malt_+_250_µl_Verduyn_+_1%_Glc"
                   }
                 },
                 {
@@ -4897,7 +4897,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_Blank_2"
                   },
                   "value": {
-                    "@id": "#UserTerm_Verduyn_+_1%_Ara_+_250_\u00b5l_Verduyn_+_1%_Glc"
+                    "@id": "#UserTerm_Verduyn_+_1%_Ara_+_250_µl_Verduyn_+_1%_Glc"
                   }
                 }
               ],
@@ -5036,7 +5036,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_Blank_1"
                   },
                   "value": {
-                    "@id": "#UserTerm_Verduyn_+_1%_Malt_+_250_\u00b5l_Verduyn_+_1%_Glc"
+                    "@id": "#UserTerm_Verduyn_+_1%_Malt_+_250_µl_Verduyn_+_1%_Glc"
                   }
                 },
                 {
@@ -5044,7 +5044,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_Blank_2"
                   },
                   "value": {
-                    "@id": "#UserTerm_Verduyn_+_1%_Ara_+_250_\u00b5l_Verduyn_+_1%_Glc"
+                    "@id": "#UserTerm_Verduyn_+_1%_Ara_+_250_µl_Verduyn_+_1%_Glc"
                   }
                 }
               ],
@@ -5189,7 +5189,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_Blank_1"
                   },
                   "value": {
-                    "@id": "#UserTerm_Verduyn_+_1%_Malt_+_250_\u00b5l_Verduyn_+_1%_Glc"
+                    "@id": "#UserTerm_Verduyn_+_1%_Malt_+_250_µl_Verduyn_+_1%_Glc"
                   }
                 },
                 {
@@ -5197,7 +5197,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_Blank_2"
                   },
                   "value": {
-                    "@id": "#UserTerm_Verduyn_+_1%_Ara_+_250_\u00b5l_Verduyn_+_1%_Glc"
+                    "@id": "#UserTerm_Verduyn_+_1%_Ara_+_250_µl_Verduyn_+_1%_Glc"
                   }
                 }
               ],
@@ -5336,7 +5336,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_Blank_1"
                   },
                   "value": {
-                    "@id": "#UserTerm_Verduyn_+_1%_Malt_+_250_\u00b5l_Verduyn_+_1%_Glc"
+                    "@id": "#UserTerm_Verduyn_+_1%_Malt_+_250_µl_Verduyn_+_1%_Glc"
                   }
                 },
                 {
@@ -5344,7 +5344,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_Blank_2"
                   },
                   "value": {
-                    "@id": "#UserTerm_Verduyn_+_1%_Ara_+_250_\u00b5l_Verduyn_+_1%_Glc"
+                    "@id": "#UserTerm_Verduyn_+_1%_Ara_+_250_µl_Verduyn_+_1%_Glc"
                   }
                 }
               ],
@@ -5486,7 +5486,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_Blank_1"
                   },
                   "value": {
-                    "@id": "#UserTerm_Verduyn_+_1%_Malt_+_250_\u00b5l_Verduyn_+_1%_Glc"
+                    "@id": "#UserTerm_Verduyn_+_1%_Malt_+_250_µl_Verduyn_+_1%_Glc"
                   }
                 },
                 {
@@ -5494,7 +5494,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_Blank_2"
                   },
                   "value": {
-                    "@id": "#UserTerm_Verduyn_+_1%_Ara_+_250_\u00b5l_Verduyn_+_1%_Glc"
+                    "@id": "#UserTerm_Verduyn_+_1%_Ara_+_250_µl_Verduyn_+_1%_Glc"
                   }
                 }
               ],
@@ -5633,7 +5633,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_Blank_1"
                   },
                   "value": {
-                    "@id": "#UserTerm_Verduyn_+_1%_Malt_+_250_\u00b5l_Verduyn_+_1%_Glc"
+                    "@id": "#UserTerm_Verduyn_+_1%_Malt_+_250_µl_Verduyn_+_1%_Glc"
                   }
                 },
                 {
@@ -5641,7 +5641,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_Blank_2"
                   },
                   "value": {
-                    "@id": "#UserTerm_Verduyn_+_1%_Ara_+_250_\u00b5l_Verduyn_+_1%_Glc"
+                    "@id": "#UserTerm_Verduyn_+_1%_Ara_+_250_µl_Verduyn_+_1%_Glc"
                   }
                 }
               ],
@@ -6161,9 +6161,9 @@
               "value": "Precultures"
             },
             {
-              "@id": "#Comment_process_2_description_Overnight_precultures_of_the_strains_in_3_ml_CM+Glc_medium_on_a_rotating_wheel_at_28\u00b0C_(2026-03-09)._See_detailed_protocol_in:_protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md",
+              "@id": "#Comment_process_2_description_Overnight_precultures_of_the_strains_in_3_ml_CM+Glc_medium_on_a_rotating_wheel_at_28°C_(2026-03-09)._See_detailed_protocol_in:_protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md",
               "name": "process_2_description",
-              "value": "Overnight precultures of the strains in 3 ml CM+Glc medium on a rotating wheel at 28\u00b0C (2026-03-09). See detailed protocol in: protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md"
+              "value": "Overnight precultures of the strains in 3 ml CM+Glc medium on a rotating wheel at 28°C (2026-03-09). See detailed protocol in: protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md"
             },
             {
               "@id": "#Comment_process_3_name_Main_Cultures",
@@ -6171,9 +6171,9 @@
               "value": "Main Cultures"
             },
             {
-              "@id": "#Comment_process_3_description_OD600_measurement_of_precultures_(Tecan;_1:5_dilution,_160_\u00b5l_PBS_+_40_\u00b5l_culture,_transparent_96_well_plate)_and_inoculation_of_4_ml_Verduyn_+_1%_Glucose_in_culture_tubes_to_start_OD600_0.2;_rotating_wheel_at_28\u00b0C_for_8_h_(2026-03-10)._See_detailed_protocol_in:_protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md",
+              "@id": "#Comment_process_3_description_OD600_measurement_of_precultures_(Tecan;_1:5_dilution,_160_µl_PBS_+_40_µl_culture,_transparent_96_well_plate)_and_inoculation_of_4_ml_Verduyn_+_1%_Glucose_in_culture_tubes_to_start_OD600_0.2;_rotating_wheel_at_28°C_for_8_h_(2026-03-10)._See_detailed_protocol_in:_protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md",
               "name": "process_3_description",
-              "value": "OD600 measurement of precultures (Tecan; 1:5 dilution, 160 \u00b5l PBS + 40 \u00b5l culture, transparent 96 well plate) and inoculation of 4 ml Verduyn + 1% Glucose in culture tubes to start OD600 0.2; rotating wheel at 28\u00b0C for 8 h (2026-03-10). See detailed protocol in: protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md"
+              "value": "OD600 measurement of precultures (Tecan; 1:5 dilution, 160 µl PBS + 40 µl culture, transparent 96 well plate) and inoculation of 4 ml Verduyn + 1% Glucose in culture tubes to start OD600 0.2; rotating wheel at 28°C for 8 h (2026-03-10). See detailed protocol in: protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md"
             },
             {
               "@id": "#Comment_process_4_name_BioLector_Growth_Experiment",
@@ -6181,9 +6181,9 @@
               "value": "BioLector Growth Experiment"
             },
             {
-              "@id": "#Comment_process_4_description_OD600_measurement_of_main_cultures_(Tecan;_200_\u00b5l_per_well)_and_inoculation_of_a_fresh_48_round_well_plate_with_1.2_ml_medium_per_well_(Verduyn_with_N-limitation,_Verduyn_+_1%_Glucose,_Verduyn_+_1%_Arabinose,_Verduyn_+_1%_Maltose)_plus_250_\u00b5l_main_culture_(volume_for_1.5_ml_with_OD600_=_0.1)._Wells_B01_&_C01_and_B02_&_C02_got_mixed_up_(B01_&_B02_=_UX271_instead_of_UX351;_C01_&_C02_=_UX351_instead_of_UX271)._See_detailed_protocol_in:_protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md",
+              "@id": "#Comment_process_4_description_OD600_measurement_of_main_cultures_(Tecan;_200_µl_per_well)_and_inoculation_of_a_fresh_48_round_well_plate_with_1.2_ml_medium_per_well_(Verduyn_with_N-limitation,_Verduyn_+_1%_Glucose,_Verduyn_+_1%_Arabinose,_Verduyn_+_1%_Maltose)_plus_250_µl_main_culture_(volume_for_1.5_ml_with_OD600_=_0.1)._Wells_B01_&_C01_and_B02_&_C02_got_mixed_up_(B01_&_B02_=_UX271_instead_of_UX351;_C01_&_C02_=_UX351_instead_of_UX271)._See_detailed_protocol_in:_protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md",
               "name": "process_4_description",
-              "value": "OD600 measurement of main cultures (Tecan; 200 \u00b5l per well) and inoculation of a fresh 48 round well plate with 1.2 ml medium per well (Verduyn with N-limitation, Verduyn + 1% Glucose, Verduyn + 1% Arabinose, Verduyn + 1% Maltose) plus 250 \u00b5l main culture (volume for 1.5 ml with OD600 = 0.1). Wells B01 & C01 and B02 & C02 got mixed up (B01 & B02 = UX271 instead of UX351; C01 & C02 = UX351 instead of UX271). See detailed protocol in: protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md"
+              "value": "OD600 measurement of main cultures (Tecan; 200 µl per well) and inoculation of a fresh 48 round well plate with 1.2 ml medium per well (Verduyn with N-limitation, Verduyn + 1% Glucose, Verduyn + 1% Arabinose, Verduyn + 1% Maltose) plus 250 µl main culture (volume for 1.5 ml with OD600 = 0.1). Wells B01 & C01 and B02 & C02 got mixed up (B01 & B02 = UX271 instead of UX351; C01 & C02 = UX351 instead of UX271). See detailed protocol in: protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md"
             },
             {
               "@id": "#Comment_process_5_name_Addition_of_Glucose/Maltose/Arabinose",
@@ -6191,9 +6191,9 @@
               "value": "Addition of Glucose/Maltose/Arabinose"
             },
             {
-              "@id": "#Comment_process_5_description_After_24_h,_addition_of_60_\u00b5l_25%_sugar_solution_per_well_=_1%_Glucose,_Maltose_or_Arabinose_(2026-03-11)._See_detailed_protocol_in:_protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md",
+              "@id": "#Comment_process_5_description_After_24_h,_addition_of_60_µl_25%_sugar_solution_per_well_=_1%_Glucose,_Maltose_or_Arabinose_(2026-03-11)._See_detailed_protocol_in:_protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md",
               "name": "process_5_description",
-              "value": "After 24 h, addition of 60 \u00b5l 25% sugar solution per well = 1% Glucose, Maltose or Arabinose (2026-03-11). See detailed protocol in: protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md"
+              "value": "After 24 h, addition of 60 µl 25% sugar solution per well = 1% Glucose, Maltose or Arabinose (2026-03-11). See detailed protocol in: protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md"
             },
             {
               "@id": "#Comment_process_6_name_Addition_of_Nitrogen",
@@ -6201,9 +6201,9 @@
               "value": "Addition of Nitrogen"
             },
             {
-              "@id": "#Comment_process_6_description_After_45_h,_addition_of_60_\u00b5l_25_g/L_(NH4)2SO4_per_well_=_1_g/L_(NH4)2SO4_(1:4_dilution_of_100_g/L_stock_with_sterile_H2O),_or_60_\u00b5l_sterile_H2O_per_well_(2026-03-12)._See_detailed_protocol_in:_protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md",
+              "@id": "#Comment_process_6_description_After_45_h,_addition_of_60_µl_25_g/L_(NH4)2SO4_per_well_=_1_g/L_(NH4)2SO4_(1:4_dilution_of_100_g/L_stock_with_sterile_H2O),_or_60_µl_sterile_H2O_per_well_(2026-03-12)._See_detailed_protocol_in:_protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md",
               "name": "process_6_description",
-              "value": "After 45 h, addition of 60 \u00b5l 25 g/L (NH4)2SO4 per well = 1 g/L (NH4)2SO4 (1:4 dilution of 100 g/L stock with sterile H2O), or 60 \u00b5l sterile H2O per well (2026-03-12). See detailed protocol in: protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md"
+              "value": "After 45 h, addition of 60 µl 25 g/L (NH4)2SO4 per well = 1 g/L (NH4)2SO4 (1:4 dilution of 100 g/L stock with sterile H2O), or 60 µl sterile H2O per well (2026-03-12). See detailed protocol in: protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md"
             },
             {
               "@id": "#Comment_process_7_name_Results_Analysis",
@@ -6221,9 +6221,9 @@
               "value": "2026-03-06-BioLector-034_Pima1_Malt_-Glc"
             },
             {
-              "@id": "#Comment_description_Preparation_of_200_ml_Verduyn_medium_with_N-limitation_(5%_glucose,_0.5_g/l_(NH4)2SO4),_sterile-filtered,_on_2026-03-06._See_detailed_protocol_in:_protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md_|_Overnight_precultures_of_the_strains_in_3_ml_CM+Glc_medium_on_a_rotating_wheel_at_28\u00b0C_(2026-03-09)._See_detailed_protocol_in:_protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md_|_OD600_measurement_of_precultures_(Tecan;_1:5_dilution,_160_\u00b5l_PBS_+_40_\u00b5l_culture,_transparent_96_well_plate)_and_inoculation_of_4_ml_Verduyn_+_1%_Glucose_in_culture_tubes_to_start_OD600_0.2;_rotating_wheel_at_28\u00b0C_for_8_h_(2026-03-10)._See_detailed_protocol_in:_protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md_|_OD600_measurement_of_main_cultures_(Tecan;_200_\u00b5l_per_well)_and_inoculation_of_a_fresh_48_round_well_plate_with_1.2_ml_medium_per_well_(Verduyn_with_N-limitation,_Verduyn_+_1%_Glucose,_Verduyn_+_1%_Arabinose,_Verduyn_+_1%_Maltose)_plus_250_\u00b5l_main_culture_(volume_for_1.5_ml_with_OD600_=_0.1)._Wells_B01_&_C01_and_B02_&_C02_got_mixed_up_(B01_&_B02_=_UX271_instead_of_UX351;_C01_&_C02_=_UX351_instead_of_UX271)._See_detailed_protocol_in:_protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md_|_After_24_h,_addition_of_60_\u00b5l_25%_sugar_solution_per_well_=_1%_Glucose,_Maltose_or_Arabinose_(2026-03-11)._See_detailed_protocol_in:_protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md_|_After_45_h,_addition_of_60_\u00b5l_25_g/L_(NH4)2SO4_per_well_=_1_g/L_(NH4)2SO4_(1:4_dilution_of_100_g/L_stock_with_sterile_H2O),_or_60_\u00b5l_sterile_H2O_per_well_(2026-03-12)._See_detailed_protocol_in:_protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md_|_Analysis_of_BioLector_results_(duplicate_=_JP032_&_JP034)_for_Pcrg/Pima1_glucose_repression_and_Potef_induction_by_nitrogen-limitation_(2026-04-09);_JP034_reproduced_the_results_from_BioLector_032_Pima1_Malt_+Glc._See_detailed_protocol_in:_protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md",
+              "@id": "#Comment_description_Preparation_of_200_ml_Verduyn_medium_with_N-limitation_(5%_glucose,_0.5_g/l_(NH4)2SO4),_sterile-filtered,_on_2026-03-06._See_detailed_protocol_in:_protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md_|_Overnight_precultures_of_the_strains_in_3_ml_CM+Glc_medium_on_a_rotating_wheel_at_28°C_(2026-03-09)._See_detailed_protocol_in:_protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md_|_OD600_measurement_of_precultures_(Tecan;_1:5_dilution,_160_µl_PBS_+_40_µl_culture,_transparent_96_well_plate)_and_inoculation_of_4_ml_Verduyn_+_1%_Glucose_in_culture_tubes_to_start_OD600_0.2;_rotating_wheel_at_28°C_for_8_h_(2026-03-10)._See_detailed_protocol_in:_protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md_|_OD600_measurement_of_main_cultures_(Tecan;_200_µl_per_well)_and_inoculation_of_a_fresh_48_round_well_plate_with_1.2_ml_medium_per_well_(Verduyn_with_N-limitation,_Verduyn_+_1%_Glucose,_Verduyn_+_1%_Arabinose,_Verduyn_+_1%_Maltose)_plus_250_µl_main_culture_(volume_for_1.5_ml_with_OD600_=_0.1)._Wells_B01_&_C01_and_B02_&_C02_got_mixed_up_(B01_&_B02_=_UX271_instead_of_UX351;_C01_&_C02_=_UX351_instead_of_UX271)._See_detailed_protocol_in:_protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md_|_After_24_h,_addition_of_60_µl_25%_sugar_solution_per_well_=_1%_Glucose,_Maltose_or_Arabinose_(2026-03-11)._See_detailed_protocol_in:_protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md_|_After_45_h,_addition_of_60_µl_25_g/L_(NH4)2SO4_per_well_=_1_g/L_(NH4)2SO4_(1:4_dilution_of_100_g/L_stock_with_sterile_H2O),_or_60_µl_sterile_H2O_per_well_(2026-03-12)._See_detailed_protocol_in:_protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md_|_Analysis_of_BioLector_results_(duplicate_=_JP032_&_JP034)_for_Pcrg/Pima1_glucose_repression_and_Potef_induction_by_nitrogen-limitation_(2026-04-09);_JP034_reproduced_the_results_from_BioLector_032_Pima1_Malt_+Glc._See_detailed_protocol_in:_protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md",
               "name": "description",
-              "value": "Preparation of 200 ml Verduyn medium with N-limitation (5% glucose, 0.5 g/l (NH4)2SO4), sterile-filtered, on 2026-03-06. See detailed protocol in: protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md | Overnight precultures of the strains in 3 ml CM+Glc medium on a rotating wheel at 28\u00b0C (2026-03-09). See detailed protocol in: protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md | OD600 measurement of precultures (Tecan; 1:5 dilution, 160 \u00b5l PBS + 40 \u00b5l culture, transparent 96 well plate) and inoculation of 4 ml Verduyn + 1% Glucose in culture tubes to start OD600 0.2; rotating wheel at 28\u00b0C for 8 h (2026-03-10). See detailed protocol in: protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md | OD600 measurement of main cultures (Tecan; 200 \u00b5l per well) and inoculation of a fresh 48 round well plate with 1.2 ml medium per well (Verduyn with N-limitation, Verduyn + 1% Glucose, Verduyn + 1% Arabinose, Verduyn + 1% Maltose) plus 250 \u00b5l main culture (volume for 1.5 ml with OD600 = 0.1). Wells B01 & C01 and B02 & C02 got mixed up (B01 & B02 = UX271 instead of UX351; C01 & C02 = UX351 instead of UX271). See detailed protocol in: protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md | After 24 h, addition of 60 \u00b5l 25% sugar solution per well = 1% Glucose, Maltose or Arabinose (2026-03-11). See detailed protocol in: protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md | After 45 h, addition of 60 \u00b5l 25 g/L (NH4)2SO4 per well = 1 g/L (NH4)2SO4 (1:4 dilution of 100 g/L stock with sterile H2O), or 60 \u00b5l sterile H2O per well (2026-03-12). See detailed protocol in: protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md | Analysis of BioLector results (duplicate = JP032 & JP034) for Pcrg/Pima1 glucose repression and Potef induction by nitrogen-limitation (2026-04-09); JP034 reproduced the results from BioLector 032_Pima1_Malt_+Glc. See detailed protocol in: protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md"
+              "value": "Preparation of 200 ml Verduyn medium with N-limitation (5% glucose, 0.5 g/l (NH4)2SO4), sterile-filtered, on 2026-03-06. See detailed protocol in: protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md | Overnight precultures of the strains in 3 ml CM+Glc medium on a rotating wheel at 28°C (2026-03-09). See detailed protocol in: protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md | OD600 measurement of precultures (Tecan; 1:5 dilution, 160 µl PBS + 40 µl culture, transparent 96 well plate) and inoculation of 4 ml Verduyn + 1% Glucose in culture tubes to start OD600 0.2; rotating wheel at 28°C for 8 h (2026-03-10). See detailed protocol in: protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md | OD600 measurement of main cultures (Tecan; 200 µl per well) and inoculation of a fresh 48 round well plate with 1.2 ml medium per well (Verduyn with N-limitation, Verduyn + 1% Glucose, Verduyn + 1% Arabinose, Verduyn + 1% Maltose) plus 250 µl main culture (volume for 1.5 ml with OD600 = 0.1). Wells B01 & C01 and B02 & C02 got mixed up (B01 & B02 = UX271 instead of UX351; C01 & C02 = UX351 instead of UX271). See detailed protocol in: protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md | After 24 h, addition of 60 µl 25% sugar solution per well = 1% Glucose, Maltose or Arabinose (2026-03-11). See detailed protocol in: protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md | After 45 h, addition of 60 µl 25 g/L (NH4)2SO4 per well = 1 g/L (NH4)2SO4 (1:4 dilution of 100 g/L stock with sterile H2O), or 60 µl sterile H2O per well (2026-03-12). See detailed protocol in: protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md | Analysis of BioLector results (duplicate = JP032 & JP034) for Pcrg/Pima1 glucose repression and Potef induction by nitrogen-limitation (2026-04-09); JP034 reproduced the results from BioLector 032_Pima1_Malt_+Glc. See detailed protocol in: protocols/eLabFTW_protocol_73918_BioLector_034_Pima1_Malt_Glc.elab2arc.md"
             },
             {
               "name": "Original Measurement Type",
@@ -6954,8 +6954,8 @@
                   "@id": "#Factor/Factor [Nitrogen addition]"
                 },
                 "value": {
-                  "@id": "#UserTerm_60_\u00b5l_25_g/L_(NH4)2SO4_or_60_\u00b5l_sterile_H2O",
-                  "annotationValue": "60 \u00b5l 25 g/L (NH4)2SO4 or 60 \u00b5l sterile H2O"
+                  "@id": "#UserTerm_60_µl_25_g/L_(NH4)2SO4_or_60_µl_sterile_H2O",
+                  "annotationValue": "60 µl 25 g/L (NH4)2SO4 or 60 µl sterile H2O"
                 }
               }
             ],
@@ -6970,8 +6970,8 @@
                   "@id": "#Factor/Factor [Nitrogen addition]"
                 },
                 "value": {
-                  "@id": "#UserTerm_60_\u00b5l_25_g/L_(NH4)2SO4_or_60_\u00b5l_sterile_H2O",
-                  "annotationValue": "60 \u00b5l 25 g/L (NH4)2SO4 or 60 \u00b5l sterile H2O"
+                  "@id": "#UserTerm_60_µl_25_g/L_(NH4)2SO4_or_60_µl_sterile_H2O",
+                  "annotationValue": "60 µl 25 g/L (NH4)2SO4 or 60 µl sterile H2O"
                 }
               }
             ],
@@ -6986,8 +6986,8 @@
                   "@id": "#Factor/Factor [Nitrogen addition]"
                 },
                 "value": {
-                  "@id": "#UserTerm_60_\u00b5l_25_g/L_(NH4)2SO4_or_60_\u00b5l_sterile_H2O",
-                  "annotationValue": "60 \u00b5l 25 g/L (NH4)2SO4 or 60 \u00b5l sterile H2O"
+                  "@id": "#UserTerm_60_µl_25_g/L_(NH4)2SO4_or_60_µl_sterile_H2O",
+                  "annotationValue": "60 µl 25 g/L (NH4)2SO4 or 60 µl sterile H2O"
                 }
               }
             ],
@@ -7002,8 +7002,8 @@
                   "@id": "#Factor/Factor [Nitrogen addition]"
                 },
                 "value": {
-                  "@id": "#UserTerm_60_\u00b5l_25_g/L_(NH4)2SO4_or_60_\u00b5l_sterile_H2O",
-                  "annotationValue": "60 \u00b5l 25 g/L (NH4)2SO4 or 60 \u00b5l sterile H2O"
+                  "@id": "#UserTerm_60_µl_25_g/L_(NH4)2SO4_or_60_µl_sterile_H2O",
+                  "annotationValue": "60 µl 25 g/L (NH4)2SO4 or 60 µl sterile H2O"
                 }
               }
             ],
@@ -7018,8 +7018,8 @@
                   "@id": "#Factor/Factor [Nitrogen addition]"
                 },
                 "value": {
-                  "@id": "#UserTerm_60_\u00b5l_25_g/L_(NH4)2SO4_or_60_\u00b5l_sterile_H2O",
-                  "annotationValue": "60 \u00b5l 25 g/L (NH4)2SO4 or 60 \u00b5l sterile H2O"
+                  "@id": "#UserTerm_60_µl_25_g/L_(NH4)2SO4_or_60_µl_sterile_H2O",
+                  "annotationValue": "60 µl 25 g/L (NH4)2SO4 or 60 µl sterile H2O"
                 }
               }
             ],
@@ -7034,8 +7034,8 @@
                   "@id": "#Factor/Factor [Nitrogen addition]"
                 },
                 "value": {
-                  "@id": "#UserTerm_60_\u00b5l_25_g/L_(NH4)2SO4_or_60_\u00b5l_sterile_H2O",
-                  "annotationValue": "60 \u00b5l 25 g/L (NH4)2SO4 or 60 \u00b5l sterile H2O"
+                  "@id": "#UserTerm_60_µl_25_g/L_(NH4)2SO4_or_60_µl_sterile_H2O",
+                  "annotationValue": "60 µl 25 g/L (NH4)2SO4 or 60 µl sterile H2O"
                 }
               }
             ],
@@ -7050,8 +7050,8 @@
                   "@id": "#Factor/Factor [Nitrogen addition]"
                 },
                 "value": {
-                  "@id": "#UserTerm_60_\u00b5l_25_g/L_(NH4)2SO4_or_60_\u00b5l_sterile_H2O",
-                  "annotationValue": "60 \u00b5l 25 g/L (NH4)2SO4 or 60 \u00b5l sterile H2O"
+                  "@id": "#UserTerm_60_µl_25_g/L_(NH4)2SO4_or_60_µl_sterile_H2O",
+                  "annotationValue": "60 µl 25 g/L (NH4)2SO4 or 60 µl sterile H2O"
                 }
               }
             ],
@@ -7066,8 +7066,8 @@
                   "@id": "#Factor/Factor [Nitrogen addition]"
                 },
                 "value": {
-                  "@id": "#UserTerm_60_\u00b5l_25_g/L_(NH4)2SO4_or_60_\u00b5l_sterile_H2O",
-                  "annotationValue": "60 \u00b5l 25 g/L (NH4)2SO4 or 60 \u00b5l sterile H2O"
+                  "@id": "#UserTerm_60_µl_25_g/L_(NH4)2SO4_or_60_µl_sterile_H2O",
+                  "annotationValue": "60 µl 25 g/L (NH4)2SO4 or 60 µl sterile H2O"
                 }
               }
             ],
@@ -7082,8 +7082,8 @@
                   "@id": "#Factor/Factor [Nitrogen addition]"
                 },
                 "value": {
-                  "@id": "#UserTerm_60_\u00b5l_25_g/L_(NH4)2SO4_or_60_\u00b5l_sterile_H2O",
-                  "annotationValue": "60 \u00b5l 25 g/L (NH4)2SO4 or 60 \u00b5l sterile H2O"
+                  "@id": "#UserTerm_60_µl_25_g/L_(NH4)2SO4_or_60_µl_sterile_H2O",
+                  "annotationValue": "60 µl 25 g/L (NH4)2SO4 or 60 µl sterile H2O"
                 }
               }
             ],
@@ -7098,8 +7098,8 @@
                   "@id": "#Factor/Factor [Nitrogen addition]"
                 },
                 "value": {
-                  "@id": "#UserTerm_60_\u00b5l_25_g/L_(NH4)2SO4_or_60_\u00b5l_sterile_H2O",
-                  "annotationValue": "60 \u00b5l 25 g/L (NH4)2SO4 or 60 \u00b5l sterile H2O"
+                  "@id": "#UserTerm_60_µl_25_g/L_(NH4)2SO4_or_60_µl_sterile_H2O",
+                  "annotationValue": "60 µl 25 g/L (NH4)2SO4 or 60 µl sterile H2O"
                 }
               }
             ],
@@ -7114,8 +7114,8 @@
                   "@id": "#Factor/Factor [Nitrogen addition]"
                 },
                 "value": {
-                  "@id": "#UserTerm_60_\u00b5l_25_g/L_(NH4)2SO4_or_60_\u00b5l_sterile_H2O",
-                  "annotationValue": "60 \u00b5l 25 g/L (NH4)2SO4 or 60 \u00b5l sterile H2O"
+                  "@id": "#UserTerm_60_µl_25_g/L_(NH4)2SO4_or_60_µl_sterile_H2O",
+                  "annotationValue": "60 µl 25 g/L (NH4)2SO4 or 60 µl sterile H2O"
                 }
               }
             ],
@@ -7130,8 +7130,8 @@
                   "@id": "#Factor/Factor [Nitrogen addition]"
                 },
                 "value": {
-                  "@id": "#UserTerm_60_\u00b5l_25_g/L_(NH4)2SO4_or_60_\u00b5l_sterile_H2O",
-                  "annotationValue": "60 \u00b5l 25 g/L (NH4)2SO4 or 60 \u00b5l sterile H2O"
+                  "@id": "#UserTerm_60_µl_25_g/L_(NH4)2SO4_or_60_µl_sterile_H2O",
+                  "annotationValue": "60 µl 25 g/L (NH4)2SO4 or 60 µl sterile H2O"
                 }
               }
             ],

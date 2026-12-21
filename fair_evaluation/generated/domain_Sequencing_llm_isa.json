@@ -136,7 +136,7 @@
             },
             {
               "@id": "https://bioregistry.io/UO:0000017",
-              "annotationValue": "\u00b5m",
+              "annotationValue": "µm",
               "termSource": "UO",
               "termAccession": "http://purl.obolibrary.org/obo/UO_0000017"
             },
@@ -154,7 +154,7 @@
             },
             {
               "@id": "https://bioregistry.io/UO:0000027",
-              "annotationValue": "\u00b0C",
+              "annotationValue": "°C",
               "termSource": "UO",
               "termAccession": "http://purl.obolibrary.org/obo/UO_0000027"
             },
@@ -767,7 +767,7 @@
             },
             {
               "@id": "https://bioregistry.io/UO:0000101",
-              "annotationValue": "\u00b5L",
+              "annotationValue": "µL",
               "termSource": "UO",
               "termAccession": "http://purl.obolibrary.org/obo/UO_0000101"
             },
@@ -851,10 +851,10 @@
                     }
                   },
                   {
-                    "@id": "#ProtocolParameter/#UserTerm_\u03b2-mercaptoethanol_concentration",
+                    "@id": "#ProtocolParameter/#UserTerm_β-mercaptoethanol_concentration",
                     "parameterName": {
-                      "@id": "#UserTerm_\u03b2-mercaptoethanol_concentration",
-                      "annotationValue": "\u03b2-mercaptoethanol concentration"
+                      "@id": "#UserTerm_β-mercaptoethanol_concentration",
+                      "annotationValue": "β-mercaptoethanol concentration"
                     }
                   },
                   {
@@ -942,7 +942,7 @@
                 },
                 {
                   "category": {
-                    "@id": "#ProtocolParameter/#UserTerm_\u03b2-mercaptoethanol_concentration"
+                    "@id": "#ProtocolParameter/#UserTerm_β-mercaptoethanol_concentration"
                   },
                   "value": 1,
                   "unit": {
@@ -1863,8 +1863,8 @@
               "@id": "https://bioregistry.io/UO:0000027"
             },
             {
-              "@id": "#UserTerm_U/\u00b5L",
-              "annotationValue": "U/\u00b5L"
+              "@id": "#UserTerm_U/µL",
+              "annotationValue": "U/µL"
             },
             {
               "@id": "#UserTerm_hours",
@@ -2208,7 +2208,7 @@
                   },
                   "value": 1,
                   "unit": {
-                    "@id": "#UserTerm_U/\u00b5L"
+                    "@id": "#UserTerm_U/µL"
                   }
                 },
                 {
@@ -6779,13 +6779,13 @@
             },
             {
               "@id": "https://bioregistry.io/UO:0000064",
-              "annotationValue": "\u00b5M",
+              "annotationValue": "µM",
               "termSource": "UO",
               "termAccession": "http://purl.obolibrary.org/obo/UO_0000064"
             },
             {
               "@id": "https://bioregistry.io/UO:0000274",
-              "annotationValue": "\u00b5g/ml",
+              "annotationValue": "µg/ml",
               "termSource": "UO",
               "termAccession": "http://purl.obolibrary.org/obo/UO_0000274"
             },
@@ -7370,8 +7370,8 @@
                     }
                   },
                   "value": {
-                    "@id": "#UserTerm_Primer_index_(10_\u03bcM)",
-                    "annotationValue": "Primer index (10 \u03bcM)"
+                    "@id": "#UserTerm_Primer_index_(10_μM)",
+                    "annotationValue": "Primer index (10 μM)"
                   }
                 },
                 {
@@ -9953,9 +9953,9 @@
               }
             },
             {
-              "@id": "#ProtocolParameter/#UserTerm_\u03b2-mercaptoethanol_concentration",
+              "@id": "#ProtocolParameter/#UserTerm_β-mercaptoethanol_concentration",
               "parameterName": {
-                "annotationValue": "#UserTerm \u03b2-mercaptoethanol concentration"
+                "annotationValue": "#UserTerm β-mercaptoethanol concentration"
               }
             },
             {

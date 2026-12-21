@@ -8,9 +8,9 @@
   "people": [
     {
       "@id": "0000-0002-1825-0097",
-      "firstName": "Jacqueline",
-      "lastName": "E\u00dfer",
-      "email": "jacqueline@ceplas.test",
+      "firstName": "Experimenter",
+      "lastName": "One",
+      "email": "experimenter@example.org",
       "affiliation": "CEPLAS",
       "roles": [
         {
@@ -38,42 +38,42 @@
       "identifier": "Curated_glucose_cccp",
       "people": [
         {
-          "@id": "jacqueline@ceplas.test"
+          "@id": "experimenter@example.org"
         }
       ],
       "assays": [
         {
-          "filename": "assays/EXP_JaE_008_Glucose_and_CCCP_treatment/isa.assay.xlsx",
-          "@id": "assays/EXP_JaE_008_Glucose_and_CCCP_treatment/",
+          "filename": "assays/EXP_008_Glucose_and_CCCP_treatment/isa.assay.xlsx",
+          "@id": "assays/EXP_008_Glucose_and_CCCP_treatment/",
           "comments": [
             {
-              "@id": "#Comment_protocol_name_eLabFTW_protocol_63609_EXP_JaE_008_Glucose_and_CCCP_t.elab2arc",
+              "@id": "#Comment_protocol_name_eLabFTW_protocol_70_EXP_008_Glucose_and_CCCP_t.elab2arc",
               "name": "protocol_name",
-              "value": "eLabFTW_protocol_63609_EXP_JaE_008_Glucose_and_CCCP_t.elab2arc"
+              "value": "eLabFTW_protocol_70_EXP_008_Glucose_and_CCCP_t.elab2arc"
             },
             {
-              "@id": "#Comment_protocol_files_eLabFTW_protocol_63609_EXP_JaE_008_Glucose_and_CCCP_t.elab2arc.md",
+              "@id": "#Comment_protocol_files_eLabFTW_protocol_70_EXP_008_Glucose_and_CCCP_t.elab2arc.md",
               "name": "protocol_files",
-              "value": "eLabFTW_protocol_63609_EXP_JaE_008_Glucose_and_CCCP_t.elab2arc.md"
+              "value": "eLabFTW_protocol_70_EXP_008_Glucose_and_CCCP_t.elab2arc.md"
             },
             {
-              "@id": "#Comment_protocol_description_See_details_in:_eLabFTW_protocol_63609_EXP_JaE_008_Glucose_and_CCCP_t.elab2arc.md",
+              "@id": "#Comment_protocol_description_See_details_in:_eLabFTW_protocol_70_EXP_008_Glucose_and_CCCP_t.elab2arc.md",
               "name": "protocol_description",
-              "value": "See details in: eLabFTW_protocol_63609_EXP_JaE_008_Glucose_and_CCCP_t.elab2arc.md"
+              "value": "See details in: eLabFTW_protocol_70_EXP_008_Glucose_and_CCCP_t.elab2arc.md"
             },
             {
               "@id": "#Comment_dataset_files",
               "name": "dataset_files"
             },
             {
-              "@id": "#Comment_title_eLabFTW_protocol_63609_EXP_JaE_008_Glucose_and_CCCP_t.elab2arc",
+              "@id": "#Comment_title_eLabFTW_protocol_70_EXP_008_Glucose_and_CCCP_t.elab2arc",
               "name": "title",
-              "value": "eLabFTW_protocol_63609_EXP_JaE_008_Glucose_and_CCCP_t.elab2arc"
+              "value": "eLabFTW_protocol_70_EXP_008_Glucose_and_CCCP_t.elab2arc"
             },
             {
-              "@id": "#Comment_description_See_details_in:_eLabFTW_protocol_63609_EXP_JaE_008_Glucose_and_CCCP_t.elab2arc.md",
+              "@id": "#Comment_description_See_details_in:_eLabFTW_protocol_70_EXP_008_Glucose_and_CCCP_t.elab2arc.md",
               "name": "description",
-              "value": "See details in: eLabFTW_protocol_63609_EXP_JaE_008_Glucose_and_CCCP_t.elab2arc.md"
+              "value": "See details in: eLabFTW_protocol_70_EXP_008_Glucose_and_CCCP_t.elab2arc.md"
             }
           ],
           "measurementType": {

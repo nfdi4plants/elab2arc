@@ -774,9 +774,9 @@
         "investigationDescription": "Single-entry eLabFTW ARC for EXP001_BAS33 Bacteriophage Sequencing (S11/S13 benchmark entry).",
         "contacts": [
           {
-            "firstName": "Vivien",
-            "lastName": "Joisten-Rosenthal",
-            "email": "vivien@hhu.test",
+            "firstName": "Curator",
+            "lastName": "One",
+            "email": "curator1@example.org",
             "orcid": "0000-0002-1825-0097",
             "affiliation": "Biological Data Science"
           }
@@ -827,9 +827,9 @@
         "investigationDescription": "Single-entry eLabFTW ARC for EXP001_BAS33 Bacteriophage Sequencing (S11/S13 benchmark entry).",
         "contacts": [
           {
-            "firstName": "Vivien",
-            "lastName": "Joisten-Rosenthal",
-            "email": "vivien@hhu.test",
+            "firstName": "Curator",
+            "lastName": "One",
+            "email": "curator1@example.org",
             "orcid": "0000-0002-1825-0097",
             "affiliation": "Biological Data Science"
           }
@@ -1304,9 +1304,9 @@
         "investigationDescription": "27-page E. coli Glucose and CCCP multi-run treatment workflow converted into ISA-Tab ARC.",
         "contacts": [
           {
-            "firstName": "Jacqueline",
-            "lastName": "Eßer",
-            "email": "jacqueline@ceplas.test",
+            "firstName": "Experimenter",
+            "lastName": "One",
+            "email": "experimenter@example.org",
             "orcid": "0000-0002-1825-0097",
             "affiliation": "CEPLAS"
           }
@@ -1357,9 +1357,9 @@
         "investigationDescription": "27-page E. coli Glucose and CCCP multi-run treatment workflow converted into ISA-Tab ARC.",
         "contacts": [
           {
-            "firstName": "Jacqueline",
-            "lastName": "Eßer",
-            "email": "jacqueline@ceplas.test",
+            "firstName": "Experimenter",
+            "lastName": "One",
+            "email": "experimenter@example.org",
             "orcid": "0000-0002-1825-0097",
             "affiliation": "CEPLAS"
           }

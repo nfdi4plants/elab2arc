@@ -8,9 +8,9 @@
   "people": [
     {
       "@id": "0000-0002-1825-0097",
-      "firstName": "Vivien",
-      "lastName": "Joisten-Rosenthal",
-      "email": "vivien@hhu.test",
+      "firstName": "Curator",
+      "lastName": "One",
+      "email": "curator1@example.org",
       "affiliation": "Biological Data Science",
       "roles": [
         {
@@ -38,9 +38,9 @@
       "identifier": "Curated_phage",
       "people": [
         {
-          "@id": "#Jacqueline_E\u00dfer",
-          "firstName": "Jacqueline",
-          "lastName": "E\u00dfer",
+          "@id": "#Experimenter_One",
+          "firstName": "Experimenter",
+          "lastName": "One",
           "roles": [
             {
               "annotationValue": "researcher",
@@ -1074,7 +1074,7 @@
           "unitCategories": [
             {
               "@id": "https://bioregistry.io/UO:0010050",
-              "annotationValue": "ng/\u00b5L",
+              "annotationValue": "ng/µL",
               "termSource": "UO",
               "termAccession": "http://purl.obolibrary.org/obo/UO_0010050"
             },
@@ -1086,7 +1086,7 @@
             },
             {
               "@id": "https://bioregistry.io/UO:0000101",
-              "annotationValue": "\u00b5L",
+              "annotationValue": "µL",
               "termSource": "UO",
               "termAccession": "http://purl.obolibrary.org/obo/UO_0000101"
             },
@@ -1199,13 +1199,13 @@
                       }
                     },
                     {
-                      "@id": "#MaterialAttributeValue/source institution=Forschungszentrum J\u00fclich (IBG-1)",
+                      "@id": "#MaterialAttributeValue/source institution=institute (removed)",
                       "category": {
                         "@id": "#MaterialAttribute/#UserTerm_source_institution"
                       },
                       "value": {
-                        "@id": "#UserTerm_Forschungszentrum_J\u00fclich_(IBG-1)",
-                        "annotationValue": "Forschungszentrum J\u00fclich (IBG-1)"
+                        "@id": "#UserTerm_institute_(removed)",
+                        "annotationValue": "institute (removed)"
                       }
                     },
                     {
@@ -1260,7 +1260,7 @@
                       "@id": "#MaterialAttributeValue/collection date=2025-07-17"
                     },
                     {
-                      "@id": "#MaterialAttributeValue/source institution=Forschungszentrum J\u00fclich (IBG-1)"
+                      "@id": "#MaterialAttributeValue/source institution=institute (removed)"
                     },
                     {
                       "@id": "#MaterialAttributeValue/provided by=Larissa Ernst and Julia Frunzke"
@@ -1307,7 +1307,7 @@
                       "@id": "#MaterialAttributeValue/collection date=2025-07-17"
                     },
                     {
-                      "@id": "#MaterialAttributeValue/source institution=Forschungszentrum J\u00fclich (IBG-1)"
+                      "@id": "#MaterialAttributeValue/source institution=institute (removed)"
                     },
                     {
                       "@id": "#MaterialAttributeValue/provided by=Larissa Ernst and Julia Frunzke"
@@ -1356,7 +1356,7 @@
                       "@id": "#MaterialAttributeValue/collection date=2025-07-17"
                     },
                     {
-                      "@id": "#MaterialAttributeValue/source institution=Forschungszentrum J\u00fclich (IBG-1)"
+                      "@id": "#MaterialAttributeValue/source institution=institute (removed)"
                     },
                     {
                       "@id": "#MaterialAttributeValue/provided by=Larissa Ernst and Julia Frunzke"
@@ -1396,7 +1396,7 @@
                       "@id": "#MaterialAttributeValue/collection date=2025-07-17"
                     },
                     {
-                      "@id": "#MaterialAttributeValue/source institution=Forschungszentrum J\u00fclich (IBG-1)"
+                      "@id": "#MaterialAttributeValue/source institution=institute (removed)"
                     },
                     {
                       "@id": "#MaterialAttributeValue/provided by=Larissa Ernst and Julia Frunzke"
@@ -1436,7 +1436,7 @@
                       "@id": "#MaterialAttributeValue/collection date=2025-07-17"
                     },
                     {
-                      "@id": "#MaterialAttributeValue/source institution=Forschungszentrum J\u00fclich (IBG-1)"
+                      "@id": "#MaterialAttributeValue/source institution=institute (removed)"
                     },
                     {
                       "@id": "#MaterialAttributeValue/provided by=Larissa Ernst and Julia Frunzke"
@@ -2387,8 +2387,8 @@
                     }
                   },
                   "value": {
-                    "@id": "#UserTerm_rounded_up_to_the_next_whole_\u00b5L",
-                    "annotationValue": "rounded up to the next whole \u00b5L"
+                    "@id": "#UserTerm_rounded_up_to_the_next_whole_µL",
+                    "annotationValue": "rounded up to the next whole µL"
                   }
                 },
                 {
@@ -2518,7 +2518,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_Volume_rounding"
                   },
                   "value": {
-                    "@id": "#UserTerm_rounded_up_to_the_next_whole_\u00b5L"
+                    "@id": "#UserTerm_rounded_up_to_the_next_whole_µL"
                   }
                 },
                 {
@@ -2630,7 +2630,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_Volume_rounding"
                   },
                   "value": {
-                    "@id": "#UserTerm_rounded_up_to_the_next_whole_\u00b5L"
+                    "@id": "#UserTerm_rounded_up_to_the_next_whole_µL"
                   }
                 },
                 {
@@ -2741,7 +2741,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_Volume_rounding"
                   },
                   "value": {
-                    "@id": "#UserTerm_rounded_up_to_the_next_whole_\u00b5L"
+                    "@id": "#UserTerm_rounded_up_to_the_next_whole_µL"
                   }
                 },
                 {
@@ -2852,7 +2852,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_Volume_rounding"
                   },
                   "value": {
-                    "@id": "#UserTerm_rounded_up_to_the_next_whole_\u00b5L"
+                    "@id": "#UserTerm_rounded_up_to_the_next_whole_µL"
                   }
                 },
                 {
@@ -2963,7 +2963,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_Volume_rounding"
                   },
                   "value": {
-                    "@id": "#UserTerm_rounded_up_to_the_next_whole_\u00b5L"
+                    "@id": "#UserTerm_rounded_up_to_the_next_whole_µL"
                   }
                 },
                 {
@@ -3074,7 +3074,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_Volume_rounding"
                   },
                   "value": {
-                    "@id": "#UserTerm_rounded_up_to_the_next_whole_\u00b5L"
+                    "@id": "#UserTerm_rounded_up_to_the_next_whole_µL"
                   }
                 },
                 {
@@ -3185,7 +3185,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_Volume_rounding"
                   },
                   "value": {
-                    "@id": "#UserTerm_rounded_up_to_the_next_whole_\u00b5L"
+                    "@id": "#UserTerm_rounded_up_to_the_next_whole_µL"
                   }
                 },
                 {
@@ -3296,7 +3296,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_Volume_rounding"
                   },
                   "value": {
-                    "@id": "#UserTerm_rounded_up_to_the_next_whole_\u00b5L"
+                    "@id": "#UserTerm_rounded_up_to_the_next_whole_µL"
                   }
                 },
                 {
@@ -3407,7 +3407,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_Volume_rounding"
                   },
                   "value": {
-                    "@id": "#UserTerm_rounded_up_to_the_next_whole_\u00b5L"
+                    "@id": "#UserTerm_rounded_up_to_the_next_whole_µL"
                   }
                 },
                 {
@@ -3518,7 +3518,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_Volume_rounding"
                   },
                   "value": {
-                    "@id": "#UserTerm_rounded_up_to_the_next_whole_\u00b5L"
+                    "@id": "#UserTerm_rounded_up_to_the_next_whole_µL"
                   }
                 },
                 {
@@ -3629,7 +3629,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_Volume_rounding"
                   },
                   "value": {
-                    "@id": "#UserTerm_rounded_up_to_the_next_whole_\u00b5L"
+                    "@id": "#UserTerm_rounded_up_to_the_next_whole_µL"
                   }
                 },
                 {
@@ -5266,9 +5266,9 @@
               "value": "Sample preparation"
             },
             {
-              "@id": "#Comment_process_2_description_DNA_input_of_400_ng_per_sample_(more_than_four_samples_barcoded)._Volumes_were_calculated_from_the_average_Qubit_concentration_and_rounded_up_to_the_next_whole_\u00b5L._Two_libraries_were_prepared_per_sample:_library_1_for_main_sequencing_and_library_2_as_a_backup._Each_library_was_then_checked_by_Qubit._See_detailed_protocol_in:_protocols/eLabFTW_protocol_85318_EXP001_BAS33_bacteriophage_seq.elab2arc.md",
+              "@id": "#Comment_process_2_description_DNA_input_of_400_ng_per_sample_(more_than_four_samples_barcoded)._Volumes_were_calculated_from_the_average_Qubit_concentration_and_rounded_up_to_the_next_whole_µL._Two_libraries_were_prepared_per_sample:_library_1_for_main_sequencing_and_library_2_as_a_backup._Each_library_was_then_checked_by_Qubit._See_detailed_protocol_in:_protocols/eLabFTW_protocol_85318_EXP001_BAS33_bacteriophage_seq.elab2arc.md",
               "name": "process_2_description",
-              "value": "DNA input of 400 ng per sample (more than four samples barcoded). Volumes were calculated from the average Qubit concentration and rounded up to the next whole \u00b5L. Two libraries were prepared per sample: library 1 for main sequencing and library 2 as a backup. Each library was then checked by Qubit. See detailed protocol in: protocols/eLabFTW_protocol_85318_EXP001_BAS33_bacteriophage_seq.elab2arc.md"
+              "value": "DNA input of 400 ng per sample (more than four samples barcoded). Volumes were calculated from the average Qubit concentration and rounded up to the next whole µL. Two libraries were prepared per sample: library 1 for main sequencing and library 2 as a backup. Each library was then checked by Qubit. See detailed protocol in: protocols/eLabFTW_protocol_85318_EXP001_BAS33_bacteriophage_seq.elab2arc.md"
             },
             {
               "@id": "#Comment_process_3_name_Native_FFPE_repair_and_A-tailing",
@@ -5326,9 +5326,9 @@
               "value": "EXP001_BAS33_bacteriophage_sequencing"
             },
             {
-              "@id": "#Comment_description_Quality_control_of_the_provided_extracted_DNA:_Nanodrop_(concentration,_A260/A280,_A260/A230),_two_Qubit_measurements,_and_an_agarose_gel_check._Heterogeneous_samples_were_then_mixed_overnight_on_a_tube_roller._See_detailed_protocol_in:_protocols/eLabFTW_protocol_85318_EXP001_BAS33_bacteriophage_seq.elab2arc.md_|_DNA_input_of_400_ng_per_sample_(more_than_four_samples_barcoded)._Volumes_were_calculated_from_the_average_Qubit_concentration_and_rounded_up_to_the_next_whole_\u00b5L._Two_libraries_were_prepared_per_sample:_library_1_for_main_sequencing_and_library_2_as_a_backup._Each_library_was_then_checked_by_Qubit._See_detailed_protocol_in:_protocols/eLabFTW_protocol_85318_EXP001_BAS33_bacteriophage_seq.elab2arc.md_|_FFPE_repair_and_A-tailing_following_the_Oxford_Nanopore_Technologies_Native_Barcoding_Kit_24_V14_(SQK-NBD114.24)_protocol,_followed_by_a_Qubit_check._See_detailed_protocol_in:_protocols/eLabFTW_protocol_85318_EXP001_BAS33_bacteriophage_seq.elab2arc.md_|_Barcoding_with_the_Native_Barcoding_Kit_24_V14_(SQK-NBD114.24)._Each_sample_received_the_same_native_barcode_in_both_libraries._See_detailed_protocol_in:_protocols/eLabFTW_protocol_85318_EXP001_BAS33_bacteriophage_seq.elab2arc.md_|_After_barcoding,_the_samples_of_each_library_were_pooled_into_Library_1_(main)_and_Library_2_(backup),_followed_by_a_Qubit_check._See_detailed_protocol_in:_protocols/eLabFTW_protocol_85318_EXP001_BAS33_bacteriophage_seq.elab2arc.md_|_Adapter_ligation_using_the_Native_Barcoding_Kit_24_V14_(SQK-NBD114.24),_followed_by_a_Qubit_check._See_detailed_protocol_in:_protocols/eLabFTW_protocol_85318_EXP001_BAS33_bacteriophage_seq.elab2arc.md_|_Library_1_was_loaded_onto_a_PromethION_flow_cell_(FLO-PRO114M)_and_sequenced._Library_2_was_kept_as_a_backup_for_reloading_after_a_flow_cell_flush._See_detailed_protocol_in:_protocols/eLabFTW_protocol_85318_EXP001_BAS33_bacteriophage_seq.elab2arc.md",
+              "@id": "#Comment_description_Quality_control_of_the_provided_extracted_DNA:_Nanodrop_(concentration,_A260/A280,_A260/A230),_two_Qubit_measurements,_and_an_agarose_gel_check._Heterogeneous_samples_were_then_mixed_overnight_on_a_tube_roller._See_detailed_protocol_in:_protocols/eLabFTW_protocol_85318_EXP001_BAS33_bacteriophage_seq.elab2arc.md_|_DNA_input_of_400_ng_per_sample_(more_than_four_samples_barcoded)._Volumes_were_calculated_from_the_average_Qubit_concentration_and_rounded_up_to_the_next_whole_µL._Two_libraries_were_prepared_per_sample:_library_1_for_main_sequencing_and_library_2_as_a_backup._Each_library_was_then_checked_by_Qubit._See_detailed_protocol_in:_protocols/eLabFTW_protocol_85318_EXP001_BAS33_bacteriophage_seq.elab2arc.md_|_FFPE_repair_and_A-tailing_following_the_Oxford_Nanopore_Technologies_Native_Barcoding_Kit_24_V14_(SQK-NBD114.24)_protocol,_followed_by_a_Qubit_check._See_detailed_protocol_in:_protocols/eLabFTW_protocol_85318_EXP001_BAS33_bacteriophage_seq.elab2arc.md_|_Barcoding_with_the_Native_Barcoding_Kit_24_V14_(SQK-NBD114.24)._Each_sample_received_the_same_native_barcode_in_both_libraries._See_detailed_protocol_in:_protocols/eLabFTW_protocol_85318_EXP001_BAS33_bacteriophage_seq.elab2arc.md_|_After_barcoding,_the_samples_of_each_library_were_pooled_into_Library_1_(main)_and_Library_2_(backup),_followed_by_a_Qubit_check._See_detailed_protocol_in:_protocols/eLabFTW_protocol_85318_EXP001_BAS33_bacteriophage_seq.elab2arc.md_|_Adapter_ligation_using_the_Native_Barcoding_Kit_24_V14_(SQK-NBD114.24),_followed_by_a_Qubit_check._See_detailed_protocol_in:_protocols/eLabFTW_protocol_85318_EXP001_BAS33_bacteriophage_seq.elab2arc.md_|_Library_1_was_loaded_onto_a_PromethION_flow_cell_(FLO-PRO114M)_and_sequenced._Library_2_was_kept_as_a_backup_for_reloading_after_a_flow_cell_flush._See_detailed_protocol_in:_protocols/eLabFTW_protocol_85318_EXP001_BAS33_bacteriophage_seq.elab2arc.md",
               "name": "description",
-              "value": "Quality control of the provided extracted DNA: Nanodrop (concentration, A260/A280, A260/A230), two Qubit measurements, and an agarose gel check. Heterogeneous samples were then mixed overnight on a tube roller. See detailed protocol in: protocols/eLabFTW_protocol_85318_EXP001_BAS33_bacteriophage_seq.elab2arc.md | DNA input of 400 ng per sample (more than four samples barcoded). Volumes were calculated from the average Qubit concentration and rounded up to the next whole \u00b5L. Two libraries were prepared per sample: library 1 for main sequencing and library 2 as a backup. Each library was then checked by Qubit. See detailed protocol in: protocols/eLabFTW_protocol_85318_EXP001_BAS33_bacteriophage_seq.elab2arc.md | FFPE repair and A-tailing following the Oxford Nanopore Technologies Native Barcoding Kit 24 V14 (SQK-NBD114.24) protocol, followed by a Qubit check. See detailed protocol in: protocols/eLabFTW_protocol_85318_EXP001_BAS33_bacteriophage_seq.elab2arc.md | Barcoding with the Native Barcoding Kit 24 V14 (SQK-NBD114.24). Each sample received the same native barcode in both libraries. See detailed protocol in: protocols/eLabFTW_protocol_85318_EXP001_BAS33_bacteriophage_seq.elab2arc.md | After barcoding, the samples of each library were pooled into Library 1 (main) and Library 2 (backup), followed by a Qubit check. See detailed protocol in: protocols/eLabFTW_protocol_85318_EXP001_BAS33_bacteriophage_seq.elab2arc.md | Adapter ligation using the Native Barcoding Kit 24 V14 (SQK-NBD114.24), followed by a Qubit check. See detailed protocol in: protocols/eLabFTW_protocol_85318_EXP001_BAS33_bacteriophage_seq.elab2arc.md | Library 1 was loaded onto a PromethION flow cell (FLO-PRO114M) and sequenced. Library 2 was kept as a backup for reloading after a flow cell flush. See detailed protocol in: protocols/eLabFTW_protocol_85318_EXP001_BAS33_bacteriophage_seq.elab2arc.md"
+              "value": "Quality control of the provided extracted DNA: Nanodrop (concentration, A260/A280, A260/A230), two Qubit measurements, and an agarose gel check. Heterogeneous samples were then mixed overnight on a tube roller. See detailed protocol in: protocols/eLabFTW_protocol_85318_EXP001_BAS33_bacteriophage_seq.elab2arc.md | DNA input of 400 ng per sample (more than four samples barcoded). Volumes were calculated from the average Qubit concentration and rounded up to the next whole µL. Two libraries were prepared per sample: library 1 for main sequencing and library 2 as a backup. Each library was then checked by Qubit. See detailed protocol in: protocols/eLabFTW_protocol_85318_EXP001_BAS33_bacteriophage_seq.elab2arc.md | FFPE repair and A-tailing following the Oxford Nanopore Technologies Native Barcoding Kit 24 V14 (SQK-NBD114.24) protocol, followed by a Qubit check. See detailed protocol in: protocols/eLabFTW_protocol_85318_EXP001_BAS33_bacteriophage_seq.elab2arc.md | Barcoding with the Native Barcoding Kit 24 V14 (SQK-NBD114.24). Each sample received the same native barcode in both libraries. See detailed protocol in: protocols/eLabFTW_protocol_85318_EXP001_BAS33_bacteriophage_seq.elab2arc.md | After barcoding, the samples of each library were pooled into Library 1 (main) and Library 2 (backup), followed by a Qubit check. See detailed protocol in: protocols/eLabFTW_protocol_85318_EXP001_BAS33_bacteriophage_seq.elab2arc.md | Adapter ligation using the Native Barcoding Kit 24 V14 (SQK-NBD114.24), followed by a Qubit check. See detailed protocol in: protocols/eLabFTW_protocol_85318_EXP001_BAS33_bacteriophage_seq.elab2arc.md | Library 1 was loaded onto a PromethION flow cell (FLO-PRO114M) and sequenced. Library 2 was kept as a backup for reloading after a flow cell flush. See detailed protocol in: protocols/eLabFTW_protocol_85318_EXP001_BAS33_bacteriophage_seq.elab2arc.md"
             },
             {
               "name": "Original Measurement Type",

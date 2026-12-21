@@ -198,7 +198,7 @@
             },
             {
               "@id": "https://bioregistry.io/UO:0000101",
-              "annotationValue": "\u00b5L",
+              "annotationValue": "µL",
               "termSource": "UO",
               "termAccession": "http://purl.obolibrary.org/obo/UO_0000101"
             },
@@ -222,7 +222,7 @@
             },
             {
               "@id": "https://bioregistry.io/UO:0000027",
-              "annotationValue": "\u00b0C",
+              "annotationValue": "°C",
               "termSource": "UO",
               "termAccession": "http://purl.obolibrary.org/obo/UO_0000027"
             }
@@ -7428,7 +7428,7 @@
             },
             {
               "@id": "https://bioregistry.io/UO:0000023",
-              "annotationValue": "\u00b5g",
+              "annotationValue": "µg",
               "termSource": "UO",
               "termAccession": "http://purl.obolibrary.org/obo/UO_0000023"
             },
@@ -7983,8 +7983,8 @@
                     }
                   },
                   "value": {
-                    "@id": "#UserTerm_17_\u00b5l_per_50_\u00b5l_RNA",
-                    "annotationValue": "17 \u00b5l per 50 \u00b5l RNA"
+                    "@id": "#UserTerm_17_µl_per_50_µl_RNA",
+                    "annotationValue": "17 µl per 50 µl RNA"
                   }
                 },
                 {
@@ -8942,7 +8942,7 @@
             },
             {
               "@id": "https://bioregistry.io/UO:0010050",
-              "annotationValue": "ng/\u00b5l",
+              "annotationValue": "ng/µl",
               "termSource": "UO",
               "termAccession": "http://purl.obolibrary.org/obo/UO_0010050"
             }
@@ -10126,9 +10126,9 @@
               "value": "Supernatant Recovery and Normalization"
             },
             {
-              "@id": "#Comment_process_5_description_Collecting_the_supernatant_and_normalizing_volume_to_450_\u00b5l.",
+              "@id": "#Comment_process_5_description_Collecting_the_supernatant_and_normalizing_volume_to_450_µl.",
               "name": "process_5_description",
-              "value": "Collecting the supernatant and normalizing volume to 450 \u00b5l."
+              "value": "Collecting the supernatant and normalizing volume to 450 µl."
             },
             {
               "@id": "#Comment_process_6_name_RNA_Binding_to_Column",
@@ -10196,9 +10196,9 @@
               "value": "95111_Modified_RNeasy_Mini_Kit_protocol_for_filter_extractio"
             },
             {
-              "@id": "#Comment_description_Cutting_filters_and_transferring_them_to_bead_tubes_with_RLT+BME_lysis_buffer._|_Incubating_the_filter_samples_in_a_dry_bath_thermal_block._|_Vortexing_the_samples_at_high_speed_to_homogenize_the_lysate._|_Centrifuging_the_homogenized_lysate_to_separate_supernatant_from_beads._|_Collecting_the_supernatant_and_normalizing_volume_to_450_\u00b5l._|_Adding_ethanol_and_binding_RNA_to_the_RNeasy_spin_column._|_Washing_with_RW1,_performing_on-column_DNase_digestion,_and_subsequent_washing._|_Washing_with_RPE_buffer_and_drying_the_membrane._|_Eluting_the_purified_RNA_from_the_spin_column_using_RNase-free_water._|_Quantifying_the_concentration_of_eluted_RNA_using_Qubit_HS_assay._|_Checking_RNA_quality_using_the_Bioanalyzer_Pico_RNA_6000_assay.",
+              "@id": "#Comment_description_Cutting_filters_and_transferring_them_to_bead_tubes_with_RLT+BME_lysis_buffer._|_Incubating_the_filter_samples_in_a_dry_bath_thermal_block._|_Vortexing_the_samples_at_high_speed_to_homogenize_the_lysate._|_Centrifuging_the_homogenized_lysate_to_separate_supernatant_from_beads._|_Collecting_the_supernatant_and_normalizing_volume_to_450_µl._|_Adding_ethanol_and_binding_RNA_to_the_RNeasy_spin_column._|_Washing_with_RW1,_performing_on-column_DNase_digestion,_and_subsequent_washing._|_Washing_with_RPE_buffer_and_drying_the_membrane._|_Eluting_the_purified_RNA_from_the_spin_column_using_RNase-free_water._|_Quantifying_the_concentration_of_eluted_RNA_using_Qubit_HS_assay._|_Checking_RNA_quality_using_the_Bioanalyzer_Pico_RNA_6000_assay.",
               "name": "description",
-              "value": "Cutting filters and transferring them to bead tubes with RLT+BME lysis buffer. | Incubating the filter samples in a dry bath thermal block. | Vortexing the samples at high speed to homogenize the lysate. | Centrifuging the homogenized lysate to separate supernatant from beads. | Collecting the supernatant and normalizing volume to 450 \u00b5l. | Adding ethanol and binding RNA to the RNeasy spin column. | Washing with RW1, performing on-column DNase digestion, and subsequent washing. | Washing with RPE buffer and drying the membrane. | Eluting the purified RNA from the spin column using RNase-free water. | Quantifying the concentration of eluted RNA using Qubit HS assay. | Checking RNA quality using the Bioanalyzer Pico RNA 6000 assay."
+              "value": "Cutting filters and transferring them to bead tubes with RLT+BME lysis buffer. | Incubating the filter samples in a dry bath thermal block. | Vortexing the samples at high speed to homogenize the lysate. | Centrifuging the homogenized lysate to separate supernatant from beads. | Collecting the supernatant and normalizing volume to 450 µl. | Adding ethanol and binding RNA to the RNeasy spin column. | Washing with RW1, performing on-column DNase digestion, and subsequent washing. | Washing with RPE buffer and drying the membrane. | Eluting the purified RNA from the spin column using RNase-free water. | Quantifying the concentration of eluted RNA using Qubit HS assay. | Checking RNA quality using the Bioanalyzer Pico RNA 6000 assay."
             }
           ],
           "measurementType": {

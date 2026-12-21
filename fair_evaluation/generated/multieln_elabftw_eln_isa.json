@@ -34,10 +34,10 @@
       "identifier": "MultiELN_eLabFTW_RO_Crate",
       "people": [
         {
-          "@id": "sabrina.zander@uni-duesseldorf.de",
-          "firstName": "Sabrina",
-          "lastName": "Zander",
-          "email": "sabrina.zander@uni-duesseldorf.de",
+          "@id": "curator2@example.org",
+          "firstName": "Curator",
+          "lastName": "Two",
+          "email": "curator2@example.org",
           "affiliation": "eLabFTW",
           "roles": [
             {

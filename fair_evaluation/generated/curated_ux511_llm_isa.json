@@ -38,9 +38,9 @@
       "identifier": "Curated_ux511",
       "people": [
         {
-          "@id": "#Jacqueline_E\u00dfer",
-          "firstName": "Jacqueline",
-          "lastName": "E\u00dfer",
+          "@id": "#Experimenter_One",
+          "firstName": "Experimenter",
+          "lastName": "One",
           "roles": [
             {
               "annotationValue": "researcher",
@@ -1718,19 +1718,19 @@
           "unitCategories": [
             {
               "@id": "https://bioregistry.io/UO:0010050",
-              "annotationValue": "ng/\u00b5L",
+              "annotationValue": "ng/µL",
               "termSource": "UO",
               "termAccession": "http://purl.obolibrary.org/obo/UO_0010050"
             },
             {
               "@id": "https://bioregistry.io/UO:0000023",
-              "annotationValue": "\u00b5g",
+              "annotationValue": "µg",
               "termSource": "UO",
               "termAccession": "http://purl.obolibrary.org/obo/UO_0000023"
             },
             {
               "@id": "https://bioregistry.io/UO:0000101",
-              "annotationValue": "\u00b5L",
+              "annotationValue": "µL",
               "termSource": "UO",
               "termAccession": "http://purl.obolibrary.org/obo/UO_0000101"
             },
@@ -1742,7 +1742,7 @@
             },
             {
               "@id": "https://bioregistry.io/UO:0000027",
-              "annotationValue": "\u00b0C",
+              "annotationValue": "°C",
               "termSource": "UO",
               "termAccession": "http://purl.obolibrary.org/obo/UO_0000027"
             },
@@ -4651,8 +4651,8 @@
                     }
                   },
                   "value": {
-                    "@id": "#UserTerm_18_\u00b5l_per_10_ml",
-                    "annotationValue": "18 \u00b5l per 10 ml"
+                    "@id": "#UserTerm_18_µl_per_10_ml",
+                    "annotationValue": "18 µl per 10 ml"
                   }
                 },
                 {
@@ -10845,8 +10845,8 @@
                     "@id": "#ProtocolParameter/#UserTerm_Stock_type"
                   },
                   "value": {
-                    "@id": "#UserTerm_only_holy_stock_+_cell_pellet_stored_at_-20\u00b0C",
-                    "annotationValue": "only holy stock + cell pellet stored at -20\u00b0C"
+                    "@id": "#UserTerm_only_holy_stock_+_cell_pellet_stored_at_-20°C",
+                    "annotationValue": "only holy stock + cell pellet stored at -20°C"
                   }
                 }
               ],
@@ -10901,8 +10901,8 @@
                     "@id": "#ProtocolParameter/#UserTerm_Stock_type"
                   },
                   "value": {
-                    "@id": "#UserTerm_only_working_stock_+_cell_pellet_stored_at_-20\u00b0C",
-                    "annotationValue": "only working stock + cell pellet stored at -20\u00b0C"
+                    "@id": "#UserTerm_only_working_stock_+_cell_pellet_stored_at_-20°C",
+                    "annotationValue": "only working stock + cell pellet stored at -20°C"
                   }
                 }
               ],
@@ -10957,7 +10957,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_Stock_type"
                   },
                   "value": {
-                    "@id": "#UserTerm_only_working_stock_+_cell_pellet_stored_at_-20\u00b0C"
+                    "@id": "#UserTerm_only_working_stock_+_cell_pellet_stored_at_-20°C"
                   }
                 }
               ],
@@ -11012,7 +11012,7 @@
                     "@id": "#ProtocolParameter/#UserTerm_Stock_type"
                   },
                   "value": {
-                    "@id": "#UserTerm_only_working_stock_+_cell_pellet_stored_at_-20\u00b0C"
+                    "@id": "#UserTerm_only_working_stock_+_cell_pellet_stored_at_-20°C"
                   }
                 }
               ],
@@ -11172,9 +11172,9 @@
               "value": "Plasmid digest for U. maydis transformation"
             },
             {
-              "@id": "#Comment_process_1_description_Linearization_of_6_\u00b5g_plasmid_with_SspI-HF_in_rCutSmart_buffer_(ad_30_\u00b5l),_37\u00b0C_overnight;_3_\u00b5l_test_digest_(600_ng_plasmid)_kept_for_gel_check._See_detailed_protocol_in:_protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md",
+              "@id": "#Comment_process_1_description_Linearization_of_6_µg_plasmid_with_SspI-HF_in_rCutSmart_buffer_(ad_30_µl),_37°C_overnight;_3_µl_test_digest_(600_ng_plasmid)_kept_for_gel_check._See_detailed_protocol_in:_protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md",
               "name": "process_1_description",
-              "value": "Linearization of 6 \u00b5g plasmid with SspI-HF in rCutSmart buffer (ad 30 \u00b5l), 37\u00b0C overnight; 3 \u00b5l test digest (600 ng plasmid) kept for gel check. See detailed protocol in: protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md"
+              "value": "Linearization of 6 µg plasmid with SspI-HF in rCutSmart buffer (ad 30 µl), 37°C overnight; 3 µl test digest (600 ng plasmid) kept for gel check. See detailed protocol in: protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md"
             },
             {
               "@id": "#Comment_process_2_name_Agarose_gel_of_test_digests",
@@ -11182,9 +11182,9 @@
               "value": "Agarose gel of test digests"
             },
             {
-              "@id": "#Comment_process_2_description_0.8%_agarose_in_1X_TAE_+_Midori_Green;_3_\u00b5l_test_digest_+_1_\u00b5l_6X_purple_loading_dye_(NEB);_5_\u00b5l_1_kb_ladder._See_detailed_protocol_in:_protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md",
+              "@id": "#Comment_process_2_description_0.8%_agarose_in_1X_TAE_+_Midori_Green;_3_µl_test_digest_+_1_µl_6X_purple_loading_dye_(NEB);_5_µl_1_kb_ladder._See_detailed_protocol_in:_protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md",
               "name": "process_2_description",
-              "value": "0.8% agarose in 1X TAE + Midori Green; 3 \u00b5l test digest + 1 \u00b5l 6X purple loading dye (NEB); 5 \u00b5l 1 kb ladder. See detailed protocol in: protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md"
+              "value": "0.8% agarose in 1X TAE + Midori Green; 3 µl test digest + 1 µl 6X purple loading dye (NEB); 5 µl 1 kb ladder. See detailed protocol in: protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md"
             },
             {
               "@id": "#Comment_process_3_name_U._maydis_transformation",
@@ -11192,9 +11192,9 @@
               "value": "U. maydis transformation"
             },
             {
-              "@id": "#Comment_process_3_description_Transformation_of_UMa133_protoplasts_with_27_\u00b5l_SspI-linearized_plasmid_digest;_selection_with_NatR_(UX511)_or_HygR_(UX512-523)._Method:_eLabFTW_experiment_24292._See_detailed_protocol_in:_protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md",
+              "@id": "#Comment_process_3_description_Transformation_of_UMa133_protoplasts_with_27_µl_SspI-linearized_plasmid_digest;_selection_with_NatR_(UX511)_or_HygR_(UX512-523)._Method:_eLabFTW_experiment_24292._See_detailed_protocol_in:_protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md",
               "name": "process_3_description",
-              "value": "Transformation of UMa133 protoplasts with 27 \u00b5l SspI-linearized plasmid digest; selection with NatR (UX511) or HygR (UX512-523). Method: eLabFTW experiment 24292. See detailed protocol in: protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md"
+              "value": "Transformation of UMa133 protoplasts with 27 µl SspI-linearized plasmid digest; selection with NatR (UX511) or HygR (UX512-523). Method: eLabFTW experiment 24292. See detailed protocol in: protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md"
             },
             {
               "@id": "#Comment_process_4_name_Single_streak-outs",
@@ -11202,9 +11202,9 @@
               "value": "Single streak-outs"
             },
             {
-              "@id": "#Comment_process_4_description_Singling_of_12_clones_per_strain_on_selective_CM_plates_at_28\u00b0C_for_two_days._See_detailed_protocol_in:_protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md",
+              "@id": "#Comment_process_4_description_Singling_of_12_clones_per_strain_on_selective_CM_plates_at_28°C_for_two_days._See_detailed_protocol_in:_protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md",
               "name": "process_4_description",
-              "value": "Singling of 12 clones per strain on selective CM plates at 28\u00b0C for two days. See detailed protocol in: protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md"
+              "value": "Singling of 12 clones per strain on selective CM plates at 28°C for two days. See detailed protocol in: protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md"
             },
             {
               "@id": "#Comment_process_5_name_Cultures_for_gDNA_extraction",
@@ -11212,9 +11212,9 @@
               "value": "Cultures for gDNA extraction"
             },
             {
-              "@id": "#Comment_process_5_description_3_ml_CM+Glc_inoculated_with_a_single_colony_(6_whitish_clones_per_strain,_plus_UMa133_control),_three_days_at_RT;_run_1_drop_plate_made_and_cultures_harvested_on_2026-03-09,_white_cell_pellets_stored_at_-20\u00b0C._See_detailed_protocol_in:_protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md",
+              "@id": "#Comment_process_5_description_3_ml_CM+Glc_inoculated_with_a_single_colony_(6_whitish_clones_per_strain,_plus_UMa133_control),_three_days_at_RT;_run_1_drop_plate_made_and_cultures_harvested_on_2026-03-09,_white_cell_pellets_stored_at_-20°C._See_detailed_protocol_in:_protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md",
               "name": "process_5_description",
-              "value": "3 ml CM+Glc inoculated with a single colony (6 whitish clones per strain, plus UMa133 control), three days at RT; run 1 drop plate made and cultures harvested on 2026-03-09, white cell pellets stored at -20\u00b0C. See detailed protocol in: protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md"
+              "value": "3 ml CM+Glc inoculated with a single colony (6 whitish clones per strain, plus UMa133 control), three days at RT; run 1 drop plate made and cultures harvested on 2026-03-09, white cell pellets stored at -20°C. See detailed protocol in: protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md"
             },
             {
               "@id": "#Comment_process_6_name_gDNA_extraction",
@@ -11222,9 +11222,9 @@
               "value": "gDNA extraction"
             },
             {
-              "@id": "#Comment_process_6_description_Genomic_DNA_extraction_(method:_eLabFTW_experiment_24292)._Third_run_(2026-05-28)_used_UX523_#6,_8,_10,_11_cell_pellets_stored_at_-20\u00b0C_plus_UMa133._See_detailed_protocol_in:_protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md",
+              "@id": "#Comment_process_6_description_Genomic_DNA_extraction_(method:_eLabFTW_experiment_24292)._Third_run_(2026-05-28)_used_UX523_#6,_8,_10,_11_cell_pellets_stored_at_-20°C_plus_UMa133._See_detailed_protocol_in:_protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md",
               "name": "process_6_description",
-              "value": "Genomic DNA extraction (method: eLabFTW experiment 24292). Third run (2026-05-28) used UX523 #6, 8, 10, 11 cell pellets stored at -20\u00b0C plus UMa133. See detailed protocol in: protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md"
+              "value": "Genomic DNA extraction (method: eLabFTW experiment 24292). Third run (2026-05-28) used UX523 #6, 8, 10, 11 cell pellets stored at -20°C plus UMa133. See detailed protocol in: protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md"
             },
             {
               "@id": "#Comment_process_7_name_gDNA_digest",
@@ -11232,9 +11232,9 @@
               "value": "gDNA digest"
             },
             {
-              "@id": "#Comment_process_7_description_15_\u00b5l_gDNA_+_2_\u00b5l_CutSmart_+_1_\u00b5l_enzyme_(XmnI_or_BsrGI)_+_2_\u00b5l_H2O_(ad_20_\u00b5l),_37\u00b0C_overnight._UMa133_in_run_1_digested_with_both_XmnI_and_BsrGI._See_detailed_protocol_in:_protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md",
+              "@id": "#Comment_process_7_description_15_µl_gDNA_+_2_µl_CutSmart_+_1_µl_enzyme_(XmnI_or_BsrGI)_+_2_µl_H2O_(ad_20_µl),_37°C_overnight._UMa133_in_run_1_digested_with_both_XmnI_and_BsrGI._See_detailed_protocol_in:_protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md",
               "name": "process_7_description",
-              "value": "15 \u00b5l gDNA + 2 \u00b5l CutSmart + 1 \u00b5l enzyme (XmnI or BsrGI) + 2 \u00b5l H2O (ad 20 \u00b5l), 37\u00b0C overnight. UMa133 in run 1 digested with both XmnI and BsrGI. See detailed protocol in: protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md"
+              "value": "15 µl gDNA + 2 µl CutSmart + 1 µl enzyme (XmnI or BsrGI) + 2 µl H2O (ad 20 µl), 37°C overnight. UMa133 in run 1 digested with both XmnI and BsrGI. See detailed protocol in: protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md"
             },
             {
               "@id": "#Comment_process_8_name_Southern_blot",
@@ -11252,9 +11252,9 @@
               "value": "Precultures"
             },
             {
-              "@id": "#Comment_process_9_description_Precultures_of_Southern-verified_clones_in_5_ml_CM+Glc_on_a_rotating_wheel_at_28\u00b0C_overnight._See_detailed_protocol_in:_protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md",
+              "@id": "#Comment_process_9_description_Precultures_of_Southern-verified_clones_in_5_ml_CM+Glc_on_a_rotating_wheel_at_28°C_overnight._See_detailed_protocol_in:_protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md",
               "name": "process_9_description",
-              "value": "Precultures of Southern-verified clones in 5 ml CM+Glc on a rotating wheel at 28\u00b0C overnight. See detailed protocol in: protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md"
+              "value": "Precultures of Southern-verified clones in 5 ml CM+Glc on a rotating wheel at 28°C overnight. See detailed protocol in: protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md"
             },
             {
               "@id": "#Comment_process_10_name_Glycerol_stocks_of_verified_clones",
@@ -11262,9 +11262,9 @@
               "value": "Glycerol stocks of verified clones"
             },
             {
-              "@id": "#Comment_process_10_description_Glycerol_stocks_of_verified_clones_(k_/_g_labels_as_recorded);_UX523_#6,_8,_10,_11_additionally_stored_as_cell_pellets_at_-20\u00b0C_on_2026-03-27;_UX523_#6_and_#10_stocked_again_after_re-verification_on_2026-06-11._See_detailed_protocol_in:_protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md",
+              "@id": "#Comment_process_10_description_Glycerol_stocks_of_verified_clones_(k_/_g_labels_as_recorded);_UX523_#6,_8,_10,_11_additionally_stored_as_cell_pellets_at_-20°C_on_2026-03-27;_UX523_#6_and_#10_stocked_again_after_re-verification_on_2026-06-11._See_detailed_protocol_in:_protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md",
               "name": "process_10_description",
-              "value": "Glycerol stocks of verified clones (k / g labels as recorded); UX523 #6, 8, 10, 11 additionally stored as cell pellets at -20\u00b0C on 2026-03-27; UX523 #6 and #10 stocked again after re-verification on 2026-06-11. See detailed protocol in: protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md"
+              "value": "Glycerol stocks of verified clones (k / g labels as recorded); UX523 #6, 8, 10, 11 additionally stored as cell pellets at -20°C on 2026-03-27; UX523 #6 and #10 stocked again after re-verification on 2026-06-11. See detailed protocol in: protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md"
             },
             {
               "@id": "#Comment_title_2026-02-16-Generation-of-UX511-523",
@@ -11272,9 +11272,9 @@
               "value": "2026-02-16-Generation-of-UX511-523"
             },
             {
-              "@id": "#Comment_description_Linearization_of_6_\u00b5g_plasmid_with_SspI-HF_in_rCutSmart_buffer_(ad_30_\u00b5l),_37\u00b0C_overnight;_3_\u00b5l_test_digest_(600_ng_plasmid)_kept_for_gel_check._See_detailed_protocol_in:_protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md_|_0.8%_agarose_in_1X_TAE_+_Midori_Green;_3_\u00b5l_test_digest_+_1_\u00b5l_6X_purple_loading_dye_(NEB);_5_\u00b5l_1_kb_ladder._See_detailed_protocol_in:_protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md_|_Transformation_of_UMa133_protoplasts_with_27_\u00b5l_SspI-linearized_plasmid_digest;_selection_with_NatR_(UX511)_or_HygR_(UX512-523)._Method:_eLabFTW_experiment_24292._See_detailed_protocol_in:_protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md_|_Singling_of_12_clones_per_strain_on_selective_CM_plates_at_28\u00b0C_for_two_days._See_detailed_protocol_in:_protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md_|_3_ml_CM+Glc_inoculated_with_a_single_colony_(6_whitish_clones_per_strain,_plus_UMa133_control),_three_days_at_RT;_run_1_drop_plate_made_and_cultures_harvested_on_2026-03-09,_white_cell_pellets_stored_at_-20\u00b0C._See_detailed_protocol_in:_protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md_|_Genomic_DNA_extraction_(method:_eLabFTW_experiment_24292)._Third_run_(2026-05-28)_used_UX523_#6,_8,_10,_11_cell_pellets_stored_at_-20\u00b0C_plus_UMa133._See_detailed_protocol_in:_protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md_|_15_\u00b5l_gDNA_+_2_\u00b5l_CutSmart_+_1_\u00b5l_enzyme_(XmnI_or_BsrGI)_+_2_\u00b5l_H2O_(ad_20_\u00b5l),_37\u00b0C_overnight._UMa133_in_run_1_digested_with_both_XmnI_and_BsrGI._See_detailed_protocol_in:_protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md_|_Southern_gel(s),_blot_assembly,_disassembly,_hybridization_with_new_car2_probe_(eLabFTW_experiment_63497),_washing_&_detection_(method:_eLabFTW_experiment_24292)._See_detailed_protocol_in:_protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md_|_Precultures_of_Southern-verified_clones_in_5_ml_CM+Glc_on_a_rotating_wheel_at_28\u00b0C_overnight._See_detailed_protocol_in:_protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md_|_Glycerol_stocks_of_verified_clones_(k_/_g_labels_as_recorded);_UX523_#6,_8,_10,_11_additionally_stored_as_cell_pellets_at_-20\u00b0C_on_2026-03-27;_UX523_#6_and_#10_stocked_again_after_re-verification_on_2026-06-11._See_detailed_protocol_in:_protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md",
+              "@id": "#Comment_description_Linearization_of_6_µg_plasmid_with_SspI-HF_in_rCutSmart_buffer_(ad_30_µl),_37°C_overnight;_3_µl_test_digest_(600_ng_plasmid)_kept_for_gel_check._See_detailed_protocol_in:_protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md_|_0.8%_agarose_in_1X_TAE_+_Midori_Green;_3_µl_test_digest_+_1_µl_6X_purple_loading_dye_(NEB);_5_µl_1_kb_ladder._See_detailed_protocol_in:_protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md_|_Transformation_of_UMa133_protoplasts_with_27_µl_SspI-linearized_plasmid_digest;_selection_with_NatR_(UX511)_or_HygR_(UX512-523)._Method:_eLabFTW_experiment_24292._See_detailed_protocol_in:_protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md_|_Singling_of_12_clones_per_strain_on_selective_CM_plates_at_28°C_for_two_days._See_detailed_protocol_in:_protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md_|_3_ml_CM+Glc_inoculated_with_a_single_colony_(6_whitish_clones_per_strain,_plus_UMa133_control),_three_days_at_RT;_run_1_drop_plate_made_and_cultures_harvested_on_2026-03-09,_white_cell_pellets_stored_at_-20°C._See_detailed_protocol_in:_protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md_|_Genomic_DNA_extraction_(method:_eLabFTW_experiment_24292)._Third_run_(2026-05-28)_used_UX523_#6,_8,_10,_11_cell_pellets_stored_at_-20°C_plus_UMa133._See_detailed_protocol_in:_protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md_|_15_µl_gDNA_+_2_µl_CutSmart_+_1_µl_enzyme_(XmnI_or_BsrGI)_+_2_µl_H2O_(ad_20_µl),_37°C_overnight._UMa133_in_run_1_digested_with_both_XmnI_and_BsrGI._See_detailed_protocol_in:_protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md_|_Southern_gel(s),_blot_assembly,_disassembly,_hybridization_with_new_car2_probe_(eLabFTW_experiment_63497),_washing_&_detection_(method:_eLabFTW_experiment_24292)._See_detailed_protocol_in:_protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md_|_Precultures_of_Southern-verified_clones_in_5_ml_CM+Glc_on_a_rotating_wheel_at_28°C_overnight._See_detailed_protocol_in:_protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md_|_Glycerol_stocks_of_verified_clones_(k_/_g_labels_as_recorded);_UX523_#6,_8,_10,_11_additionally_stored_as_cell_pellets_at_-20°C_on_2026-03-27;_UX523_#6_and_#10_stocked_again_after_re-verification_on_2026-06-11._See_detailed_protocol_in:_protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md",
               "name": "description",
-              "value": "Linearization of 6 \u00b5g plasmid with SspI-HF in rCutSmart buffer (ad 30 \u00b5l), 37\u00b0C overnight; 3 \u00b5l test digest (600 ng plasmid) kept for gel check. See detailed protocol in: protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md | 0.8% agarose in 1X TAE + Midori Green; 3 \u00b5l test digest + 1 \u00b5l 6X purple loading dye (NEB); 5 \u00b5l 1 kb ladder. See detailed protocol in: protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md | Transformation of UMa133 protoplasts with 27 \u00b5l SspI-linearized plasmid digest; selection with NatR (UX511) or HygR (UX512-523). Method: eLabFTW experiment 24292. See detailed protocol in: protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md | Singling of 12 clones per strain on selective CM plates at 28\u00b0C for two days. See detailed protocol in: protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md | 3 ml CM+Glc inoculated with a single colony (6 whitish clones per strain, plus UMa133 control), three days at RT; run 1 drop plate made and cultures harvested on 2026-03-09, white cell pellets stored at -20\u00b0C. See detailed protocol in: protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md | Genomic DNA extraction (method: eLabFTW experiment 24292). Third run (2026-05-28) used UX523 #6, 8, 10, 11 cell pellets stored at -20\u00b0C plus UMa133. See detailed protocol in: protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md | 15 \u00b5l gDNA + 2 \u00b5l CutSmart + 1 \u00b5l enzyme (XmnI or BsrGI) + 2 \u00b5l H2O (ad 20 \u00b5l), 37\u00b0C overnight. UMa133 in run 1 digested with both XmnI and BsrGI. See detailed protocol in: protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md | Southern gel(s), blot assembly, disassembly, hybridization with new car2 probe (eLabFTW experiment 63497), washing & detection (method: eLabFTW experiment 24292). See detailed protocol in: protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md | Precultures of Southern-verified clones in 5 ml CM+Glc on a rotating wheel at 28\u00b0C overnight. See detailed protocol in: protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md | Glycerol stocks of verified clones (k / g labels as recorded); UX523 #6, 8, 10, 11 additionally stored as cell pellets at -20\u00b0C on 2026-03-27; UX523 #6 and #10 stocked again after re-verification on 2026-06-11. See detailed protocol in: protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md"
+              "value": "Linearization of 6 µg plasmid with SspI-HF in rCutSmart buffer (ad 30 µl), 37°C overnight; 3 µl test digest (600 ng plasmid) kept for gel check. See detailed protocol in: protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md | 0.8% agarose in 1X TAE + Midori Green; 3 µl test digest + 1 µl 6X purple loading dye (NEB); 5 µl 1 kb ladder. See detailed protocol in: protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md | Transformation of UMa133 protoplasts with 27 µl SspI-linearized plasmid digest; selection with NatR (UX511) or HygR (UX512-523). Method: eLabFTW experiment 24292. See detailed protocol in: protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md | Singling of 12 clones per strain on selective CM plates at 28°C for two days. See detailed protocol in: protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md | 3 ml CM+Glc inoculated with a single colony (6 whitish clones per strain, plus UMa133 control), three days at RT; run 1 drop plate made and cultures harvested on 2026-03-09, white cell pellets stored at -20°C. See detailed protocol in: protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md | Genomic DNA extraction (method: eLabFTW experiment 24292). Third run (2026-05-28) used UX523 #6, 8, 10, 11 cell pellets stored at -20°C plus UMa133. See detailed protocol in: protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md | 15 µl gDNA + 2 µl CutSmart + 1 µl enzyme (XmnI or BsrGI) + 2 µl H2O (ad 20 µl), 37°C overnight. UMa133 in run 1 digested with both XmnI and BsrGI. See detailed protocol in: protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md | Southern gel(s), blot assembly, disassembly, hybridization with new car2 probe (eLabFTW experiment 63497), washing & detection (method: eLabFTW experiment 24292). See detailed protocol in: protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md | Precultures of Southern-verified clones in 5 ml CM+Glc on a rotating wheel at 28°C overnight. See detailed protocol in: protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md | Glycerol stocks of verified clones (k / g labels as recorded); UX523 #6, 8, 10, 11 additionally stored as cell pellets at -20°C on 2026-03-27; UX523 #6 and #10 stocked again after re-verification on 2026-06-11. See detailed protocol in: protocols/eLabFTW_protocol_72729_Generation_of_UX511-523.elab2arc.md"
             },
             {
               "name": "Original Measurement Type",

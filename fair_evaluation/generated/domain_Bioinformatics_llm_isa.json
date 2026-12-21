@@ -958,7 +958,7 @@
             },
             {
               "@id": "https://bioregistry.io/UO:0000027",
-              "annotationValue": "\u00b0C",
+              "annotationValue": "°C",
               "termSource": "UO",
               "termAccession": "http://purl.obolibrary.org/obo/UO_0000027"
             },
@@ -2919,8 +2919,8 @@
               "termAccession": "http://purl.obolibrary.org/obo/UO_0000021"
             },
             {
-              "@id": "#UserTerm_\u00b5l/500_islets",
-              "annotationValue": "\u00b5l/500 islets"
+              "@id": "#UserTerm_µl/500_islets",
+              "annotationValue": "µl/500 islets"
             },
             {
               "@id": "https://bioregistry.io/UO:0000027"
@@ -2937,13 +2937,13 @@
             },
             {
               "@id": "https://bioregistry.io/UO:0000101",
-              "annotationValue": "\u00b5l",
+              "annotationValue": "µl",
               "termSource": "UO",
               "termAccession": "http://purl.obolibrary.org/obo/UO_0000101"
             },
             {
               "@id": "https://bioregistry.io/UO:0000274",
-              "annotationValue": "\u00b5g/ml",
+              "annotationValue": "µg/ml",
               "termSource": "UO",
               "termAccession": "http://purl.obolibrary.org/obo/UO_0000274"
             },
@@ -2958,7 +2958,7 @@
             },
             {
               "@id": "https://bioregistry.io/UO:0000064",
-              "annotationValue": "\u00b5M",
+              "annotationValue": "µM",
               "termSource": "UO",
               "termAccession": "http://purl.obolibrary.org/obo/UO_0000064"
             },
@@ -3087,7 +3087,7 @@
                   },
                   "value": 250,
                   "unit": {
-                    "@id": "#UserTerm_\u00b5l/500_islets"
+                    "@id": "#UserTerm_µl/500_islets"
                   }
                 },
                 {
@@ -3915,8 +3915,8 @@
               "termAccession": "http://purl.obolibrary.org/obo/UO_0000063"
             },
             {
-              "@id": "#UserTerm_\u00b5L/mL",
-              "annotationValue": "\u00b5L/mL"
+              "@id": "#UserTerm_µL/mL",
+              "annotationValue": "µL/mL"
             },
             {
               "@id": "https://bioregistry.io/UO:0000027"
@@ -3926,7 +3926,7 @@
             },
             {
               "@id": "https://bioregistry.io/UO:0000023",
-              "annotationValue": "\u00b5g",
+              "annotationValue": "µg",
               "termSource": "UO",
               "termAccession": "http://purl.obolibrary.org/obo/UO_0000023"
             }
@@ -4310,7 +4310,7 @@
                   },
                   "value": 0.5,
                   "unit": {
-                    "@id": "#UserTerm_\u00b5L/mL"
+                    "@id": "#UserTerm_µL/mL"
                   }
                 },
                 {
@@ -4323,7 +4323,7 @@
                   },
                   "value": 10,
                   "unit": {
-                    "@id": "#UserTerm_\u00b5L/mL"
+                    "@id": "#UserTerm_µL/mL"
                   }
                 },
                 {
@@ -4845,7 +4845,7 @@
                   "category": {
                     "@id": "#ProtocolParameter/#UserTerm_cultivation_temperature"
                   },
-                  "value": "36 \u00b1 2",
+                  "value": "36 ± 2",
                   "unit": {
                     "@id": "https://bioregistry.io/UO:0000027"
                   }
@@ -5145,8 +5145,8 @@
                     }
                   },
                   "value": {
-                    "@id": "#UserTerm_\u2211-Transwab_foam_swab",
-                    "annotationValue": "\u2211-Transwab foam swab"
+                    "@id": "#UserTerm_∑-Transwab_foam_swab",
+                    "annotationValue": "∑-Transwab foam swab"
                   }
                 },
                 {
@@ -5205,7 +5205,7 @@
                   "category": {
                     "@id": "#ProtocolParameter/#UserTerm_incubation_temperature"
                   },
-                  "value": "36 \u00b1 2",
+                  "value": "36 ± 2",
                   "unit": {
                     "@id": "https://bioregistry.io/UO:0000027"
                   }
@@ -5385,8 +5385,8 @@
                 "characteristics": []
               },
               {
-                "@id": "#Sample_Transformed_E._coli_DH5\u03b1",
-                "name": "Transformed E. coli DH5\u03b1",
+                "@id": "#Sample_Transformed_E._coli_DH5α",
+                "name": "Transformed E. coli DH5α",
                 "factorValues": [],
                 "characteristics": []
               },
@@ -5750,8 +5750,8 @@
                     }
                   },
                   "value": {
-                    "@id": "#UserTerm_30_cycles_of_2_min_at_37_\u00b0C_and_2_min_at_16_\u00b0C",
-                    "annotationValue": "30 cycles of 2 min at 37 \u00b0C and 2 min at 16 \u00b0C"
+                    "@id": "#UserTerm_30_cycles_of_2_min_at_37_°C_and_2_min_at_16_°C",
+                    "annotationValue": "30 cycles of 2 min at 37 °C and 2 min at 16 °C"
                   }
                 },
                 {
@@ -5876,16 +5876,16 @@
                   "name": "pAOXHygR assembly mix"
                 },
                 {
-                  "@id": "#Source_E._coli_DH5\u03b1",
-                  "name": "E. coli DH5\u03b1"
+                  "@id": "#Source_E._coli_DH5α",
+                  "name": "E. coli DH5α"
                 }
               ],
               "outputs": [
                 {
-                  "@id": "#Sample_Transformed_E._coli_DH5\u03b1"
+                  "@id": "#Sample_Transformed_E._coli_DH5α"
                 },
                 {
-                  "@id": "#Sample_Transformed_E._coli_DH5\u03b1"
+                  "@id": "#Sample_Transformed_E._coli_DH5α"
                 }
               ],
               "previousProcess": {
@@ -6006,9 +6006,9 @@
               "value": "E. coli Transformation and Validation"
             },
             {
-              "@id": "#Comment_process_4_description_Transformation_of_E._coli_DH5\u03b1_with_the_assembled_vector_and_selection_on_ampicillin_plates.",
+              "@id": "#Comment_process_4_description_Transformation_of_E._coli_DH5α_with_the_assembled_vector_and_selection_on_ampicillin_plates.",
               "name": "process_4_description",
-              "value": "Transformation of E. coli DH5\u03b1 with the assembled vector and selection on ampicillin plates."
+              "value": "Transformation of E. coli DH5α with the assembled vector and selection on ampicillin plates."
             },
             {
               "@id": "#Comment_process_5_name_P._pastoris_Transformation_and_Validation",
@@ -6026,9 +6026,9 @@
               "value": "71332_Assembly_of_pAOXHygR_vector_for_protein_expression_in_"
             },
             {
-              "@id": "#Comment_description_Design_of_primers_for_amplifying_DNA_fragments_with_proper_overhangs_for_Golden_Gate_assembly_using_Benchling._|_Amplification_and_purification_of_AOX1_promoter-terminator,_hygromycin_B_resistance_marker,_and_ampicillin_resistance_marker_fragments._|_Assembly_of_the_pAOXHygR_vector_using_Eco31I_and_T4_DNA_ligase._|_Transformation_of_E._coli_DH5\u03b1_with_the_assembled_vector_and_selection_on_ampicillin_plates._|_Transformation_of_P._pastoris_GS115H_with_linearized_pAOXHygR_vector_and_selection_on_hygromycin_B_plates.",
+              "@id": "#Comment_description_Design_of_primers_for_amplifying_DNA_fragments_with_proper_overhangs_for_Golden_Gate_assembly_using_Benchling._|_Amplification_and_purification_of_AOX1_promoter-terminator,_hygromycin_B_resistance_marker,_and_ampicillin_resistance_marker_fragments._|_Assembly_of_the_pAOXHygR_vector_using_Eco31I_and_T4_DNA_ligase._|_Transformation_of_E._coli_DH5α_with_the_assembled_vector_and_selection_on_ampicillin_plates._|_Transformation_of_P._pastoris_GS115H_with_linearized_pAOXHygR_vector_and_selection_on_hygromycin_B_plates.",
               "name": "description",
-              "value": "Design of primers for amplifying DNA fragments with proper overhangs for Golden Gate assembly using Benchling. | Amplification and purification of AOX1 promoter-terminator, hygromycin B resistance marker, and ampicillin resistance marker fragments. | Assembly of the pAOXHygR vector using Eco31I and T4 DNA ligase. | Transformation of E. coli DH5\u03b1 with the assembled vector and selection on ampicillin plates. | Transformation of P. pastoris GS115H with linearized pAOXHygR vector and selection on hygromycin B plates."
+              "value": "Design of primers for amplifying DNA fragments with proper overhangs for Golden Gate assembly using Benchling. | Amplification and purification of AOX1 promoter-terminator, hygromycin B resistance marker, and ampicillin resistance marker fragments. | Assembly of the pAOXHygR vector using Eco31I and T4 DNA ligase. | Transformation of E. coli DH5α with the assembled vector and selection on ampicillin plates. | Transformation of P. pastoris GS115H with linearized pAOXHygR vector and selection on hygromycin B plates."
             }
           ],
           "measurementType": {
@@ -6815,8 +6815,8 @@
               "@id": "https://bioregistry.io/UO:0000187"
             },
             {
-              "@id": "#UserTerm_\u03bcmol/L",
-              "annotationValue": "\u03bcmol/L"
+              "@id": "#UserTerm_μmol/L",
+              "annotationValue": "μmol/L"
             },
             {
               "@id": "https://bioregistry.io/UO:0000032"
@@ -7187,7 +7187,7 @@
                   },
                   "value": 10,
                   "unit": {
-                    "@id": "#UserTerm_\u03bcmol/L"
+                    "@id": "#UserTerm_μmol/L"
                   }
                 },
                 {
@@ -7577,7 +7577,7 @@
               "annotationValue": "cells/mL"
             },
             {
-              "@id": "#UserTerm_\u00b5L/mL"
+              "@id": "#UserTerm_µL/mL"
             },
             {
               "@id": "https://bioregistry.io/UO:0000187"
@@ -7703,7 +7703,7 @@
                   },
                   "value": 1,
                   "unit": {
-                    "@id": "#UserTerm_\u00b5L/mL"
+                    "@id": "#UserTerm_µL/mL"
                   }
                 },
                 {
@@ -8043,8 +8043,8 @@
             "characteristics": []
           },
           {
-            "@id": "#Source_E._coli_DH5\u03b1",
-            "name": "Source E. coli DH5\u03b1",
+            "@id": "#Source_E._coli_DH5α",
+            "name": "Source E. coli DH5α",
             "characteristics": []
           },
           {
@@ -8704,8 +8704,8 @@
             "characteristics": []
           },
           {
-            "@id": "#Sample_Transformed_E._coli_DH5\u03b1",
-            "name": "Transformed E. coli DH5\u03b1",
+            "@id": "#Sample_Transformed_E._coli_DH5α",
+            "name": "Transformed E. coli DH5α",
             "factorValues": [],
             "characteristics": []
           },

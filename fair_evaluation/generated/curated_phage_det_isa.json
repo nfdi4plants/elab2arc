@@ -8,9 +8,9 @@
   "people": [
     {
       "@id": "0000-0002-1825-0097",
-      "firstName": "Vivien",
-      "lastName": "Joisten-Rosenthal",
-      "email": "vivien@hhu.test",
+      "firstName": "Curator",
+      "lastName": "One",
+      "email": "curator1@example.org",
       "affiliation": "Biological Data Science",
       "roles": [
         {
@@ -38,7 +38,7 @@
       "identifier": "Curated_phage",
       "people": [
         {
-          "@id": "vivien@hhu.test"
+          "@id": "curator1@example.org"
         }
       ],
       "assays": [

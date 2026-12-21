@@ -38,9 +38,9 @@
       "identifier": "Curated_sdy1",
       "people": [
         {
-          "@id": "#Jacqueline_E\u00dfer",
-          "firstName": "Jacqueline",
-          "lastName": "E\u00dfer",
+          "@id": "#Experimenter_One",
+          "firstName": "Experimenter",
+          "lastName": "One",
           "roles": [
             {
               "annotationValue": "researcher",
@@ -3913,7 +3913,7 @@
             },
             {
               "@id": "https://bioregistry.io/UO:0000101",
-              "annotationValue": "\u00b5L",
+              "annotationValue": "µL",
               "termSource": "UO",
               "termAccession": "http://purl.obolibrary.org/obo/UO_0000101"
             },

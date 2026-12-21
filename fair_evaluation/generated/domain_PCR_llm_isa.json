@@ -123,8 +123,8 @@
               "termAccession": "http://purl.obolibrary.org/obo/UO_0000064"
             },
             {
-              "@id": "#UserTerm_\u00baC",
-              "annotationValue": "\u00baC"
+              "@id": "#UserTerm_ºC",
+              "annotationValue": "ºC"
             },
             {
               "@id": "#UserTerm_minutes",
@@ -133,12 +133,12 @@
               "termAccession": "http://purl.obolibrary.org/obo/UO_0000031"
             },
             {
-              "@id": "#UserTerm_\u03bcL_ligation_reactions",
-              "annotationValue": "\u03bcL ligation reactions"
+              "@id": "#UserTerm_μL_ligation_reactions",
+              "annotationValue": "μL ligation reactions"
             },
             {
               "@id": "https://bioregistry.io/UO:0000101",
-              "annotationValue": "\u03bcL",
+              "annotationValue": "μL",
               "termSource": "UO",
               "termAccession": "http://purl.obolibrary.org/obo/UO_0000101"
             },
@@ -308,7 +308,7 @@
                   },
                   "value": 95,
                   "unit": {
-                    "@id": "#UserTerm_\u00baC"
+                    "@id": "#UserTerm_ºC"
                   }
                 },
                 {
@@ -337,7 +337,7 @@
                   },
                   "value": 12,
                   "unit": {
-                    "@id": "#UserTerm_\u00baC"
+                    "@id": "#UserTerm_ºC"
                   }
                 },
                 {
@@ -427,7 +427,7 @@
                   },
                   "value": "1 column per 10",
                   "unit": {
-                    "@id": "#UserTerm_\u03bcL_ligation_reactions"
+                    "@id": "#UserTerm_μL_ligation_reactions"
                   }
                 },
                 {
@@ -741,7 +741,7 @@
             },
             {
               "@id": "https://bioregistry.io/UO:0000027",
-              "annotationValue": "\u00b0C",
+              "annotationValue": "°C",
               "termSource": "UO",
               "termAccession": "http://purl.obolibrary.org/obo/UO_0000027"
             },
@@ -1818,8 +1818,8 @@
               "termAccession": "http://purl.obolibrary.org/obo/UO_0000063"
             },
             {
-              "@id": "#UserTerm_U/\u00b5l",
-              "annotationValue": "U/\u00b5l"
+              "@id": "#UserTerm_U/µl",
+              "annotationValue": "U/µl"
             },
             {
               "@id": "https://bioregistry.io/UO:0000024",
@@ -1843,8 +1843,8 @@
               "@id": "https://bioregistry.io/UO:0000031"
             },
             {
-              "@id": "#UserTerm_ng/100\u00b5l",
-              "annotationValue": "ng/100\u00b5l"
+              "@id": "#UserTerm_ng/100µl",
+              "annotationValue": "ng/100µl"
             },
             {
               "@id": "https://bioregistry.io/UO:0000062",
@@ -2277,7 +2277,7 @@
                   },
                   "value": 20,
                   "unit": {
-                    "@id": "#UserTerm_U/\u00b5l"
+                    "@id": "#UserTerm_U/µl"
                   }
                 },
                 {
@@ -2290,7 +2290,7 @@
                   },
                   "value": 20,
                   "unit": {
-                    "@id": "#UserTerm_U/\u00b5l"
+                    "@id": "#UserTerm_U/µl"
                   }
                 },
                 {
@@ -2636,8 +2636,8 @@
                     }
                   },
                   "value": {
-                    "@id": "#UserTerm_25_\u00b5l_acetic_anhydride_in_10_ml_TEA",
-                    "annotationValue": "25 \u00b5l acetic anhydride in 10 ml TEA"
+                    "@id": "#UserTerm_25_µl_acetic_anhydride_in_10_ml_TEA",
+                    "annotationValue": "25 µl acetic anhydride in 10 ml TEA"
                   }
                 },
                 {
@@ -2703,7 +2703,7 @@
                   },
                   "value": "50-75",
                   "unit": {
-                    "@id": "#UserTerm_ng/100\u00b5l"
+                    "@id": "#UserTerm_ng/100µl"
                   }
                 },
                 {
@@ -2716,7 +2716,7 @@
                   },
                   "value": "75-100",
                   "unit": {
-                    "@id": "#UserTerm_ng/100\u00b5l"
+                    "@id": "#UserTerm_ng/100µl"
                   }
                 },
                 {
@@ -4566,8 +4566,8 @@
                     }
                   },
                   "value": {
-                    "@id": "#UserTerm_50_pg/\u00b5l_\u2013_10_ng/\u00b5l",
-                    "annotationValue": "50 pg/\u00b5l \u2013 10 ng/\u00b5l"
+                    "@id": "#UserTerm_50_pg/µl_–_10_ng/µl",
+                    "annotationValue": "50 pg/µl – 10 ng/µl"
                   }
                 },
                 {

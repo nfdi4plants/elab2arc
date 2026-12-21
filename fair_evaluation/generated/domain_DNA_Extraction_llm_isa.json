@@ -136,7 +136,7 @@
           "unitCategories": [
             {
               "@id": "https://bioregistry.io/UO:0000027",
-              "annotationValue": "\u00b0C",
+              "annotationValue": "°C",
               "termSource": "UO",
               "termAccession": "http://purl.obolibrary.org/obo/UO_0000027"
             },
@@ -147,12 +147,12 @@
               "termAccession": "http://purl.obolibrary.org/obo/UO_0000032"
             },
             {
-              "@id": "#UserTerm_\u03bcmol_photons\u00b7m\u207b\u00b2\u00b7s\u207b\u00b9",
-              "annotationValue": "\u03bcmol photons\u00b7m\u207b\u00b2\u00b7s\u207b\u00b9"
+              "@id": "#UserTerm_μmol_photons·m⁻²·s⁻¹",
+              "annotationValue": "μmol photons·m⁻²·s⁻¹"
             },
             {
               "@id": "https://bioregistry.io/UO:0000017",
-              "annotationValue": "\u00b5m",
+              "annotationValue": "µm",
               "termSource": "UO",
               "termAccession": "http://purl.obolibrary.org/obo/UO_0000017"
             },
@@ -178,7 +178,7 @@
             },
             {
               "@id": "https://bioregistry.io/UO:0000101",
-              "annotationValue": "\u00b5L",
+              "annotationValue": "µL",
               "termSource": "UO",
               "termAccession": "http://purl.obolibrary.org/obo/UO_0000101"
             },
@@ -304,7 +304,7 @@
                   },
                   "value": 100,
                   "unit": {
-                    "@id": "#UserTerm_\u03bcmol_photons\u00b7m\u207b\u00b2\u00b7s\u207b\u00b9"
+                    "@id": "#UserTerm_μmol_photons·m⁻²·s⁻¹"
                   }
                 }
               ],
@@ -1829,7 +1829,7 @@
             },
             {
               "@id": "https://bioregistry.io/UO:0000023",
-              "annotationValue": "\u03bcg",
+              "annotationValue": "μg",
               "termSource": "UO",
               "termAccession": "http://purl.obolibrary.org/obo/UO_0000023"
             },
