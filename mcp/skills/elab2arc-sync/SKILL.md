@@ -69,7 +69,7 @@ the entry IDs and the go-ahead to write always come from the user, never from a 
    from step 2), then call it with `only_changed: true`.
    Pass `llm: true` only if the user asks for LLM annotation tables. It sends protocol text to a
    cloud LLM (the DataPLANT Community Server, requiring `ELAB2ARC_MCP_LLM_CONSENT=community`) or a
-   configured local/custom LLM (`ELAB2ARC_MCP_LLM_PROVIDER=custom|lmstudio|ollama`). Pass
+   configured local/custom LLM (`ELAB2ARC_MCP_LLM_PROVIDER=omlx|custom|lmstudio|ollama`). Pass
    `llm_mode: "agentic"` when the user wants multi-turn `tool_use` extraction (SwateDB-default / OLS4-fallback
    ontology lookup, linked-entry inspection, and in-browser ISA draft validation, with automatic fallback to one-shot
    if the model does not support tool calls). Note that ontology terms returned by SwateDB/OLS4 or the agent
@@ -98,7 +98,7 @@ the entry IDs and the go-ahead to write always come from the user, never from a 
   Git commit history (`/-/commits/main` on GitLab, `/commits/main` on GitHub), and `History (Last 5)`
   loads persisted `elab2arc-metadata/conversion-*.json` records directly from the ARC.
 - **Local LLM & agentic know-how:**
-  - Configure local OpenAI-compatible servers via `ELAB2ARC_MCP_LLM_PROVIDER=lmstudio|ollama|custom`,
+  - Configure local OpenAI-compatible servers via `ELAB2ARC_MCP_LLM_PROVIDER=omlx|lmstudio|ollama|custom`,
     `ELAB2ARC_MCP_LLM_URL` (e.g. `http://127.0.0.1:1234/v1/chat/completions`), and `ELAB2ARC_MCP_LLM_MODEL`
     (e.g. `thinkingmachines/inkling-2-mini`). On macOS Apple Silicon, update the LM Studio MLX runtime
     (`lms runtime update mlx-llm-mac-arm64-apple-metal-advsimd`) if an MLX model fails to load.

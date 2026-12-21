@@ -155,14 +155,15 @@ export class Elab2ArcDriver {
             window.localStorage.setItem('llm-refreshed', 'true');
             // Local/custom providers do not send data to the cloud Community Server, but the app's
             // toggleTogetherAPIKeyField() still checks the default consent key on fresh profiles.
-            if (provider === 'lmstudio' || provider === 'ollama' || provider === 'custom') {
+            if (provider === 'omlx' || provider === 'lmstudio' || provider === 'ollama' || provider === 'custom') {
               window.localStorage.setItem('llmCloudConsent_community', 'true');
             }
             if (provider) window.localStorage.setItem('llmApiProvider', provider);
             if (url) window.localStorage.setItem('llmCustomEndpoint', url);
             if (model) {
               window.localStorage.setItem('llmCustomModel', model);
-              if (provider === 'lmstudio') window.localStorage.setItem('lmstudioModel', model);
+              if (provider === 'omlx') window.localStorage.setItem('omlxModel', model);
+              else if (provider === 'lmstudio') window.localStorage.setItem('lmstudioModel', model);
               else if (provider === 'ollama') window.localStorage.setItem('ollamaModel', model);
             }
             if (key) window.localStorage.setItem('togetherAPIKey', key);

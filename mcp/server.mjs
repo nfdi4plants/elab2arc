@@ -71,7 +71,7 @@ const LLM_PROVIDER = process.env.ELAB2ARC_MCP_LLM_PROVIDER || '';
 const LLM_URL = process.env.ELAB2ARC_MCP_LLM_URL || '';
 const LLM_MODEL = process.env.ELAB2ARC_MCP_LLM_MODEL || '';
 const LLM_KEY = process.env.ELAB2ARC_MCP_LLM_KEY || '';
-const IS_LOCAL_LLM_PROVIDER = ['custom', 'lmstudio', 'ollama'].includes(LLM_PROVIDER);
+const IS_LOCAL_LLM_PROVIDER = ['omlx', 'custom', 'lmstudio', 'ollama'].includes(LLM_PROVIDER);
 const IS_OFFLINE = process.env.ELAB2ARC_MCP_OFFLINE === '1';
 
 // The eLabFTW base goes into the app link unencoded (softRoute splits on & and =).

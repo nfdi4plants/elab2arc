@@ -45,7 +45,10 @@ pass through the model.
 | `ELAB2ARC_CDP_URL` | no | Attach to user's already-running Chrome via CDP (e.g. `http://127.0.0.1:9222`) instead of launching headless Chromium |
 | `DATAHUB_URL`, `DATAHUB_API_SUFFIX` | no | Custom Git host (default: PLANTdataHUB) |
 | `ELAB2ARC_ARC_HOSTS` | no | Comma-separated ARC hosts the DataHUB token may be sent to (default: the DataHUB host) |
-| `ELAB2ARC_MCP_LLM_CONSENT` | no | `community`: consent to the app's default cloud LLM (DataPLANT Community Server); without it `llm=true` is refused |
+| `ELAB2ARC_MCP_LLM_CONSENT` | no | `community`: consent to the app's default cloud LLM (DataPLANT Community Server); without it `llm=true` is refused unless a local provider is configured |
+| `ELAB2ARC_MCP_LLM_PROVIDER` | no | Local/custom provider: `omlx` \| `lmstudio` \| `ollama` \| `custom` (bypasses cloud consent) |
+| `ELAB2ARC_MCP_LLM_MODEL` | no | Model ID for the configured local/custom provider (e.g. `Inkling-2-Mini-MLX-4bit`) |
+| `ELAB2ARC_MCP_LLM_URL` | no | Endpoint URL for `custom` (optional for `omlx` `127.0.0.1:8082`, `lmstudio`, `ollama`) |
 | `ELAB2ARC_MCP_OFFLINE` | no | `1` blocks every request that is neither local nor a static-library CDN (tests) |
 
 Security notes:

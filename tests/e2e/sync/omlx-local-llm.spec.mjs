@@ -423,6 +423,14 @@ async function attachRoutes(page, { allowLocalhost1234ToOmlx = false, entryOverr
       return route.continue();
     }
 
+    // 6b. Public ontology lookup endpoints used by agentic/auto grounding (never cloud LLMs)
+    if (
+      (url.hostname === 'swate.nfdi4plants.org' && url.pathname.startsWith('/api/IOntologyAPIv2/')) ||
+      (url.hostname === 'www.ebi.ac.uk' && url.pathname.startsWith('/ols4/api/'))
+    ) {
+      return route.continue();
+    }
+
     // 7. Block everything else (cloud LLM providers, live DataHUB, trackers, etc.)
     forbiddenRequests.push(`${req.method()} ${scrub(url.origin + url.pathname)}`);
     return route.abort();
@@ -514,7 +522,9 @@ async function validateArcWithIsatools(page, bare, arcIdentifier) {
   }, { invB64In: invB64, assaysIn: assays, arcId: arcIdentifier });
 
   const jsonPath = path.join(tmp, `isa_${arcIdentifier}.json`);
-  fs.writeFileSync(jsonPath, JSON.stringify(isaJson, null, 2));
+  const asciiJson = JSON.stringify(isaJson, null, 2)
+    .replace(/[^\x00-\x7F]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`);
+  fs.writeFileSync(jsonPath, asciiJson, 'utf8');
 
   const pyOut = execFileSync(
     ISA_PYTHON,
@@ -783,7 +793,7 @@ test('oMLX local LLM E2E: convert all available eLabFTW entries, verify Git/sync
 
       // Official ISA-API validation
       const isaValidation = await validateArcWithIsatools(page, bare, repoName);
-      expect(isaValidation.errors).toBe(0);
+      expect(isaValidation.errors, JSON.stringify(isaValidation.first_errors)).toBe(0);
 
       const nonEmptyReports = entryReports.filter((e) => e.bodyBytes > 0);
       const llmSuccessCount = nonEmptyReports.filter((e) => e.metaStatus?.status === 'success').length;
@@ -931,7 +941,13 @@ test('Change tracing E2E: Check for changes, incremental re-sync, ISA Excel cell
     });
     await expect(page.locator('#statusModal')).toBeHidden({ timeout: 30000 });
     await page.locator('#arcBtn').click();
-    await page.locator('#syncCheckBtn').click({ timeout: 30000 });
+    const syncBtn = page.locator('#syncCheckBtn');
+    if (!(await syncBtn.isVisible())) {
+      const toggle = page.locator('#arcToolsDropdownBtn');
+      await expect(toggle).toBeEnabled({ timeout: 30000 });
+      await toggle.click();
+    }
+    await syncBtn.click({ timeout: 30000 });
     await expect(page.locator('#syncCheckTable')).toBeVisible({ timeout: 120000 });
     const statusRows = await page.locator('#syncCheckTable tbody tr').evaluateAll((trs) =>
       trs.map((tr) => [tr.cells[0].innerText.trim(), tr.dataset.syncStatus, tr.cells[2].innerText.trim()])
@@ -985,12 +1001,12 @@ test('Change tracing E2E: Check for changes, incremental re-sync, ISA Excel cell
       window.showFilePreview(p);
     }, `./${repoName}/${record43v2.target}/isa.assay.xlsx`);
 
-    await page.locator('#excel-table-editable').waitFor({ state: 'visible', timeout: 60000 });
+    await page.locator('#preview-content #excel-table-editable').waitFor({ state: 'visible', timeout: 60000 });
     const secondSheetTab = page.locator('#preview-content .sheet-tab[data-sheet-index="1"]');
     if ((await secondSheetTab.count()) > 0) {
       await secondSheetTab.click();
     }
-    const targetCell = page.locator('#excel-table-editable td[data-row="2"][data-col="2"]');
+    const targetCell = page.locator('#preview-content #excel-table-editable td[data-row="2"][data-col="2"]');
     await targetCell.waitFor({ state: 'visible', timeout: 30000 });
     await targetCell.evaluate((td) => {
       td.textContent = 'TRACED_CELL_VALUE_999';
@@ -1000,36 +1016,42 @@ test('Change tracing E2E: Check for changes, incremental re-sync, ISA Excel cell
       }
     });
 
-    await page.locator('#preview-content button:has-text("Diff vs. HEAD")').click();
-    await expect(page.locator('#head-diff-panel')).toBeVisible({ timeout: 30000 });
-    await expect(page.locator('#head-diff-panel')).not.toContainText('Comparing with last committed version', { timeout: 30000 });
-    const unsavedExcelDiff = await page.locator('#head-diff-panel').innerText();
+    const diffPanel = page.locator('#preview-content #head-diff-panel');
+    await page.locator('#preview-content button:has-text("Diff vs. HEAD")').click({ timeout: 30000 });
+    await expect(diffPanel).toBeVisible({ timeout: 30000 });
+    await expect(diffPanel).not.toContainText('Comparing with last committed version', { timeout: 30000 });
+    const unsavedExcelDiff = await diffPanel.innerText();
     expect(unsavedExcelDiff).toContain('TRACED_CELL_VALUE_999');
     expect(unsavedExcelDiff).toContain('cell(s)');
 
-    await page.locator('#preview-content button:has-text("Save ISA File")').click();
-    await expect(page.locator('#head-diff-panel')).toBeHidden({ timeout: 30000 });
-    await page.locator('#excel-table-editable td[data-row="2"][data-col="2"]').waitFor({ state: 'visible', timeout: 30000 });
-    await page.locator('#preview-content button:has-text("Diff vs. HEAD")').click();
-    await expect(page.locator('#head-diff-panel')).toBeVisible({ timeout: 30000 });
-    await expect(page.locator('#head-diff-panel')).not.toContainText('Comparing with last committed version', { timeout: 30000 });
-    const savedExcelDiff = await page.locator('#head-diff-panel').innerText();
+    await page.locator('#preview-content button:has-text("Save ISA")').click({ timeout: 30000 });
+    await expect(diffPanel).toBeHidden({ timeout: 30000 });
+    await page.locator('#preview-content #excel-table-editable td[data-row="2"][data-col="2"]').waitFor({ state: 'visible', timeout: 30000 });
+    await page.locator('#preview-content button:has-text("Diff vs. HEAD")').click({ timeout: 30000 });
+    await expect(diffPanel).toBeVisible({ timeout: 30000 });
+    await expect(diffPanel).not.toContainText('Comparing with last committed version', { timeout: 30000 });
+    const savedExcelDiff = await diffPanel.innerText();
     expect(savedExcelDiff).toContain('TRACED_CELL_VALUE_999');
     expect(savedExcelDiff).toContain('cell(s)');
 
     // 6. Immediately open sync JSON in File Explorer -> edit field -> Diff vs. HEAD diffs the JSON (not stale Excel!)
     await page.evaluate((p) => window.showFilePreview(p), `./${repoName}/${syncRel43v2}`);
-    await page.locator('#text-editor').waitFor({ state: 'visible', timeout: 30000 });
-    await page.locator('#text-editor').evaluate((ta) => {
+    const textEditor = page.locator('#preview-content #text-editor');
+    const rawJsonTab = page.locator('#preview-content button:has-text("Raw JSON")');
+    if ((await rawJsonTab.count()) > 0 && await rawJsonTab.first().isVisible() && !(await textEditor.isVisible())) {
+      await rawJsonTab.first().click({ timeout: 30000 });
+    }
+    await textEditor.waitFor({ state: 'visible', timeout: 30000 });
+    await textEditor.evaluate((ta) => {
       const next = ta.value.includes('"tool": "elab2ARC"')
         ? ta.value.replace('"tool": "elab2ARC"', '"tool": "elab2ARC-traced"')
         : ta.value.replace(/"tool":\s*"[^"]*"/, '"tool": "elab2ARC-traced"');
       ta.value = next;
     });
-    await page.locator('#preview-content button:has-text("Diff vs. HEAD")').click();
-    await expect(page.locator('#head-diff-panel')).toBeVisible({ timeout: 30000 });
-    await expect(page.locator('#head-diff-panel')).not.toContainText('Comparing with last committed version', { timeout: 30000 });
-    const jsonDiffText = await page.locator('#head-diff-panel').innerText();
+    await page.locator('#preview-content button:has-text("Diff vs. HEAD")').click({ timeout: 30000 });
+    await expect(diffPanel).toBeVisible({ timeout: 30000 });
+    await expect(diffPanel).not.toContainText('Comparing with last committed version', { timeout: 30000 });
+    const jsonDiffText = await diffPanel.innerText();
     expect(jsonDiffText).toContain('tool');
     expect(jsonDiffText).toContain('elab2ARC-traced');
     expect(jsonDiffText).not.toContain('TRACED_CELL_VALUE_999');
