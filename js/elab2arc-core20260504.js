@@ -10,8 +10,8 @@
 var fs = window.FS.fs;
 var elabJSON;
 var statusInfo = "";
-const version = "2026-12-21-0c4f143";
-const gitCommit = "0c4f143";
+const version = "2026-12-21-1444fa6";
+const gitCommit = "1444fa6";
 window.version = version;
 window.ELAB2ARC_VERSION = version;
 window.ELAB2ARC_GIT_COMMIT = gitCommit;

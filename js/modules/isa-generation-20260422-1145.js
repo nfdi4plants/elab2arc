@@ -1553,7 +1553,7 @@
       arcInvestigation.PublicReleaseDate = '';
       arcInvestigation.Contacts = buildResearcherContacts(metadata || {}, { allowMultiAuthor: false });
 
-      const version = window.ELAB2ARC_VERSION || window.version || '2026-12-21-0c4f143';
+      const version = window.ELAB2ARC_VERSION || window.version || '2026-12-21-1444fa6';
       const comments = [
         window.arctrl.Comment.create("tool", `elab2ARC v${version}`),
         window.arctrl.Comment.create("generated_date", new Date().toISOString()),

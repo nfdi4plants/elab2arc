@@ -6,8 +6,8 @@
 (function(window) {
   'use strict';
 
-  const DEFAULT_TOOL_VERSION = '2026-12-21-0c4f143';
-  const DEFAULT_GIT_COMMIT = '0c4f143';
+  const DEFAULT_TOOL_VERSION = '2026-12-21-1444fa6';
+  const DEFAULT_GIT_COMMIT = '1444fa6';
   const DEFAULT_REPOSITORY_URL = 'https://github.com/nfdi4plants/elab2arc';
 
   function clonePromptMetadata(prompt) {
